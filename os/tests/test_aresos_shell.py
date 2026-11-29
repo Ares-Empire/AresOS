@@ -1352,6 +1352,42 @@ class Wrapped:
 
 
 class WaylandTest(unittest.TestCase):
+    def test_connect_writes_and_both_listings_use_one_startup_deadline(self):
+        sock = mock.Mock()
+        now = [100.0]
+        limits = []
+        message, string = FakeCompositor.message, shell.ForeignToplevels.string
+
+        def connect(_):
+            self.assertEqual(limits[-1], 5.0)
+            now[0] += 1.0
+
+        def send(data):
+            now[0] += 0.25
+            return len(data)
+
+        def registry():
+            now[0] += 1.0
+            return (message(2, 0, struct.pack('=I', 7) + string(shell.ForeignToplevels.MANAGER) + struct.pack('=I', 3))
+                    + message(3, 0, struct.pack('=I', 0)))
+
+        def partial_listing():
+            now[0] += 2.0
+            return b'\0'
+
+        sock.connect.side_effect = connect
+        sock.send.side_effect = send
+        sock.settimeout.side_effect = limits.append
+        listing = iter((registry, partial_listing))
+        sock.recv.side_effect = lambda _: next(listing)()
+        with mock.patch.object(shell.socket, 'socket', return_value=sock), \
+                mock.patch.object(shell.time, 'monotonic', side_effect=lambda: now[0]):
+            with self.assertRaises(TimeoutError):
+                shell.ForeignToplevels.connect(shell.Windows(), {'WAYLAND_DISPLAY': 'test-display'})
+        self.assertEqual(limits, [5.0, 4.0, 3.75, 3.5, 2.5, 2.25, 2.0])
+        self.assertEqual(sock.recv.call_count, 2)
+        sock.close.assert_called_once()
+
     def test_connect_binds_the_manager_and_seat_and_reads_toplevels(self):
         client_end, server_end = socket.socketpair()
         self.addCleanup(client_end.close)

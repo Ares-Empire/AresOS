@@ -133,6 +133,7 @@ KEEP_WINDOW = 3.0
 # Pause between the end of one scope check and the start of the next (one batched systemctl call each).
 SCOPE_CHECK = 5.0
 SCOPE_TIMEOUT = 5.0
+WAYLAND_STARTUP_TIMEOUT = 5.0
 ADMISSION_SCOPE_TIMEOUT = 1.0
 JOURNAL_LIMIT = 256
 MAX_VIEWS = 4
@@ -2733,6 +2734,7 @@ class Windows:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.toplevels = {}
+        self.output_names = {}
         self.opened = []
         self.closed = []
         self.owners = {}
@@ -2808,6 +2810,7 @@ class Windows:
 
     def output_gone(self, output):
         """A screen was unplugged: no window is on it any more, whether or not its output_leave came first."""
+        self.output_names.pop(output, None)
         if self.observer is not None:
             self.observer.output_gone(output)
         for toplevel in self.toplevels.values():
@@ -2979,14 +2982,15 @@ class ForeignToplevels:
     labwc implements the wlr foreign-toplevel protocol; it reports every
     toplevel's app_id, parent, state and outputs, and lets us activate or
     minimize one. Outputs are reported only for wl_output objects this client
-    has bound, so every wl_output is bound (and ignored otherwise).
+    has bound, so every wl_output is bound.
     """
     MANAGER = 'zwlr_foreign_toplevel_manager_v1'
     STATE_MAXIMIZED, STATE_MINIMIZED, STATE_ACTIVATED, STATE_FULLSCREEN = 0, 1, 2, 3
 
-    def __init__(self, sock, windows):
+    def __init__(self, sock, windows, startup_deadline=None):
         self.sock = sock
         self.windows = windows
+        self.startup_deadline = startup_deadline
         self.buffer = bytearray()
         # Requests the socket did not take yet, in order: once it is non-blocking a write can stop part-way, and the
         # rest goes out when the socket is writable again (Server.step), never dropped and never raised.
@@ -2999,30 +3003,41 @@ class ForeignToplevels:
         self.seat = None
         # wl_output global name -> our object ID for it.
         self.outputs = {}
+        self.named_outputs = set()
         self.registry = self._new('registry')
         self._send(1, 1, struct.pack('=I', self.registry))
 
     @classmethod
-    def connect(cls, windows, environ=None, timeout=5.0):
+    def connect(cls, windows, environ=None, timeout=WAYLAND_STARTUP_TIMEOUT):
         environ = os.environ if environ is None else environ
         display = environ.get('WAYLAND_DISPLAY')
         if not display:
             raise WaylandError('WAYLAND_DISPLAY is not set')
         path = display if posixpath.isabs(display) else posixpath.join(environ.get('XDG_RUNTIME_DIR', ''), display)
+        deadline = time.monotonic() + timeout
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(timeout)
         try:
+            cls.set_startup_timeout(sock, deadline)
             sock.connect(path)
-            client = cls(sock, windows)
+            client = cls(sock, windows, startup_deadline=deadline)
             client.roundtrip()
             if not client.bind():
                 raise WaylandError('the compositor does not offer ' + cls.MANAGER)
             client.roundtrip()
+            cls.set_startup_timeout(sock, deadline)
         except BaseException:
             sock.close()
             raise
         sock.setblocking(False)
+        client.startup_deadline = None
         return client
+
+    @staticmethod
+    def set_startup_timeout(sock, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('compositor startup deadline expired')
+        sock.settimeout(remaining)
 
     def _new(self, kind):
         object_id = self.next_id
@@ -3038,12 +3053,16 @@ class ForeignToplevels:
         """Write what the socket takes now. A full socket keeps the rest queued (review 1, should-fix 2): a raised
         BlockingIOError would have ended the helper. A compositor that went away takes the compositor-loss path."""
         while self.outbuf:
+            if self.startup_deadline is not None:
+                self.set_startup_timeout(self.sock, self.startup_deadline)
             try:
                 sent = self.sock.send(self.outbuf)
             except BlockingIOError:
                 return
             except OSError as error:
                 raise WaylandError(f'lost the compositor connection while writing: {error}') from error
+            if not sent:
+                raise WaylandError('the compositor closed the connection while writing')
             del self.outbuf[:sent]
 
     @staticmethod
@@ -3059,9 +3078,9 @@ class ForeignToplevels:
         if manager is None:
             return False
         # Outputs first, so the manager's first list already says which screen each window is on.
-        for name, (interface, _) in list(self.globals.items()):
+        for name, (interface, version) in list(self.globals.items()):
             if interface == 'wl_output':
-                self.bind_output(name)
+                self.bind_output(name, version)
         self.manager = self._new('manager')
         self._send(self.registry, 0, struct.pack('=I', manager[0]) + self.string(self.MANAGER)
                    + struct.pack('=II', min(manager[1], 3), self.manager))
@@ -3071,10 +3090,13 @@ class ForeignToplevels:
                        + struct.pack('=II', 1, self.seat))
         return True
 
-    def bind_output(self, name):
-        self.outputs[name] = self._new('output')
+    def bind_output(self, name, offered):
+        version = min(offered, 4)
+        output = self.outputs[name] = self._new('output')
+        if version == 4:
+            self.named_outputs.add(output)
         self._send(self.registry, 0, struct.pack('=I', name) + self.string('wl_output')
-                   + struct.pack('=II', 1, self.outputs[name]))
+                   + struct.pack('=II', version, output))
 
     def sync(self):
         callback = self._new('callback')
@@ -3085,6 +3107,8 @@ class ForeignToplevels:
     def roundtrip(self):
         callback = self.sync()
         while callback in self.callbacks:
+            if self.startup_deadline is not None:
+                self.set_startup_timeout(self.sock, self.startup_deadline)
             data = self.sock.recv(65536)
             if not data:
                 raise WaylandError('the compositor closed the connection')
@@ -3160,7 +3184,7 @@ class ForeignToplevels:
                 (version,) = struct.unpack_from('=I', payload, offset)
                 self.globals[name] = (interface, version)
                 if interface == 'wl_output' and self.manager is not None:
-                    self.bind_output(name)  # a screen plugged in later
+                    self.bind_output(name, version)  # a screen plugged in later
             elif opcode == 1:
                 (name,) = struct.unpack_from('=I', payload)
                 interface, _ = self.globals.pop(name, (None, 0))
@@ -3168,7 +3192,13 @@ class ForeignToplevels:
                     raise WaylandError('the compositor removed ' + self.MANAGER)
                 if name in self.outputs:
                     # Its object stays known: an output_leave naming it may still be on its way.
-                    self.windows.output_gone(self.outputs.pop(name))
+                    output = self.outputs.pop(name)
+                    self.named_outputs.discard(output)
+                    self.windows.output_gone(output)
+        elif kind == 'output':
+            if opcode == 4 and object_id in self.named_outputs:  # wl_output.name since version 4
+                name, _ = self._string(payload, 0)
+                self.windows.output_names[object_id] = name
         elif kind == 'callback':
             self.callbacks.discard(object_id)
             self.kinds.pop(object_id, None)
