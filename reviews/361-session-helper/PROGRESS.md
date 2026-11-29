@@ -6,13 +6,38 @@
 - **D.** The Wayland connection and both initial round trips share one 5 s deadline. A separate startup timer covers the work through the first ack attempt.
 - **F.** Views receive the helper's revision. An explicitly configured home file is loaded on startup. Complete publishes update memory immediately and queue the unfiltered rows for the writer. The writer coalesces waiting documents, retries with backoff and commits at `os.replace`.
 - **G.** The helper binds outputs up to version 4. It records version 4 names by object ID and removes them when the global disappears.
-- The current supervisor supplies a nonce, so it starts the standalone path. The in-repo development launcher, the documented `hub-try` route, the Tier 1 design and the existing headless rig use the standalone launch contract. The step 1 tests cover that path with a pipe and with no status FD, and exercise state packets on a standalone packet socket. The current supervisor supplies no home-file path, so its home remains in memory.
+- At the end of step 1 the supervisor still used standalone mode and kept the home in memory. The in-repo development launcher, the documented `hub-try` route, the Tier 1 design and the existing headless rig use the standalone launch contract. The step 1 tests cover that path with a pipe and with no status FD, and exercise state packets on a standalone packet socket.
+
+## Done in step 2a
+
+- **A.** `Supervisor.start` reads the runtime file, settles the instance and inherited credential, and attempts adoption before starting the managed helper. The supervisor attempts the helper spawn before Prism, including starts that end in recovery or stopping. An adopted JVM is watched before the first packet and runtime rewrite. `automatic` is saved and restored, so the first packet can carry keep-foreground. The helper gets the absolute `Paths.state_dir/home.json` path and the status FD. The supervisor keeps that helper across game launches.
+- **B and C.** `helper_state` sends a live launch and world state independently. `sync_helper` sends changes on a new sequence, including the initial packet to each replacement. `beat_helper` sends the latest packet each second. `start_launch` calls `sync_helper` before Prism starts, and `on_jvm_start` calls it before replying to the wrapper. Both sends are non-blocking. The wrapper rig measures the time between that call and the stand-in's ack with one monotonic clock.
+- **D.** The loop fences status by socket object, drains to would-block on each wake, and drains again before recycle. Startup timeout, silence, exit and spawn failure each schedule a retry. `Runner.end_helper` closes the status socket and sends SIGTERM. The loop schedules SIGKILL and reaps via the pidfd. The helper also gets SIGKILL on supervisor death. The old six-second wait inside the event loop is gone.
+- **E.** The keeper `session` takes its filtered environment and explicitly adds the inherited `ARESOS_VIEW_TOKEN` for `supervise`. `Supervisor.start` removes it from its own environment before any child starts and holds it for explicit delivery to each helper. The wrapper drops any value inherited from Prism. The CI assertion expects a helper started without a launch nonce. The CI raw-text guard checks runtime credentials and the inherited token while the runtime file lacks one. Process assertion details are limited to PIDs and command lines. CI omits both credential fields from exported runtime metadata.
 
 ## Left, in order
 
-1. **2a.** The OS lead reads the brief. Implement the supervisor's managed helper start, snapshots, beats, ack fencing, launch synchronization and recycle. Add the credential guards and inherited-token handoff, the CI assertion for the helper's launch environment, the supervisor and wrapper rig changes, and the startup-budget test. The budget test can use the helper's `STARTUP_TIMEOUT` of 20 s against the supervisor's 30 s first-ack limit.
-2. **2b.** Make and persist the session token in the supervisor. Hand it only to the helper and switch CI and bench to the runtime file.
-3. **3.** Implement and test the mod's fast retry on `not_ready`. Run the real managed helper in the isolated labwc rig, including the version of `wl_output` it offers. Run the hosted image and bench checks and the mod passes from the brief. Update the protocol examples and notes, fold this file into `REPORT.md`, and record the laptop or VM checks still due.
+1. **2b.** Make and persist the session token in the supervisor, including the initial atomic write that keeps adoption fields and the `view_token` field on every subsequent runtime write. Switch CI and bench to the runtime file, including the remaining process-environment, home-path and mode assertions. The runtime writes require the 2b credential source. Step 2a uses the keeper's inherited value in memory.
+2. **3.** Implement and test the mod's fast retry on `not_ready`. Run the real managed helper in the isolated labwc rig, including the version of `wl_output` it offers. Run the hosted image and bench checks and the mod passes from the brief. Update the protocol examples and notes, fold this file into `REPORT.md`, and record the laptop or VM checks still due.
+
+## Supervisor transitions and bounds
+
+| Condition | Transition |
+|---|---|
+| Start or retry | Send a fresh sequence and clear the running helper's ack history. Allow 30 s from spawn for its first ack, at least 1.5 times the shared 20 s helper startup budget. |
+| First counted ack | Record when the helper began serving. The next packet send or attempted send starts the 10 s silence clock. A counted ack clears that clock. |
+| State change or one-second beat | Each successful send makes that sequence eligible to count for this socket. A launch identity change advances `nonce_seq`, including a change to or from null. Only an ack at or above `nonce_seq` admits readiness and heartbeat lines. |
+| First ack or silence deadline expires | Drain queued lines, including acks behind window reports, and check the deadline again. If it still expired, close the socket, clear the window count, send SIGTERM and schedule SIGKILL for 1 s later. A reclaimed process counts once as a recycle. A later pidfd reap only collects its exit. |
+| Failure and next spawn | Retry after 2 s, including when no game runs. The fifth failure in a rolling 60 s switches to 30 s and uses the helper recovery view when the JVM, latch and hold rules allow it. |
+| Helper serves for 60 s | Clear the failure history and restore the 2 s pace. A valid hub-ready report closes the helper recovery view through `ready`. |
+
+`helper_state` uses a nonfailed launch that is accepted or whose Prism has yet to exit. A ready tracked JVM gives `awake`. An accepted launch or a live launch in `STARTING` gives `starting`. All other cases give `off`, including an open setup Prism before JVM authorization. When the launch ends, the packet clears the launch and sets the world off.
+
+## R29 stop behavior
+
+1. `request_save` and `send_save` use `lifecycle_peer`, the game's accepted connection, and `on_lifecycle_message` handles the answer. `active_world` uses the last checked world or the locked hub. The silent-helper loop test confirms a save while the helper is down.
+2. The helper socket's stop command is the separate `request_windows` query in `after_close`. Recycle clears `windows` and keeps the existing `stop.windows_by`. `step_stop` returns `apps_unknown` by the earlier of that deadline and the stop deadline. The loop test verifies the recycle happened before this reply, with the save confirmed and the stand-in compositor still running.
+3. The desktop model, wrapper and guardian loop run with acking stand-ins. The keeper integration test also checks that a successful desktop stop leaves the same helper serving `launch: null` and `world: off` while the supervisor is at the quit recovery view.
 
 ## State on a different nonce or `launch: null`
 
@@ -58,9 +83,37 @@ Ran these `python3 -m unittest discover -s os/tests -p <module>.py` invocations 
 
 The real helper under labwc, labwc's offered output version, hosted workflows and the real-game handovers are step 3 evidence. The fake compositor covers offers below, at and above version 4. There are no test screenshots or downloads from step 1. No files over 500 MB remain in `.work/`.
 
+### Step 2a
+
+Ran the named modules serially with `python3 -m unittest discover -s os/tests -p <module>.py` in isolated temporary home, runtime, config, state, cache and data directories. The test namespace masks `/run/user`, gives the tests a private process table and has no inherited display or session variables.
+
+| Module | Result |
+|---|---|
+| `test_aresos_guardian_loop.py` | `Ran 36 tests in 93.982s` · `OK` · `External gate sync to ack: 0.018 s` |
+| `test_aresos_guardian.py` | `Ran 110 tests in 5.844s` · `OK` |
+| `test_aresos_desktop.py` | `Ran 198 tests in 244.823s` · `OK (skipped=1)` |
+
+The JVM scope test took its existing skip because the isolated namespace has no user systemd manager. The desktop run emitted the expected wrapper diagnostics for lost handoffs. After tightening assertion diagnostics to avoid dumping credential values on failure, the selected desktop cases returned `Ran 4 tests in 0.038s` · `OK`, and the keeper handoff case returned `Ran 1 test in 0.695s` · `OK`.
+
+The model uses the full 30 s first-ack, 10 s silence, 1 s kill wait and retry bounds. The loop rig measures a real 20 s delayed ack and uses shortened failure deadlines for the other helper loss cases. It checks the replacement's first packet after a helper exit, a recycle and supervisor adoption. Its stop and save tests use the real supervisor and wrapper with stand-in children.
+
+In `test_aresos_desktop.py`, tests that expected a helper per launch now inspect the one helper's state packets, including the automatic-restart foreground flag. The former restart-cutoff test checks indefinite recovery and the return to the fast pace. Cover and stop deadline tests still check their original actions alongside the new beat. The guardian restart test now expects the same tracked window count, and its helper recovery message test expects the new automatic retry text. The wrapper and CI check tests are in `test_aresos_desktop.py`.
+
+Step 2a leaves no scratch directories or files over 500 MB in `.work/`.
+
 ## Judgment calls
 
+- **JUDGMENT-CALL, 2a.** An immediate state send starts the next one-second beat interval. This gives the latest snapshot a full interval to be read, including when a socket write would block. A fixed-phase beat would send some packets twice in close succession. Changing the phase later affects only the beat scheduling and its tests.
+- **JUDGMENT-CALL, 2a.** A recycle leaves a pending logout window check on its existing deadline. The old socket cannot answer, and a replacement's unsolicited window report cannot satisfy the request. An immediate refusal would add a special stop transition. The existing timeout already bounds the wait to `LOGOUT_WINDOWS_WAIT` (2 s or the remaining stop budget).
 - **JUDGMENT-CALL.** Use a 20 s kernel startup timer for local operations that can block in file I/O or logging. An individual timer per file operation would add complexity and could not reliably interrupt a blocked syscall. This keeps the existing startup order, including completing the home load before serving. A local startup stall ends the helper for retry, with the 30 s supervisor limit providing extra margin. Adjusting the cap later takes a constant change and an update to the 2a budget test.
 - **JUDGMENT-CALL.** At the largest legal saved view revision, the next publish wraps to zero. This keeps the stored revision in range and accepts the publish. The case requires a seeded file or roughly nine quadrillion publishes. A different overflow policy would require changing the counter and its test.
 - **JUDGMENT-CALL.** Keep the latest legacy window request if several arrive during the initial wait, matching the serving loop's existing single pending request. The supervisor uses one outstanding request. Supporting several would need a queue and a compositor barrier per request.
 - **JUDGMENT-CALL.** Read only a regular home file. Open without following a symlink and without waiting on a FIFO. Invalid entries go through the same quarantine path as malformed JSON, so a bad entry cannot redirect a helper's read. Allowing symlinks later would require defining which destinations the helper may read.
+
+## Known limits for the step 3 report
+
+- A late first hello may reach a helper before it applies the launch. A refusal currently takes the mod's existing 30 s retry path. The game starts on time, the beat and replacement restore the route to apps, and step 3 adds fast retry for `not_ready`.
+- A helper frozen past the 10 s silence limit is recycled. Its replacement reloads the home and launch journal, and the existing apps keep running. A helper stuck in the kernel can retain its socket past SIGKILL. Replacement attempts then continue at the slow pace.
+- The 20 s startup cap covers local file and log operations. A helper stalled beyond the 30 s first-ack allowance is recycled even if the stall eventually clears.
+
+Apps still open from the world because the launch sends its nonce before Prism starts or the wrapper answers, the beat repeats the latest packet and any replacement starts with it.
