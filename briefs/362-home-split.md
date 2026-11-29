@@ -337,13 +337,15 @@ the reason. For this package, real harm includes:
 - a module found anywhere but the image's folder;
 - a sandbox that sees more.
 
-## Open questions for the lead (before the build)
+## Decided by the lead (2026-11-29)
 
-1. **The old clock and battery drawing.** They stay in the hub's `Painter` until package 4 removes them (default
-   above). Moving them to a desktop module now would also move the town's colours and stage constants they draw
-   with, for code that leaves soon after.
-2. **The folder and package name.** `aresos-home` and `aresos_home` match the program's coming scope
-   (`aresos-home.scope`) and view (`home`). The other choice is `aresos-laptop-home`, renamed later.
-3. **The hand-over.** Section 10's order note had `linux-laptop-home` make the split as its hand-over step, with
-   the three leads confirming before 3a's brief. This brief gives the split to a Codex builder under
-   `linux-desktop`. The confirmation should be on record before the build.
+1. **The old clock and battery drawing** stay in the hub's `Painter` until package 4 removes them. Moving them now
+   would also move the town's colours and stage constants they draw with, for code that leaves soon after.
+2. **The folder and package name** are `aresos-home` and `aresos_home`, matching the program's coming scope
+   (`aresos-home.scope`) and view (`home`). The entry keeps its path `/usr/libexec/aresos-laptop-home` in this
+   package; renaming it belongs to the step that starts the program.
+3. **The hand-over is on record.** `linux-hub` agreed on 2026-11-29 that `linux-desktop` makes the split and leads the
+   program, with the hub leading its content modules; `linux-hub` confirms the module map above before the build.
+   `linux-laptop-home` is paused (board T531) and was told by board T625; no open branch edits
+   `os/config/usr/libexec/aresos-laptop-home` (53c and 53f merged, 53e closed). `linux-aresos` reads the `os/ci`
+   change and the new image paths before the merge, which waits for the R29 cut.
