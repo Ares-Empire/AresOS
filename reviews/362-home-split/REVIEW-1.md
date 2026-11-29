@@ -1,0 +1,11 @@
+Reviewed PR #179 at `fcb6cb77` read-only. I found no blocking issues under decision 24.
+
+- **Should-fix** `reviews/362-home-split/REPORT.md:132` — “Measurement noise” overstates the conclusion. All five split samples crossed the 2% guard, and all five base samples stayed below it. Median anonymous Pss grew 240 KiB more on the split, within the agreed 256 KiB allowance. The split still finished 366 KiB lower in median total Pss. Record the repeatable difference in growth, the lower absolute footprint, and the uncertainty about cause. The agreed allowance supports clearing the gate.
+- **Nit** `os/config/usr/libexec/aresos-laptop-home:35` — `sys.path` precedence applies to fresh imports. I loaded two copies from different trees in one interpreter and confirmed that the second silently reused the first tree’s `Painter`. The current image checks use fresh interpreters, and the existing repeated test loads use one tree. Document the cross-tree limit and use one fresh process per tree in future comparisons.
+- **Nit** `os/ci/image-checks.sh:957` — The pre-existing fallback probe uses fewer namespace restrictions than the decoder. In this review sandbox it succeeded while both the old and new decoders failed with the same loopback permission error. Use the decoder’s namespace flags in the `/usr/bin/true` probe so the check distinguishes an environment restriction from a decoder failure.
+
+I compared the old launcher against every destination. All moved nonblank lines match apart from the planned constructor changes, and the decoder block is byte-identical. The import graph is acyclic, the `ssl` sentinel still precedes `asyncio`, and all 158 original entry names resolve under the bare-module, spec, and `runpy` loaders. I verified package precedence with a readable alternate tree ahead of the correct path. The harness patches `idle_colour` where the painter reads it.
+
+Git records the launcher as `0755` and all seven modules as `0644`. The existing Containerfile copy places them under the checked image paths. The pinned layer heredoc is unchanged. The recorded hosted image check passed ownership, modes, import origins, both decoy cases, and sandboxed decode. I relied on that evidence for the built image and left the worktree unchanged.
+
+SAFE

@@ -1,6 +1,6 @@
 # Package 362 laptop-home split
 
-The split passed the pixel comparison and the 512 KiB median Pss bound. The lead’s follow-up rule cleared the memory gate after two failures of the existing 2% post-use assertion. The hosted regression suite and throwaway image build passed. [Draft PR #179](https://github.com/Ares-Empire/AresOS/pull/179)
+The split passed the pixel comparison and the 512 KiB median Pss bound. The lead’s follow-up rule, set before the follow-up measurements, cleared the memory gate after two failures of the existing 2% post-use assertion: the split grows a little more after use but starts and ends lower (Known limits). Review 1: SAFE. The hosted regression suite and throwaway image build passed. [Draft PR #179](https://github.com/Ares-Empire/AresOS/pull/179)
 
 ## Done
 
@@ -129,14 +129,15 @@ Pushed step 2 head `d0924f14468efa26d7dfe60d993771f820ce5255` to `origin/pkg/362
 
 ## Known limits
 
-- The guard’s relative total-`Pss` check moves with shared-library accounting on a live desktop. The earlier split attempts exceeded the 2% limit by 57.02 and 30.06 KiB. Both base guards passed. In the alternating samples, median post-use `Pss_Anon` grew by 1,020 KiB on base and 1,260 KiB on split, a difference of 240 KiB. That meets the lead’s preset 256 KiB branch of the rule, so the split guard failures count as measurement noise. In the earlier diagnostic pair, file-backed Pss moved by −1,260 KiB on base and +1,391 KiB on split. The lead owns the follow-up to count anonymous memory in the guard.
+- **The 2% post-use guard and the split** (corrected by the lead after review 1’s should-fix). The guard compares the growth of total `Pss`, which moves with shared-library accounting on a live desktop. Both base guards passed (+1.714%, +1.538%); the two split attempts failed by 57.02 and 30.06 KiB. In the five alternated pairs the split grew more every time: median post-use `Pss_Anon` growth +1,260 KiB against +1,020 KiB on base, a repeatable difference of 240 KiB, and every split run crossed 2% while every base run stayed below it. The split starts lower, though (median initial `Pss_Anon` 520 KiB below base’s) and ends lower: its median post-use total `Pss` is 366 KiB and its `Pss_Anon` 284 KiB below base’s. Why it grows more is not known. The lead’s rule, set before these measurements, allows up to 256 KiB of extra anonymous growth, so the gate is cleared; this is a known limit, not measurement noise. In the earlier diagnostic pair, file-backed Pss moved by −1,260 KiB on base and +1,391 KiB on split. Follow-up (board T639): the guard counts anonymous memory and the absolute footprint instead of relative total `Pss`.
 - A local image build from a used checkout can pick up `__pycache__` from `os/config`. The image check rejects it. The worktree's config caches were cleared for the guard, and hosted builds start from fresh checkouts.
-- Repeated loads get a fresh entry and share cached `aresos_home.*` modules in the process. The entry battery patch and the shared `subprocess.Popen` patch are restored by their tests. The `idle_colour` paint break runs in the fixture child.
+- Repeated loads get a fresh entry and share cached `aresos_home.*` modules in the process. The entry battery patch and the shared `subprocess.Popen` patch are restored by their tests. The `idle_colour` paint break runs in the fixture child. Two different trees loaded in one interpreter share the first tree’s `aresos_home` modules (review 1, nit): the image checks and the step 2 comparisons use a fresh process per tree, and any future comparison between trees must too.
+- The image check’s fallback probe for the decoder’s sandbox (`os/ci/image-checks.sh`, the `/usr/bin/true` probe; there before this package) uses fewer namespace flags than the decoder, so in a restricted environment it can pass while the decoder fails (review 1, nit). It should use the decoder’s flags. The file is `linux-aresos`’s; sent to it with the `os/` read.
 - The layer extraction was removed after the measurements. `.work/362/` retains one verified 37,357-byte RPM in `layer/`, the base and split exports with ten screenshots each, the split and comparison scripts, `measure-memory.sh`, the guard observer, the layer-fetch and paint logs, and the memory and hosted-run transcripts in `continuation/`. The `.work/` inventory found zero files over 500 MB.
 
 ## JUDGMENT-CALL
 
-The lead set the guard decision rule before the follow-up measurements. The continuation used a test-runner observer to capture exact guard readings on a passing run.
+None for the owner. The memory gate was cleared by a rule the lead set before the follow-up measurements (Known limits). The continuation used a test-runner observer to capture the exact guard readings on a passing run.
 
 ## PLAN-GAP
 
