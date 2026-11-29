@@ -1,6 +1,6 @@
 # Package 362 laptop-home split
 
-The split passed the pixel comparison and the 512 KiB median Pss bound. The lead’s follow-up rule cleared the memory gate after two failures of the existing 2% post-use assertion. Hosted verification is pending. [Draft PR #179](https://github.com/Ares-Empire/AresOS/pull/179)
+The split passed the pixel comparison and the 512 KiB median Pss bound. The lead’s follow-up rule cleared the memory gate after two failures of the existing 2% post-use assertion. The hosted regression suite and throwaway image build passed. [Draft PR #179](https://github.com/Ares-Empire/AresOS/pull/179)
 
 ## Done
 
@@ -111,30 +111,32 @@ Median growth is the median of the five per-run changes in each field.
 
 ### Hosted runs
 
-The image checks and earlier evidence were pushed and verified at `94b9489fd4e57167e0aa3db2116cf69155d238b8`. Dispatch will use the pushed step 2 head containing the follow-up evidence.
+Pushed step 2 head `d0924f14468efa26d7dfe60d993771f820ce5255` to `origin/pkg/362-home-split` and verified the remote head. Dispatched `gh workflow run "OS image" --ref pkg/362-home-split` once per input below. Checked both head SHAs with `gh run view` and watched the regressions followed by the image build with `gh run watch <id> --exit-status --interval 60`. Both watchers exited 0.
 
 | Workflow input | Run ID | Head SHA | Result |
 |---|---|---|---|
-| `checks_only=true` | Pending | Pending | Awaiting dispatch |
-| `check_build=build` | Pending | Pending | Awaiting dispatch |
+| `checks_only=true` | [46294838102](https://github.com/Ares-Empire/AresOS/actions/runs/46294838102) | `d0924f14468efa26d7dfe60d993771f820ce5255` | Success |
+| `check_build=build` | [46294841231](https://github.com/Ares-Empire/AresOS/actions/runs/46294841231) | `d0924f14468efa26d7dfe60d993771f820ce5255` | Success |
+
+- Regressions printed `Ran 2683 tests in 1801.664s` and `OK (skipped=24)`. The owner-tools check printed `PASS 17 destination refusals with zero writes; copied payload equals source`. The live system manager check passed with 434 unit files and 421 unit names. The full ways-back model step was skipped by its source-change check.
+- The throwaway image passed the entry and package layout, ownership, modes and bytecode checks. It loaded the package and all six modules from the image's package directory, printed `LAPTOP_HOME_GTK 4 22 cairo 1.28.0` and `LAPTOP_HOME_DECODER decoded in bubblewrap`, and passed both decoy cases. It printed `LAPTOP_HOME_LAYER_SHELL 1.3.0`, `IMAGE_CHECKS_PASSED`, `CHECK_BUILD_PASSED` and `CHECK_BUILD_VM_PASSED`. [Hosted log excerpts](evidence/step-2-hosted.txt)
 
 ## Not verified
 
-- Hosted regression count and built-image ownership, modes, package origins, decoy checks and layer preload. The local heredoc exercised the imports, GTK and the PNG sandbox with worktree paths.
+- Hosted package visibility metadata. The regression workflow reported that its organization job token could not verify it.
 - Manual use on the owner's desktop and the 60 MiB measurement on the real Intel compositor. The evidence here uses the private headless labwc fixture and its two Wayland buffers.
 - The push hook reported an unavailable public-terms list. The staged diff and the evidence's home-path scan passed.
 
 ## Known limits
 
 - The guard’s relative total-`Pss` check moves with shared-library accounting on a live desktop. The earlier split attempts exceeded the 2% limit by 57.02 and 30.06 KiB. Both base guards passed. In the alternating samples, median post-use `Pss_Anon` grew by 1,020 KiB on base and 1,260 KiB on split, a difference of 240 KiB. That meets the lead’s preset 256 KiB branch of the rule, so the split guard failures count as measurement noise. In the earlier diagnostic pair, file-backed Pss moved by −1,260 KiB on base and +1,391 KiB on split. The lead owns the follow-up to count anonymous memory in the guard.
-
 - A local image build from a used checkout can pick up `__pycache__` from `os/config`. The image check rejects it. The worktree's config caches were cleared for the guard, and hosted builds start from fresh checkouts.
 - Repeated loads get a fresh entry and share cached `aresos_home.*` modules in the process. The entry battery patch and the shared `subprocess.Popen` patch are restored by their tests. The `idle_colour` paint break runs in the fixture child.
-- The checkpoint retains one verified 37,357-byte RPM under `.work/362/layer/` after extraction cleanup. The 23 MiB in `.work/362/` includes `base/` and `split/` with their source and screenshots, `check_split.py`, `split_home.py`, `compare_pictures.py`, `measure-memory.sh`, and the layer-fetch, paint and memory logs. The `.work/` inventory found zero files over 500 MB.
+- The layer extraction was removed after the measurements. `.work/362/` retains one verified 37,357-byte RPM in `layer/`, the base and split exports with ten screenshots each, the split and comparison scripts, `measure-memory.sh`, the guard observer, the layer-fetch and paint logs, and the memory and hosted-run transcripts in `continuation/`. The `.work/` inventory found zero files over 500 MB.
 
 ## JUDGMENT-CALL
 
-The lead set the guard decision rule before the follow-up measurements. The 512 KiB redraw-median bound and the existing guard assertions remain the same.
+The lead set the guard decision rule before the follow-up measurements. The continuation used a test-runner observer to capture exact guard readings on a passing run.
 
 ## PLAN-GAP
 
@@ -152,4 +154,4 @@ The lead supplied the baseline guard runs and the anonymous-growth criterion aft
 
 ## Open questions
 
-- The lead’s anonymous-memory guard follow-up is recorded under Known limits.
+None for package 362.
