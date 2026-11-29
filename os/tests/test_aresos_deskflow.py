@@ -17,9 +17,13 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+try:
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QMessageBox
+except ImportError as error:
+    # The hosted regression job (checks_only) has no Qt for Python; the image, the laptop and local Fedora runs do.
+    raise unittest.SkipTest(f'the Deskflow window tests need PySide6 ({error})') from error
 
 CONFIG = Path(__file__).resolve().parents[1] / 'config'
 LAUNCHER = CONFIG / 'usr/libexec/aresos-deskflow'
