@@ -1,0 +1,49 @@
+test_offline_town_opens_nothing (test_aresos_laptop_home_native.FinderTest.test_offline_town_opens_nothing) ... ok
+test_ranking_keys_and_hit_regions (test_aresos_laptop_home_native.FinderTest.test_ranking_keys_and_hit_regions) ... ok
+test_every_letter_and_number_of_the_bmp_searches_the_same_twice (test_aresos_laptop_home_native.FinderTextTest.test_every_letter_and_number_of_the_bmp_searches_the_same_twice)
+A property over the Basic Multilingual Plane: for each letter or number, a one-character name and a query ... ok
+test_german_spellings_find_each_other (test_aresos_laptop_home_native.FinderTextTest.test_german_spellings_find_each_other) ... ok
+test_long_names_paint_inside_their_row (test_aresos_laptop_home_native.FinderTextTest.test_long_names_paint_inside_their_row) ... ok
+test_names_whose_case_folding_expands_never_raise (test_aresos_laptop_home_native.FinderTextTest.test_names_whose_case_folding_expands_never_raise) ... ok
+test_row_columns_share_the_room (test_aresos_laptop_home_native.FinderTextTest.test_row_columns_share_the_room) ... ok
+test_ties_sort_as_numeric_english_collation (test_aresos_laptop_home_native.FinderTextTest.test_ties_sort_as_numeric_english_collation) ... ok
+test_unicode_digits_never_raise (test_aresos_laptop_home_native.FinderTextTest.test_unicode_digits_never_raise) ... ok
+test_day_grid_and_terraces (test_aresos_laptop_home_native.GeometryTest.test_day_grid_and_terraces) ... ok
+test_hand_slide_moves_the_frame_to_a_visible_match (test_aresos_laptop_home_native.GeometryTest.test_hand_slide_moves_the_frame_to_a_visible_match) ... ok
+test_places_by_day_and_night (test_aresos_laptop_home_native.GeometryTest.test_places_by_day_and_night) ... ok
+test_slide_targets_hand_slides_and_end_counts_by_day (test_aresos_laptop_home_native.GeometryTest.test_slide_targets_hand_slides_and_end_counts_by_day) ... ok
+test_slide_targets_hand_slides_and_end_counts_by_night (test_aresos_laptop_home_native.GeometryTest.test_slide_targets_hand_slides_and_end_counts_by_night) ... ok
+test_beside_a_short_sign_opens_nothing (test_aresos_laptop_home_native.HitTest.test_beside_a_short_sign_opens_nothing) ... ok
+test_cut_end_hides_houses_from_clicks (test_aresos_laptop_home_native.HitTest.test_cut_end_hides_houses_from_clicks) ... ok
+test_finder_plates_take_clicks_and_open_nothing (test_aresos_laptop_home_native.HitTest.test_finder_plates_take_clicks_and_open_nothing) ... ok
+test_logo_and_frame_hits_are_the_painted_pixels (test_aresos_laptop_home_native.HitTest.test_logo_and_frame_hits_are_the_painted_pixels)
+Every pixel the painter fills completely is a hit, and every pixel it leaves clear is not. ... ok
+test_logo_takes_clicks_only_on_its_painted_blocks (test_aresos_laptop_home_native.HitTest.test_logo_takes_clicks_only_on_its_painted_blocks)
+REVIEW-2 finding 2: the logo picture's transparent lower-right corner, below its side, opened the house. ... ok
+test_window_margin_opens_nothing (test_aresos_laptop_home_native.HitTest.test_window_margin_opens_nothing) ... ok
+test_a_failure_from_before_a_new_catalogue_never_blocks_a_retry (test_aresos_laptop_home_native.IconWorkerTest.test_a_failure_from_before_a_new_catalogue_never_blocks_a_retry)
+REVIEW-2 finding 3: a failure that came back after a catalogue refresh was remembered against the new ... ok
+test_clearing_the_finder_drops_the_icon_in_flight (test_aresos_laptop_home_native.IconWorkerTest.test_clearing_the_finder_drops_the_icon_in_flight)
+REVIEW-2 finding 3: with no rows and nothing queued, the home did not tell the worker, which then kept the ... ok
+test_obsolete_results_drop_and_failures_wait_for_a_new_catalogue (test_aresos_laptop_home_native.IconWorkerTest.test_obsolete_results_drop_and_failures_wait_for_a_new_catalogue) ... ok
+test_ten_result_changes_start_one_worker_and_decode_only_the_last_rows (test_aresos_laptop_home_native.IconWorkerTest.test_ten_result_changes_start_one_worker_and_decode_only_the_last_rows) ... ok
+test_median_of_three_after_a_redraw (test_aresos_laptop_home_native.MemoryGuardTest.test_median_of_three_after_a_redraw) ... skipped 'opt-in: three fresh measured runs, about 90 s'
+test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent (test_aresos_laptop_home_native.MemoryGuardTest.test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent)
+REVIEW-1 finding 4: typing, slides, rotating finder results (with their icons) and a cleared query leave ... skipped 'opt-in: three fresh measured runs, about 90 s'
+test_caret_blinks_five_times_then_stays (test_aresos_laptop_home_native.MotionTest.test_caret_blinks_five_times_then_stays) ... ok
+test_glide_moves_the_street_and_keeps_its_rules_at_rest (test_aresos_laptop_home_native.MotionTest.test_glide_moves_the_street_and_keeps_its_rules_at_rest) ... ok
+test_hover_keys_and_the_end_sign_border (test_aresos_laptop_home_native.MotionTest.test_hover_keys_and_the_end_sign_border) ... ok
+test_puff_rises_and_fades_then_stops (test_aresos_laptop_home_native.MotionTest.test_puff_rises_and_fades_then_stops) ... ok
+test_cached_town_comes_up_with_opening_disabled (test_aresos_laptop_home_native.SurfaceTest.test_cached_town_comes_up_with_opening_disabled) ... ok
+test_focus_and_reconnect_in_the_fallback_window (test_aresos_laptop_home_native.SurfaceTest.test_focus_and_reconnect_in_the_fallback_window) ... ok
+test_focus_and_reconnect_on_the_layer_surface (test_aresos_laptop_home_native.SurfaceTest.test_focus_and_reconnect_on_the_layer_surface) ... skipped 'needs gtk4-layer-shell, or LAPTOP_HOME_TEST_LAYER_DIR pointing to its lib64'
+test_surface_token_pins_renderer_and_opening (test_aresos_laptop_home_native.SurfaceTest.test_surface_token_pins_renderer_and_opening) ... ok
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ... ok
+test_full_kept_town_lights_on_first_draw_while_catalogue_is_pending (test_aresos_laptop_home_native.WindowTest.test_full_kept_town_lights_on_first_draw_while_catalogue_is_pending) ... ok
+test_night (test_aresos_laptop_home_native.WindowTest.test_night) ... ok
+test_saved_town_without_battery_and_place_assignment (test_aresos_laptop_home_native.WindowTest.test_saved_town_without_battery_and_place_assignment) ... ok
+
+----------------------------------------------------------------------
+Ran 38 tests in 54.467s
+
+OK (skipped=3)

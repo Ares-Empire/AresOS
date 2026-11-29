@@ -1,0 +1,9 @@
+Names: 158/158 retained with the same kind (71 equal constants, 20 identical imports, 59 functions, 8 classes).
+Added entry names: LookKit, MODULES.
+Code: 59 top-level functions and 114 Python methods match recursively.
+Constructor exceptions: Painter.__init__ delegates to the new LookKit.__init__.
+Globals: 129 moved or new functions and methods, 453 function/name pairs, 0 missing.
+Syntax: ast.parse passed for the entry and all 7 package files.
+Source: original lines 1–28 and embedded decoder match byte for byte.
+Source: only the mapped Painter class line and original cache assignment were replaced.
+Repeated load: 6 shared modules and their package came from the worktree, with fresh entry globals.
