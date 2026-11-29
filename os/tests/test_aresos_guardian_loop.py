@@ -224,7 +224,11 @@ HELPER = textwrap.dedent('''\
     start = read(start_file)
     start_file.unlink(missing_ok=True)
     launch, said, first = None, None, True
+    dropped = control / 'hold-after-drop'
     while True:
+        if dropped.exists():
+            time.sleep(0.02)
+            continue
         mode = read(mode_file)
         if (control / 'quiet').exists():
             (control / 'quiet-ack').touch()
@@ -252,6 +256,7 @@ HELPER = textwrap.dedent('''\
                     send(dict(report, request=packet.decode().split()[1]))
                 continue
             state = json.loads(packet)
+            previous_nonce = launch['nonce'] if launch is not None else None
             launch = state['launch']
             if launch is not None:
                 launch['nonce'] = hashlib.sha256(launch['nonce'].encode()).hexdigest()
@@ -263,12 +268,18 @@ HELPER = textwrap.dedent('''\
                 if start == 'exit':
                     sys.exit(1)
             drop = control / 'drop-next-ack'
-            if drop.exists():
+            if launch is not None and launch['nonce'] != previous_nonce and drop.exists():
                 drop.unlink()
+                send(dict(event='world_ready', world='AresHub'))
+                # The following report lets the test observe that the earlier readiness was processed.
+                send(dict(event='windows', count=0, names=[]))
+                dropped.touch()
+                record(dropped_ack=state['seq'])
+                break
             elif start != 'never' and mode not in ('silent', 'ignore-term'):
                 if send(dict(event='ack', seq=state['seq'])):
                     record(ack=state['seq'])
-        if launch is not None and start != 'never' and mode not in ('silent', 'ignore-term'):
+        if not dropped.exists() and launch is not None and start != 'never' and mode not in ('silent', 'ignore-term'):
             send(dict(event='world_ready', world='AresHub'))
         time.sleep(0.02)
 ''')
@@ -647,6 +658,39 @@ class GuardianLoopTest(base.Base):
         self.assertGreaterEqual(elapsed, 0)
         self.assertLess(elapsed, 1)
         print(f'External gate sync to ack: {elapsed:.3f} s', flush=True)
+
+    def test_the_next_beat_restores_readiness_after_a_new_nonce_ack_is_lost(self):
+        self.start(HELPER_BEAT=0.2)
+        helper = self.first_helper()
+        previous_nonce = self.runtime()['nonce']
+        self.assertEqual(self.command('stop')[0], 0)
+        self.wait(lambda: self.helper_states(helper)[-1]['launch'] is None)
+
+        quiet = self.control / 'quiet'
+        quiet.touch()
+        self.wait((self.control / 'quiet-ack').exists)
+        (self.control / 'drop-next-ack').touch()
+        self.external_wrapper()
+        self.wait(lambda: self.status().get('lifecycle') is True)
+        nonce = self.runtime()['nonce']
+        self.assertTrue(nonce != previous_nonce)
+        quiet.unlink()
+
+        self.wait(lambda: self.status()['windows'] == [])  # the helper sent this after the early readiness
+        status = self.status()
+        self.assertEqual((status['state'], status['ready']), ('STARTING', False))
+        self.wait(lambda: any('dropped_ack' in row for row in self.helper_events(helper)))
+        dropped = next(row['dropped_ack'] for row in self.helper_events(helper) if 'dropped_ack' in row)
+        (self.control / 'hold-after-drop').unlink()
+
+        self.wait(lambda: self.status()['state'] == 'IN_WORLD')
+        self.assertTrue(self.status()['ready'])
+        self.assertEqual(self.helper_pids(), [helper])
+        digest = hashlib.sha256(nonce.encode()).hexdigest()
+        sequences = [state['seq'] for state in self.helper_states(helper)
+                     if state['launch'] and state['launch']['nonce'] == digest]
+        self.assertEqual(sequences[:2], [dropped, dropped])
+        self.assertTrue(any(row.get('ack') == dropped for row in self.helper_events(helper)))
 
     def test_the_external_wrapper_starts_while_the_helper_stops_acking(self):
         (self.control / 'prism-idle').touch()
