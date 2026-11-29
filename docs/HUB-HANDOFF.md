@@ -113,7 +113,7 @@ He didn't test memory. Ask him when the memory work needs his apps open.
   - the PR number for its read of any `os/` diff;
   - notice before any `rc.xml` edit;
   - notice before a mod merge on a cut morning.
-- **`linux-laptop-home`** owns package 53, the laptop-screen home. The owner chose a native GTK/Cairo drawing (board #375, about 50 MiB) over the web page. It also owns package 25, the guardian. `mod/` is shared with it: it sends the mod files a step touches before the step starts.
+- **`linux-laptop-home`** built package 53, the laptop-screen home, and is paused (board T531). Since B362 (merged 2026-11-29) the home is the package `aresos_home`: `linux-desktop` leads the program, its entry and `look`/`pictures`; the hub leads `helper`, `finder`, `town` and `paint`. The owner chose a native GTK/Cairo drawing (board #375, about 50 MiB) over the web page. It also owns package 25, the guardian. `mod/` is shared with it: it sends the mod files a step touches before the step starts.
 - **`linux-desktop`** (formerly linux-deskflow) owns the normal OS pieces: indicators, window buttons, split screen, app switching. It also writes the Minecraft-look component study after the R28 cut (board #361).
   - **What it compares:** two versions side by side:
     - (A) our own pixel art;
