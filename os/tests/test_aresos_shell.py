@@ -3,6 +3,7 @@ import importlib.machinery
 import json
 import os
 import pathlib
+import signal
 import socket
 import stat
 import struct
@@ -1566,6 +1567,40 @@ class SplitReadTest(Base):
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'needs Linux Unix sockets and SO_PEERCRED')
 class ServerTest(Base):
+    def test_the_startup_deadline_ends_the_process_if_local_io_hangs(self):
+        script = """
+import runpy, sys, threading
+main = runpy.run_path(sys.argv[1])['main']
+main.__globals__.update(STARTUP_TIMEOUT=0.1, configure_log=threading.Event().wait)
+sys.exit(main([]))
+"""
+        folder = self.folder.name
+        env = dict(HOME=folder, XDG_STATE_HOME=folder, XDG_RUNTIME_DIR=folder, XDG_CONFIG_HOME=folder,
+                   ARESOS_DESKTOP_INSTANCE=INSTANCE, ARESOS_LAUNCH_NONCE=NONCE)
+        done = subprocess.run([sys.executable, '-c', script, str(HELPER)], env=env, timeout=5, capture_output=True)
+        self.assertEqual(done.returncode, -signal.SIGALRM)
+
+    def test_build_only_uses_an_explicit_absolute_home_path_and_strips_it_from_apps(self):
+        env = dict(HOME=self.folder.name, XDG_STATE_HOME=self.folder.name, XDG_RUNTIME_DIR=self.folder.name,
+                   XDG_CONFIG_HOME=self.folder.name)
+        home = pathlib.Path(self.folder.name) / 'home.json'
+        home.write_text('{"schema":1,"view_revision":12,"palette":{},"apps":[]}')
+        def no_display(_windows, _env):
+            raise shell.WaylandError
+
+        with mock.patch.object(shell.Discovery, 'start'), mock.patch.object(shell, 'IconCache'), \
+                mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'WARNING') as logs:
+            for value in (None, 'home.json', str(home)):
+                if value is not None:
+                    env['ARESOS_SHELL_HOME_FILE'] = value
+                helper, _ = shell.build(REGISTRY, INSTANCE, None, self.journal, environ=env, launcher=self.launcher(),
+                                        connect=no_display)
+                self.addCleanup(helper.watcher.stop)
+                self.assertEqual(helper.view_revision, 12 if value == str(home) else 0)
+                self.assertEqual(helper.home_writer is not None, value == str(home))
+        self.assertEqual(sum('not absolute' in line for line in logs.output), 1)
+        self.assertNotIn('ARESOS_SHELL_HOME_FILE', shell.child_environment(env))
+
     def server(self, path):
         helper = self.helper()
         server = shell.Server(path, helper)

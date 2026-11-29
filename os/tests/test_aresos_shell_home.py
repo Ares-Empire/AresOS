@@ -14,6 +14,7 @@ is activated again soon after it gave the focus back minimizes nothing; uncoveri
 on the world's screen.
 """
 import json
+import secrets
 import socket
 import struct
 from unittest import mock
@@ -355,6 +356,33 @@ class CoveredTest(Base):
         self.changed()
         self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(APP, 4)])
         self.assertEqual(self.covered(conn), [True])
+
+    def test_a_packet_arms_keep_foreground_only_once_per_nonce(self):
+        self.start()
+        helper, screens = self.helper_, self.screens
+        nonce = secrets.token_urlsafe(24)
+        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], [screens.left])
+        self.changed()
+        helper.apply_session_state(shell.SessionState(1, nonce, True, 'starting'))
+        screens.change(APP, [])
+        screens.window(DESKTOP, 'aresos-desktop', [ACTIVATED], [screens.left])
+        self.changed()
+        self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(APP, 4)])
+        self.assertFalse(helper.keep_foreground)
+        helper.apply_session_state(shell.SessionState(2, nonce, True, 'awake'))
+        self.assertFalse(helper.keep_foreground)
+        helper.apply_session_state(shell.SessionState(3, None, False, 'off'))
+        helper.apply_session_state(shell.SessionState(4, nonce, True, 'starting'))
+        self.assertFalse(helper.keep_foreground)
+
+        next_nonce = secrets.token_urlsafe(24)
+        helper.apply_session_state(shell.SessionState(5, next_nonce, False, 'starting'))
+        self.assertFalse(helper.keep_foreground)
+        helper.apply_session_state(shell.SessionState(6, next_nonce, True, 'starting'))
+        self.assertTrue(helper.keep_foreground)
+        helper.apply_session_state(shell.SessionState(7, next_nonce, False, 'off'))
+        helper.apply_session_state(shell.SessionState(8, next_nonce, True, 'starting'))
+        self.assertFalse(helper.keep_foreground)
 
     def test_a_helper_starting_under_a_covered_world_minimizes_nothing(self):
         def before():

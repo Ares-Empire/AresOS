@@ -6,11 +6,14 @@ import importlib.machinery
 import json
 import os
 import pathlib
+import secrets
 import select
 import socket
 import struct
 import sys
 import types
+import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 from test_aresos_shell import shell, Base, REGISTRY, INSTANCE, NONCE
@@ -279,6 +282,336 @@ class BlackScreenTest(WindowsBase):
         self.assertEqual((self.minimized, self.reports()), ([], [(0, [])]))
 
 
+def state_packet(seq, nonce, keep=False, world='off', **fields):
+    launch = None if nonce is None else dict(nonce=nonce, keep_foreground=keep)
+    return json.dumps(dict(op='state', seq=seq, launch=launch, world=world) | fields).encode()
+
+
+class SessionSocketBase(WindowsBase):
+    def sockets(self):
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        for sock in (parent, child):
+            self.addCleanup(sock.close)
+            sock.setblocking(False)
+        return parent, child
+
+    @staticmethod
+    def read_reports(parent):
+        reports = []
+        while select.select([parent], [], [], 0)[0]:
+            packet = parent.recv(8192)
+            if not packet:
+                break
+            reports.append(json.loads(packet))
+        return reports
+
+
+class SessionStatusTest(SessionSocketBase):
+    def server(self, parent, child, *, managed=False, initial_seq=0):
+        helper = self.start()
+        helper.status = shell.StatusPipe(child.fileno())
+        server = shell.Server(os.path.join(self.folder.name, f'run-{child.fileno()}', 'shell.sock'), helper,
+                              status_fd=child.fileno(), managed=managed, initial_seq=initial_seq)
+        self.addCleanup(server.close)
+        self.read_reports(parent)
+        return server
+
+    def test_valid_shape_and_limits(self):
+        nonce = secrets.token_urlsafe(24)
+        state = shell.parse_status(state_packet(shell.SEQUENCE_LIMIT - 1, nonce, True, 'starting', future={}))
+        self.assertEqual((state.seq, state.keep_foreground, state.world), (shell.SEQUENCE_LIMIT - 1, True, 'starting'))
+        self.assertTrue(state.nonce == nonce)
+        self.assertFalse(nonce in repr(state))
+        raw = state_packet(1, None, world='awake')
+        self.assertIsNone(shell.parse_status(raw.ljust(4096)).nonce)
+        for packet in (
+            raw.ljust(4097), b'[]', b'\xff', b'{', b'{}', state_packet(1, nonce, op='other'),
+            state_packet(True, nonce), state_packet(0, nonce), state_packet(-1, nonce), state_packet(1.0, nonce),
+            state_packet(shell.SEQUENCE_LIMIT, nonce), state_packet(1, nonce, world=[]),
+            state_packet(1, nonce, world=None), state_packet(1, nonce, world='sleeping'),
+            state_packet(1, nonce, launch=[]), state_packet(1, nonce, launch={}),
+            state_packet(1, nonce, launch=dict(nonce=nonce, keep_foreground=1)),
+            state_packet(1, nonce, launch=dict(nonce=nonce)), state_packet(1, 'short'),
+            state_packet(1, nonce, launch=dict(nonce=None, keep_foreground=True)),
+            *(json.dumps({key: value for key, value in json.loads(raw).items() if key != field}).encode()
+              for field in ('seq', 'launch', 'world')),
+        ):
+            with self.assertRaises(ValueError):
+                shell.parse_status(packet)
+
+    def test_first_wait_keeps_windows_and_leaves_later_packets_for_the_loop(self):
+        parent, child = self.sockets()
+        request = 'a' * 32
+        parent.send(f'windows {request}'.encode())
+        parent.send(b'[]')
+        parent.send(state_packet(3, None))
+        parent.send(state_packet(4, None))
+        with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'WARNING') as logs:
+            first, saved = shell.wait_first_state(child.fileno())
+        self.assertEqual((first.seq, saved), (3, request))
+        self.assertEqual(logs.output, ['WARNING:aresos-shell:malformed status packet (expected a state object)'])
+        self.assertEqual(shell.read_status(child.fileno()).seq, 4)
+        self.assertEqual(self.read_reports(parent), [])
+
+    def test_first_wait_never_extends_the_cutoff_even_if_packets_keep_arriving(self):
+        parent, child = self.sockets()
+        for _ in range(5):
+            parent.send(b'[]')
+        parent.send(state_packet(1, None))
+        read_status = shell.read_status
+
+        def receive(fd):
+            self.now[0] += 1.0
+            return read_status(fd)
+
+        with mock.patch.object(shell, 'read_status', side_effect=receive) as read:
+            first, _ = shell.wait_first_state(child.fileno(), clock=self.clock)
+        self.assertIsNone(first)
+        self.assertEqual((self.now[0], read.call_count), (105.0, 5))
+        self.assertEqual(shell.read_status(child.fileno()).seq, 1)
+
+    def test_first_ack_follows_listen_and_precedes_the_first_step(self):
+        parent, child = self.sockets()
+        server = self.server(parent, child, managed=True, initial_seq=7)
+        self.assertEqual(self.read_reports(parent), [])
+
+        def step():
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                client.settimeout(1)
+                client.connect(server.path)
+            self.assertEqual(self.read_reports(parent), [dict(event='ack', seq=7)])
+            server.stopping = True
+
+        with mock.patch.object(server, 'step', side_effect=step):
+            server.run()
+
+    def test_malformed_and_stale_packets_get_no_ack_and_no_credentials_in_logs(self):
+        parent, child = self.sockets()
+        server = self.server(parent, child)
+        nonce = secrets.token_urlsafe(24)
+        token = secrets.token_urlsafe(32)
+        parent.send(state_packet(4, nonce, True, 'awake'))
+        server.step(0)
+        self.assertEqual(self.read_reports(parent), [dict(event='ack', seq=4)])
+        with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'WARNING') as logs:
+            for packet in (state_packet(5, nonce, op=token), state_packet(5, nonce, token=token).ljust(9000), b''):
+                parent.send(packet)
+                server.step(0)
+        self.assertEqual(len(logs.output), 3)
+        self.assertFalse(any(secret in line for secret in (nonce, token) for line in logs.output))
+        parent.send(state_packet(3, None))
+        server.step(0)
+        self.assertEqual(self.read_reports(parent), [])
+        self.assertEqual((server.seq, server.helper.supervisor_world), (4, 'awake'))
+        self.assertTrue(server.helper.nonce == nonce)
+
+    def test_a_full_status_socket_drops_the_ack_and_the_next_beat_retries_without_applying(self):
+        parent, child = self.sockets()
+        server = self.server(parent, child)
+        while server.helper.status(event='fill'):
+            pass
+        parent.send(state_packet(1, None, world='starting'))
+        server.step(0)
+        self.assertEqual(server.seq, 1)
+        self.assertTrue(all(report['event'] == 'fill' for report in self.read_reports(parent)))
+        parent.send(state_packet(1, None, world='off'))
+        server.step(0)
+        self.assertEqual(self.read_reports(parent), [dict(event='ack', seq=1)])
+        self.assertEqual(server.helper.supervisor_world, 'starting')
+
+    def test_eof_ends_managed_mode_and_stops_reading_in_standalone(self):
+        for managed in (False, True):
+            with self.subTest(managed=managed):
+                parent, child = self.sockets()
+                server = self.server(parent, child, managed=managed)
+                parent.close()
+                server.step(0)
+                self.assertEqual(server.stopping, managed)
+                self.assertNotIn(child.fileno(), server.selector.get_map())
+                server.close()
+
+    def test_status_read_or_permanent_write_error_stops_managed_mode(self):
+        parent, child = self.sockets()
+        server = self.server(parent, child, managed=True)
+        parent.send(state_packet(1, None))
+        with mock.patch.object(shell, 'read_status', side_effect=OSError):
+            server.step(0)
+        self.assertTrue(server.stopping)
+        server.close()
+
+        parent, child = self.sockets()
+        server = self.server(parent, child, managed=True)
+        parent.shutdown(socket.SHUT_RD)
+        parent.send(state_packet(1, None))
+        server.step(0)
+        self.assertTrue(server.stopping)
+
+    def test_new_and_cleared_nonces_close_the_desktop_and_reset_only_launch_state_before_ack(self):
+        parent, child = self.sockets()
+        server = self.server(parent, child)
+        helper = server.helper
+        token = secrets.token_urlsafe(32)
+        helper.view_token = token
+
+        def connect(**identity):
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.addCleanup(client.close)
+            client.settimeout(1)
+            client.connect(server.path)
+            server.accept()
+            peer = next(reversed(server.peers.values()))
+            request(peer, 'hello', major=1, minor=2, instance=INSTANCE, **identity)
+            self.assertTrue(peer.authenticated)
+            return peer
+
+        def request(peer, op, id='r-1', **fields):
+            helper.receive(peer, json.dumps(dict(protocol=shell.protocol(2), id=id, op=op, **fields)).encode() + b'\n')
+
+        view = connect(role='view', view='home', token=token)
+        desktop = connect(nonce=NONCE)
+        request(desktop, 'publish_home', revision='publisher', part=0, last=True, palette={}, apps=[])
+        request(desktop, 'open_app', id='launch-test', app_id='notepad')
+        home = helper.home
+        journal = helper.journal
+        launch = self.launch_for(helper, shell.DESKTOP, 'launch-test')
+        self.window(MAIL, 'org.kde.kwrite', activated=True)
+        helper.keep_target = MAIL
+        wait_for_close = (self.clock() + 1, True, MAIL)
+        status = helper.status
+        nonce = secrets.token_urlsafe(24)
+
+        for seq, next_nonce in ((1, nonce), (2, None)):
+            request(desktop, 'publish_home', revision='partial', part=0, last=False, palette={}, apps=[])
+            helper.search_handoff, helper.search_at = object(), self.clock()
+            helper.handoff, helper.returning_until = ('notepad', MAIL, self.clock()), self.clock() + 1
+            helper.discovered_closing['notepad'] = wait_for_close
+            helper.world, helper.last_heartbeat = 'world', self.clock()
+            helper.kept, helper.desktop_appeared = (MAIL, self.clock()), self.clock()
+
+            def report(**event):
+                if event['event'] == 'ack':
+                    self.assertTrue(desktop.closed)
+                    self.assertIsNone(helper.desktop)
+                    for field in ('publishing', 'search_handoff', 'search_at', 'handoff', 'returning_until',
+                                  'world', 'last_heartbeat', 'kept', 'desktop_appeared'):
+                        self.assertIsNone(getattr(helper, field), field)
+                    self.assertEqual(helper.discovered_closing['notepad'], (wait_for_close[0], False, MAIL))
+                    self.assertIs(helper.home, home)
+                    self.assertEqual(helper.view_revision, 1)
+                    self.assertIs(helper.journal, journal)
+                    self.assertIs(self.launch_for(helper, shell.DESKTOP, 'launch-test'), launch)
+                    self.assertIs(helper.views[view.client], view)
+                    self.assertFalse(view.closed)
+                    self.assertIs(helper.windows, self.windows)
+                    self.assertEqual((helper.active_handle, helper.keep_target, helper.window_minor), (MAIL, MAIL, 2))
+                    self.assertEqual(helper.keep_foreground, next_nonce is not None)
+                return status(**event)
+
+            parent.send(state_packet(seq, next_nonce, keep=True))
+            with mock.patch.object(helper, 'status', side_effect=report):
+                server.step(0)
+            self.assertIn(dict(event='ack', seq=seq), self.read_reports(parent))
+            if next_nonce is not None:
+                desktop = connect(nonce=next_nonce)
+
+
+class SessionMainTest(SessionSocketBase):
+    # Drive main with real status descriptors and a private listener, but no compositor, systemd or signal handlers.
+    def start_main(self, env, inspect):
+        folder = self.folder.name
+        path = os.path.join(folder, 'runtime', 'shell.sock')
+        environ = dict(HOME=folder, XDG_RUNTIME_DIR=os.path.dirname(path), XDG_STATE_HOME=folder,
+                       XDG_CONFIG_HOME=folder, ARESOS_DESKTOP_INSTANCE=INSTANCE, **env)
+
+        def build(registry, instance, nonce, journal, *, status, keep_foreground, supervisor_world):
+            return shell.Helper(registry, instance, nonce, journal, launcher=self.launcher(), status=status,
+                                keep_foreground=keep_foreground, supervisor_world=supervisor_world), None
+
+        def step(server):
+            inspect(server)
+            server.stopping = True
+
+        with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(shell, 'configure_log'), \
+                mock.patch.object(shell, 'build', side_effect=build), \
+                mock.patch.object(shell.SearchSignal, 'wake_through_pipe'), \
+                mock.patch.object(shell.signal, 'signal'), mock.patch.object(shell.signal, 'setitimer'), \
+                mock.patch.object(shell.Server, 'step', step):
+            return shell.main(['--registry', str(REGISTRY), '--socket', path])
+
+    def test_managed_start_applies_the_initial_state_and_replays_the_saved_windows_request(self):
+        parent, child = self.sockets()
+        nonce = secrets.token_urlsafe(24)
+        request = 'a' * 32
+        parent.send(f'windows {request}'.encode())
+        parent.send(state_packet(4, nonce, True, 'awake'))
+        parent.send(state_packet(5, nonce, False, 'starting'))
+        step = shell.Server.step
+
+        def inspect(server):
+            self.assertTrue(server.managed and server.helper.nonce == nonce)
+            self.assertTrue(server.helper.keep_foreground)
+            self.assertEqual(server.helper.supervisor_world, 'awake')
+            self.assertEqual(self.read_reports(parent), [dict(event='windows', count=None, names=[]),
+                                                        dict(event='ack', seq=4)])
+            step(server, 0)
+            self.assertFalse(server.helper.keep_foreground)
+            self.assertEqual(self.read_reports(parent), [dict(event='ack', seq=5),
+                                                        dict(event='windows', count=None, names=[], request=request)])
+
+        self.assertEqual(self.start_main(dict(ARESOS_SHELL_STATUS_FD=str(child.fileno()),
+                                              ARESOS_SHELL_KEEP_FOREGROUND='0'), inspect), 0)
+
+    def test_managed_start_without_a_state_listens_and_never_acks_seq_zero(self):
+        parent, child = self.sockets()
+        wait = shell.wait_first_state
+
+        def inspect(server):
+            self.assertIsNone(server.helper.nonce)
+            self.assertFalse(server.helper.keep_foreground)
+            self.assertEqual(self.read_reports(parent), [dict(event='windows', count=None, names=[])])
+
+        with mock.patch.object(shell, 'wait_first_state', side_effect=lambda fd: wait(fd, timeout=0)):
+            self.assertEqual(self.start_main(dict(ARESOS_SHELL_STATUS_FD=str(child.fileno()),
+                                                  ARESOS_SHELL_KEEP_FOREGROUND='1'), inspect), 0)
+
+    def test_managed_eof_during_first_state_wait_exits_before_build(self):
+        parent, child = self.sockets()
+        parent.close()
+        self.assertEqual(self.start_main(dict(ARESOS_SHELL_STATUS_FD=str(child.fileno())),
+                                              lambda _: self.fail('the helper served after EOF')), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.folder.name, 'runtime', 'shell.sock')))
+
+    def test_standalone_never_waits_and_preserves_the_legacy_flag_and_pipe(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+
+        def inspect(server):
+            self.assertFalse(server.managed)
+            self.assertTrue(server.helper.nonce == NONCE and server.helper.keep_foreground)
+            self.assertNotIn(writer, server.selector.get_map())
+            if hasattr(server.helper.status, 'fd'):
+                self.assertTrue(select.select([reader], [], [], 0)[0])
+                self.assertEqual(json.loads(os.read(reader, 4096)), dict(event='windows', count=None, names=[]))
+
+        env = dict(ARESOS_LAUNCH_NONCE=NONCE, ARESOS_SHELL_KEEP_FOREGROUND='1')
+        with mock.patch.object(shell, 'wait_first_state') as wait:
+            self.assertEqual(self.start_main(env, inspect), 0)
+            self.assertEqual(self.start_main(dict(env, ARESOS_SHELL_STATUS_FD=str(writer)), inspect), 0)
+            wait.assert_not_called()
+
+    def test_no_nonce_requires_a_seqpacket_fd(self):
+        parent, child = socket.socketpair()
+        self.addCleanup(parent.close)
+        self.addCleanup(child.close)
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        for env in ({}, dict(ARESOS_SHELL_STATUS_FD=str(child.fileno())), dict(ARESOS_SHELL_STATUS_FD=str(writer))):
+            with mock.patch('sys.stderr'), self.assertRaises(SystemExit) as error:
+                self.start_main(env, lambda _: self.fail('start should have failed'))
+            self.assertEqual(error.exception.code, 2)
+
+
 if __name__ == '__main__':
-    import unittest
     unittest.main()
