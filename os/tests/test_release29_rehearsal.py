@@ -486,7 +486,7 @@ class Release29Session(Release28Session):
         labwc.write_text(labwc.read_text() + 'PATH=' + vm.SYSTEM_PATH + '\0')
         supervisor = self.Path('/proc/43/environ')
         supervisor.write_text(supervisor.read_text() + 'XDG_CURRENT_DESKTOP=AresOS\0')
-        self.write('/usr/libexec/aresos-shell', 'fixture')
+        self.write(probes.SHELL_HELPER, 'fixture')
         for app in ('terminal', 'browser'):
             rel = f'usr/share/aresos/apps/{app}.json'
             self.write('/' + rel, (ROOT / 'os/config' / rel).read_text())
@@ -508,6 +508,12 @@ class Release29Session(Release28Session):
         self.foot, self.vt = 1, 'tty3'
         self.write('/usr/share/aresos/labwc/rc.xml', f'<labwc_config><theme><name>{probes.THEMES[release]}</name></theme></labwc_config>')
         if release == '29':
+            helper = self.Path(probes.SHELL_HELPER)
+            helper.write_bytes((ROOT / probes.SHELL_HELPER_SOURCE).read_bytes())
+            self.owners[str(helper)] = (0, 0)
+            helper.chmod(0o755)
+            if self.fault == 'shell-helper-bytes':
+                helper.write_bytes(helper.read_bytes() + b'\n')
             for rel in ('usr/share/aresos/labwc/rc.xml', 'usr/share/themes/AresOS/labwc/themerc',
                         'usr/share/applications/aresos-mimeapps.list', 'usr/share/applications/' + probes.PRISM_DESKTOP):
                 self.write('/' + rel, (ROOT / 'os/config' / rel).read_text())
@@ -1113,9 +1119,11 @@ class CandidateRouteTest(unittest.TestCase):
                     self.assertIn('wanted.service', graph)
                     self.assertEqual(saved[stage + '-session']['theme'], probes.THEMES[release])
                     if release == '29':
+                        self.assertEqual(saved[stage + '-shell-helper'], probes.shell_helper_expected())
                         self.assertEqual(saved[stage + '-prism-handler']['handler'], probes.PRISM_DESKTOP)
                         self.assertEqual(checks['gh']['value']['version'], probes.gh_version())
                     else:
+                        self.assertNotIn(stage + '-shell-helper', saved)
                         self.assertNotIn(stage + '-prism-handler', saved)
                     self.assertEqual(saved[stage + '-terminal-path']['path'], vm.DAILY_PATH)
                     self.assertEqual(saved[stage + '-polkit-sweep']['session_active'], 'yes')
@@ -1179,6 +1187,7 @@ class CandidateRouteTest(unittest.TestCase):
     def test_theme_font_privilege_and_game_failures_are_retained(self):
         cases = [('theme', 'labwc theme differs', 'r29-starting-28-session'),
                  ('fontconfig', 'fontconfig differs', 'r29-starting-28-session'),
+                 ('shell-helper-bytes', 'R29 shell helper differs', 'release-29-shell-helper'),
                  ('prism-default', 'Prism callback handler differs', 'release-29-prism-handler'),
                  ('wheel', 'ares_in_wheel', 'r29-starting-28-package21-rules'),
                  ('polkit', 'beyond the reviewed list', 'r29-starting-28-polkit-sweep')]

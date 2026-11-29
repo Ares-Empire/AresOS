@@ -56,6 +56,15 @@
     },
     "polkit_review": "os/ci/polkit-review.json",
     "gh_version": "2.103.3",
+    "shell_helper": {
+      "regular": true,
+      "owner": [
+        0,
+        0
+      ],
+      "mode": "0755",
+      "sha256": "179a332530bfbf42d181ec428e4b37f406647e7adc93db045fc588d77e077255"
+    },
     "game_memory_high": "2684354560"
   },
   "baseline": {
@@ -99,7 +108,7 @@
       "previous-28-check",
       "final-29-check"
     ],
-    "probe_count": 62,
+    "probe_count": 64,
     "result": "passed"
   },
   "inherited_from": "os/manifest/ci/42/host-walk.json",
@@ -362,11 +371,11 @@
       "path": "os/ci/release29_chrome_probe.py"
     },
     {
-      "sha256": "eb6ba0246df500acf23358d9772be3adc789f2b5cf875065e0d6413c62e588dd",
+      "sha256": "2206587e5c27724ee00c74e092bb3d1358b0778acd603e2b962396c423b59a17",
       "path": "os/ci/release29_probes.py"
     },
     {
-      "sha256": "a5896cd5a39faa1a622bdb04224e5925a8f43c9600ba6ff335a06cf36436ca21",
+      "sha256": "2c971c59381f9d6bb44b35db055eca77399733235dc2c66c925ed4a5adcb9395",
       "path": "os/ci/release29_walk.py"
     },
     {
@@ -416,6 +425,10 @@
     {
       "sha256": "d44e4d93daf623bd90b480b9a7a46b1bda9e3779a931a430afb6cb4cb3bee213",
       "path": "os/config/usr/libexec/aresos-desktop"
+    },
+    {
+      "sha256": "179a332530bfbf42d181ec428e4b37f406647e7adc93db045fc588d77e077255",
+      "path": "os/config/usr/libexec/aresos-shell"
     },
     {
       "sha256": "87a333df18b94fd7e8219b4c0f3dbd32002dbe578dd31ec0fbe5bca44620becc",
@@ -1314,7 +1327,7 @@
       "path": "os/tests/test_release28_rehearsal.py"
     },
     {
-      "sha256": "540af6dcd3e2f63bc33bfb2d4f407fad143a0be4763e54bd6a243080cdc049c3",
+      "sha256": "cdfeba767d677f3f21b4d1dd811cb41241a0e644368abdafc67821e82d0896c7",
       "path": "os/tests/test_release29_rehearsal.py"
     },
     {
@@ -1374,7 +1387,7 @@
       "path": "reviews/27-first-update-release/walk-host.py"
     },
     {
-      "sha256": "773026c8feb13f6dd8d5e1f8bb3a6f3987afa24d99ebe92c8785854f710825cb",
+      "sha256": "6aaf735d04337b30508fbe68d26a2bb415e83f26fc09d47781522bd0c2d7b68a",
       "path": "reviews/331-release-29/walk-host.py"
     },
     {

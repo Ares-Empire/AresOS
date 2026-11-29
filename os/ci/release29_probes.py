@@ -15,6 +15,8 @@ CHROME_CHECKS = ('chrome_links', 'chrome_bundle', 'chrome_other_ids', 'chrome_si
 CHROME_FIRST_USE = 'os/ci/release29_chrome_probe.py'
 POLKIT_REVIEW = 'os/ci/polkit-review.json'
 GH_LOCK = 'os/gh.lock.json'
+SHELL_HELPER = '/usr/libexec/aresos-shell'
+SHELL_HELPER_SOURCE = 'os/config' + SHELL_HELPER
 GUEST_HOSTNAME = 'aresos-rehearsal'
 SITES = r28.SITES
 STAGED_SITES = '/var/lib/aresos-r29-rehearsal-sites.json'
@@ -35,13 +37,19 @@ def gh_version():
     return re.fullmatch(r'gh-(\d+\.\d+\.\d+)-[^-]+\.x86_64', nevra)[1]
 
 
+def shell_helper_expected():
+    # B333's protocol and B343's timeout ship in the same file from the cut.
+    return dict(regular=True, owner=[0, 0], mode='0755',
+                sha256=hashlib.sha256(pathlib.Path(SHELL_HELPER_SOURCE).read_bytes()).hexdigest())
+
+
 def receipt_settings():
     return dict(control_checker=CONTROL_CHECKER, control_checks={
         '28': list(SERVICE_CHECKS), '29': list(SERVICE_CHECKS + CHROME_CHECKS)},
         chrome_first_use=CHROME_FIRST_USE, chrome_first_use_refusals=REFUSALS,
         chrome_sites_sha256=hashlib.sha256(SYNTHETIC_SITES).hexdigest(), guest_hostname=GUEST_HOSTNAME,
         themes=THEMES, fonts={'28': FONTS, '29': FONTS_29}, prism_handler={PRISM_MIME: PRISM_DESKTOP},
-        polkit_review=POLKIT_REVIEW, gh_version=gh_version(),
+        polkit_review=POLKIT_REVIEW, gh_version=gh_version(), shell_helper=shell_helper_expected(),
         game_memory_high=r28.MEMORY_HIGH)
 
 
@@ -291,6 +299,19 @@ def open_terminal(guest, stage, vm):
     return value
 
 
+SHELL_HELPER_PROBE = '''import hashlib, json, pathlib, stat
+path=pathlib.Path(@PATH@)
+try:
+    info=path.lstat()
+    out=dict(regular=stat.S_ISREG(info.st_mode), owner=[info.st_uid,info.st_gid], mode=f'{stat.S_IMODE(info.st_mode):04o}')
+    if out['regular']:
+        out['sha256']=hashlib.sha256(path.read_bytes()).hexdigest()
+except OSError as error:
+    out=dict(error=str(error))
+print(json.dumps(out))
+'''
+
+
 def session(guest, stage, vm, release):
     desktop_health(guest, stage, vm)
     fonts = FONTS_29 if release == '29' else FONTS
@@ -298,6 +319,8 @@ def session(guest, stage, vm, release):
     assert value['labwc'] == 1 and value['theme'] == THEMES[release] and value['themerc'], 'STOP: running labwc theme differs at ' + stage
     assert value['fonts'] == fonts, 'STOP: session fontconfig differs at ' + stage
     if release == '29':
+        helper = capture(guest, stage + '-shell-helper', vm, r28.program(SHELL_HELPER_PROBE, path=SHELL_HELPER))
+        assert helper == shell_helper_expected(), 'STOP: R29 shell helper differs at ' + stage + ': ' + json.dumps(helper)
         probe = r28.program("""import json
 env=supervisor()
 assert env.get('XDG_CURRENT_DESKTOP')=='AresOS', 'expected the AresOS desktop'

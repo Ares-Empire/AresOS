@@ -28,9 +28,10 @@ import release_diff as rd
 
 ROOT = r28.ROOT
 R28 = json.loads((ROOT / rd.PREVIOUS_29).read_text())
-MAIN = 'db7ad4bf0b488a3bdcb9d6b1a323ae32bd4fbfff'
+MAIN = 'ebc117e8aeb09de1dc6a79eaf5ceadc0a32a4c9e'
 PROFILE_HEAD = MAIN  # The merged image inputs, before a cut-specific jar pin.
 REAL_GIT = rd.git
+SHELL_HELPER = 'usr/libexec/aresos-shell'
 FONT_64 = rd.FONT_CACHES + '50471fd4bd417ff5c0731b6a17aa3708-le64.cache-9'
 FONT_32 = FONT_64.replace('le64', 'le32d4')
 GTK = 'usr/lib64/libgtk4-layer-shell.so.0.0.0'
@@ -541,6 +542,9 @@ class ImageDiffTest(unittest.TestCase):
         self.assertEqual({row['format'] for row in result['font_caches']}, {'le64', 'le32d4'})
         with gzip.open(evidence / 'classified-files.json.gz', 'rt') as stream:
             files = json.load(stream)
+        self.assertEqual(files[SHELL_HELPER]['rule'], 'config')
+        self.assertIn('B333 (#150, 4038b149)', files[SHELL_HELPER]['reason'])
+        self.assertIn('B343 (#177, 70364fa9)', files[SHELL_HELPER]['reason'])
         self.assertEqual(files[rd.CONTROL_RECORD]['rule'], 'control')
         self.assertEqual(set(result['control']['install_changes']), set(rd.CONTROL_CHANGES_29))
         self.assertTrue(result['control']['ask_rules_unchanged'])
@@ -559,6 +563,28 @@ class ImageDiffTest(unittest.TestCase):
                 for rel in (link, str(pathlib.PurePosixPath(link).parent)):
                     self.assertEqual(files[rel]['rule'], 'package')
         self.assertEqual(files[LABWC]['rule'], files[LABNAG]['rule'])
+
+    def test_shell_helper_rejects_build_near_misses(self):
+        # B343 changes the helper again after B333. Only the cut's exact file qualifies.
+        path = self.roots['new'] / SHELL_HELPER
+        raw = path.read_bytes()
+        cases = (
+            ('b333-only', rd.git_bytes('4038b149', 'os/config/' + SHELL_HELPER), 0o755),
+            ('different-byte', raw[:-1] + bytes([raw[-1] ^ 1]), 0o755),
+            ('different-mode', raw, 0o744),
+        )
+        for name, contents, mode in cases:
+            with self.subTest(name=name):
+                self.write('new', SHELL_HELPER, contents, mode)
+                _, result = self.diff(name)
+                self.assertEqual(result['unexplained'], [SHELL_HELPER])
+                self.assertIn('missing, retained or different os/config input: ' + SHELL_HELPER, result['problems'])
+
+        self.write('new', SHELL_HELPER, raw, 0o755)
+        extra = SHELL_HELPER + '.extra'
+        self.write('new', extra, raw, 0o755)
+        _, result = self.diff('extra-helper-file')
+        self.assertEqual(result['unexplained'], [extra])
 
     def test_frame_rejects_missing_sprite_wrong_mode_and_reordered_mouse_bindings(self):
         frame = rd.FRAME_THEME_29 + '/menu-active.png'

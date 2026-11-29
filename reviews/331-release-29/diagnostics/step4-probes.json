@@ -209,6 +209,15 @@
       },
       "foot": 1
     },
+    "release-29-shell-helper": {
+      "regular": true,
+      "owner": [
+        0,
+        0
+      ],
+      "mode": "0755",
+      "sha256": "179a332530bfbf42d181ec428e4b37f406647e7adc93db045fc588d77e077255"
+    },
     "release-29-prism-handler": {
       "status": 0,
       "handler": "org.prismlauncher.PrismLauncher.desktop",
@@ -623,6 +632,15 @@
         "Jersey 10": "/usr/share/fonts/aresos/Jersey10-Regular.ttf"
       },
       "foot": 1
+    },
+    "final-29-shell-helper": {
+      "regular": true,
+      "owner": [
+        0,
+        0
+      ],
+      "mode": "0755",
+      "sha256": "179a332530bfbf42d181ec428e4b37f406647e7adc93db045fc588d77e077255"
     },
     "final-29-prism-handler": {
       "status": 0,
@@ -1244,6 +1262,15 @@
           "stderr": ""
         }
       }
+    },
+    "shell-helper-bytes": {
+      "regular": true,
+      "owner": [
+        0,
+        0
+      ],
+      "mode": "0755",
+      "sha256": "a700baec28cb9f987bef7525faaa5a74451295d0a3887c669b9b5d9721cfd0e2"
     },
     "prism-default": {
       "status": 0,

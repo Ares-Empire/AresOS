@@ -1930,7 +1930,10 @@ CONFIG_REASONS_29 = {
     'usr/libexec/aresos-desktop': '25 (#125): supervise planned-stop saves, close deadlines, and restart of the Minecraft home',
     'usr/libexec/aresos-desktop-java': '25 (#125): forward only the supervisor-supplied lifecycle channel to the mod',
     'usr/libexec/aresos-cover': '25 (#125): black cover on every output while the guardian saves the world',
-    'usr/libexec/aresos-shell': '25, 56, 53c, 53d and #134: planned-stop and view IPC, focus and search, stale cursor invalidation and bounded view launch checks',
+    'usr/libexec/aresos-shell': (
+        '25, 56, 53c, 53d and #134: planned-stop and view IPC, focus and search, stale cursor invalidation and bounded view launch checks. '
+        'B333 (#150, 4038b149): aresos-shell/1.3 adds apps_state, activate_app and open_app, and counts systemd scopes for launch admission. '
+        'B343 (#177, 70364fa9): the scope listing for launch admission uses a one-second timeout'),
     'usr/libexec/aresos-laptop-home': '53c and 53f (#114 and #120): native GTK 4 and Cairo laptop-home executable, awaiting 23c launch wiring',
     'usr/share/aresos/desktop-view.bashrc': '25 (#125): offer the supervisor restart command in the desktop message window',
     RC_XML: ('B320 (#131): six media and brightness bindings use aresos-level. 25 (#125): borderless always-on-top black save cover. '
@@ -1961,7 +1964,9 @@ JAR_REASON_29 = (
     '56 (#117) and 53d (#121): free-pointer and hotbar behaviour, faster flight and world search IPC. '
     '327 (#142, 4dd5288b): home onboarding, Live protection, menu, New home and Terminal artwork. '
     '328a (#148, 92cf365a): keep the pointer in the active world and stop click-through. '
-    '328 (#166, 17211fb1): click-to-look and edge-turn prototypes in the pinned mod jar')
+    '328 (#166, 17211fb1): click-to-look and edge-turn prototypes. '
+    'B333 (#150, 4038b149): hotbar open and active marks, left-click activation and right-click opening. '
+    'B343 (#177, 70364fa9): Up and Down tilt the view in edge look')
 NEW_EXECUTABLES_29 = {'usr/libexec/' + name for name in ('aresos-level', 'aresos-indicator', 'aresos-settings', 'aresos-laptop-home')}
 
 
