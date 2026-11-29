@@ -1522,3 +1522,163 @@ python3 -B os/ci/release29_walk.py check-receipt .work/331-cut-a/previous-baseli
 - **Resolve 1 of 1:** [run 46291209977](https://github.com/Ares-Empire/AresOS/actions/runs/46291209977) on `eca0352b` passed. Its evidence `resolve/candidate-packages.lock.json` matches `os/packages.lock.json` exactly: 30 packages with the same NEVRA and SHA-256, none added or missing. The base signature names `ghcr.io/ublue-os/bazzite-nvidia-open@sha256:ed93d2158a1bcba16b226bfb3ab6391446d11466646188c800b982d709435151`, R28's base. Both clean mod builds print `MOD_JAR_REPRODUCIBLE 4846c24f… (pinned: 4846c24f…)`. The informational gh line is `newest=v2.106.0 pinned=gh-2.103.3-1.x86_64`. The pinned RPM still resolves, so the gh pin stays. No pin needs renewing and there is no labwc or wlroots drift. The evidence artifact expires on 2026-12-02.
 - **Next on this head:** checks 6, then the baseline preflight rerun (4) and its receipt check, then dry run 1. B321 isn't on main, so this is the R29 cut without Deskflow.
 
+
+## Done · step 7 wiring · 2026-11-30
+
+Started at `83ce002e` on draft PR144. The wiring is `4bb7a0f8`, the
+rebind and host walk refresh `3ad02cd7`. This slice used zero
+dispatches and zero uploads. Both publish caps and every other cap in
+`os/ci/rehearsal-331-caps.json` are unchanged.
+
+### Why dry run 1 stopped
+
+[Run 46317607463](https://github.com/Ares-Empire/AresOS/actions/runs/46317607463)
+on `83ce002e` (`dry_run_29=true`) passed its authorization and stopped
+about a minute later at "Require completed R29 workflow wiring"
+(`echo 'STOP: R29 workflow wiring is incomplete'; exit 1`). Step 5 left
+that placeholder in both `release-29-dry-run` and `release-29` until the
+job steps were reviewed, and `os/ci/publish.sh` also stopped R29 before
+credentials. Nothing tracked either stop. The dispatch counts:
+dry-run-29 is 1 of 2 spent.
+
+### The two jobs
+
+Both jobs mirror R28's `release-28-dry-run` and `release-28`. Steps in
+order, the same in both jobs unless the row says otherwise:
+
+| Step | Gate it serves |
+| --- | --- |
+| Checkout with full history, no stored credentials | The image diff reads main's merge base and R28's source commit |
+| Dry run only: Authorize R29 dry-run-29 dispatch (`rehearsal_guard.py ci 180`) | Exact ref, dispatch cap, reviewed limit and the 180-minute reservation. `release-29` keeps its `release-29-authorize` dependency (`ci 185`), which also requires both publish caps |
+| Free runner space, install pinned tools, install cosign | R28's tools |
+| Verify pinned upstream image | Base signature and the Containerfile's `FROM` |
+| Resolve all privileged host tools before credentials | Resolve guard |
+| Build with the reviewed check build, run the image checks and both guardian VM passes (`check-build.sh build`, 90 minutes) | Release build kind, `MOD_JAR_PINNED`, on-job image and Control checks, guardian boot 1 (save) and boot 2 (hang) on fresh overlays |
+| Require both guardian boot receipts (`release29_gates.py guardian`) | Both `guardian.json` receipts carry the fields `guardian_host.check` writes only after its scenario passed, the recorded stop, a clean power-off and the power-off bound |
+| Prove the release excludes the CI layer and keeps both passwords locked | R28's list, plus the CI layer's shadow-path unit and greetd link, the profile probe and R29's NetworkManager hostname drop-in |
+| Prepare job-token credentials for release 28 | The scoped job token for the immutable R28 record |
+| Verify release 28 and fail closed on the complete image diff (60 minutes) | R28's signature and record hash, the source guard and the complete diff against R28 |
+| Remove release 28 credentials (always) | No credential outlives the diff |
+| Dry-run the release record and the Chrome shipment on a ledger copy (`release29_gates.py prospective`) | Source trees and a clean checkout at the run SHA, equal Control manifests from the checked and the diffed image, verify_release.py's R29 record rules, `record_build.py add` on a temporary ledger copy requiring this SHA's row with the checked build, and `record_build.py check` with R29 as the active record. A refusal or another commit's row stops the job |
+| `release-29` only: Publish the tested private release and sign with GitHub OIDC (`publish.sh`) | The `publish-ci` guard (both caps, no prior attempt), a passed diff, `prospective` again, the immutable `29-<sha>` tag in private GHCR, the keyless signature with `os-image.yml@refs/heads/pkg/331-release-29`, then `release29_gates.py record` |
+| Bound evidence (always) | 180 MB |
+| Upload | Dry run: `release-29-dry-run-evidence`, 3 days. Release: `os-image-evidence`, 30 days |
+
+- **Permissions.** The dry run has `contents`, `packages` and `actions`
+  read. Only `release-29` adds `packages: write` and `id-token: write`.
+  No other R29 job has a write permission or a publish step.
+- **Selectors.** `release-29`'s `if` now repeats its authorization's
+  exact selector before requiring that job's success. Tag refs select no
+  R29 job and the two release jobs never run together.
+- **Budgets.** The dry run's 180 minutes equal its reservation. The
+  release job's 180 minutes plus the authorization's 5 equal publish-29's
+  185. The ledger's job bounds equal both timeouts.
+- **Record after signing.** `release29_gates.py record` checks the
+  publish.sh record against the job's checked evidence, the uploaded
+  digest, the signing identity and the job-token read. It adds the
+  checked `control.source_revision` and `chrome_build`, the source trees
+  and `daily_wheel: true`. It records the shipment with
+  `record_build.py add` in `evidence/chrome-builds.json`, with the row
+  in `evidence/chrome-shipment.json` for the pinning PR. The test feeds
+  that completed record to verify_release.py's R29 route as artifact and
+  `29.json`, and the route qualifies it.
+
+### Verified locally
+
+Ran `python3 -m unittest discover -s os/tests -p <module>.py` from the
+repository root, one module at a time, with `TMPDIR` in
+`.work/331-wiring/tmp` and the bytecode cache under `.work/`. All 440
+tests passed. `test_ways_back_probe.py` ran after the rebind and before
+the host walk refresh, which changed only the R29 receipt. The other
+modules ran on the committed state.
+
+| Module | Result |
+| --- | --- |
+| `test_release29_workflow.py` | `Ran 31 tests in 2.725s`, `OK` |
+| `test_release29.py` | `Ran 40 tests in 70.958s`, `OK` |
+| `test_release29_rehearsal.py` | `Ran 29 tests in 40.368s`, `OK` |
+| `test_build_tools.py` | `Ran 6 tests in 0.169s`, `OK` |
+| `test_checkout_sources.py` | `Ran 10 tests in 1.058s`, `OK` |
+| `test_release28.py` | `Ran 94 tests in 71.271s`, `OK` |
+| `test_release28_rehearsal.py` | `Ran 44 tests in 34.462s`, `OK` |
+| `test_release28_control.py` | `Ran 15 tests in 4.898s`, `OK` |
+| `test_release27.py` | `Ran 41 tests in 6.830s`, `OK` |
+| `test_ci_api_permissions.py` | `Ran 4 tests in 4.497s`, `OK` |
+| `test_ci_step_environment.py` | `Ran 4 tests in 26.887s`, `OK` |
+| `test_owner_staged_release.py` | `Ran 7 tests in 0.068s`, `OK` |
+| `test_rehearsal_auth.py` | `Ran 9 tests in 0.115s`, `OK` |
+| `test_bench_dispatch.py` | `Ran 7 tests in 0.241s`, `OK` |
+| `test_tools_local_wiring.py` | `Ran 42 tests in 56.862s`, `OK` |
+| `test_ways_back_probe.py` | `Ran 57 tests in 149.723s`, `OK` |
+
+- The new workflow tests check that no placeholder remains, the gate
+  order and that a failed gate stops the rest. They check that the dry
+  run equals the release job without its publish step, can't publish or
+  write, and that only `release-29` publishes, after both cap guards and
+  every gate. They also check the budgets, exclusive selectors and tag
+  refusal, each step's environment against the scripts it runs, and the
+  release build kind for both jobs.
+- The ledger tests close each publish cap in turn and require both the
+  authorization and publish.sh's own guard to refuse. With both caps
+  closed after a spent publish, checks, the rehearsal and a dry run
+  still pass and another release dispatch is refused.
+- The gate tests use the real HEAD, its real Chrome build hash and the
+  real `record_build.py`. They reject a missing or failed guardian
+  receipt, the other job's mode, a tag ref, another server, a checkout
+  away from the run SHA or with changed image sources, differing
+  manifests, another Control revision, an incomplete manifest, a wrong
+  build (a ledger refusal), a newer row for another commit with the same
+  build, a stopped or incomplete diff, another previous release and
+  another base. After signing they reject another identity, digest,
+  tag, diff, an extra field, another job-token read and an existing
+  shipment ledger. The checkout's ledger stays unchanged in every case.
+- publish.sh in a PATH of stand-ins stops before any command for six
+  wrong contexts. A refused guard, a stopped diff or a refused
+  prospective gate stops it before credentials. With all three passing,
+  the next command prepares the credential folder.
+- `python3 -m py_compile os/ci/*.py`, `bash -n os/ci/publish.sh`,
+  `bash -n` on all 127 workflow shell steps with expressions replaced and
+  `git diff --check` passed.
+- `test_ways_back_probe.py` first failed twice with `Host walk is stale`
+  because the workflow's pending row still held the old hash.
+  `python3 reviews/27-first-update-release/rebind.py pending '331 step 7: wire the R29 dry-run and release jobs.'`
+  printed `pending: 25 bound files differ from the active bindings, 0 removed`.
+  Only the workflow row changed, and the rerun passed.
+- `python3 reviews/331-release-29/walk-host.py` printed
+  `PASS historical R29 baseline through confirmed R28 with tools v5` and
+  `PASS package 331 synthetic baseline and candidate host walk with 320 sources`.
+  Only the workflow's hash changed in the receipt. The regenerated
+  diagnostics were restored with `git checkout`.
+- There are no files over 500 MB in `.work/`.
+
+### Left in order
+
+1. The lead's review of this slice.
+2. The lead raises the reviewed checks, baseline and minute allowances.
+3. Hosted checks with the full model on the reviewed head.
+4. Rerun the historical baseline preflight. The workflow is one of its
+   bound inputs. Then verify the new receipt with
+   `python3 -B os/ci/release29_walk.py check-receipt <receipt>`.
+5. Dry run 2 of 2 on the reviewed head. Review the image diff, both
+   guardian receipts, `release-29-prospective.json` and the evidence size.
+6. The publish gate: the lead opens both publish caps after review and
+   dispatches `release_29=true` once.
+
+### Limits
+
+- All evidence is local. The hosted build, both guardian boots on the
+  final image, the R28 job-token read, the image diff and the two R29
+  gates first run on real evidence in dry run 2.
+- The guardian gate rereads receipts that `check-build.sh` already
+  requires to pass. It binds the release to them and doesn't replace
+  the boots.
+- `record` runs after the upload. If it failed there, the publish step
+  would fail after uploading, which counts as an attempt and blocks
+  another. `prospective` runs the same ledger add and record checks
+  seconds before, on the same commit and ledger.
+- The qualifying rehearsal needs the publish run's `os-image-evidence`
+  artifact. It is uploaded only within the 180 MB evidence bound and
+  kept for 30 days. Dry run 2 shows the size first.
+- The new isolation paths assume the current CI overlay. A new overlay
+  file still needs its own line, and the complete image diff remains
+  the backstop.
