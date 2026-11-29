@@ -920,13 +920,16 @@ class ImageDiffTest(unittest.TestCase):
     def test_renewed_mod_pin_binds_jar_lock_and_record_in_both_images(self):
         lock_path = 'os/minecraft/desktop.lock.json'
         real_git_bytes = rd.git_bytes
-        lock = json.loads(real_git_bytes(PROFILE_HEAD, lock_path))
-        jar = next(mod for mod in lock['mods'] if mod['file'] == 'aresos.jar')
-        jar['sha256'] = self.jar['new'] = 'c' * 64
-        raw = (json.dumps(lock, indent=2) + '\n').encode()
+        before = real_git_bytes(PROFILE_HEAD, lock_path)
+        old_pin = self.jar['new']
+        # Use the R29 cut's reproduced artifact even after later releases renew the checkout lock.
+        pin = self.jar['new'] = '4846c24fbdd5fd69000bd68a4bac26a011aba6e3c6c8f8324852978aba00ab5f'
+        raw = before.replace(old_pin.encode(), pin.encode())
+        self.assertNotEqual(raw, before)
+        self.assertTrue(rd.jar_pin_only(before, raw))
         self.write('new', rd.DESKTOP_LOCK, raw)
-        self.write('new', rd.MOD_RECORD, json.dumps(dict(sha256=jar['sha256'], source_revision=PROFILE_HEAD,
-                                                        pinned_sha256=jar['sha256']), indent=2) + '\n')
+        self.write('new', rd.MOD_RECORD, json.dumps(dict(sha256=pin, source_revision=PROFILE_HEAD,
+                                                        pinned_sha256=pin), indent=2) + '\n')
         def git_bytes(revision, path):
             return raw if (revision, path) == (PROFILE_HEAD, lock_path) else real_git_bytes(revision, path)
         with patch.object(rd, 'git_bytes', side_effect=git_bytes):

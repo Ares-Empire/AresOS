@@ -1718,7 +1718,11 @@ PREVIOUS_29 = 'os/manifest/releases/28.json'
 PREVIOUS_SOURCE_29 = '7d5fbbf2c7f7c5b4d41dd707a9407e6401a4d062'
 IMAGE_SOURCES_29 = IMAGE_SOURCES + ('os/labwc', 'os/gh.lock.json')
 # The build.sh fix was shipped in R28 and is on main. Only the jar pin can change on this branch.
-BRANCH_SOURCE_CHANGES_29 = {'os/minecraft/desktop.lock.json': BRANCH_SOURCE_CHANGES['os/minecraft/desktop.lock.json']}
+BRANCH_SOURCE_CHANGES_29 = {
+    'os/minecraft/desktop.lock.json': (
+        "the R29 cut renews only the AresOS jar SHA-256 from the reproduced Mod build (brief 331, item 6)",
+        jar_pin_only),
+}
 CHMOD_0755_29 = CHMOD_0755_28  # The same configure chmod line. New scripts use their Git mode.
 GTK_LAYER_29 = 'gtk4-layer-shell-1.3.0-1.fc44.x86_64'
 LABWC_FEDORA_29 = 'labwc-0.9.6-1.fc44.x86_64'
