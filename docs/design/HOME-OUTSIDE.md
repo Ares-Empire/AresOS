@@ -965,7 +965,7 @@ output is covered (section 8). And a video pauses on an output while it is cover
 | Home | First slot. World awake: a click goes home, and what covers the world goes down by today's rule. Asleep: it wakes the world. In a normal style: it opens the home menu, which lists the three styles with his one marked, and the picture. In the Minecraft style with the world closed for this session: the menu's first row is "Start the Minecraft world". While a start is pending the menu has "Start anyway". |
 | His nine pins | The Live hotbar's nine slots in its order, as `publish_home` gives them. An empty pin is an empty slot. On a laptop that never ran the world they are the helper's own pins (package 11): the starter apps, nine at most. |
 | Other open apps | After a gap: every open app that is not pinned, in the order they opened. A slot leaves when its last window closes. |
-| Status icons | The desktop's component. They sit in the bar. |
+| Status icons | The desktop's component. They sit in the bar. A click on any of them opens one panel: Wi-Fi, volume, brightness, battery, and Shut down, Restart and Log out (the owner, T636 and T637). |
 
 - **Marks**, from `apps_state`: open, active, and "all its windows are minimized". How a mark looks is the desktop's.
   The world's hotbar draws the same three.
@@ -1299,6 +1299,18 @@ possible later as a setting if he changes his mind.
    one column at the top left. Each can be removed with a right click. The icons are seeded once, and never on a
    home already in use. The flip to the picture home waits for the package that brings them (sections 6 and 10).
 
+### Answered on 2026-11-29
+
+9. **What a click on the status icons opens** (T636): "One panel for all (recommended)".
+   One panel, as a Mac's Control Center or Windows' quick settings: Wi-Fi, volume, brightness, battery and the
+   power rows together. `linux-desktop`'s calls within it, shown to him at the try-out: the bar shows the time and
+   the battery's percent as text; the date shows on hover and in the panel.
+
+10. **Where Shut down, Restart and Log out go** (T637): "Status icons + Home menu (recommended)".
+   In the status icons' panel and in the home menu. As the question said: open apps are asked to close first, so
+   an app with unsaved work still asks, and the world saves before the machine stops. An app that is still open
+   after that is listed with Cancel and "Shut down anyway" (`linux-desktop`'s call, after OS-BASE section 7).
+
 ### Answered by his guideline
 
 7. **AresOS can also run as a completely normal OS** (the owner via `mac-capacity`, 2026-11-22, confirmed as a
@@ -1439,7 +1451,7 @@ This is what it covers, and whether the structure stands in its way.
 | The hotbar in the world, gates, `/name`, stills, the sleeping world | parts of the Minecraft world | they do not exist in a normal style | follows the home | No. |
 | Recovery and setup windows | a terminal with the reason | none at boot in a normal style (section 6) | follows the home | No. |
 | The settings screen | in the AresOS menu, drawn by the mod (COMPONENTS.md 4.7) | a settings window outside the game | | Not blocked, but missing. In a normal style he uses the home menu or a command until one exists. |
-| Shut down, restart and log out | none: the AresOS menu lists none (`STATE.md:144`). The power button, held about a second, shuts down cleanly (`STATE.md:173`). The rest is a command in a terminal. | rows in the home menu, as any desktop has | not a switch: the same rows serve both forms | Not blocked, but missing in both forms. A fresh user on the picture home meets the gap first. A later package (section 10). |
+| Shut down, restart and log out | none: the AresOS menu lists none (`STATE.md:144`). The power button, held about a second, shuts down cleanly (`STATE.md:173`). The rest is a command in a terminal. | rows in the status icons' panel and in the home menu (the owner, T637) | not a switch: the same rows serve both forms | Not blocked, but missing in both forms. A fresh user on the picture home meets the gap first. A later package (section 10). |
 | The password windows | look A inside, in every look, on purpose (COMPONENTS.md 4.6) | unchanged | not switched | No. That rule is about safety. |
 
 **Why the structure allows it**
