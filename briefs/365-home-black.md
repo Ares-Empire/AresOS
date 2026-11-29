@@ -8,8 +8,8 @@ done properly, no stopgap launcher") to its **black-only** form, as agreed betwe
 **Status:** drafted Sunday 2026-11-29 by a fresh Claude Opus agent for `linux-desktop`. Review 1 (Claude) is folded
 in, with the answers of `linux-hub` and `linux-aresos`. Review 2 (Codex, CHANGES-NEEDED) was folded in on 2026-11-29
 by a Claude Fable agent, with the lead's decisions on it: Fable, because it is the second round on the same
-supervisor lifecycle and the start attempt's design changed. A fresh Opus recheck of the folded changes is next, then
-the build. **This brief's reviews:** `reviews/365-home-black/BRIEF-REVIEW-1.md`, `BRIEF-REVIEW-2.md`.
+supervisor lifecycle and the start attempt's design changed. A fresh Opus recheck (`BRIEF-RECHECK-1.md`) said READY on 2026-11-29; the lead folded in its three SHOULDs and
+three NITs. The brief is final; the build starts with step 1. **This brief's reviews:** `reviews/365-home-black/BRIEF-REVIEW-1.md`, `BRIEF-REVIEW-2.md`.
 **Builder:** five steps (below), one fresh builder each: Codex `gpt-6.2-sol` at `high`, today's workhorse, for rules,
 one small protocol event and tests on well-mapped code. `high`, not `xhigh`: the owner's Codex allowance is tight
 this week. A step goes to `xhigh` only if the lead says so at launch.
@@ -153,7 +153,8 @@ B362), `os/build.sh`, `os/.containerignore`, `os/packages.lock.json` (`gtk4-laye
 - **The first `screens` is never lost.** The helper sends it right behind the hello's reply, so both can arrive in one
   read. `read` then resolves the hello's future and takes the next line without yielding (`helper.py:141-154`), so
   the callback runs before `HomeView` has looked at the reply.
-  - Until it has checked the reply, `HomeView` keeps the newest valid `screens` and publishes nothing.
+  - Until it has checked the reply, `HomeView` keeps the newest valid `screens` and publishes nothing. That kept
+    event belongs to this connection only: a new connection starts with none.
   - When it checks the reply: with the grant (`ok`, `minor` 3, and `screens` among the reply's `capabilities`) the
     kept one goes to the GTK thread at once. Without the grant it is dropped.
   - After the check each `screens` goes straight through, or is dropped when there is no grant.
@@ -288,15 +289,19 @@ and the session's end.
      Its bound is 10 s after the spawn, as the wrapper's `SCOPE_WAIT` for the game's scope
      (`aresos-desktop-java:53`, `:299-304`). Then one check, with diff 2's reads and its rig seam: the child's
      `/proc/<pid>/cmdline` is the home's and its `/proc/<pid>/cgroup` names `aresos-home.scope`. If so, the step is
-     over and the home runs. If not, a failed start.
+     over and the home runs. If not, a failed start. If the watched child ends before the bound (`systemd-run`
+     failing at once, for example because the unit name is taken, or the home ending early), that end closes the
+     step: one counted end, `home_step_by` is cleared, and nothing reads `/proc` of the reaped child (recheck 1,
+     SHOULD 2).
 
-  Only the query's result leads to a further action, so that is where the gate is asked again. A kill's result and a
-  `systemd-run` bound only count an end, and the gate holds back the retry.
+  The gate is asked again before every further action: on the query's result, and before a plain start that
+  follows a failed or timed-out query (recheck 1, SHOULD 1). A kill's result and a `systemd-run` bound only count an
+  end, and the gate holds back the retry.
 - **Each step's bound.** `pending()` lists `home_step_by`: 2 s for the query and for the kill, 10 s for
   `systemd-run`. A query or a kill still running then gets SIGKILL, and so does a `systemd-run` child that is not
   the home. The step ends there, in the deadline's own action, so no expired deadline stays in `pending()`. An exit
   that arrives later is only reaped, as `Loop.on_helper` does for a helper that was ending. A timed-out kill or
-  `systemd-run` is a failed start. A timed-out query is a failed query: a plain start follows, not a counted end.
+  `systemd-run` is a failed start. A timed-out query is a failed query: a plain start follows if the gate still allows one, not a counted end.
 - **Ends and waits.** A failed start and the end of the watched home (`on_home_exit`, through the loop's watch) are
   both an end: one log line with the status and the next wait, and `home_due` is set that far ahead. The waits are
   2, 10 and 30 s after the first three ends, then 60 s each time, forever (section 4, `:271`). A home that ran 60 s
@@ -318,7 +323,8 @@ and the session's end.
   Its output is read once, after it has exited, from a non-blocking pipe (at most 4096 bytes).
   - It fails (it cannot be spawned, a non-zero status, output that cannot be parsed, or its bound): one log line,
     then a plain start (the attempt's step 4), not a counted end. The unit name still stops a second home.
-  - No scope (not loaded or inactive): a plain start.
+  - No scope: any `ActiveState` other than `active` (not loaded, inactive, failed, activating, deactivating) means a
+    plain start. If the name is still taken, `systemd-run` fails at once and that is a counted end.
   - An active scope: the adoption check.
 - **The adoption check** reads small files only, in the handler, in this order:
   1. the scope's `cgroup.procs` lists exactly one PID;
@@ -491,6 +497,12 @@ numbers):
     out in `start()`. When `resume_stop()` calls the logout off, the home is adopted or started. When the stop goes
     on instead, the query's result is dropped, and the attempt begins again once the state leaves STOPPING;
   - a session that ends (`session_over` set, or labwc gone): a result is dropped and nothing begins again;
+  - a query that times out while labwc is gone, the session is ending or the state is STOPPING: nothing is started
+    (recheck 1, SHOULD 1);
+  - a home that ends in SETUP, and one that ends in AUTH_REQUIRED, is restarted at the normal wait (recheck 1,
+    SHOULD 3);
+  - a `systemd-run` child that exits at once (the unit name taken): one counted end, the bound cleared, no later
+    second end and no `/proc` read of the reaped PID (recheck 1, SHOULD 2);
 - `end_children` leaves the home running;
 - adoption: exactly one process with the home's command line and this session's token means no second start, and
   its end restarts with "status unknown";
@@ -581,6 +593,10 @@ Low harm under the bar. Copy each into the report with its reason.
   runs comes back only when the supervisor has left STOPPING, at most the stop's 60 s later (`STOP_BUDGET`). Until
   then the bare background can show where the game has closed. One gate for every kind of stop keeps the rule
   simple, and a home rarely ends in just those seconds.
+- **STOPPING can outlast a stop.** B361's supervisor can stay in STOPPING `session` while the session lives on: a
+  SIGTERM to the supervisor alone, or a replacement that finds a logout block after the game ended (`linux-aresos`
+  fixes the second for R30). A home that ends there is not restarted until the state changes, but no game starts
+  there either, and the power button or the recovery key gets out (recheck 1, NIT 4).
 - **The helper does not hold the view `home` to reading.** "Read-only" is what `aresos-home` sends: its hello and
   nothing more. The helper accepts `open_app` and `view_focus` from every authenticated view, and the session's one
   view token lets its holder claim any view name. Refusing them for `home` would stop nobody, so nothing is added.
