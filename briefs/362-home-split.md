@@ -4,7 +4,9 @@ Board brief 362. The first step of package 3a in `docs/design/HOME-OUTSIDE.md`, 
 split into modules: no change in what it does, nothing removed." The owner sees nothing.
 
 **Status:** brief written Sunday 2026-11-29 by `linux-desktop` (a Claude Opus agent). Review 1 (Claude Opus): READY;
-its SHOULDs 1–3 and NITs 4–8 and 10 folded in on 2026-11-29. Next: the Codex cross-review. **This brief's review:** one
+its SHOULDs 1–3 and NITs 4–8 and 10 folded in on 2026-11-29. Review 2 (Codex `gpt-6.2-sol`, high): CHANGES-NEEDED on
+one ordering gap (dispatch before push) and four SHOULDs, all folded in on 2026-11-29. No further brief round: the gap
+is in the step order, not the design (the owner's two-review rule). Next: the build. **This brief's review:** one
 Claude review, then one Codex cross-review, then the build (`reviews/362-home-split/BRIEF-REVIEW-1.md`,
 `BRIEF-REVIEW-2.md`). **Builder:** Codex, two steps (below). Recommended: `gpt-6.2-sol` at `xhigh`, today's
 workhorse, for a mechanical refactor held by tests (`gpt-6.1-sol` is now the previous generation). The lead picks
@@ -189,9 +191,11 @@ Add these to `os/ci/image-checks.sh`, beside the package 53f block (:906-937). L
 
 1. `/usr/lib/aresos-home` holds exactly `aresos_home`. That folder holds exactly the seven files `__init__.py`,
    `finder.py`, `helper.py`, `look.py`, `paint.py`, `pictures.py` and `town.py`.
-2. Everything under `/usr/lib/aresos-home` is owned by `root:root`. Folders are `0755`, files `0644`, nothing is
-   group- or world-writable. There is no `__pycache__` in `/usr/lib/aresos-home/**` and no
-   `/usr/libexec/__pycache__`.
+2. `/usr/lib/aresos-home` itself and everything under it is owned by `root:root`. Folders are `0755`, files `0644`,
+   nothing is group- or world-writable. There is no `__pycache__` in `/usr/lib/aresos-home/**` and no
+   `/usr/libexec/__pycache__`. The entry `/usr/libexec/aresos-laptop-home` is a regular file, not a symlink, owned by
+   `root:root`, mode `0755`: `stat -c '%F %U:%G %a'` (which does not follow a link) prints
+   `regular file root:root 755`. The 53f block's `test -x` (`os/ci/image-checks.sh:908`) only asks that it runs.
 3. In the 53f block's first Python heredoc (:909-937), after it loads the entry: every loaded `aresos_home` module
    came from `/usr/lib/aresos-home/aresos_home/`, and all six were loaded.
 4. **The entry as a program**, as `ares`, from `/`, with
@@ -285,10 +289,17 @@ not committed.
      `https://kojipkgs.fedoraproject.org/packages/gtk4-layer-shell/1.3.0/1.fc44/x86_64/`, into `.work/362/layer/`.
    - Check it against the lock's `sha256` (`os/packages.lock.json`), then extract it with `rpm2cpio | cpio -idm`
      and set `LAPTOP_HOME_TEST_LAYER_DIR` to its `usr/lib64`. This is 53f's method: under 1 MiB, nothing installed.
-   - If the digest doesn't match or the fetch fails, don't use it. Record the layer test and the memory check as
-     not verified, and go on with the rest.
+   - Give `LAPTOP_HOME_TEST_LAYER_DIR` as an absolute path (`"$PWD/.work/362/layer/usr/lib64"`, from the worktree's
+     root). Steps 6 and 7 change into the exports, and the harness resolves a relative path against the current
+     folder (`os/tests/laptop_home_headless.py:111-113`, `:172-173`).
+   - **Without the layer.** If the digest doesn't match or the fetch fails, don't use it. Leave
+     `LAPTOP_HOME_TEST_LAYER_DIR` unset, and run step 4 without `LAPTOP_HOME_REQUIRE_HEADLESS`, so the suite's normal
+     skips apply: under that setting a missing layer fails its test instead (`os/tests/laptop_home_headless.py:60-75`,
+     `os/tests/test_aresos_laptop_home_native.py:1174`). Record which tests skipped, with their reasons. Step 6 then
+     compares both exports in fallback mode. Skip step 7: the sampler and the guard both need the layer. Record the
+     layer test and memory verification as pending in the report, and go on with the rest.
 4. With `LAPTOP_HOME_REQUIRE_HEADLESS=1` and the layer folder set, run both laptop-home modules again, one at a
-   time.
+   time. (Without the layer, see step 3.)
 5. **The paint breaks still bite.** Each break must fail its check, as in 53f's table:
    - `LAPTOP_HOME_TEST_BROKEN=<part>` with `-k WindowTest.test_day`, for each of `background`, `plots`, `idle`,
      `gold_door`, `frame`, `view_mask` and `street_ends`;
@@ -296,6 +307,16 @@ not committed.
 
    Record which check failed for each part. A break that passes is a failure of this package.
 6. **The same pictures.** Export the split commit to `.work/362/split` as in step 1.
+   - **Wait out the launch particles first.** A launch's puff particles are random and expire on frame callbacks of
+     their own (`os/config/usr/libexec/aresos-laptop-home:1285-1299`, `:1438-1447`). The test waits only for the
+     opening flag before the `opened` picture and after the house click that precedes `forty-five`
+     (`os/tests/test_aresos_laptop_home_native.py:935`, `:1040-1044`), so a late frame can leave particles in one
+     export's picture and not the other's. In both exports' copy of the native test module (in `.work/362/`, never
+     the tracked one), add the same wait through the existing test channel at the start of the test's `picture`
+     helper (`:804`), for names that don't start with `check-`:
+     `self.view.until(lambda scene: not any(house['puff'] for house in houses_of(scene).values()))`.
+     Nothing else changes: the test's assertions stay as they are, and the comparison stays exact. Put the patch's
+     diff in the evidence.
    - In each export, run `LAPTOP_HOME_TEST_PICTURES=1` with the native module and `-k WindowTest`. Each writes its
      ten pictures under its own `reviews/53f-native-home/pictures/`, so no tracked file is touched.
    - Compare them pair by pair with PIL. The day pictures must be identical.
@@ -309,23 +330,38 @@ not committed.
    - Pass: the split's median `Pss` is at most 512 KiB over the base's.
    - Then delete every `__pycache__` under the worktree's `os/config` too: steps 1 and 2 wrote bytecode there,
      and the child would load it instead of compiling from source like the image.
-   - Then `LAPTOP_HOME_MEMORY_GUARD=1 python3 -m unittest discover -s os/tests -p 'test_aresos_laptop_home_native.py' -k MemoryGuardTest`
-     in the worktree.
+   - Then `LAPTOP_HOME_MEMORY_GUARD=1 python3 -B -m unittest discover -s os/tests -p 'test_aresos_laptop_home_native.py' -k MemoryGuardTest`
+     in the worktree. `-B` matters: the native module loads the program when it is imported
+     (`os/tests/test_aresos_laptop_home_native.py:15`), before `-k` picks the test. Without `-B` that import writes
+     the package's bytecode straight back into `os/config`, and the read-only child loads it. The base-versus-split
+     sampler does not load the program in the parent.
    - If the bound fails, stop and report the numbers and the largest mappings. Don't tune code to meet it.
-8. **Hosted.** Dispatch `gh workflow run "OS image" --ref pkg/362-home-split -f checks_only=true` (the full
-   suite) and `-f check_build=build` (a throwaway image with `image-checks.sh`; never published, so no OK is
-   needed). Both share the concurrency group `os-image-<ref>` with `cancel-in-progress: false`
-   (`.github/workflows/os-image.yml:60-64`), so the second waits for the first: watch them one after the other,
-   each with `gh run watch <id> --exit-status --interval 60`, or leave the IDs in PROGRESS for the lead. At most
-   two dispatches of each kind; the lead raises that.
+8. **Commit and push, then the hosted runs.**
+   - First commit everything so far (the image checks, `TEST-BENCH.md`, the evidence, PROGRESS) and push. Record
+     the pushed head (`git rev-parse HEAD`, equal to `origin/pkg/362-home-split`) in PROGRESS. The image job checks
+     out the dispatched revision and runs that checkout's `image-checks.sh` (`.github/workflows/os-image.yml:203`,
+     `os/ci/check-build.sh:54`, `:68`), so a run dispatched before this push would test step 1's commit, without the
+     new checks.
+   - Then dispatch `gh workflow run "OS image" --ref pkg/362-home-split -f checks_only=true` (the full suite) and
+     `-f check_build=build` (a throwaway image with `image-checks.sh`; never published, so no OK is needed). Push
+     nothing between the push and the second dispatch.
+   - Record each run's ID and head SHA (`gh run view <id> --json headSha`). Both must equal the pushed head; a run
+     on any other commit doesn't count.
+   - Both share the concurrency group `os-image-<ref>` with `cancel-in-progress: false`
+     (`.github/workflows/os-image.yml:60-64`), so the second waits for the first: watch them one after the other,
+     each with `gh run watch <id> --exit-status --interval 60`, or leave the IDs and head SHAs in PROGRESS for the
+     lead. At most two dispatches of each kind; the lead raises that.
+   - After the runs only the report, PROGRESS and the evidence change. If code, a test or a check changes after
+     them, push it and dispatch again, within that cap.
 9. Write `reviews/362-home-split/REPORT.md` (AGENTS.md's format):
    - the map as built;
    - every check above, with what it printed;
+   - the pushed step 2 head, and both hosted runs with their IDs, head SHAs and results;
    - Known limits;
    - "For linux-aresos" (the paths above) and "For linux-hub" (the hub's modules and their boundaries, with the
      note above).
-10. Delete PROGRESS.md, list what is left in `.work/362/`, then push. The lead opened the branch's PR. If none
-    exists, open one into `main`.
+10. Delete PROGRESS.md, list what is left in `.work/362/`, then commit the report and push. The lead opened the
+    branch's PR. If none exists, open one into `main`.
 
 ## Rules for this package
 
