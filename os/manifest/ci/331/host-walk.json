@@ -119,7 +119,7 @@
       "path": ".gitattributes"
     },
     {
-      "sha256": "1aa8db4571bb5a727352ef3a277b748ab32b54a434b0a9a23878e11a9e8082f9",
+      "sha256": "6d94a6c24fa98660a306627884d6e760082e3690b9a77031dfb1efd60afd7561",
       "path": ".github/workflows/os-image.yml"
     },
     {

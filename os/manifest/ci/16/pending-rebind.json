@@ -38,12 +38,13 @@
     "331 step 6b: bind the Chrome first-use gate, guest hostname, and desktop recovery evidence.",
     "331: requalified the rehearsal-only live ISO after the upstream replacement on 2026-11-25 (062c93ac, 9102135296 bytes, embedded stock 98a6a6a3)",
     "331 step 6 cut slice A: merge main through ebc117e8 with B333 and B343.",
-    "331 step 6 cut slice A: bind the B333 and B343 helper checks and refresh the R29 host walk."
+    "331 step 6 cut slice A: bind the B333 and B343 helper checks and refresh the R29 host walk.",
+    "331 step 7: wire the R29 dry-run and release jobs."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "1aa8db4571bb5a727352ef3a277b748ab32b54a434b0a9a23878e11a9e8082f9",
+      "sha256": "6d94a6c24fa98660a306627884d6e760082e3690b9a77031dfb1efd60afd7561",
       "path": ".github/workflows/os-image.yml"
     },
     {
