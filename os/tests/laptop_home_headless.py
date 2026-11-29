@@ -509,7 +509,8 @@ def fixture_main(path):
         program.load_gui = lambda: load_gui()._replace(layer=None)   # as when the layer library is not installed
     if broken := setup['broken']:
         if broken == 'idle':
-            program.idle_colour = lambda colour, _look: colour
+            # The painter reads idle_colour from its own module.
+            sys.modules[program.Painter.__module__].idle_colour = lambda colour, _look: colour
         elif broken == 'view_mask':
             program.Painter.view_mask = lambda _painter, cr, _street: cr.paint()   # the view without its fade
         else:
