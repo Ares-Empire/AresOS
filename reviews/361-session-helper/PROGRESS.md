@@ -23,9 +23,16 @@
 - CI compares the helper's token and home path against their expected values, verifies the runtime file mode, and checks Prism and Java for token absence. The credential guard reads the nonce and token from the runtime file and checks raw supervisor and Prism logs, wrapper output and status. Both credentials are omitted from the runtime export. The bench starts the keeper with a filtered environment, authenticates its probe from the runtime file and checks that file's credentials before exporting journal output. The bench's token sidecar has been removed.
 - **Review 1.** The guardian-loop rig drops the first ack for a new nonce and sends readiness ahead of the ack. A subsequent window report shows that the supervisor processed the early readiness while the stand-in holds the ack. The next beat repeats the same sequence. After the ack, the supervisor accepts a new readiness report from the same helper PID.
 
-## Left, in order
+## Done in step 3
 
-**3.** Implement and test the mod's fast retry on `not_ready`. Run the real managed helper in the isolated labwc rig, including the version of `wl_output` it offers. Run the hosted image and bench checks and the mod passes from the brief. Update the protocol examples and notes, fold this file into `REPORT.md`, and record the laptop or VM checks still due.
+- The mod treats a `not_ready` hello as an unavailable helper. The regression receives the shared refusal on its first connection and checks the normal retry, the accepted second hello and a completed open. The helper's example test replays both new fixtures and checks that it closes the refused connection.
+- `PYTHONDONTWRITEBYTECODE=1 python3 os/tests/check_aresos_shell_session.py` reached `HEADLESS_SHELL_SESSION_PASSED` twice. Labwc 0.9.6 offered `wl_output` version 4 and sent the output's name. The check covered the serving ack, a view and desktop hello, `not_ready`, nonce handover, read-only home publish and beats, the same-state helper restart and app launch, focus return to the app, `SIGUSR1` and managed status EOF.
+- **JUDGMENT-CALL, 3.** The headless rig uses a stand-in launcher and empty scope listing at the helper's systemd command boundary. The real helper starts Foot and observes its real window, while the compositor and bus stay private. Using the real user manager would require linking the session's manager socket into the rig. Checking scope creation here would require a separate manager or a VM. The hosted VM checks cover the real manager.
+- The helper and supervisor docstrings describe the two-way status protocol and the saved home. HOME-OUTSIDE, LAPTOP-HOME and TEST-BENCH reflect the implemented handover, retry and credential rules. Starting the laptop and native homes remains package 3a's work.
+
+## Step 3 local mod verification blocked
+
+The laptop preflight checked before starting either dev script, then retried six times at five-minute intervals. Available memory ranged from 3,291,204 to 3,776,020 KiB against the 6 GiB requirement. On the sixth retry it was 3,371,740 KiB. The owner's game was running at every check. The preflight exited 75 before starting Gradle. Two full passes of `mod/dev/build.sh` followed by `mod/dev/client-test.sh --session` remain due. No client test ran or wrote review screenshots. The brief's resource fallback keeps this handover in place.
 
 Package 3a starts the laptop and native homes with the token and handles the laptop home's restart when the token changes.
 
@@ -126,6 +133,21 @@ The desktop suite emitted its expected lost-handoff diagnostics. Its JVM scope t
 
 `git diff --check` and the Repo privacy pattern passed. Step 2b leaves no scratch directories or files over 500 MB in `.work/`.
 
+### Step 3
+
+Ran `python3 -m unittest discover -s os/tests -p <module>.py` serially with temporary home, runtime, config, state, cache and data paths, a masked `/run/user`, private process and network namespaces, and an empty inherited session environment.
+
+| Module | Result |
+|---|---|
+| `test_aresos_shell.py` | `Ran 80 tests in 22.195s` · `OK`. Existing tests emitted 392 unclosed-socket warnings. |
+| `test_aresos_shell_protocol.py` | `Ran 21 tests in 0.717s` · `OK` |
+| `test_aresos_shell_views.py` | `Ran 43 tests in 1.450s` · `OK` |
+| `test_aresos_desktop.py` | `Ran 202 tests in 247.930s` · `OK (skipped=1)` |
+
+The initial desktop run was stopped after its namespace denied subprocess access to `/dev/null`. The rerun used a private device mount and workspace-backed temporary directories. The desktop suite took its existing JVM scope skip because the namespace has no user systemd manager.
+
+`git diff --check` and the Repo privacy pattern passed. No files over 500 MB are in `.work/`.
+
 ## Judgment calls
 
 - **JUDGMENT-CALL, 2b.** If the runtime file has a valid token and a mode other than `0600`, rewrite it atomically with the existing data and mode `0600` before starting the helper. This repairs the file while keeping the session credential inside the private runtime directory. Rotating for a mode error would invalidate the valid token. Dropping the repair later would take one condition and its test case.
@@ -136,10 +158,24 @@ The desktop suite emitted its expected lost-handoff diagnostics. Its JVM scope t
 - **JUDGMENT-CALL.** Keep the latest legacy window request if several arrive during the initial wait, matching the serving loop's existing single pending request. The supervisor uses one outstanding request. Supporting several would need a queue and a compositor barrier per request.
 - **JUDGMENT-CALL.** Read only a regular home file. Open without following a symlink and without waiting on a FIFO. Invalid entries go through the same quarantine path as malformed JSON, so a bad entry cannot redirect a helper's read. Allowing symlinks later would require defining which destinations the helper may read.
 
-## Known limits for the step 3 report
+## Not verified
 
-- A late first hello may reach a helper before it applies the launch. A refusal currently takes the mod's existing 30 s retry path. The game starts on time, the beat and replacement restore the route to apps, and step 3 adds fast retry for `not_ready`.
-- A helper frozen past the 10 s silence limit is recycled. Its replacement reloads the home and launch journal, and the existing apps keep running. A helper stuck in the kernel can retain its socket past SIGKILL. Replacement attempts then continue at the slow pace.
-- The 20 s startup cap covers local file and log operations. A helper stalled beyond the 30 s first-ack allowance is recycled even if the stall eventually clears.
+The owner or a VM with the real game still needs to check each of these routes.
+
+- Kill the helper under a running world. The real mod's next hello is accepted and a hotbar click opens an app.
+- Stop the helper with SIGSTOP under a running world. Its replacement accepts the real mod's next hello and a hotbar click opens an app.
+- Replace the supervisor under a running world. The new helper accepts the real mod's next hello and a hotbar click opens an app.
+- Start the game from Prism's own window. The real mod's next hello is accepted and a hotbar click opens an app.
+- Crash the game while an app is in front. The automatic restart gives focus back to the app after the real game window appears.
+- The local mod and OS rigs cover the mod side and helper side separately. A launched game in the real session still needs to exercise the hotbar, gates, `/name`, and the mod's search and Super route against the replacement helper with the actual key binding. Package 3a owns starting the laptop and native homes and restarting the laptop home on token rotation.
+
+## Known limits
+
+- No game start waits for a helper ack. A hello that arrives early can time out or receive `not_ready`, both retried at the normal pace, or receive `not_authorized` while an older nonce is still held and wait 30 s. A hung helper is recycled after 30 s from startup or 10 s after an unanswered packet once it has served. The next helper gets the current nonce and apps open once the mod reconnects. The game can start throughout.
+- A helper that needs over 30 s to serve is recycled. The startup timer bounds normal pre-listen work to 20 s. A kernel-level hang such as a stuck state folder can still keep a process from returning.
+- A helper frozen for 10 s after it starts serving can be recycled even if it would have thawed. The replacement reloads the home and journal and existing apps keep running.
+- **Review 1.** A helper that SIGKILL cannot end can hold the socket. Replacement attempts refuse to take a live socket and continue at the slow pace. The game can still start and there is still only one helper on the socket.
+- The file can lag the home by one write or throughout a disk failure. On restart without a game the helper serves the last saved home until the mod publishes again. A revision can repeat after a restart or return to 1 after a broken file. Views fetch the whole home after every hello and cursors die with their helper, so a view cannot mix pages from two homes.
+- If the initial state missed the 5 s cutoff, keep-foreground starts with the first packet containing that flag. A desktop that took focus before it is already in front.
 
 Apps still open from the world because the launch sends its nonce before Prism starts or the wrapper answers, the beat repeats it, and the view token is used by the helper for view authentication.
