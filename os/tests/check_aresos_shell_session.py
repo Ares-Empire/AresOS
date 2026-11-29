@@ -30,7 +30,6 @@ import sys
 from test_aresos_shell import shell
 shell.LOG.disabled = False
 shell.SYSTEMD_RUN = sys.argv.pop(1)
-shell.SYSTEMCTL = '/usr/bin/true'
 sys.exit(shell.main())
 """
 
