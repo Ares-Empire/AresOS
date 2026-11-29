@@ -568,8 +568,10 @@ numbers):
   - commit and push everything first, and record the pushed head;
   - then dispatch `gh workflow run "OS image" --ref pkg/365-home-black -f checks_only=true` and `-f check_build=build`.
     The build is a throwaway image, never published, and runs part E's image and VM checks;
-  - both runs' head SHAs must equal the pushed head. Watch them one after the other with
-    `gh run watch <id> --exit-status --interval 60`;
+  - both runs' head SHAs must equal the pushed head. Write both run ids and the head into the report, marked
+    pending, push that, and stop. Don't watch the runs inside the turn: each poll rereads the whole context, and
+    Codex is scarce (`mac-capacity`, 2026-11-30). The lead watches them from a shell loop and records the results;
+    a fresh short run fixes a failure;
   - at most two dispatches of each kind.
 
 **Left for a VM or the laptop,** listed in the report: the picture behind Prism's real sign-in window; a supervisor
