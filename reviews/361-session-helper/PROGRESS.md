@@ -148,6 +148,15 @@ The initial desktop run was stopped after its namespace denied subprocess access
 
 `git diff --check` and the Repo privacy pattern passed. No files over 500 MB are in `.work/`.
 
+### Step 3 hosted checks
+
+Waited for the R29 two-disk baseline rehearsal, run `46306373733`, to finish. Before each dispatch, `gh run list --limit 15` showed no active bench or two-disk rehearsal from another branch. Confirmed both workflow heads matched the pushed `3cba76766097484fc7728828ced42ace265816f9` and watched the build and then the bench with `gh run watch <id> --interval 60 --compact`.
+
+| Dispatch | Run | Head SHA | Result |
+|---|---|---|---|
+| `gh workflow run "OS image" --ref pkg/361-session-helper -f check_build=build` | [46317542598](https://github.com/Ares-Empire/AresOS/actions/runs/46317542598) | `3cba76766097484fc7728828ced42ace265816f9` | Success in 27m56s. `CHECK_BUILD_VM_PASSED`, including the supervisor credential checks and a real JVM through the wrapper gate. |
+| `gh workflow run "OS image" --ref pkg/361-session-helper -f check_build=bench -f bench_script=reviews/334a-bench-hosted/bench/session-health.json` | [46317575396](https://github.com/Ares-Empire/AresOS/actions/runs/46317575396) | `3cba76766097484fc7728828ced42ace265816f9` | Success in 53m7s. All six steps passed, including both `helper_health` checks with the runtime credential and the reboot between them. |
+
 ## Judgment calls
 
 - **JUDGMENT-CALL, 2b.** If the runtime file has a valid token and a mode other than `0600`, rewrite it atomically with the existing data and mode `0600` before starting the helper. This repairs the file while keeping the session credential inside the private runtime directory. Rotating for a mode error would invalidate the valid token. Dropping the repair later would take one condition and its test case.
