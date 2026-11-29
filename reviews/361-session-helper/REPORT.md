@@ -1,6 +1,17 @@
-# Package 361 progress
+# Package 361 report: the helper for the session (HOME-OUTSIDE package 1)
 
-## Done in step 1
+Brief: [briefs/361-session-helper.md](../../briefs/361-session-helper.md). Built by Codex gpt-6.2-sol (xhigh) in four steps (1, 2a, 2b, 3). Reviewed by a fresh Codex context after step 2a ([REVIEW-1.md](REVIEW-1.md), SAFE) and a fresh Claude Opus agent after step 3 ([REVIEW-2.md](REVIEW-2.md), SAFE). The lead folded the builders' handover into this report and added the local mod passes and review 2's two small corrections.
+
+**What the owner gets.** The app helper now lives for the whole session instead of one per game launch. The supervisor keeps it in sync with one state packet and a beat each second, and replaces it if it does not answer within 30 s of starting or goes silent for 10 s, at a pace that never stops for good. No game start waits for the helper. The helper saves the home to disk, learns the screens' names, and the view token is made once per session, kept in the supervisor's 0600 runtime file and handed only to the helper. The mod retries a `not_ready` answer at its normal 0.5 to 10 s pace instead of 30 s. Apps keep opening from the world throughout.
+
+## The two verifications
+
+- **labwc 0.9.6 offers `wl_output` version 4** and sends each output's name (the headless check, step 3). So the helper reads names, and package 3a's `screens` can use them.
+- **The refusal before a nonce is `not_ready`, and the mod retries it at its normal pace.** Built in the helper (step 1) and the mod (step 3), with shared examples both sides replay, `ShellClientTest`'s regression, and the headless check.
+
+## What changed
+
+### Step 1
 
 - **A and B.** The helper chooses managed or standalone startup. It applies validated state snapshots, acknowledges from the serving loop after listening, and keeps the legacy window-request barrier. A valid desktop hello receives `not_ready` while the launch is absent. The keep-foreground flag can arm once per nonce for the lifetime of the helper.
 - **D.** The Wayland connection and both initial round trips share one 5 s deadline. A separate startup timer covers the work through the first ack attempt.
@@ -8,14 +19,14 @@
 - **G.** The helper binds outputs up to version 4. It records version 4 names by object ID and removes them when the global disappears.
 - At the end of step 1 the supervisor still used standalone mode and kept the home in memory. The in-repo development launcher, the documented `hub-try` route, the Tier 1 design and the existing headless rig use the standalone launch contract. The step 1 tests cover that path with a pipe and with no status FD, and exercise state packets on a standalone packet socket.
 
-## Done in step 2a
+### Step 2a
 
 - **A.** `Supervisor.start` reads the runtime file, settles the instance and inherited credential, and attempts adoption before starting the managed helper. The supervisor attempts the helper spawn before Prism, including starts that end in recovery or stopping. An adopted JVM is watched before the first packet and runtime rewrite. `automatic` is saved and restored, so the first packet can carry keep-foreground. The helper gets the absolute `Paths.state_dir/home.json` path and the status FD. The supervisor keeps that helper across game launches.
 - **B and C.** `helper_state` sends a live launch and world state independently. `sync_helper` sends changes on a new sequence, including the initial packet to each replacement. `beat_helper` sends the latest packet each second. `start_launch` calls `sync_helper` before Prism starts, and `on_jvm_start` calls it before replying to the wrapper. Both sends are non-blocking. The wrapper rig measures the time between that call and the stand-in's ack with one monotonic clock.
 - **D.** The loop fences status by socket object, drains to would-block on each wake, and drains again before recycle. Startup timeout, silence, exit and spawn failure each schedule a retry. `Runner.end_helper` closes the status socket and sends SIGTERM. The loop schedules SIGKILL and reaps via the pidfd. The helper also gets SIGKILL on supervisor death. The old six-second wait inside the event loop is gone.
 - **E.** The keeper `session` takes its filtered environment and explicitly adds the inherited `ARESOS_VIEW_TOKEN` for `supervise`. `Supervisor.start` removes it from its own environment before any child starts and holds it for explicit delivery to each helper. The wrapper drops any value inherited from Prism. The CI assertion expects a helper started without a launch nonce. The CI raw-text guard checks runtime credentials and the inherited token while the runtime file lacks one. Process assertion details are limited to PIDs and command lines. CI omits both credential fields from exported runtime metadata.
 
-## Done in step 2b
+### Step 2b
 
 - **E.** `Supervisor.start` makes the view token with `secrets.token_urlsafe(32)` when it creates the session instance. It atomically writes those two fields before attempting adoption or starting any child, preserving the other fields it read. A restarted supervisor reads the saved token and keeps it when it matches the helper's 43-character format. A missing or malformed token is replaced under the same instance, and a running game is adopted with its existing launch identity.
 - The session file is `aresos/desktop-runtime.json` relative to the runtime directory. It has mode `0600`. After launch or adoption, its fields are `instance`, `view_token`, `nonce`, `launch`, `mode`, `accepted`, `reported`, `failed`, `automatic`, `jvm_pid` and `jvm_ticks`. An initial write without a launch can contain only the session fields. Every normal runtime rewrite keeps `view_token` through game starts and retries.
@@ -23,18 +34,30 @@
 - CI compares the helper's token and home path against their expected values, verifies the runtime file mode, and checks Prism and Java for token absence. The credential guard reads the nonce and token from the runtime file and checks raw supervisor and Prism logs, wrapper output and status. Both credentials are omitted from the runtime export. The bench starts the keeper with a filtered environment, authenticates its probe from the runtime file and checks that file's credentials before exporting journal output. The bench's token sidecar has been removed.
 - **Review 1.** The guardian-loop rig drops the first ack for a new nonce and sends readiness ahead of the ack. A subsequent window report shows that the supervisor processed the early readiness while the stand-in holds the ack. The next beat repeats the same sequence. After the ack, the supervisor accepts a new readiness report from the same helper PID.
 
-## Done in step 3
+### Step 3
 
 - The mod treats a `not_ready` hello as an unavailable helper. The regression receives the shared refusal on its first connection and checks the normal retry, the accepted second hello and a completed open. The helper's example test replays both new fixtures and checks that it closes the refused connection.
 - `PYTHONDONTWRITEBYTECODE=1 python3 os/tests/check_aresos_shell_session.py` reached `HEADLESS_SHELL_SESSION_PASSED` twice. Labwc 0.9.6 offered `wl_output` version 4 and sent the output's name. The check covered the serving ack, a view and desktop hello, `not_ready`, nonce handover, read-only home publish and beats, the same-state helper restart and app launch, focus return to the app, `SIGUSR1` and managed status EOF.
-- **JUDGMENT-CALL, 3.** The headless rig uses a stand-in launcher and empty scope listing at the helper's systemd command boundary. The real helper starts Foot and observes its real window, while the compositor and bus stay private. Using the real user manager would require linking the session's manager socket into the rig. Checking scope creation here would require a separate manager or a VM. The hosted VM checks cover the real manager.
+- **JUDGMENT-CALL, 3.** The headless rig uses a stand-in launcher at the helper's systemd command boundary. Its scope listing runs the real `systemctl --user list-units` inside the rig's private runtime and bus, where it fails, so every launch's scope reads as unknown (review 2; an earlier no-op override of `SYSTEMCTL` was removed, since `LIST_SCOPES` is built at import). The real helper starts Foot and observes its real window, while the compositor and bus stay private. Using the real user manager would require linking the session's manager socket into the rig. Checking scope creation here would require a separate manager or a VM. The hosted VM checks cover the real manager.
 - The helper and supervisor docstrings describe the two-way status protocol and the saved home. HOME-OUTSIDE, LAPTOP-HOME and TEST-BENCH reflect the implemented handover, retry and credential rules. Starting the laptop and native homes remains package 3a's work.
 
-## Step 3 local mod verification blocked
-
-The laptop preflight checked before starting either dev script, then retried six times at five-minute intervals. Available memory ranged from 3,291,204 to 3,776,020 KiB against the 6 GiB requirement. On the sixth retry it was 3,371,740 KiB. The owner's game was running at every check. The preflight exited 75 before starting Gradle. Two full passes of `mod/dev/build.sh` followed by `mod/dev/client-test.sh --session` remain due. No client test ran or wrote review screenshots. The brief's resource fallback keeps this handover in place.
-
 Package 3a starts the laptop and native homes with the token and handles the laptop home's restart when the token changes.
+
+## Mod build and client tests
+
+Step 3's builder found the owner's game running and about 3.3 GiB free against the 6 GiB rule, six times, so it started neither dev script. The lead ran them once the game had closed, with a shell loop that retried every five minutes on exit 75 (never `--force`):
+
+| Pass | `mod/dev/build.sh` | `mod/dev/client-test.sh --session` |
+|---|---|---|
+| 1 | `BUILD SUCCESSFUL in 3m 1s`, `All 106 required tests passed` | `BUILD SUCCESSFUL in 16m 44s` |
+| 2 | `BUILD SUCCESSFUL in 1m 52s`, `All 106 required tests passed` | `BUILD SUCCESSFUL in 16m 41s` |
+
+The client suite's own checks passed in both passes, among them the hotbar, gates, `/name`, the mod's search, the 328 focus races and 333's open-app checks. The screenshots the suite rewrote in other packages' `reviews/` folders were restored.
+
+## Reviews
+
+- **[REVIEW-1.md](REVIEW-1.md)**, fresh Codex (gpt-6.2-sol xhigh, read-only), steps 1 and 2a at `fddfd445`: SAFE. Its should-fix, a dropped-ack loop test, was added in step 2b. Its known limit is below.
+- **[REVIEW-2.md](REVIEW-2.md)**, fresh Claude Opus agent (read-only), steps 2b and 3 and the whole package at `b6e65dad`: SAFE. Its should-fix, that the mod change had never been compiled and tested, is closed by the two passes above and by the Mod workflow on the pull request. Its known limit in the headless check was corrected by the lead: the no-op `SYSTEMCTL` override is gone (a one-line removal with no change in behaviour, since `LIST_SCOPES` is built at import), and the step 3 JUDGMENT-CALL now says what the check really does.
 
 ## Supervisor transitions and bounds
 
@@ -167,7 +190,7 @@ Waited for the R29 two-disk baseline rehearsal, run `46306373733`, to finish. Be
 - **JUDGMENT-CALL.** Keep the latest legacy window request if several arrive during the initial wait, matching the serving loop's existing single pending request. The supervisor uses one outstanding request. Supporting several would need a queue and a compositor barrier per request.
 - **JUDGMENT-CALL.** Read only a regular home file. Open without following a symlink and without waiting on a FIFO. Invalid entries go through the same quarantine path as malformed JSON, so a bad entry cannot redirect a helper's read. Allowing symlinks later would require defining which destinations the helper may read.
 
-## Not verified
+## Left for the owner's laptop or a VM pass
 
 The owner or a VM with the real game still needs to check each of these routes.
 
@@ -185,6 +208,7 @@ The owner or a VM with the real game still needs to check each of these routes.
 - A helper frozen for 10 s after it starts serving can be recycled even if it would have thawed. The replacement reloads the home and journal and existing apps keep running.
 - **Review 1.** A helper that SIGKILL cannot end can hold the socket. Replacement attempts refuse to take a live socket and continue at the slow pace. The game can still start and there is still only one helper on the socket.
 - The file can lag the home by one write or throughout a disk failure. On restart without a game the helper serves the last saved home until the mod publishes again. A revision can repeat after a restart or return to 1 after a broken file. Views fetch the whole home after every hello and cursors die with their helper, so a view cannot mix pages from two homes.
+- **Review 2 (test only).** The "incorrect mode" subtest in `ViewTokenTest` cannot tell the mode repair before the helper starts apart from adoption's later 0600 write. The code repairs it in the right place.
 - If the initial state missed the 5 s cutoff, keep-foreground starts with the first packet containing that flag. A desktop that took focus before it is already in front.
 
 Apps still open from the world because the launch sends its nonce before Prism starts or the wrapper answers, the beat repeats it, and the view token is used by the helper for view authentication.
