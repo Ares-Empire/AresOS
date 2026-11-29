@@ -1040,6 +1040,11 @@ next changed), `os/ci/vm.py`, `os/packages.lock.json`, the image's `rc.xml`. **F
 lock's shape changed (`patch` to `patches`) and the NEVRA and pins moved; a rule written for `aresos1` must be
 re-aimed at `aresos2`: R29 carries this package (release plan, 2026-11-21) and gates its cut.
 
+**R30, not R29 (2026-11-29, the lead):** R29's cut checks were dispatched without this package (the owner's decision of
+29 Nov: R29 no longer waits for Deskflow). R29 keeps 311's `aresos1` pin; `aresos2` and the Deskflow RPM reach the laptop
+with R30. The notes above that say "R29 carries this package" now read R30. `os/tests/test_r29_image.py` keeps its
+name and its B321 rows as built; whether they move to R30's names is `linux-aresos`'s call at R30's release.
+
 ## For linux-hub
 
 | File | Commit | Why |

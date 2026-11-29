@@ -1,6 +1,6 @@
 # 321: Deskflow (c), the input portal in the image and usable every day
 
-**Status:** brief written Saturday 2026-11-21 by `linux-desktop` (a Claude Fable agent). Review: one Codex cross-review and one targeted recheck (below). Builders: one fresh Claude Opus agent per step (the design calls are made here, and each step works against this brief and 316's tests). Final review before the laptop: a fresh Claude Fable agent (the backend sees every keystroke, and it is the last review before the owner's laptop). Rides R29 if all four of B331 item 6's cut conditions hold before the cut is dispatched, otherwise R30 (the R29 note below); the release work is `linux-aresos`'s.
+**Status:** brief written Saturday 2026-11-21 by `linux-desktop` (a Claude Fable agent). Review: one Codex cross-review and one targeted recheck (below). Builders: one fresh Claude Opus agent per step (the design calls are made here, and each step works against this brief and 316's tests). Final review before the laptop: a fresh Claude Fable agent (the backend sees every keystroke, and it is the last review before the owner's laptop). Rides R30: R29's cut checks were dispatched on 2026-11-29 without it, so R29 keeps 311's `aresos1` pin (the R29 note below). It merges to `main` once all four of B331 item 6's conditions hold, as R30's first piece; the release work is `linux-aresos`'s.
 
 Codex brief review: BLOCKED with twelve findings (`reviews/321-deskflow-image/BRIEF-REVIEW.md`), folded in on 2026-11-21 by a fresh Claude Fable agent.
 
