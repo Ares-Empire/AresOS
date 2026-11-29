@@ -133,29 +133,55 @@ class BuildToolsTest(unittest.TestCase):
                 registry_auth.create()
             write.assert_not_called()
 
-    def test_r29_publish_script_checks_the_exact_job_and_stops_before_credentials(self):
+    def test_r29_publish_script_checks_the_exact_job_and_its_gates_before_credentials(self):
         branch = registry_auth.BASELINE_BRANCH
-        env = dict(GITHUB_ACTIONS='true', REHEARSAL_PACKAGE='331', REHEARSAL_MODE='publish-29', GITHUB_JOB='release-29',
-                   GITHUB_REPOSITORY='Ares-Empire/AresOS', GITHUB_REF_NAME=branch, GITHUB_REF='refs/heads/' + branch,
-                   GITHUB_EVENT_NAME='workflow_dispatch')
         with tempfile.TemporaryDirectory(dir=ROOT/'os/tests') as directory:
             root = pathlib.Path(directory)
-            fake_guard = root / 'python3'
-            fake_guard.write_text('#!/bin/bash\n[[ "$*" == "os/ci/rehearsal_guard.py publish-ci 0" ]] || exit 2\necho FIXTURE_GUARD\n')
-            fake_guard.chmod(0o755)
-            for wrong in ({}, {'GITHUB_REF': 'refs/tags/' + branch}, {'GITHUB_REF': 'refs/heads/' + branch.upper()},
+            calls = root / 'calls'
+            env = dict(GITHUB_ACTIONS='true', REHEARSAL_PACKAGE='331', REHEARSAL_MODE='publish-29', GITHUB_JOB='release-29',
+                       GITHUB_REPOSITORY='Ares-Empire/AresOS', GITHUB_REF_NAME=branch, GITHUB_REF='refs/heads/' + branch,
+                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA='a' * 40, GH_TOKEN='fixture-token', RUNNER_TEMP=str(root),
+                       PATH=str(root), FIXTURE_CALLS=str(calls))
+            # Stand-ins for every command publish.sh may reach. The guard and the gates answer as the fixture says;
+            # any other command logs itself and stops the script, so nothing past the first one runs.
+            stand_ins = {
+                'python3': 'case "$*" in\n'
+                           '  "os/ci/rehearsal_guard.py publish-ci 0") echo FIXTURE_GUARD; exit "${FIXTURE_GUARD_EXIT:-0}" ;;\n'
+                           '  "-B os/ci/release29_gates.py prospective evidence") exit "${FIXTURE_GATE_EXIT:-0}" ;;\n'
+                           'esac\nexit 2\n',
+                'jq': 'echo "${FIXTURE_DIFF:-passed}"\n',
+            }
+            for name in ('python3', 'jq', 'mkdir', 'sudo', 'skopeo', 'gh', 'cosign', 'podman'):
+                stub = root / name
+                stub.write_text('#!/bin/bash\necho "' + name + ' $*" >> "$FIXTURE_CALLS"\n' + stand_ins.get(name, 'exit 3\n'))
+                stub.chmod(0o755)
+
+            def publish(**changes):
+                calls.write_text('')
+                result = subprocess.run(['/bin/bash', 'os/ci/publish.sh'], cwd=ROOT, capture_output=True, text=True,
+                                        env=env | changes)
+                return result, calls.read_text().splitlines()
+
+            for wrong in ({'GITHUB_REF': 'refs/tags/' + branch}, {'GITHUB_REF': 'refs/heads/' + branch.upper()},
                           {'REHEARSAL_PACKAGE': '42'}, {'REHEARSAL_MODE': 'dry-run-29'},
                           {'GITHUB_JOB': 'release-29-authorize'}, {'GITHUB_ACTIONS': 'false'}):
                 with self.subTest(wrong=wrong):
-                    # No executable besides the guard can be reached through this PATH.
-                    result = subprocess.run(['/bin/bash', 'os/ci/publish.sh'], cwd=ROOT, capture_output=True, text=True,
-                                            env=env | {'PATH': str(root)} | wrong)
-                    self.assertEqual(result.returncode, 1, result)
-                    if wrong:
-                        self.assertEqual(result.stdout, '')
-                    else:
-                        self.assertEqual(result.stdout.strip(), 'FIXTURE_GUARD')
-                        self.assertIn('prospective shipment checks before publishing', result.stderr)
+                    result, ran = publish(**wrong)
+                    self.assertEqual((result.returncode, result.stdout, ran), (1, '', []), result)
+            guard = 'python3 os/ci/rehearsal_guard.py publish-ci 0'
+            gate = 'python3 -B os/ci/release29_gates.py prospective evidence'
+            diff = 'jq -r .status evidence/image-diff/result.json'
+            for changes, expected in (({'FIXTURE_GUARD_EXIT': '1'}, [guard]),
+                                      ({'FIXTURE_DIFF': 'stopped'}, [guard, diff]),
+                                      ({'FIXTURE_GATE_EXIT': '1'}, [guard, diff, gate])):
+                with self.subTest(refused=changes):
+                    result, ran = publish(**changes)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(ran, expected)
+            # With every gate passing, the first command after them prepares the registry credentials.
+            result, ran = publish()
+            self.assertEqual(result.returncode, 3)
+            self.assertEqual(ran, [guard, diff, gate, f'mkdir -m 0700 {root}/aresos-29-publish'])
 
 
 if __name__=='__main__':
