@@ -17,7 +17,8 @@ step 2a starts. **Timing:** R30. Nothing merges into `os/` or `mod/` before R29 
 **Builder:** Codex `gpt-6.2-sol` `xhigh`, one fresh run per step. The work is rules, a small protocol and tests on a
 well-mapped code base. If a step needs two fix rounds on the same race, the lead switches it to a stronger model.
 **Review:** a fresh read-only Codex context after the last step.
-**This brief's reviews:** `BRIEF-REVIEW-1.md` and `BRIEF-RECHECK-2.md` in `reviews/361-session-helper/`.
+**This brief's reviews:** `BRIEF-REVIEW-1.md`, `BRIEF-RECHECK-2.md`, `BRIEF-RECHECK-3.md` and `BRIEF-RECHECK-4.md` in
+`reviews/361-session-helper/`.
 
 **Branch `pkg/361-session-helper`, worktree `~/AresOS-361-session-helper`,** from `main` at `ebc117e8`.
 
@@ -36,8 +37,9 @@ B, C, D and F follow from these. Where a case seems open, decide it by them and 
 3. **An ack means "applied and serving".** The helper writes acks only from its serving loop, after it applied the
    packet, and never before its socket listens.
 4. **Two facts, both read from acks.** *The helper has the nonce:* it acked a packet made at or after the last nonce
-   change; starts (C) and readiness lines (B) wait on this. *The helper is alive:* no packet stayed unanswered for
-   10 s; otherwise it is replaced (D), whatever state it is in.
+   change; starts (C) and readiness lines (B) wait on this. *The helper is alive:* a new helper acked within 30 s of
+   its start, and since then no packet stayed unanswered for 10 s; otherwise it is replaced (D), whatever state it
+   is in.
 5. **No loop waits on something slow.** The helper writes the home's file on a thread (F), the supervisor ends a
    helper without waiting for it (D), and a start waits for the helper at most 3 s (C).
 
@@ -187,8 +189,14 @@ Two starts wait, each as one continuation:
 **A game started from Prism's own window (`on_jvm_start`):**
 - The gate decides and accepts as today: a launch of its own with a new nonce ("Started from Prism by hand"), or the
   supervisor's launch reused. Then it calls `sync_helper()`.
-- The deadline is `launch.authorized + START_SYNC_WAIT`. The gate sets `authorized` for a new and a reused launch
+- The deadline is the earlier of `launch.authorized + START_SYNC_WAIT` and `asked + ASK_TIMEOUT - ASK_MARGIN`.
+  `asked` is the monotonic time the loop read the wrapper's `jvm_start`; `ASK_MARGIN = 2.0` s. The wrapper's 10 s
+  covers the gate's own checks too, so when they were slow the wait shrinks, and when they took past
+  `asked + ASK_TIMEOUT - ASK_MARGIN` the answer goes at once. The gate sets `authorized` for a new and a reused launch
   alike, so a reused launch gets its own 3 s from the gate, however long its Prism start waited.
+- **Due answers go first.** Continuations whose time has come run at the start of `tick()`, before any other work,
+  and again at its end. `Loop.run` also runs them before it dispatches each ready event, and wakes for the earliest
+  deadline through `pending()`.
 - With `helper_has_nonce()`, or with no helper, it answers at once.
 - Otherwise it defers the answer, the way a `save` answer comes later (`ask_save`, `save_op`). `on_jvm_start` takes a
   `done` callback; `Loop.handle` returns nothing for a deferred `jvm_start` and sets `peer.wrapper` and
@@ -198,17 +206,27 @@ Two starts wait, each as one continuation:
 - A wrapper whose connection ends during the wait cancels it: nothing is sent, and today's lost hand-off rule follows
   (`on_wrapper_gone`, `LOST_HANDOFF_WAIT`).
 - `START_SYNC_WAIT` stays at most half the wrapper's socket timeout (`Supervisor.__init__` in `aresos-desktop-java`,
-  `timeout=10.0`; past it the start is refused before Java runs). Name that number `ASK_TIMEOUT`; a test keeps the
-  two in that relation, as one already does for `WRAPPER_STOP_WAIT`.
+  `timeout=10.0`; past it the start is refused before Java runs). Name that number `ASK_TIMEOUT`; a test keeps
+  `START_SYNC_WAIT <= ASK_TIMEOUT / 2` and `START_SYNC_WAIT + ASK_MARGIN < ASK_TIMEOUT`, as one already does for
+  `WRAPPER_STOP_WAIT`.
 
 ### D. A helper that fails or goes silent is replaced, for ever
 
-- **Silence.** `helper_waiting` is the time of the first packet sent, or tried, since the running helper's last
-  counted ack. Any counted ack clears it; the first packet to a new helper starts it. At
-  `helper_waiting + HELPER_SILENT` (`HELPER_SILENT = 10.0` s) the helper is recycled. This one clock covers a start
-  that hangs before the socket listens, a helper that never applies a state, and one that hangs later. `Loop.run`
-  handles every waiting event before `tick()`, so an ack already in the socket is read first: the supervisor's own
-  stall never counts as the helper's silence.
+- **A new helper's start.** It has `HELPER_FIRST_ACK = 30.0` s from its spawn for its first counted ack, or it is
+  recycled. Before it listens it does bounded work: the first-state wait (`FIRST_STATE_WAIT`, 5 s), the first
+  catalogue scan (up to 3 s), the compositor (up to 5 s), systemd's scope listing (`SCOPE_TIMEOUT`, 5 s) and the home
+  file's read. List every step before `listen()` with its bound in the report. A step without a bound gets one, or
+  moves after `listen()` (the helper then serves while it finishes); no step before `listen()` may wait without a
+  bound. A test keeps `HELPER_FIRST_ACK` at least 1.5 times the sum of those bounds, so a slow but working start is
+  never recycled, and a recycled one is only a hung one.
+- **Silence.** After the first counted ack, `helper_waiting` is the time of the first packet sent, or tried, since
+  the running helper's last counted ack. Any counted ack clears it. At `helper_waiting + HELPER_SILENT`
+  (`HELPER_SILENT = 10.0` s) the helper is recycled. This covers a helper that stops applying states and one that
+  hangs later.
+- **Read every ack before judging.** `on_helper_status` reads every packet waiting in the socket, in order, until a
+  read would block, before it returns; today it reads one per wake (`Loop.on_helper_status`). So an ack queued behind
+  a `windows` report is counted before `tick()` judges silence, and the supervisor's own stall never counts as the
+  helper's.
 - **A recycle** never waits:
   - one log line with the reason, never a nonce;
   - `Runner.end_helper(kill_at)` closes the status socket and sends SIGTERM. SIGKILL follows at `kill_at` from
@@ -340,7 +358,8 @@ One line each; step 3 updates the note. Those without a note's name are in HOME-
   views anyway, and refuses desktops with `not_ready`.
 - "A new launch's nonce is in the helper before the game can use it": the wait ends after 3 s (C).
 - "Each packet is acknowledged ... sends again each second until then": the state is sent every second for as long
-  as the helper runs; an ack means applied and serving; 10 s without one replaces the helper.
+  as the helper runs; an ack means applied and serving; a new helper has 30 s for its first ack, and after that 10 s
+  without one replaces it.
 - "Until a nonce arrives, a desktop hello is refused", with its "To verify": the refusal is `not_ready`, which the
   mod retries at its normal pace. Before, the mod retried every refusal, but only after 30 s.
 - "Its life is the supervisor's": the managed helper also exits when its status socket closes.
@@ -365,14 +384,18 @@ Each step leaves a desktop where apps open from the world; its last line says wh
 1. **The helper:** A's helper part, B's helper part, F and G, with their unit tests.
    *Apps still open:* the supervisor still passes a nonce, so the helper runs standalone and the session is
    unchanged. No `ARESOS_SHELL_HOME_FILE` is passed yet, so no file is written.
-2a. **One helper, kept in sync and replaced:** A's supervisor part, B's supervisor part, D, and the one `checks.py`
-   line E names. The stand-in helpers under the real supervisor learn to ack the packet: `FAKE_HELPER` in
+2a. **One helper, kept in sync and replaced:** A's supervisor part, B's supervisor part, D, the one `checks.py`
+   line E names, and E's credential guards: `ARESOS_VIEW_TOKEN` in the supervisor's `PRIVATE_ENVIRONMENT` and the
+   wrapper's `DROPPED`, failure messages without environments, and the raw-text check in `checks.py`. Until 2b
+   makes the runtime token, the supervisor hands a token it inherited (the bench's) to the helper only, explicitly,
+   so the bench's probe keeps working and the token reaches no other child. The stand-in helpers under the real supervisor learn to ack the packet: `FAKE_HELPER` in
    `test_aresos_desktop.py`, `HELPER` in `test_aresos_guardian_loop.py`, and `FakeRunner`, which acks at once unless
    a test says otherwise. `linux-aresos` reads this brief before this step starts.
    *Apps still open:* the nonce reaches the helper by packet when a launch is made, seconds before the game can say
    hello. The step that removes launch-driven starts also removes today's restart cutoff, so no failure leaves the
    session without a helper.
-2b. **The start waits, and the token:** C, and E with its CI and bench changes.
+2b. **The start waits, and the token:** C, and the rest of E: the runtime token replaces the inherited one, with
+   its CI and bench changes.
    *Apps still open:* this step only adds a wait of at most 3 s and a variable the game never sees.
 3. **Together:** the mod's `not_ready` handling, the headless check, the hosted runs, the docs and the report.
    *Until this step* the mod retries a `not_ready` after 30 s. It meets one only after C's fallback or the 5 s
@@ -399,12 +422,16 @@ Cases that are easy to miss:
     passes the helper's own packet check;
   - `helper_has_nonce()` is false after `launch: null` with a lost ack and the launch reused, and for an ack from an
     older helper's socket or seq;
-  - a helper that never acks, and one that stops after its first ack, are each recycled 10 s after the first
-    unanswered packet; an ack that waited through a long gap between two `tick()` calls prevents it;
+  - a new helper that never acks is recycled 30 s after its spawn, and not before; one that stops after its first
+    ack is recycled 10 s after the first unanswered packet; an ack that waited through a long gap between two
+    `tick()` calls prevents it, also when a `windows` report sits in the socket ahead of it;
+  - an inherited token reaches the helper and no other child;
   - a recycle calls no wait, and SIGKILL goes out before the next start, also while a cover is ending;
   - a spawn error and a recycle count once each; retries go on with no launch.
 - **Step 2b:**
   - nothing moves a continuation's deadline; it runs once; a reused launch's counts from the gate;
+  - gate checks made slow (7 s of the wrapper's 10): the answer goes by `asked + 8 s`; checks slower than 8 s: it goes
+    at once; a due answer runs before a queued event's handler;
   - a Prism start dropped by a stop, by a replacement, and by the gate accepting a game first; `home_busy()` during
     the wait; a stop during a deferred gate answer; a wrapper that leaves during it;
   - the token's first write keeps the other runtime fields.
@@ -442,8 +469,8 @@ client:
 (`ShellClient.run`). A hello refused with `not_ready` counts as an unavailable helper instead: state `UNAVAILABLE`
 and the normal backoff (0.5 s, doubling to 10 s). In `ShellClientTest`, the real `ShellClient` runs against
 `FakeHelper`: the first hello gets the reply in `desktop-hello-not-ready-reply.json`, the second is accepted. The
-client is `UNAVAILABLE` in between; its second hello comes inside the normal backoff; and an `open` asked meanwhile
-completes. The helper's own example test shows that the real helper sends exactly that reply. Then
+client is `UNAVAILABLE` in between, and its second hello comes inside the normal backoff. `ShellClient.open` fails
+at once while disconnected, so the test asks for an `open` after the second hello, and it completes. The helper's own example test shows that the real helper sends exactly that reply. Then
 `mod/dev/build.sh` and `mod/dev/client-test.sh --session`, two full passes, both green. The client suite and the
 mod's unit tests show the hotbar, gates, `/name`, the mod's search and its `shell_search` handling still work;
 neither reaches a real helper.
@@ -470,9 +497,11 @@ Low harm under the bar. Copy them into the report, each with its reason:
   supervisor's input checks run meanwhile.
 - **A wrapper whose connection ends during the deferred answer** (Prism's Kill button, a wrapper that dies; at most
   3 s, normally milliseconds) follows today's lost hand-off rule and can end in recovery, though Java never ran.
-- **A helper that needs over 10 s to start** is recycled and tried again. `build` waits up to 3 s for the first
-  catalogue scan, 5 s for the compositor and 5 s for systemd: they add up to that only when both stall, or when the
-  state folder hangs (which stops the start at `shell.log` today too).
+- **A helper that needs over 30 s to start** is recycled and tried again. Every step before `listen()` is bounded
+  (D), so only a hang does that, for example a state folder that hangs (which stops the start at `shell.log` today
+  too).
+- **One handler that blocks the loop** longer than `ASK_MARGIN`, for example two gate checks back to back, each near
+  its own limit, can still make a waiting wrapper time out, as it can today.
 - **A helper the system freezes for 10 s** (memory pressure) is recycled though it would have come back. Its
   replacement reads the journal and the home file again; no app is restarted.
 - **A helper that SIGKILL cannot end** (stuck in the kernel) keeps the socket, so each new helper refuses to start
