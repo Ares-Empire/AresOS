@@ -1223,6 +1223,12 @@ class ContractExamplesTest(ViewBase):
             received = self.send(helper, conn, fixture(stem + '-request'))
             self.assertEqual(received, fixture(reply or stem + '-reply'))
 
+        helper = self.start(nonce=None)
+        peer = Conn()
+        helper.connected(peer)
+        request(peer, 'desktop-hello-not-ready')
+        self.assertTrue(peer.closing)
+
         helper = self.start(tracked=True)
         helper.cursor_key = bytes(32)
         desktop = self.desktop(helper)
