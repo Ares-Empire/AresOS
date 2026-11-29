@@ -1194,7 +1194,7 @@ it.
 |---|---|---|
 | 1 | The world's hotbar, gates, `/name`, the mod's search and Super's route to it, with any helper that replaces the first. | Under a running world: kill the helper; replace the supervisor; start the game from Prism's own window. Each time the mod's next hello is accepted and a hotbar click opens an app. A restart after a crash still waits below the app in front. |
 | 2 | Opening from the world against a helper without `activate_app`. The laptop home's 1.2 view. | The mod against a 1.2 helper sends `open_app`. The 1.2 example messages pass unchanged. |
-| 3a | All that the laptop home does today. | Its tests pass unchanged after the split. No surface, slot or typing line is removed. |
+| 3a | All that the laptop home does today. | Its tests pass after the split, unchanged but for one harness line (B362). No surface, slot or typing line is removed. |
 | 6 | Super over an awake world when the native search is absent, silent or hung. | Kill the native home: Super reaches the mod's search. Stop it mid-search: the alive beat ends it within seconds, and then Super does. The recovery key ends it with the supervisor stopped. |
 | 7 | A launcher at every moment, and the way back. | With the native home killed, and again with it stopped (hung), a change to a normal style is refused with one line. In OFF, `world on` from the recovery terminal starts the world. With Minecraft's pin file made unreadable, a boot in a normal style still shows the home. |
 | 4 | The world's own hotbar, untouched. | The mod's tests. The old view's slots, clock and battery leave only in this package. |
@@ -1251,10 +1251,10 @@ possible later as a setting if he changes his mind.
 - **Only 3b2 waits for the monitor work.** The search needs 23c's Super step alone: the key binding and
   `aresos-desktop search`. If 23c is later, `linux-aresos` pulls that step forward. With two screens the search's
   app opens on the home output only once 23c places windows.
-- **Who takes the laptop home over.** It belongs to `linux-laptop-home` today (`docs/HUB-HANDOFF.md:120`). This
-  note's choice: `linux-laptop-home` splits the 2,637-line file into modules as its hand-over step, then
-  `linux-desktop` leads the program and the hub leads its content modules. The three leads confirm that before
-  package 3a's brief. Two leads in one file would be a merge hazard.
+- **Who takes the laptop home over.** Done in B362 (merged 2026-11-29), as 3a's first step: `linux-desktop` split
+  the 2,636-line file into the package `aresos_home` (`/usr/lib/aresos-home/`), with `linux-laptop-home` paused
+  (board T531) and the hub agreeing. `linux-desktop` leads the program, its entry and the `look` and `pictures`
+  modules; the hub leads `helper`, `finder`, `town` and `paint`. One lead per module avoids the merge hazard.
 - Package 1 changes when the helper starts, so it touches 23c's plan. `linux-aresos` reads it first.
 - Every `rc.xml` change goes to `linux-aresos` first, as always. This note adds one: the recovery key's third action
   (6). Clicks on a bare desktop are off since package 329.

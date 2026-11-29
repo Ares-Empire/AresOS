@@ -153,6 +153,11 @@ The lead supplied the baseline guard runs and the anonymous-growth criterion aft
 
 `helper`, `finder`, `town` and `paint` belong to the hub. They may import desktop `look` and `pictures`. The desktop modules have no hub imports. The whole `build_scene` stays in `town`, and the old clock and battery drawing stay with the hotbar and finder in `Painter`. The core owns battery reading. Importing `helper` or `town` from another program can load OpenSSL through `asyncio`. The entry sets its `ssl` sentinel before `asyncio`, and `finder` stays independent of the package.
 
+## Reads before merge (2026-11-29)
+
+- **`linux-hub`, its four modules at `8846a8d2`: reads clean.** The map matches the agreement; nothing blocks B361 (no shared file; views still get `revision` as a string, `helper.py`'s `HelperView`) or package 6 (`finder` stays free of the package). Package 6's brief takes the note that any program importing `helper` sets the `ssl` sentinel before `asyncio`.
+- **`linux-aresos`, the `os/` diff at `8846a8d2`: clean, may merge now.** It checked the pinned directories and seven files with owners and modes, no `/usr/libexec/__pycache__`, the import-origin probe, the decoy test from `/` with both `PYTHONPATH` forms, MODULES forced to the front, `take_token` still clearing the token and `LD_PRELOAD`, and the one harness line. Standard-library imports before that line still follow `PYTHONPATH`: the same user's environment, not a boundary, and unchanged by the split. R29's gates bind to the merge base `ebc117e8`, so this rides R30. The decoder-probe nit stays out of this package; `linux-aresos` fixes it when it next touches `image-checks.sh`.
+
 ## Open questions
 
 None for package 362.
