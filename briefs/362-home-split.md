@@ -103,7 +103,7 @@ Notes on the map:
 - **The old view's clock and battery drawing stay in `Painter`,** with its hotbar and typing line. All four leave
   together with packages 4 and 6 (section 4, "What changes in it"), and they draw with the town's colours and
   stage. The battery *reading* is the desktop's, in the core. The desktop's status icons are new code in the bar
-  (package 4). See the open question at the end.
+  (package 4). See "Decided by the lead" at the end.
 - **The core holds the window program, not just a few lines.** `APP_ID` must stay in the entry, and both
   `LaptopHome.run` and `place_window` use it. `run` must stay in the entry, because the headless harness replaces
   `load_gui` on the entry (below). Package 3a's next step reshapes the surfaces anyway (one per output, no
