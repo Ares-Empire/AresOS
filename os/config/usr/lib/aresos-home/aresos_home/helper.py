@@ -14,6 +14,8 @@ from .pictures import read_regular
 
 
 PROTOCOL = 'aresos-shell/1.2'
+HOME_PROTOCOL = 'aresos-shell/1.3'
+RECONNECT_DELAYS = (0.5, 1, 2)
 CAPABILITIES = ['views', 'home_state', 'apps_running', 'apps_changed', 'app_state', 'list_apps', 'list_paging',
                 'app_details', 'open_app']
 MAX_MESSAGE = 64 * 1024
@@ -111,8 +113,9 @@ def launch_result(reply):
 
 
 class HelperPeer:
-    def __init__(self, reader, writer):
+    def __init__(self, reader, writer, *, protocol=PROTOCOL, events=None):
         self.reader, self.writer = reader, writer
+        self.protocol, self.events = protocol, events or {}
         self.prefix = os.urandom(8).hex()
         self.serial = 0
         self.requests = {}
@@ -124,7 +127,7 @@ class HelperPeer:
     def send(self, op, **fields):
         self.serial += 1
         request_id = f'{self.prefix}-{self.serial}'
-        message = dict(protocol=PROTOCOL, id=request_id, op=op, **fields)
+        message = dict(protocol=self.protocol, id=request_id, op=op, **fields)
         self.writer.write(json.dumps(message).encode() + b'\n')
         return request_id
 
@@ -142,10 +145,12 @@ class HelperPeer:
             if not line.endswith(b'\n') or len(line) > MAX_MESSAGE:
                 raise ValueError('invalid helper message')
             message = json.loads(line)
-            if message.get('protocol') != PROTOCOL:
+            if message.get('protocol') != self.protocol:
                 raise ValueError('incompatible helper')
             event = message.get('event')
-            if event == 'apps_running':
+            if self.events and event in self.events:
+                self.events[event](message)
+            elif event == 'apps_running':
                 self.running = [app_id for app_id in message['apps'] if valid_id(app_id)]
                 running_changed(self, self.running)
             elif event in ('home_changed', 'apps_changed'):
@@ -183,17 +188,7 @@ class HelperPeer:
                 raise ValueError('invalid helper cursor')
 
 
-class HelperView:
-    """The socket and its timeouts run on one worker. All page state is published on the GTK thread."""
-
-    def __init__(self, socket_path, instance, token, home_path, publish, schedule):
-        self.socket_path, self.instance, self.token = socket_path, instance, token
-        self.home_path, self.publish, self.schedule = home_path, publish, schedule
-        self.focused = False
-        self.connected_peer = None
-        self.peer = None
-        self.kept_home = None
-
+class _HelperWorker:
     def start(self):
         self.loop = asyncio.new_event_loop()
         self.task = self.loop.create_task(self.run())
@@ -218,8 +213,19 @@ class HelperView:
         self.loop.call_soon_threadsafe(self.task.cancel)
         self.thread.join(timeout=2)
 
+
+class HelperView(_HelperWorker):
+    """The socket and its timeouts run on one worker. All page state is published on the GTK thread."""
+
+    def __init__(self, socket_path, instance, token, home_path, publish, schedule):
+        self.socket_path, self.instance, self.token = socket_path, instance, token
+        self.home_path, self.publish, self.schedule = home_path, publish, schedule
+        self.focused = False
+        self.connected_peer = None
+        self.peer = None
+        self.kept_home = None
+
     async def run(self):
-        delays = (0.5, 1, 2)
         attempt = 0
         while True:
             try:
@@ -247,7 +253,7 @@ class HelperView:
                 pass
             if attempt == 0:
                 self.schedule(self.publish, None, {'helper': False}, None)
-            await asyncio.sleep(delays[min(attempt, len(delays) - 1)])
+            await asyncio.sleep(RECONNECT_DELAYS[min(attempt, len(RECONNECT_DELAYS) - 1)])
             attempt += 1
 
     async def sync(self, peer):
@@ -310,3 +316,77 @@ class HelperView:
             self.schedule(callback, result)
 
         asyncio.run_coroutine_threadsafe(ask(), self.loop)
+
+
+def check_screens(message):
+    screens = message.get('screens')
+    if not isinstance(message.get('world'), str) or not isinstance(screens, list) or len(screens) > 16:
+        raise ValueError('invalid screens event')
+    for screen in screens:
+        if (not isinstance(screen, dict)
+                or not isinstance(name := screen.get('name'), str) or not 1 <= len(name) <= 64
+                or not isinstance(screen.get('bar'), str)
+                or not all(isinstance(screen.get(key), bool) for key in ('home', 'world', 'covered', 'reserve'))):
+            raise ValueError('invalid screen entry')
+
+
+class HomeView(_HelperWorker):
+    """Read the helper's screen state and publish it on the GTK thread."""
+
+    def __init__(self, socket_path, instance, token, publish, schedule):
+        self.socket_path, self.instance, self.token = socket_path, instance, token
+        self.publish, self.schedule = publish, schedule
+
+    async def run(self):
+        attempt = 0
+        while True:
+            self.connected = False
+            try:
+                reader, writer = await asyncio.wait_for(
+                    asyncio.open_unix_connection(self.socket_path, limit=MAX_MESSAGE), 5)
+                await self.read_screens(reader, writer)
+            except (OSError, EOFError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                pass
+            if self.connected:
+                attempt = 0
+            self.schedule(self.publish, None)
+            await asyncio.sleep(RECONNECT_DELAYS[min(attempt, len(RECONNECT_DELAYS) - 1)])
+            attempt += 1
+
+    async def read_screens(self, reader, writer):
+        granted = None
+        kept = None
+
+        def screens(message):
+            nonlocal kept
+            check_screens(message)
+            # The reader can consume the first event before the hello's waiter resumes.
+            if granted is None:
+                kept = message
+            elif granted:
+                self.schedule(self.publish, message)
+
+        peer = HelperPeer(reader, writer, protocol=HOME_PROTOCOL, events={'screens': screens})
+        read = asyncio.create_task(peer.read(lambda *_: None))
+        hello = asyncio.create_task(peer.request(
+            'hello', major=1, minor=3, instance=self.instance, role='view', view='home',
+            token=self.token, capabilities=['views', 'screens'], requires=['views']))
+        try:
+            done, _ = await asyncio.wait((read, hello), return_when=asyncio.FIRST_COMPLETED)
+            if hello not in done:
+                await read
+            reply = hello.result()
+            if reply.get('ok') is not True or reply.get('minor') != 3:
+                raise ValueError('helper rejected home view')
+            capabilities = reply.get('capabilities')
+            granted = isinstance(capabilities, list) and 'screens' in capabilities
+            self.connected = True
+            if not granted or kept is not None:
+                self.schedule(self.publish, kept if granted else None)
+            kept = None
+            await read
+        finally:
+            read.cancel()
+            hello.cancel()
+            writer.close()
+            await asyncio.gather(read, hello, writer.wait_closed(), return_exceptions=True)
