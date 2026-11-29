@@ -16,7 +16,7 @@
 - `linux-desktop` — B321 Deskflow image integration, the look and window components and the desktop-side pieces of B332.
 - `linux-tools` — Control, Chrome capability packages 28/28a/28b, the R29 Chrome first-use handoff and owner trial.
 - `linux-laptop-home` — B334a hosted test bench and later B334 tiers, plus package 53's trial after 23c.
-- `linux-hub` — Minecraft home and mod, B333 open-app marks and activation, B332 home styles, B328 prototype trial and T364 sleeping-world study.
+- `linux-hub` — Minecraft home and mod (B333 and B343 merged for R29), the R30 pieces outside the game with `linux-desktop` (HOME-OUTSIDE), B328 prototype trial and T364 sleeping-world study.
 
 ## Owner decisions in force
 
@@ -101,4 +101,4 @@
 8. The later in-image updater verifies the workflow signature and signed release list, rejects older or foreign images and carries the tools for the next update. The first release arrives by the verified-folder route. Get a council and Fable review for the trust change.
 9. Add backups (26). Adopt Konsole with an opaque profile, keeping foot for recovery and covering the foot-dependent checks and the no-login-terminal decision.
    - If the image takes over the login terminal, start Konsole maximized and remove the owner's interim `.bashrc` hook that starts it from the first foot shell.
-10. Later, more app tools, Minecraft player stages, a Claude Code help terminal and a second AresOS design. Open follow-ups include the legacy installer picker pin and same-drive fallback media, existing-instance memory setting migration, and a full boot-to-home, app, shutdown and Windows-return trial.
+10. Later, more app tools, Minecraft player stages, [one-time code suggestions](docs/control/FEATURES.md#one-time-codes-suggested-when-needed-owner-2026-11-25), a Claude Code help terminal and a second AresOS design. Open follow-ups include the legacy installer picker pin and same-drive fallback media, existing-instance memory setting migration, and a full boot-to-home, app, shutdown and Windows-return trial.

@@ -6,19 +6,17 @@ Written Fri 2026-11-20 13:50 by `linux-hub` (Claude Opus 5.5), before a clear at
 
 ## Resume here
 
-Updated Sat 2026-11-21 22:31 (by `date`) by `linux-hub` (Claude Opus 5.5). R28 runs on the laptop since 18:00; the owner's first try-out and his answers are in the section below.
+Written Thu 2026-11-26 20:30 (by `date`) by `linux-hub`. The hub resumed on the owner's word (via `mac-capacity`, Thu 18:25): B333 and T528 in R29, then the R30 pieces outside the game. Nothing of the hub is running: no Codex job, no agent and no scheduled check-in.
 
-1. **B327 is merged** (PR142, `4dd5288b`): tutorial toasts off in the home, nothing breaks in Live, Build mode in the Esc menu, "Start a new home…", the Terminal's look, and the town keeper changes nothing with desktop mode off. Reviews: Codex `gpt-6.2-astra` NOT SAFE, fixed, `gpt-6.2-sol` recheck SAFE. It rides R29 (`linux-aresos` has the jar note).
-2. **B328 (look around without holding a button)** is on `pkg/328-look-around` (`~/AresOS-328-look-around`). Step 328a (the click leak, and the check of finding 5) runs on one Opus agent since 19:35. Then 328b (click to look), 328c (edge turning), 328d (switch and two-screen trial), one fresh agent each, as the week allows. Its final review: Codex Sol (Astra only for security, `mac-capacity` 2026-11-21).
-3. **The design note `docs/design/HOME-OUTSIDE.md` is READY** (B332): the home's parts outside the game. Fable 5.2 wrote and revised it on the API promo, $38.62 in all; reviews: Fable NOT READY, Codex NOT READY, four targeted Codex rechecks, the last READY (`reviews/332-outside-game-design/`). The owner answered its questions (T482–T485). `linux-desktop` leads its packages 3a/3b, 4 and 5 and writes their briefs.
-4. **Next for the hub, in order:**
-   - **Package 2 of the note:** open and active marks on the hotbar, and a left click brings an app back (`apps_state`, `activate_app`). It depends on no gate and can be briefed now.
-   - **Package 1** (the helper for the session) with `linux-aresos`; **package 6** (search outside).
-   - **The helper's log goes to tty1 on R28** (its stderr is inherited; nothing is recorded). Send it to the journal in the next hub package that touches `aresos-shell`.
-   - **T364, the sleeping-world study,** must pass the note's gates (section 13) before packages 7 and 9.
-   - **Boot-to-home timing (T362)** on the owner's next restart.
-5. **Budgets (Sat evening):** the Claude week and Codex are both over pace. One Opus agent and one Codex job at a time for this lead; Fable only on the API promo with `mac-capacity`'s go (about $120 left, expires 29 Nov 01:00).
-6. **Direct pushes to main are refused** by the auto-mode check, so docs travel in PRs.
+1. **Merged Thu 26 Nov, all for R29** (the cut comes after B321's Deskflow merge, likely Sat 28 Nov, `linux-aresos`):
+   - **B333** (PR150, `4038b149`): open apps in the hotbar with open, active and hidden marks; a left click brings an app back, a right click opens a new window (`aresos-shell/1.3`). The last blocker was the native ClickToLook check, which read the yaw one tick before Minecraft applied the queued motion (a test timing fault, not the product). Codex `gpt-6.2-sol` fixed it (`5a6bfb9b`, two green passes); RECHECK-7 SAFE.
+   - **B343** (PR177, `70364fa9`, board T528): in edge look, Up and Down tilt the view, and one tilt arrow wins over the top band; launch admission lists scopes with a one-second timeout. Brief review NOT READY (two-pass rule), fixed; build Codex `gpt-6.2-sol` `xhigh`; REVIEW-1 SAFE.
+   - **Design note 332, revision 4** (PR171, `84d7ca4c`, docs only): home styles. Rechecks 5 and 6; two package-12 notes are on the board (T557).
+   - `linux-aresos` read both `os/` diffs (CLEAN) and has both handoffs. **Jar pin for R29:** main `70364fa9`, Mod run 45884009751, jar `4846c24fbdd5fd69000bd68a4bac26a011aba6e3c6c8f8324852978aba00ab5f` (both builds match).
+2. **Next, after the cut (`mac-capacity`'s plan):** the R30 pieces outside the game with `linux-desktop`, following `docs/design/HOME-OUTSIDE.md`: the picture home and the world-off switch, the monitor behaviour, the bar over full-screen apps. `linux-desktop` leads packages 3a/3b, 4 and 5; the hub has package 1 (the helper for the session) with `linux-aresos`, package 2 (done: B333), package 6 (search outside), and T364's study for the note's gates (section 13).
+3. **Also open (board):** T486 (Alt+Tab then Esc leaves the world without keys), T515 (build and run-hub take the client-test lock), T362 (boot-to-home timing), T364 (sleeping world), T410 (review `linux-desktop`'s component study), and the owner's trial of the look modes (`hub-try --outputs 2`, now with Up/Down in edge).
+4. **Budgets (Thu 26 Nov):** the three AresOS leads share 55% of the Claude week; about 2% a day for the hub, one agent at a time, ask `mac-capacity` before any Fable agent. Codex is plentiful: every build and review today ran on Codex `gpt-6.2-sol`, no Claude agent.
+5. **How Codex ran today:** raw `codex exec` with the `CLAUDE*` variables unset (`~/aresync/TOOLS.md`, fallback), since AresOS keeps its own recipes until `codex-job` passes its Linux run. Ask reviewers for repo-relative links (CodeRabbit flagged that `path:line` links inside `reviews/` don't resolve on GitHub; low harm).
 
 ## Where things stand
 
