@@ -389,6 +389,31 @@ the reason. For this package, real harm includes:
 - its failure touching readiness, a latch or the world;
 - any change in what the old laptop home, a 1.2 view or the mod does.
 
+## Decided by the lead (2026-11-29)
+
+The answers to the questions below. Where a question waits on another lead, it says so; the builder follows what
+is recorded here when its step starts.
+
+1. **Which output:** the interim rule as written in part A (the world's window's output, else `eDP`, else the first).
+   23c and 3b2 replace it.
+2. **`wl_output` below version 4:** go ahead. `screens` is `[]` and the picture stays on the panel. If B361's step 3
+   reports a version below 4, the lead tells `linux-hub` and `linux-aresos` before step 2 starts.
+3. **B361's gaps:** (a) the "this start made a new token" flag: if B361's token step on main exposes one, step 3 uses
+   it; otherwise step 3 adds it in the supervisor, and `linux-aresos` reads it with diff 2. (b) `world` before any
+   state packet is `off` (`linux-hub` confirms with part A). (c) Step 1 may run before B361 merges.
+4. **A new entry:** yes, `/usr/libexec/aresos-home`, with `take_token` and `Allocator` moved to `process.py`, never
+   copied. Black needs none of the old entry's town, finder, decoder or fallback, and reshaping it would break B362's
+   compatibility surface for code that leaves anyway. Section 4's "the program grows out of the laptop home" still
+   holds at the level of the package: both entries use the same modules. The old entry and the helper's
+   `LAPTOP_HOME_APP_ID` retire together once packages 4 and 6 replace its hotbar and typing line.
+5. **The restart reset:** after 60 s of running, as B361's helper does.
+6. **The picture when unsure:** yes, it shows.
+7. **Part A's builder:** waits on `linux-hub` (asked 2026-11-29). Recommended: this package's builder, with
+   `linux-hub` confirming part A's text before step 2 and reading its diff.
+8. **The scope's form:** waits on `linux-aresos` (asked 2026-11-29), at the latest in its read of diff 1.
+9. **The memory gate:** relative to the laptop home in the same sitting is enough for 3a. An absolute guard follows
+   with package 7's measurement on the laptop.
+
 ## Questions for the lead
 
 1. **Which output does 3a's one entry name?** 23c's rule (any screen but the panel, the larger of two, a closed lid)
