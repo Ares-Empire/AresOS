@@ -131,8 +131,7 @@ reason.
 
 **The supervisor:**
 - **The snapshot.** `helper_state()` builds it. The **live launch** is `self.launch` when it is not `failed` and is
-  either `accepted` or has a Prism that has not exited (`prism_exit is None`, which includes a Prism start that
-  waits, C). A `Launch` kept after its end is not live. The packet's `launch` is the live launch, or `null`. Its
+  either `accepted` or has a Prism that has not exited (`prism_exit is None`). A `Launch` kept after its end is not live. The packet's `launch` is the live launch, or `null`. Its
   flag follows today's rule: `automatic` and no cover (`self.cover`). `launch` and `world` are independent: in
   `SETUP` with Prism open, `launch` carries the setup launch's nonce while `world` is `off`.
 
@@ -154,7 +153,8 @@ reason.
 - **Acks.** `on_helper_status` handles `ack` before its no-JVM return, as it does `windows`. An ack counts only for
   a seq sent to the running helper: from its first packet's seq to `helper_seq`. `helper_acked` is the highest one.
 - **`helper_has_nonce()`:** a helper runs and `helper_acked >= nonce_seq`. A cleared or changed nonce moves
-  `nonce_seq`, so an older ack proves nothing: after a lost ack for `launch: null`, a reused launch still waits.
+  `nonce_seq`, so an older ack proves nothing: after a lost ack for `launch: null`, readiness lines for a reused
+  launch still wait for a newer ack. Readiness lines are the only thing gated on this; no start waits (C).
 - **Fences.** Status lines count only from the socket of the helper that runs now (`Runner.helper_pipe`). An older
   helper's socket is read to its end and its lines are dropped; today they count (`Loop.on_helper_status`).
   `world_ready` and `heartbeat` count only while `helper_has_nonce()`: lines written before that ack belong to the
@@ -165,10 +165,12 @@ reason.
 - Right after a launch is made (`start_launch`) or accepted at the JVM gate (`on_jvm_start`: a launch of its own with
   a new nonce, "Started from Prism by hand", or the supervisor's launch reused), the supervisor calls `sync_helper()`.
   The state packet with the new nonce goes to the running helper at once, and the beat repeats it every second.
-- **Neither start waits for the ack.** Prism starts, and the wrapper is answered, as today. Reason: the mod's first
-  hello comes seconds after Java starts, and a helper that serves applies the packet within one pass of its loop. A
-  wait would only matter for a helper that does not serve, and that one is replaced within 10 s (D), its
-  replacement getting the nonce in its first packet. A bounded wait was tried in this brief's drafts, and each bound
+- **Neither start waits for the ack.** Prism starts, and the wrapper is answered, as today. Reason: a helper that
+  serves applies the packet within one pass of its loop, normally long before the mod's first hello. That hello
+  starts in Fabric's `AresOs.onInitialize`, before any world loads, but with no guaranteed delay; if it comes first,
+  the mod retries (B, step 3) and is accepted once a healthy helper has the nonce. A wait would only matter for a
+  helper that does not serve, and that one is replaced (D), its replacement getting the nonce in its first
+  packet. A bounded wait was tried in this brief's drafts, and each bound
   met the wrapper's own 10 s budget in a new way (`BRIEF-RECHECK-3.md`, `BRIEF-RECHECK-4.md`), for a race the beat,
   the recycle and the mod's retries already cover. The design note's "ack before the start" is the one rule this
   package does not build (see "Where this brief differs").
@@ -182,8 +184,8 @@ reason.
   catalogue scan (up to 3 s), the compositor (up to 5 s), systemd's scope listing (`SCOPE_TIMEOUT`, 5 s) and the home
   file's read. The compositor's bound is one 5 s deadline for connecting and the first listing together, not 5 s for
   each socket operation as today (`Wayland`). List every step up to the first ack with its bound in the report,
-  `main`'s log line after `listen()` included. A step without a bound gets one, or
-  moves after `listen()` (the helper then serves while it finishes); no step before `listen()` may wait without a
+  `main`'s log line after `listen()` included. A step without a bound gets one, or moves after the first ack and off
+  the serving loop (a thread), so it never delays serving; no step before `listen()` may wait without a
   bound. A test keeps `HELPER_FIRST_ACK` at least 1.5 times the sum of those bounds, so a slow but working start is
   never recycled, and a recycled one is only a hung one.
 - **Silence.** After the first counted ack, `helper_waiting` is the time of the first packet sent, or tried, since
@@ -370,8 +372,8 @@ Each step leaves a desktop where apps open from the world; its last line says wh
 2b. **The token:** the rest of E. The runtime token replaces the inherited one, with its CI and bench changes.
    *Apps still open:* this step only changes where a variable comes from that the game never sees.
 3. **Together:** the mod's `not_ready` handling, the headless check, the hosted runs, the docs and the report.
-   *Until this step* the mod retries a `not_ready` after 30 s. It meets one only from a helper that got no state
-   within its 5 s first-state cutoff.
+   *Until this step* the mod retries a `not_ready` after 30 s. It meets one from a helper that holds no nonce: one
+   that got no state within its 5 s first-state cutoff, or one whose state is `launch: null`.
 
 ## Tests and proof
 
@@ -414,8 +416,12 @@ numbers through the harness's `numbers`.
   packet carries the nonce, and a `status` request is answered within a second throughout.
 - **Step 2a, the JVM gate:** start the real wrapper from outside, as Prism's own window would (as `checks.py`,
   `desktop_jvm`, does). The wrapper is answered as today, and the stand-in helper gets a state packet with the new
-  nonce and acks it (report the time, C). With a stand-in that does not ack, the game still starts at once; the
-  helper is replaced after 10 s, and its replacement's first packet carries the nonce.
+  nonce and acks it (report the time, C). With a stand-in that acked its first packet and then stops acking, the
+  game still starts at once; the helper is replaced 10 s after its first unanswered packet, and its replacement's
+  first packet carries the nonce.
+- **Step 2a, a slow but working start:** a stand-in helper that sleeps 20 s before its first ack (inside
+  `HELPER_FIRST_ACK`) is not recycled and then serves; one that never acks is recycled at 30 s. Beside the test that
+  keeps `HELPER_FIRST_ACK` at 1.5 times the sum of the pre-listen bounds.
 - **Step 2a, a lost ack:** the next beat's ack makes `helper_has_nonce()` true, and readiness lines count from
   then.
 
@@ -460,9 +466,10 @@ waiting below the app in front with the real game's window. Mark any other check
 Low harm under the bar. Copy them into the report, each with its reason:
 - **No start waits for the helper (C).** If the helper has not applied the new nonce when the game's first hello
   comes (it is hung, or still starting), the hello gets no answer or `not_ready`, both retried fast, or
-  `not_authorized` from a helper that still holds an older nonce, retried after 30 s. A hung helper is replaced
-  within 10 s, and its replacement has the nonce in its first packet. At worst apps open from the world about 30 s
-  late after such a start; the game itself is never held.
+  `not_authorized` from a helper that still holds an older nonce, retried after 30 s. A hung helper is replaced (30 s
+  after its spawn before its first ack, 10 s after an unanswered packet after it), and its replacement has the nonce
+  in its first packet. Apps open from the world late after such a start, but they do open, and the game itself is
+  never held.
 - **A helper that needs over 30 s to start** is recycled and tried again. Every step before `listen()` is bounded
   (D), so only a hang does that, for example a state folder that hangs (which stops the start at `shell.log` today
   too).
