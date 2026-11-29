@@ -17,7 +17,7 @@ step 2a starts. **Timing:** R30. Nothing merges into `os/` or `mod/` before R29 
 **Builder:** Codex `gpt-6.2-sol` `xhigh`, one fresh run per step. The work is rules, a small protocol and tests on a
 well-mapped code base. If a step needs two fix rounds on the same race, the lead switches it to a stronger model.
 **Review:** a fresh read-only Codex context after the last step.
-**This brief's review:** `reviews/361-session-helper/BRIEF-REVIEW-1.md` (NOT READY); this revision answers each finding.
+**This brief's reviews:** `BRIEF-REVIEW-1.md` and `BRIEF-RECHECK-2.md` in `reviews/361-session-helper/`.
 
 **Branch `pkg/361-session-helper`, worktree `~/AresOS-361-session-helper`,** from `main` at `ebc117e8`.
 
@@ -27,85 +27,56 @@ Nothing he can see. Opening apps from the world keeps working when the helper or
 knows his home with no game running. The home without Minecraft builds on both: package 3a's program and package 6's
 search talk to this helper while no world runs.
 
-## Today, from the code
+## The handover in five rules
 
-Read at `ebc117e8`. Check each point again before relying on it.
-- **When the helper starts.** The supervisor starts it for a launch, with that launch's nonce in its environment
-  (`aresos-desktop`: `ensure_helper`, `Runner.start_helper`). `ensure_helper` does nothing without a launch, so
-  before the first launch there is no helper. A new launch restarts it (`ensure_helper(restart=True)` in
-  `start_launch` and `on_jvm_start`). It outlives a game that ended: `conclude` keeps `self.launch` (marked
-  `failed`), nothing stops the helper, and `restart_helper` restarts it with the ended launch's nonce. The helper
-  refuses to start without `ARESOS_LAUNCH_NONCE` (`aresos-shell`, `main`).
-- **Restarts.** `HELPER_BUDGET` (5 in 60 s) counts helper *starts*; `on_helper_exit` checks it when a helper exits.
-  At five, no restart until the next launch. A spawn error (`OSError` in `ensure_helper`) is only logged: no retry
-  is scheduled. The `helper` recovery window opens only with a tracked JVM (`jvm_pid`), no latch and no hold
-  (`held()`).
-- **Adoption.** `adopt` restores the PID, start ticks, nonce, launch ID and mode from the runtime file, but not
-  `automatic`: a supervisor replaced during an automatic restart forgets the keep-foreground flag. Covers die with
-  their supervisor (parent-death signal).
-- **The status socket** is a `SOCK_SEQPACKET` pair. The helper sends one JSON object per packet (`StatusPipe`); a full
-  socket drops the line. The supervisor sends only `windows <request>`, which the helper reads 64 bytes at a time
-  (`Server.handle`, `os.read(key.fd, 64)`). At end of file the helper only stops reading and keeps serving. The
-  supervisor reads an old helper's pipe until its end of file and treats those lines like the current helper's
-  (`Loop.on_helper_status`).
-- **The helper's start order.** `build` makes the `Helper`, whose constructor already takes stock of the compositor's
-  windows (`windows_changed()` at the end of `Helper.__init__`). Only then does `main` make the `Server`, which binds
-  the socket.
-- **The keep-foreground flag** goes in the environment (`ARESOS_SHELL_KEEP_FOREGROUND`), worked out in `ensure_helper`
-  as `launch.automatic and not self.cover`. The helper uses it once, when the desktop window takes the focus within
-  `KEEP_WINDOW` (3 s) of appearing (`follow_windows`).
-- **The view token.** The helper accepts `ARESOS_VIEW_TOKEN`. The image's supervisor makes none. The hosted bench makes
-  one and puts it in the keeper's environment (`os/ci/bench/agent.py`, `start_desktop`). The supervisor's
-  `PRIVATE_ENVIRONMENT` lacks it, so on the bench it reaches the helper, Prism and, through the wrapper, which does
-  not drop it either (`aresos-desktop-java`, `DROPPED`), the game.
-- **The home** lives only in the helper's memory. `get_home` has nothing until the mod publishes again. The mod's
-  `revision` is a counter of the client (`++homeRevision` in `ShellClient.sendHome`) that starts again with every
-  game. A refused publish is logged, and that connection never sends the same home again (`current.lastHome` is set
-  before the send; `homeReply`).
-- **Outputs.** The helper binds every `wl_output` at version 1 to place windows (`ForeignToplevels.bind_output`) and
-  reads no names. A removed output goes to `Windows.output_gone`; its object stays known.
-- **A refused hello in the mod.** Every refused hello becomes `INCOMPATIBLE`, and the next try waits at least 30 s
-  (`ShellClient.run`: `Math.max(30_000, maxRetry)`). The message comes from `session()`, not from `reason()`. The
-  normal pace is 0.5 s, doubling to 10 s.
-- **The wrapper's wait.** `aresos-desktop-java` asks for its launch with a 10 s socket timeout
-  (`Supervisor.__init__`, `timeout=10.0`). A timeout refuses the start before Java runs.
-- **Rigs and the real helper.** `mod/dev/run-hub.sh` and `hub-try` start a helper with a nonce in the owner's account,
-  with his real `HOME`. `mod/dev/client-test.sh` removes the launch variables, so the client suite never reaches a
-  real helper.
+B, C, D and F follow from these. Where a case seems open, decide it by them and say so in the report.
+1. **One packet.** Everything the helper needs from the supervisor travels in one `state` packet: the live launch's
+   nonce and keep-foreground flag, and the world's state. Each change gets a new `seq`.
+2. **One beat.** The current packet goes to the running helper every second, changed or not. The helper acks each.
+3. **An ack means "applied and serving".** The helper writes acks only from its serving loop, after it applied the
+   packet, and never before its socket listens.
+4. **Two facts, both read from acks.** *The helper has the nonce:* it acked a packet made at or after the last nonce
+   change; starts (C) and readiness lines (B) wait on this. *The helper is alive:* no packet stayed unanswered for
+   10 s; otherwise it is replaced (D), whatever state it is in.
+5. **No loop waits on something slow.** The helper writes the home's file on a thread (F), the supervisor ends a
+   helper without waiting for it (D), and a start waits for the helper at most 3 s (C).
 
 ## What to build
 
-### A. The helper starts once per supervisor
+What the code does today is said where a rule changes it, as read at `ebc117e8`. Check each such claim again before
+relying on it.
+
+### A. One helper per supervisor
 
 **The supervisor** (`aresos-desktop`):
 - **`start()`, in this order:** read the runtime file; settle the instance and the view token (E); decide adoption;
-  start the helper, once; then everything else. Every path through `start()` starts it, including those that end in
-  `RECOVERY` or `STOPPING` (a logout's `windows` request needs a helper too), and no path can start Prism before it.
-- It passes `ARESOS_DESKTOP_INSTANCE`, `ARESOS_VIEW_TOKEN`, `ARESOS_SHELL_HOME_FILE` (F) and the status FD, and never
-  `ARESOS_LAUNCH_NONCE` or `ARESOS_SHELL_KEEP_FOREGROUND`. The helper still dies with the supervisor (parent-death
-  signal), and the next supervisor starts a new one.
-- **A new launch no longer restarts the helper.** Its nonce arrives by packet (B). Of today's call sites,
-  `ensure_helper()` in `adopt` and `ensure_helper(restart=True)` in `start_launch` and `on_jvm_start` go.
-  `restart_helper` becomes D's restart. `Runner.stop_helper` stays only for D's recycle; `Runner.end_children` stops
-  the helper at exit as today. Name each remaining caller and its reason in the report.
+  start the helper, once; then everything else. Every path through `start()` starts it, also those that end in
+  `RECOVERY` or `STOPPING` (a logout's `windows` request needs a helper), and no path can start Prism before it.
+- It passes `ARESOS_DESKTOP_INSTANCE`, `ARESOS_VIEW_TOKEN` (E), `ARESOS_SHELL_HOME_FILE` (F) and the status FD, never
+  `ARESOS_LAUNCH_NONCE` or `ARESOS_SHELL_KEEP_FOREGROUND`. The helper's parent-death signal becomes SIGKILL (today
+  SIGTERM), so even a hung helper never outlives its supervisor and keeps the socket.
+- **A new launch no longer restarts the helper.** Today it is started for a launch, with that launch's nonce in its
+  environment. The three launch-driven calls go: `ensure_helper()` in `adopt`, and `ensure_helper(restart=True)` in
+  `start_launch` and `on_jvm_start`. One function starts a helper: `start()` calls it once, and D calls it after a
+  failure. `Runner.stop_helper` goes, with its wait of up to 6 s inside the loop. `Runner.end_children` stops the
+  helper at exit, as today.
 - **Adoption, in this order:** restore the launch from the runtime file (PID, ticks, nonce, launch ID, mode and
   `automatic`) and watch its JVM; start the helper, whose first packet carries that launch; then save the runtime
-  file. `save_runtime` writes `view_token` and `automatic` every time, so no later write drops them.
+  file. `save_runtime` writes `automatic` (today not kept, so the flag is lost) and `view_token` every time.
 
 **The helper** (`aresos-shell`) has two modes, chosen in `main`:
-- **Managed:** no `ARESOS_LAUNCH_NONCE`, and `ARESOS_SHELL_STATUS_FD` names a `SOCK_SEQPACKET` socket. This is how the
-  supervisor starts it. It starts without a nonce and takes its state from packets (B). It exits when the status
-  socket reaches end of file or fails, so an orphan never keeps the socket. `ARESOS_SHELL_KEEP_FOREGROUND` is ignored.
+- **Managed:** no `ARESOS_LAUNCH_NONCE`, and `ARESOS_SHELL_STATUS_FD` names a `SOCK_SEQPACKET` socket: the
+  supervisor's start. It takes its nonce and flag from packets (B) and ignores `ARESOS_SHELL_KEEP_FOREGROUND`. It
+  exits when the status socket reaches end of file or fails, so an orphan never keeps the socket.
 - **Standalone:** `ARESOS_LAUNCH_NONCE` is set, as rigs and tests start it: `hub-try`, `mod/dev/run-hub.sh`, the
-  bench's tier-1 stand-in desktop, `os/tests` and its `check_aresos_shell_*.py`. Standalone keeps today's behaviour,
-  so none of them needs a change; check each, and never edit `hub-try`, which lives outside the repo.
-  It serves at once with that nonce and never waits; it still reads `ARESOS_SHELL_KEEP_FOREGROUND`. A status FD stays
-  optional. A pipe is written only, as today. A `SOCK_SEQPACKET` socket also carries `windows` requests and state
-  packets, applied as in managed mode. End of file only stops reading, as today.
+  bench's tier-1 stand-in desktop, `os/tests` and its `check_aresos_shell_*.py`. Today's behaviour stays, so none
+  of them changes; check each, and never edit `hub-try`, which lives outside the repo. A status FD stays optional,
+  and a pipe is written only. A `SOCK_SEQPACKET` socket also carries state packets, applied and acked as in managed
+  mode; at its end of file the helper only stops reading.
 - No nonce and no packet socket is a start error, as a missing nonce is today.
 
 **State that came free with a fresh helper.** A helper used to live for one launch; now it outlives launches. When a
-state packet brings a different nonce, or `launch: null`, the helper does this before it acknowledges:
+state packet brings a different nonce, or `launch: null`, the helper does this before it acks:
 - closes the desktop connection authenticated with the old nonce;
 - drops that connection's partial publish (`publishing`), Super's pending hand-off (`search_handoff`, `search_at`),
   the focus hand-off and pending returns (`handoff`, `returning_until`, the returns in `discovered_closing`), the old
@@ -114,67 +85,54 @@ state packet brings a different nonce, or `launch: null`, the helper does this b
 - keeps the views, the completed home and its revision, the window tracker (with `active_handle` and
   `keep_target`), `window_minor`, the journal and the launches it tracks.
 
-Look through `Helper` for any other state of this kind. List every piece in the report as "reset" or "kept", with
-the reason.
+Look through `Helper` for other state of this kind. List every piece in the report as "reset" or "kept", with the
+reason.
 
-### B. Packets from the supervisor, acknowledged
+### B. The state packet, the beat and the ack
 
-- **The legacy `windows <request>` packet stays exactly as it is,** with its compositor barrier (`Server.step`). The
-  new packets are JSON, beside it.
-- **The state packet.** One UTF-8 JSON object per packet, carrying the full state:
+- **The legacy `windows <request>` packet stays exactly as it is,** with its compositor barrier (`Server.step`).
+- **The state packet** is one UTF-8 JSON object, the full state every time:
   `{"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}`.
-  - `seq`: an integer, not a boolean, from 1 to below 2^53. The supervisor starts at 1 and adds one for each new
-    snapshot. A resend keeps its seq. Each helper the supervisor starts gets the current snapshot under a new seq.
+  - `seq`: an integer, not a boolean, from 1 to below 2^53.
   - `launch`: `null`, or an object with `nonce` (matching the helper's `NONCE`) and `keep_foreground` (a boolean).
-  - `world`: `starting`, `awake` or `off` (below).
+  - `world`: `starting`, `awake` or `off` (the table below). The helper only keeps it; `screens` (package 3a) is
+    its first reader.
   - Unknown keys are ignored. A packet over 4096 bytes, not UTF-8 JSON, with an unknown `op`, or with a missing or
     invalid field is malformed.
-- **The helper's read.** It reads 8192 bytes per packet; a `SOCK_SEQPACKET` read cuts a longer packet, so anything
-  over 4096 bytes shows as too long. A malformed packet is logged by its kind of fault only, never its content, and
-  dropped without an ack.
-- **Seq and ack (helper).** The helper keeps the seq it applied last (0 at start).
-  - A higher seq: apply it, then write `{"event": "ack", "seq": n}` on the status socket.
-  - The same seq (a resend after a lost ack): ack again, apply nothing.
-  - A lower seq: change nothing, no ack.
-- **Sending (supervisor).** `Supervisor.helper_state()` builds the snapshot. `sync_helper()` queues a new seq when the
-  snapshot differs from the last one queued, and sends it at once. It runs from `Supervisor.tick()`, at the end of
-  every `Loop` dispatch, and directly where a start waits on it (C). The supervisor sends the newest unacknowledged
-  packet again every second (`HELPER_RESEND = 1.0`) until the running helper acknowledges it or a newer one. An
-  older one is never resent. A write that would block counts as not sent, and the next resend tries again.
-- **Acks (supervisor).** `on_helper_status` handles `ack` before its no-JVM return, as it does `windows`. An ack counts
-  only from the helper that runs now, and only for a seq sent to it. The supervisor keeps `helper_synced`: the launch
-  nonce (or none) of the newest snapshot the running helper acknowledged. A duplicate or older ack never lowers it. A
-  new helper starts unsynced.
-- **Fences (supervisor).** Status lines count only while they come from the pipe of the helper that runs now
-  (`Runner.helper_pipe`, with `Runner.helper` running). `world_ready` and `heartbeat` count only once `helper_synced`
-  equals the live launch's nonce: lines written before that ack belong to the old launch.
-- **When (supervisor).** The full state is the first packet to every helper the supervisor starts: the session's
-  first, one restarted after a failure, and one a new supervisor starts after adopting a running game. It is sent
-  again on each change: a launch starts or ends, its keep-foreground flag changes, the world's state changes.
-- **The first packet (helper, managed).** `main` waits for the first valid state before `build()`, at most
-  `FIRST_STATE_WAIT = 5.0` s. It takes every packet already queued, applies the newest valid state, acks it at once,
-  and passes its nonce and flag into `build()`. So the constructor's stock-taking of windows already has the flag,
-  and the socket is not bound before the nonce is known: nobody, desktop or view, is served before the first state.
-  A `windows` request that arrives during the wait is kept for the `Server`. After 5 s without a valid state the
-  helper logs it and serves anyway: views are accepted, and desktop hellos get `not_ready` until a nonce arrives.
-  Put the wait in a function of its own, so tests can drive it.
-- **A desktop hello (helper, `hello_client` and `authorized`).** Absent, empty or malformed credentials are refused
-  by a rule, never by an exception. In order:
-  - a wrong role, a `token` on a desktop hello, a wrong instance, or a `nonce` that is missing, not a string or not
-    matching `NONCE`: `not_authorized`, as today;
-  - the helper holds a nonce: compare with `hmac.compare_digest`; a mismatch is `not_authorized`;
-  - the helper holds no nonce: the new transient code `not_ready`, and the connection closes. The log says why,
-    without values.
-- **The mod and `not_ready`** (step 3). `ShellClient.session()` treats `not_ready` as an unavailable helper: state
-  `UNAVAILABLE` and the normal backoff (0.5 s, doubling to 10 s), never `INCOMPATIBLE` and its 30 s.
-- **The keep-foreground flag.** The supervisor works it out at each snapshot by today's rule: a live launch with
-  `automatic` and no cover (`self.cover`). The helper arms it at most once per nonce: when a state brings a nonce
-  with `keep_foreground: true` that this helper has not armed before. A resend, a world change or a later packet for
-  the same nonce never arms it again; `false` clears it. Once armed, it works as today's environment flag did: once,
-  when the new desktop window takes the focus within `KEEP_WINDOW` of appearing. A restarted helper whose first
-  packet says `true` arms it, as today's environment did after a helper restart.
-- **The world's state.** The helper only keeps the value; `screens` (package 3a) is its first reader. The supervisor
-  maps its states this way:
+- The nonce and the token never appear in a log, a report or a test's output.
+
+**The helper:**
+- **Reading.** 8192 bytes per packet (today 64); a `SOCK_SEQPACKET` read cuts a longer packet, so anything over
+  4096 bytes shows as too long. A malformed packet is logged by its kind of fault only, never its content, and gets
+  no ack.
+- **Seq and ack.** The helper keeps the seq it applied last (0 at start). A higher seq: apply it, then write
+  `{"event": "ack", "seq": n}` on the status socket. The same seq: ack again, apply nothing; this answers a beat.
+  A lower seq: nothing.
+- **Acks come from the serving loop only.** `Server.run()` writes the first ack, for the state `build()` got, once
+  its listener is bound and before its first `step` (none, if it got none). Every later ack is written where the
+  loop handled the packet. A full status socket drops an ack; the next beat brings another.
+- **The first state (managed).** `main` waits for the first valid state before `build()`, at most
+  `FIRST_STATE_WAIT = 5.0` s on one `time.monotonic()` cutoff that no packet moves. That state's nonce and flag go
+  into `build()`, because the `Helper`'s constructor already takes stock of the windows (`windows_changed()`).
+  Later packets stay in the socket for the serving loop; a `windows` request read during the wait is kept for the
+  `Server`. With no valid state at the cutoff the helper logs it and serves anyway: views are accepted, and desktop
+  hellos get `not_ready` until a nonce arrives. Put the wait in a function of its own, so tests can drive it.
+- **A desktop hello (`hello_client`, `authorized`)** is refused by a rule, never by an exception. A wrong role, a
+  `token`, a wrong instance, or a `nonce` that is missing, not a string or not matching `NONCE`: `not_authorized`,
+  as today. Otherwise, with a nonce held: `hmac.compare_digest`, and a mismatch is `not_authorized`. With none held:
+  the new transient code `not_ready`, and the connection closes. The log says why, without values.
+- **The keep-foreground flag** is armed at most once per nonce: when a state brings a nonce with
+  `keep_foreground: true` that this helper has not armed before. No beat, world change or later packet for that
+  nonce arms it again; `false` clears it. Armed, it works as today's environment flag: once, when the new desktop
+  window takes the focus within `KEEP_WINDOW` of appearing (`follow_windows`). A restarted helper whose first packet
+  says `true` arms it, as today's environment did after a helper restart.
+
+**The supervisor:**
+- **The snapshot.** `helper_state()` builds it. The **live launch** is `self.launch` when it is not `failed` and is
+  either `accepted` or has a Prism that has not exited (`prism_exit is None`, which includes a Prism start that
+  waits, C). A `Launch` kept after its end is not live. The packet's `launch` is the live launch, or `null`. Its
+  flag follows today's rule: `automatic` and no cover (`self.cover`). `launch` and `world` are independent: in
+  `SETUP` with Prism open, `launch` carries the setup launch's nonce while `world` is `off`.
 
   | Value | When |
   |---|---|
@@ -182,85 +140,115 @@ the reason.
   | `starting` | Otherwise: the live launch's JVM is authorized or runs (`accepted`), or the supervisor is in `STARTING` with a live launch (Prism started for a hub start, no JVM yet). |
   | `off` | Everything else: no live launch, the backoff before an automatic restart, `SETUP`, `AUTH_REQUIRED` or `RECOVERY` with no JVM, `STOPPING` with no JVM. |
 
-  The **live launch** is `self.launch` when it is not `failed` and is either `accepted` or has a Prism that has not
-  exited (`prism_exit is None`, which includes a Prism start that waits, C). A `Launch` kept after its end is not
-  live. The packet's `launch` is the live launch, or `null`. `launch` and `world` are independent: in `SETUP` with
-  Prism open, `launch` carries the setup launch's nonce while `world` is `off`.
-- The nonce and the token never appear in a log, a report or a test's output.
+- **Seq.** `sync_helper()` compares the snapshot with the last one. A different one becomes `helper_seq + 1` and is
+  sent at once. When its nonce differs from the last one's, also to or from none, `nonce_seq` becomes that seq; the
+  first snapshot counts as such a change. `sync_helper()` runs at the end of every `tick()`, and right after a
+  launch is made or accepted (C).
+- **A new helper** gets the current snapshot as its first packet, under a new seq, and `helper_acked` starts at 0:
+  the session's first helper, one started after a failure, and one started after adopting a running game.
+- **The beat.** Every `HELPER_BEAT = 1.0` s the current packet goes to the running helper again, acked or not: one
+  entry in `pending()`. An older packet is never sent again. A send is one non-blocking write
+  (`Runner.send_helper`, beside `request_windows`); one that fails or would block is skipped until the next beat.
+- **Acks.** `on_helper_status` handles `ack` before its no-JVM return, as it does `windows`. An ack counts only for
+  a seq sent to the running helper: from its first packet's seq to `helper_seq`. `helper_acked` is the highest one.
+- **`helper_has_nonce()`:** a helper runs and `helper_acked >= nonce_seq`. A cleared or changed nonce moves
+  `nonce_seq`, so an older ack proves nothing: after a lost ack for `launch: null`, a reused launch still waits.
+- **Fences.** Status lines count only from the socket of the helper that runs now (`Runner.helper_pipe`). An older
+  helper's socket is read to its end and its lines are dropped; today they count (`Loop.on_helper_status`).
+  `world_ready` and `heartbeat` count only while `helper_has_nonce()`: lines written before that ack belong to the
+  old launch.
 
-### C. The nonce reaches the helper before the game can use it
+### C. A start waits for the helper, at most 3 s
 
-The design says the helper's ack comes before the start. This package bounds that wait with one deadline,
-`START_SYNC_WAIT = 3.0` s. On timeout the start goes ahead and the supervisor logs one line, without the nonce. This
-bounded fallback is the one exception to the design's ack-before-start rule. Both continuations below:
-- are bound to their launch and run exactly once;
-- never block the loop: each is an entry in `pending()`, like the other deadlines;
-- count from the moment the launch's snapshot is queued. A resend, a newer snapshot or a helper restart never
-  extends the deadline;
-- release at once when no helper runs at that moment (between restarts, after a spawn error), and when the running
-  helper exits or is recycled (D). The next helper's first packet carries the nonce;
-- release when `helper_synced` equals the launch's nonce.
+The design says the helper's ack comes before the start. This package bounds that wait: `START_SYNC_WAIT = 3.0` s.
+At the deadline the start goes ahead and the supervisor logs one line, without the nonce. This bounded fallback is the
+one exception to the design's ack-before-start rule.
 
-The two:
-- **A start by the supervisor (`start_launch`).** It makes the launch, saves the runtime file, shows the cover if this
-  start has one, queues the snapshot, and starts Prism only on release. If a stop or the session's end comes first, or
-  a new launch replaces this one (`retry` calls `begin`), Prism is never started for it. The launch is then dropped:
-  nothing is counted or restarted, and the runtime file is saved without it.
-- **A game started from Prism's own window (`on_jvm_start`).** The gate decides and accepts as today: a launch of its
-  own with a new nonce ("Started from Prism by hand"), or the supervisor's launch reused. Then:
-  - the running helper is synced to the launch's nonce, or no helper runs: it answers at once;
-  - otherwise it defers the answer, the way a `save` answer comes later (`ask_save`, `save_op`). `on_jvm_start` takes a
-    `done` callback; `Loop.handle` returns nothing for a deferred `jvm_start` and sets `peer.wrapper` and
-    `peer.launch` at once. The answer is the one decided at the gate, sent on release. This also covers a reused
-    launch whose helper changed after Prism started;
-  - a stop that begins during the wait releases it at once: the launch is already accepted, and the stop handles it
-    as a start in hand-off, as today;
-  - a wrapper that disconnects during the wait cancels it: nothing is sent, and today's lost hand-off rule follows
-    (`on_wrapper_gone`, `LOST_HANDOFF_WAIT`).
-- `START_SYNC_WAIT` stays at most half the wrapper's timeout. Name the wrapper's 10 s `ASK_TIMEOUT` in
-  `aresos-desktop-java`, and add a test that keeps the two in that relation, as one already does for
-  `WRAPPER_STOP_WAIT`.
+Two starts wait, each as one continuation:
+- bound to its launch, run exactly once, and never blocking the loop: it is checked at the end of every `tick()`,
+  and its deadline is an entry in `pending()`;
+- with a deadline fixed when it is made. No beat, newer snapshot or helper restart moves it;
+- run as soon as `helper_has_nonce()`, or no helper runs (between restarts, after a spawn error or a recycle), or the
+  deadline passes. With no helper the start is safe: the next helper gets the nonce in its first packet and accepts
+  no desktop before it.
 
-### D. Restarts that never stop
+**A start by the supervisor (`start_launch`):**
+- It makes the launch, saves the runtime file, enters its state, shows the cover if this start has one, calls
+  `sync_helper()` and sets `Launch.prism_due = clock() + START_SYNC_WAIT`. Prism starts when the continuation runs;
+  `prism_due` is then `None`. `launch.started` is set again at that moment, so `EARLY_PRISM_FAILURE` and
+  `COVER_PRISM_WAIT` still count from Prism's own start.
+- While it waits, the launch is live (B) and counts as "still with Prism": `home_busy()` refuses a home move.
+- A stop or the session's end that begins first, or a new launch that replaces this one (`retry` calls `begin`),
+  drops the launch. Prism is never started for it, nothing is counted or restarted, and the runtime file is saved
+  without it.
+- If the gate accepts a game for this launch first (one started from Prism's own window in that moment), only the
+  waiting Prism start is dropped. The launch goes on with that game.
 
-- **A failure** is a helper that exits without the supervisor asking, a spawn error (`OSError` from `start_helper`),
-  or a helper recycled for not syncing (below). Each is logged in one line.
-- **The pace.** After a failure the next start comes after `HELPER_RESTART` (2 s). When five failures fall within
-  60 s (`HELPER_BUDGET`), the pace becomes `HELPER_SLOW_RESTART = 30.0` s. The slow pace lasts until a helper has
-  acknowledged its first packet and then run for `HELPER_HEALTHY = 60.0` s; then the count starts again from zero.
-  Otherwise it lasts the whole session.
-- Retries run with or without a launch.
-- **With a running world**, today's `helper` recovery window opens when the budget trips, under today's conditions (a
-  tracked JVM, no latch, no hold). It closes by itself when a later helper comes back and the hub reports ready
-  (`ready()` does that already). **With no world:** no window, only the retries and their log lines.
-- **A helper that never syncs.** If the running helper has not acknowledged the newest packet within
-  `HELPER_SYNC_LIMIT = 10.0` s of the first packet it left unacknowledged, the supervisor logs it, releases every
-  waiting continuation (C), stops that helper (`Runner.stop_helper`) and counts a failure. A newer snapshot does not
-  restart that clock.
-- Each restart gets the full state as its first packet (B).
+**A game started from Prism's own window (`on_jvm_start`):**
+- The gate decides and accepts as today: a launch of its own with a new nonce ("Started from Prism by hand"), or the
+  supervisor's launch reused. Then it calls `sync_helper()`.
+- The deadline is `launch.authorized + START_SYNC_WAIT`. The gate sets `authorized` for a new and a reused launch
+  alike, so a reused launch gets its own 3 s from the gate, however long its Prism start waited.
+- With `helper_has_nonce()`, or with no helper, it answers at once.
+- Otherwise it defers the answer, the way a `save` answer comes later (`ask_save`, `save_op`). `on_jvm_start` takes a
+  `done` callback; `Loop.handle` returns nothing for a deferred `jvm_start` and sets `peer.wrapper` and
+  `peer.launch` at once. The answer is the one decided at the gate.
+- A stop that begins during the wait runs the continuation at once: the launch is already accepted, and the stop
+  handles it as a start in hand-off, as today.
+- A wrapper whose connection ends during the wait cancels it: nothing is sent, and today's lost hand-off rule follows
+  (`on_wrapper_gone`, `LOST_HANDOFF_WAIT`).
+- `START_SYNC_WAIT` stays at most half the wrapper's socket timeout (`Supervisor.__init__` in `aresos-desktop-java`,
+  `timeout=10.0`; past it the start is refused before Java runs). Name that number `ASK_TIMEOUT`; a test keeps the
+  two in that relation, as one already does for `WRAPPER_STOP_WAIT`.
+
+### D. A helper that fails or goes silent is replaced, for ever
+
+- **Silence.** `helper_waiting` is the time of the first packet sent, or tried, since the running helper's last
+  counted ack. Any counted ack clears it; the first packet to a new helper starts it. At
+  `helper_waiting + HELPER_SILENT` (`HELPER_SILENT = 10.0` s) the helper is recycled. This one clock covers a start
+  that hangs before the socket listens, a helper that never applies a state, and one that hangs later. `Loop.run`
+  handles every waiting event before `tick()`, so an ack already in the socket is read first: the supervisor's own
+  stall never counts as the helper's silence.
+- **A recycle** never waits:
+  - one log line with the reason, never a nonce;
+  - `Runner.end_helper(kill_at)` closes the status socket and sends SIGTERM. SIGKILL follows at `kill_at` from
+    `tick()`, the way covers end (`end_later`, `kill_covers`). The loop reaps the process when it ends;
+  - `HELPER_KILL_WAIT = 1.0` s, below `HELPER_RESTART`: SIGKILL is sent before the next helper starts, also while a
+    cover is ending. A test keeps that order;
+  - from that moment no helper runs: waiting starts go ahead (C), and the app windows are unknown, as after an exit.
+- **A failure** is the running helper's exit, a spawn error (`OSError` from `start_helper`), or a recycle. Each is
+  logged in one line and counted once; the later reap of a recycled helper is not a second one.
+- **The pace.** After a failure the next start comes after `HELPER_RESTART` (2 s), with or without a launch. When
+  five failures fall within 60 s (`HELPER_BUDGET`), the pace becomes `HELPER_SLOW_RESTART = 30.0` s. It returns to
+  2 s, and the count to zero, once a helper has run `HELPER_HEALTHY = 60.0` s from its first ack. Otherwise the slow
+  pace lasts the whole session. No failure ever ends the retries: today the fifth start in 60 s ends them until the
+  next launch (`on_helper_exit`), and a spawn error is only logged.
+- **With a running world**, today's `helper` recovery window opens when the pace turns slow, under today's conditions
+  (a tracked JVM, no latch, no hold), and readiness is taken back as today. It closes by itself when a later helper
+  is back and the hub reports ready (`ready()` does that already). With no world there is no window.
+- **The window's text changes** (`message`), because `restart` no longer starts a helper: "The AresOS app helper
+  keeps failing, so apps cannot open from the hub and AresOS cannot see whether the hub is ready. Minecraft keeps
+  running. AresOS tries the helper again every 30 seconds, and this window closes by itself when it is back."
 
 ### E. The view token (23c's part)
 
-Follow `LAPTOP-HOME.md` section 5:
+Follow `LAPTOP-HOME.md` section 5. The token is:
 - made once per session, with the instance, by the session's first supervisor (`start()`, when the runtime file has no
-  instance), as `secrets.token_urlsafe(32)`: 43 characters;
-- kept as `view_token` in the supervisor's runtime file under `XDG_RUNTIME_DIR`, written atomically with mode 0600
-  before any process gets it. A new token is written at once, with the instance and every other field read from the
-  old file unchanged;
-- read back by a restarted supervisor;
-- replaced only when missing or malformed, with the same instance. A new supervisor's helper is always new, so no
-  helper keeps an old token. The game is never restarted for this;
-- never new for a game start, a retry or a helper restart;
-- given to every helper as `ARESOS_VIEW_TOKEN`, never to Prism or the game:
-  - the supervisor reads the token only from its runtime file, never from its own environment, and adds
-    `ARESOS_VIEW_TOKEN` to its `PRIVATE_ENVIRONMENT` (the helper's list has it already), so an inherited value
-    reaches no child;
-  - the wrapper drops it (`DROPPED` in `aresos-desktop-java`), so Java never gets it, whatever Prism inherited.
-- `aresos-desktop status` and the supervisor's log never carry the token or a nonce.
+  instance), as `secrets.token_urlsafe(32)`; never new for a game start, a retry or a helper restart;
+- kept as `view_token` in the supervisor's runtime file, written atomically with mode 0600 before any process gets
+  it. That first write changes only `instance` and `view_token`: every other field stays as it was read, so a
+  running game can still be adopted after it;
+- read back by a restarted supervisor, and replaced only when missing or malformed, with the same instance. A new
+  supervisor's helper is always new, so no helper keeps an old token. The game is never restarted for this;
+- given to every helper as `ARESOS_VIEW_TOKEN`, never to Prism or the game. Today neither the supervisor's
+  `PRIVATE_ENVIRONMENT` nor the wrapper's `DROPPED` lists it. The supervisor reads the token only from its runtime
+  file, never from its own environment, and both lists get the variable: an inherited value reaches no child of
+  the supervisor, and none reaches Java, whatever Prism inherited;
+- absent from `aresos-desktop status` and the supervisor's log, as a nonce is.
 
 **CI and the bench:**
 - `os/ci/overlay/checks.py`, `desktop_session`:
-  - assert that the helper has no `ARESOS_LAUNCH_NONCE` (today it asserts the opposite);
+  - assert that the helper has no `ARESOS_LAUNCH_NONCE` (today it asserts the opposite; this one line is step 2a's);
   - assert that the helper's `ARESOS_VIEW_TOKEN` equals the runtime file's `view_token`, and that its
     `ARESOS_SHELL_HOME_FILE` is the account's `~/.local/state/aresos/home.json`. Compare only; never show a value;
   - assert that no Prism process has `ARESOS_VIEW_TOKEN`, and that the runtime file's mode is 0600;
@@ -268,22 +256,24 @@ Follow `LAPTOP-HOME.md` section 5:
   - failure messages show PIDs and command lines only, never a process's `env` (today `assert ..., ours` and
     `assert ..., helper` print whole environments).
 - `checks.py`, `desktop_jvm`: assert that the JVM has no `ARESOS_VIEW_TOKEN`.
-- `os/ci/bench/agent.py`: `start_desktop` makes and passes no token. `probe_helper` and the log guard
-  (`journal_output`) read `view_token`, and `nonce`, from the supervisor's `desktop-runtime.json`. The file
-  `aresos-bench-view-token` goes. Update `os/tests/test_bench_agent.py`.
-- No CI check or diagnostic prints a token or a nonce.
+- **Raw text in `checks.py`.** One function checks every raw excerpt before it is exported or put in an assertion
+  message: `supervisor_log`, `prism_log`, `wrapper_output`, the wrapper's `communicate()` output and each `status`
+  result. Text that holds the runtime file's `nonce` or `view_token` fails the check, with a message that names only
+  the excerpt.
+- `os/ci/bench/agent.py`: today `start_desktop` makes a token and puts it in the keeper's environment; now it makes
+  and passes none. `probe_helper` and the log guard (`journal_output`) read `view_token`, and `nonce`, from the
+  supervisor's `desktop-runtime.json`. The file `aresos-bench-view-token` goes. Update `os/tests/test_bench_agent.py`.
 
-Starting the laptop home or the native home with the token is 3a's, not this package's. So is the laptop home's
-half of the token's rotation (a supervisor with a new token restarts the laptop home); that part of LAPTOP-HOME's
-PLAN-GAP stays open, and the docs say so.
+Starting the laptop home or the native home with the token is 3a's. So is the laptop home's half of the token's
+rotation (a supervisor with a new token restarts it); that part of LAPTOP-HOME's PLAN-GAP stays open.
 
 ### F. The home on disk
 
 - **The path.** The supervisor passes `ARESOS_SHELL_HOME_FILE`: `home.json` in its state folder (`Paths.state_dir`,
-  `~/.local/state/aresos`). It must be absolute. Without it the home stays in memory only, as today. Reason:
-  `hub-try` and `mod/dev/run-hub.sh` run a helper in the owner's account, and a helper that derived the path from
-  `HOME` would overwrite his real home with a test's. Add the variable to the helper's `PRIVATE_ENVIRONMENT`, so
-  apps never inherit it.
+  `~/.local/state/aresos`). Without it the home stays in memory only, as today; a value that is not absolute counts
+  as none and is logged once. Reason: `hub-try` and `mod/dev/run-hub.sh` run a helper in the owner's account with his
+  real `HOME`, and a path derived from it would overwrite his real home with a test's. The variable joins the
+  helper's `PRIVATE_ENVIRONMENT`, so apps never inherit it.
 - **The file:**
 
   ```json
@@ -295,18 +285,25 @@ PLAN-GAP stays open, and the docs say so.
   (`Home.receive`, `home_app`): the same keys and colours, at most 200 rows, 144 cells, unique IDs. Unknown top-level
   keys are ignored (package 11 adds its own). A file over 512 KiB is invalid.
 - **The revision.** The helper owns the view revision, and each accepted complete publish adds one. `get_home` and
-  `home_changed` carry it as a decimal string in `revision`. The publisher's own `revision` only assembles the parts
-  of one publish (`Home.receive`); it is neither kept nor shown. A deferred catalogue filter sends `home_changed`
-  again with the same revision, as today.
-- **Writing.** For each complete publish it accepts, the helper writes the new document before it takes the new home:
-  a temporary file in the same folder with mode 0600, flush and `fsync`, `os.replace`, then `fsync` of the folder. It
-  writes the rows as the mod sent them; the catalogue filter applies when serving and at load, as for a publish.
-  - The write succeeds: the helper takes the new home in memory, sends `home_changed` and answers `ok`.
-  - The write fails: the last complete home stays, on disk and in memory, and the view revision does not move. The
-    publish is answered `{"ok": false, "error": "home_not_saved"}`. The log names the error class and errno only.
-- **The mod's retry** (step 3, `ShellClient.homeReply`). On `home_not_saved` the mod sends its newest home again after
-  5 s, then after 10, 20, 40 and at most 60 s, until one is accepted or the connection ends. A home that changes
-  meanwhile is the one sent. Other refusals stay as today: logged, not resent.
+  `home_changed` carry it as a decimal string in `revision`. The publisher's own `revision` starts again with every
+  game; it only assembles the parts of one publish (`Home.receive`) and is neither kept nor shown. A deferred
+  catalogue filter sends `home_changed` again with the same revision, as today.
+- **Memory first.** A complete publish that passes the checks is the home at once: the next view revision,
+  `home_changed` and the reply `ok`, as today. The wire gets no new refusal. The reply never waits for the disk: a
+  part left unanswered for 5 s ends the mod's connection (`sendHomePart`, `replyTimeout`), and the mod publishes
+  its home again after every hello (`queueHome`), so the file is only the copy for a start with no game.
+- **The file follows, off the loop,** as discovery, icons and launch checks already run on threads. The loop turns
+  the new document into bytes, with the rows as the mod sent them, and hands them to one writer thread. The thread
+  holds one waiting document; a newer one replaces it.
+  - One write: a temporary file in the same folder with mode 0600, flush and `fsync`, `os.replace`, then `fsync` of
+    the folder.
+  - **`os.replace` is the commit point.** A failure before it removes the temporary file and leaves the old
+    `home.json`. A failure after it (the folder's `fsync`) is logged, and the write counts as done.
+  - A failed write is tried again after 5 s, then 10, 20, 40 and at most 60 s, always with the newest document. That
+    delay governs every attempt: a newer document does not shorten it. A success ends it.
+  - The log gets one line when writes start to fail (error class and errno only) and one when they work again.
+  - Nothing on the loop waits for the thread. At a clean stop the helper waits at most 2 s for a write in flight.
+  - Keep reading, checking and writing in one small class that tests call without a thread.
 - **Loading.** At start the helper loads the file, so `get_home` answers with no game running. The loaded home is
   checked and filtered against the catalogue like a publish, including the wait for a complete catalogue
   (`home_awaits_catalogue`).
@@ -314,132 +311,125 @@ PLAN-GAP stays open, and the docs say so.
   - An unreadable or invalid file means no home. The helper renames it to `home.json.broken` in the same folder (one
     copy; a newer one replaces it), logs that once with the reason class and never the content, and carries on. The
     next accepted publish writes a new `home.json` with view revision 1.
-- The file belongs to the account, not to a session: it carries no instance.
-- Nothing else changes here. Helper-made pins are package 11's. The laptop home's own copy of the home leaves in 3a.
+- The file belongs to the account, not to a session: it carries no instance. Helper-made pins are package 11's, and
+  the laptop home's own copy of the home leaves in 3a.
 
 ### G. Output names
 
-- Bind `wl_output` at the offered version, but at most 4. At version 4 read each output's `name` event and keep the
-  name for that output object. At version 3 or below read no names. The helper ignores the other output events
-  (geometry, mode, done, scale, description). Make, model and serial are package 3I's.
+- Today the helper binds every `wl_output` at version 1 (`ForeignToplevels.bind_output`) and reads no names. Bind at
+  the offered version, but at most 4. At version 4 read each output's `name` event and keep it for that output
+  object; below 4 read no names. Ignore the other output events. Make, model and serial are package 3I's.
 - When the compositor removes the output's global, drop its name where `Windows.output_gone` runs. The object itself
-  stays known, as today; never send `release`.
-- Not on the wire yet: `screens` (3a) is the first user.
+  stays known, as today; never send `release`. Nothing goes on the wire yet: `screens` (3a) is the first user.
 - **To verify** (HOME-OUTSIDE): that labwc 0.9.6 offers `wl_output` version 4. Check it in the headless labwc rig and
   report it. If it offers less, read no names and report what it offered.
 
 ### Docs (step 3)
 
-- The header docstrings of `aresos-shell` and `aresos-desktop`: the status socket now runs both ways, the state
-  packet and its limits, the ack, the helper's two modes, `not_ready`, the home file, `home_not_saved` and the view
-  revision.
-- `mod/src/test/resources/shell-1.2/`: add `desktop-hello-not-ready-request.json`, `desktop-hello-not-ready-reply.json`
-  and `publish-home-not-saved-reply.json`, with their lines in its `README.md`. The existing example tests on both
-  sides read them.
-- `HOME-OUTSIDE.md` section 5: what the two "To verify" points found, and the lines below.
-- `LAPTOP-HOME.md` section 5 and `TEST-BENCH.md` section 3 ("Cannot test", the laptop home): the supervisor's half of
-  the token is done; the laptop home's start and its half of the rotation stay open for 3a.
+- The header docstrings of `aresos-shell` and `aresos-desktop`: the two-way status socket, the state packet and its
+  limits, the beat and what an ack means, the helper's two modes, `not_ready`, the home file and the view revision.
+- `mod/src/test/resources/shell-1.2/`: add `desktop-hello-not-ready-request.json` and
+  `desktop-hello-not-ready-reply.json`, with their lines in its `README.md`. The example tests on both sides read
+  them.
+- The three notes: the lines below, and what HOME-OUTSIDE's two "To verify" points found.
 
 ## Where this brief differs from the notes
 
-One line each; step 3 updates the note:
-- HOME-OUTSIDE 5, "A new launch's nonce is in the helper before the game can use it": the wait ends after 3 s and the
-  start goes ahead (C).
-- HOME-OUTSIDE 5, "Until a nonce arrives, a desktop hello is refused": it is refused with `not_ready`, which the mod
-  retries at its normal pace.
-- HOME-OUTSIDE 5, "To verify in package 1": the mod did retry, but only after 30 s; `not_ready` is retried fast.
-- HOME-OUTSIDE 5, "Its life is the supervisor's": the managed helper also exits when its status socket closes.
-- HOME-OUTSIDE 5, "Its restarts never stop for good": spawn errors count, and the slow pace ends after a healthy
-  minute (D).
-- HOME-OUTSIDE 5, "The home on disk": the supervisor passes the path, the helper owns the view revision, a bad file
-  becomes `home.json.broken`, a failed write answers `home_not_saved`.
-- HOME-OUTSIDE 5, "Other interfaces", `publish_home` ("The wire is unchanged"): one new refusal, `home_not_saved`, and
-  `get_home`'s `revision` is now the helper's.
+One line each; step 3 updates the note. Those without a note's name are in HOME-OUTSIDE section 5.
+- "Every helper gets what the running world needs, before it serves anyone": with no state after 5 s a helper serves
+  views anyway, and refuses desktops with `not_ready`.
+- "A new launch's nonce is in the helper before the game can use it": the wait ends after 3 s (C).
+- "Each packet is acknowledged ... sends again each second until then": the state is sent every second for as long
+  as the helper runs; an ack means applied and serving; 10 s without one replaces the helper.
+- "Until a nonce arrives, a desktop hello is refused", with its "To verify": the refusal is `not_ready`, which the
+  mod retries at its normal pace. Before, the mod retried every refusal, but only after 30 s.
+- "Its life is the supervisor's": the managed helper also exits when its status socket closes.
+- "Its restarts never stop for good": spawn errors and silent helpers count, the slow pace ends after a healthy
+  minute, and the `helper` window's text no longer names `restart` (D).
+- "The home on disk": the supervisor passes the path, the helper owns the view revision, the file is written after
+  the reply and tried again by the helper, and a bad file becomes `home.json.broken`.
+- "Other interfaces", `publish_home` ("The wire is unchanged"): `revision` in `get_home` and `home_changed` is now
+  the helper's count.
+- "Other interfaces", supervisor to helper: nonce, flag and world state travel in one `state` packet.
 - LAPTOP-HOME 5, "The token's contract": the laptop home's half (started with the token, restarted on a new one) is
   3a's, and the PLAN-GAP stays open for that half.
-- LAPTOP-HOME 5, "The token lasts the whole session": a game start no longer restarts the helper; the nonce comes by
-  packet.
-- TEST-BENCH 3, "Cannot test": the helper has the supervisor's token from this package; only the laptop home's start
-  waits for 3a.
+- LAPTOP-HOME 5, "The token lasts the whole session": a game start no longer restarts the helper.
+- TEST-BENCH 3, "Cannot test": the helper has the supervisor's token now; only the laptop home's start waits for 3a.
 
 ## Steps
 
 Each step is one fresh run. It commits, pushes and keeps `reviews/361-session-helper/PROGRESS.md` current: what is
 done, what is left in order, and what the code doesn't show. The last step deletes that file and writes `REPORT.md`.
-Each step leaves a desktop where apps open from the world.
+Each step leaves a desktop where apps open from the world; its last line says why.
 
-1. **The helper:** A's helper part (the two modes, the state reset on a new nonce, the exit at end of file), B's
-   helper part (the reader and its limits, seq and ack, the first-state wait, `not_ready`, the flag's arming), F and
-   G, with their unit tests. The supervisor still passes a nonce (standalone mode), so the session is unchanged.
-2a. **The supervisor's lifecycle, the token and CI:** A's supervisor part (one helper per supervisor, the order in
-   `start()` and `adopt`, `automatic` and `view_token` in the runtime file), E with its CI and bench changes, and B's
-   sending (the snapshot, the world mapping, seq, resend, newest wins, acks before the no-JVM return). Sending is in
-   2a, not 2b, because a helper without a nonce would stop apps opening in between. `linux-aresos` reads this brief
-   before this step starts.
-2b. **The supervisor's nonce handover, its deadlines and recovery:** C's two continuations, B's fences, and D (the
-   pace, spawn errors, the end of the slow pace, the sync limit and its recycle), with the guardian-loop tests below.
-3. **Together:** the mod's `not_ready` and `home_not_saved` handling, the headless check, the hosted runs, the docs and
-   the report.
+1. **The helper:** A's helper part, B's helper part, F and G, with their unit tests.
+   *Apps still open:* the supervisor still passes a nonce, so the helper runs standalone and the session is
+   unchanged. No `ARESOS_SHELL_HOME_FILE` is passed yet, so no file is written.
+2a. **One helper, kept in sync and replaced:** A's supervisor part, B's supervisor part, D, and the one `checks.py`
+   line E names. The stand-in helpers under the real supervisor learn to ack the packet: `FAKE_HELPER` in
+   `test_aresos_desktop.py`, `HELPER` in `test_aresos_guardian_loop.py`, and `FakeRunner`, which acks at once unless
+   a test says otherwise. `linux-aresos` reads this brief before this step starts.
+   *Apps still open:* the nonce reaches the helper by packet when a launch is made, seconds before the game can say
+   hello. The step that removes launch-driven starts also removes today's restart cutoff, so no failure leaves the
+   session without a helper.
+2b. **The start waits, and the token:** C, and E with its CI and bench changes.
+   *Apps still open:* this step only adds a wait of at most 3 s and a variable the game never sees.
+3. **Together:** the mod's `not_ready` handling, the headless check, the hosted runs, the docs and the report.
+   *Until this step* the mod retries a `not_ready` after 30 s. It meets one only after C's fallback or the 5 s
+   first-state cutoff.
 
 ## Tests and proof
 
-**Unit, in `os/tests`.** Extend the closest modules: `test_aresos_shell.py`, `test_aresos_shell_protocol.py`,
-`test_aresos_shell_views.py`, `test_aresos_shell_home.py`, `test_aresos_shell_windows.py` and
-`test_aresos_shell_search.py` for the helper; `test_aresos_desktop.py` (its `FakeRunner`) for the supervisor;
-`test_bench_agent.py`. Run only the modules you touch, one at a time.
+**Unit, in `os/tests`.** Extend the closest modules: `test_aresos_shell.py` and its `_protocol`, `_views`, `_home`,
+`_windows` and `_search` siblings; `test_aresos_desktop.py` and `test_aresos_guardian.py` (their `FakeRunner`);
+`test_bench_agent.py`. Run only the modules you touch, one at a time. Every rule in A to G gets a test in the step
+that builds it. A test of a rule this brief replaces (a helper per launch, the restart cutoff, the nonce in the
+helper's environment, the `helper` window's text) is rewritten and named in the report; no other test is weakened.
+Cases that are easy to miss:
 - **Step 1:**
-  - each malformed packet kind (too long, not JSON, a bad field, an unknown op) dropped without an ack, its content
-    not in the log; an ack; a duplicate acked again without applying; a lower seq ignored;
-  - the first-state wait: the newest queued state taken, the 5 s deadline, a `windows` request kept;
-  - `not_ready` for a valid hello without a nonce; `not_authorized` for a missing, empty or malformed nonce;
-  - a new nonce, and `launch: null`, close the old desktop before the ack, drop a partial publish, and keep a view,
-    the home, the windows and the journal;
-  - the flag armed once per nonce, never again by a resend or a world change;
-  - end of file ends a managed helper and not a standalone one; standalone starts unchanged;
-  - `home.json`: the whole write, mode 0600, load, a broken file renamed once, a file over the limit, the revision
-    across a restart, a failed write that keeps the old home in memory and on disk and answers `home_not_saved`, the
-    catalogue filter at load;
-  - output names from a fake registry: version 3 (no names), version 4 (names), and a hotplug (added, then removed,
-    its name gone).
+  - a malformed packet's content is not in the log; no ack before the `Server` listens; the first-state cutoff is
+    not moved by packets; a `windows` request survives the wait;
+  - a new nonce, and `launch: null`, close the old desktop before the ack, and keep a view, the home, the windows
+    and the journal; standalone starts unchanged;
+  - the writer: a publish answered `ok` while the write is held; a failure before `os.replace` leaves the old file;
+    a newer home does not shorten the retry pace; a folder `fsync` failure counts as written;
+  - an output's hotplug in a fake registry: added, then removed, its name gone.
 - **Step 2a:**
-  - one helper per supervisor across launches, retries and stops;
-  - the first packet carries an adopted launch; the order in `adopt`; `automatic` survives a supervisor restart and
-    gives `keep_foreground`;
-  - the world mapping, row by row; a `Launch` kept after its end sends `launch: null`;
-  - resend each second, newest wins, an ack handled with no JVM;
-  - the token's life: the first supervisor, a restarted one, a missing or malformed token, never new for a start, a
-    retry or a helper restart; `save_runtime` keeps it; it is absent from Prism's environment, from the wrapper's
-    `game_environment` and from `status`.
+  - `automatic` survives a supervisor restart and gives `keep_foreground`; every snapshot the supervisor can build
+    passes the helper's own packet check;
+  - `helper_has_nonce()` is false after `launch: null` with a lost ack and the launch reused, and for an ack from an
+    older helper's socket or seq;
+  - a helper that never acks, and one that stops after its first ack, are each recycled 10 s after the first
+    unanswered packet; an ack that waited through a long gap between two `tick()` calls prevents it;
+  - a recycle calls no wait, and SIGKILL goes out before the next start, also while a cover is ending;
+  - a spawn error and a recycle count once each; retries go on with no launch.
 - **Step 2b:**
-  - each continuation released by an ack, by its 3 s deadline (with its log line), at once with no helper, and at
-    once when the helper dies; never extended by a resend, a newer snapshot or a helper restart; run once;
-  - a Prism start cancelled by a stop and by a replacement; a stop during a deferred gate answer; a wrapper that
-    leaves during it;
-  - stale acks and an old pipe's lines ignored; readiness ignored until synced;
-  - the pace (2 s; 30 s after five failures in 60 s; back after 60 healthy seconds), spawn errors counted, retries
-    with no launch, the recovery window only with a running world;
-  - the sync limit recycles a helper that never acks;
-  - `START_SYNC_WAIT` at most half of `ASK_TIMEOUT`.
+  - nothing moves a continuation's deadline; it runs once; a reused launch's counts from the gate;
+  - a Prism start dropped by a stop, by a replacement, and by the gate accepting a game first; `home_busy()` during
+    the wait; a stop during a deferred gate answer; a wrapper that leaves during it;
+  - the token's first write keeps the other runtime fields.
 
-**The real supervisor paths, in isolation** (step 2b). `os/tests/test_aresos_guardian_loop.py` runs the real
-supervisor loop and the real wrapper with a stand-in game. Teach its stand-in helper (`HELPER` there) the state
-packet: it records each packet and acks it, unless a control file tells it to drop the next ack, never to ack, or to
-exit before acking. Then:
-- **adopting a running game:** replace the supervisor under a running stand-in game. The new stand-in helper's first
-  packet carries the same nonce, and the runtime file still has it.
-- **the JVM gate:** start the real wrapper from outside, as Prism's own window would (as `checks.py`, `desktop_jvm`,
-  does). The wrapper's answer comes after the stand-in's ack. With a stand-in that never acks, it comes about 3 s
-  later and the game starts.
-- **a lost ack:** the resend's ack releases the start.
-- **the helper dying mid-launch:** the start is released at once, and the next helper's first packet carries the
-  nonce.
+**The real supervisor paths, in isolation.** `os/tests/test_aresos_guardian_loop.py` runs the real supervisor loop
+and the real wrapper with a stand-in game. Its stand-in helper records each state packet and acks it, unless a
+control file tells it to drop the next ack, to stop acking, or to exit before acking. Shorten the supervisor's
+numbers through the harness's `numbers`.
+- **Step 2a, adopting a running game:** replace the supervisor under a running stand-in game. The new stand-in
+  helper's first packet carries the same nonce, and the runtime file still has it. The same after the helper dies
+  mid-launch.
+- **Step 2a, a helper that stops acking,** also one that ignores SIGTERM: it is replaced, the next helper's first
+  packet carries the nonce, and a `status` request is answered within a second throughout.
+- **Step 2b, the JVM gate:** start the real wrapper from outside, as Prism's own window would (as `checks.py`,
+  `desktop_jvm`, does). The wrapper's answer comes after the stand-in's ack. With a stand-in that does not ack, it
+  comes about 3 s later and the game starts.
+- **Step 2b, a lost ack:** the next beat's ack releases the start.
 
 **The real helper, headless** (step 3). A new explicit check, `os/tests/check_aresos_shell_session.py`, in the style
 of `check_aresos_shell_headless.py`: its own headless labwc, runtime, HOME and session bus, never imported by test
 discovery. The real helper runs in managed mode under a stand-in supervisor end (the socket pair) and a stand-in mod
 client:
-- the first-state wait, then a view and the desktop accepted; a desktop hello before any nonce gets `not_ready`;
-- a new nonce closes the old desktop and keeps the view;
+- no ack before the socket accepts a connection; then a view and the desktop accepted; a desktop hello before any
+  nonce gets `not_ready`; a new nonce closes the old desktop and keeps the view;
+- with the home file's folder made read-only, a publish is still answered `ok` and beats are still acked;
 - kill the helper and start a new one with the same state: the stand-in mod's next hello is accepted, and its
   `open_app` opens the check's own app;
 - a restart after a crash waits below the app in front: with the check's app in front, send a new nonce with
@@ -448,41 +438,51 @@ client:
 - SIGUSR1 to the new helper (Super's route, without 23c's key binding): the desktop gets `shell_search`;
 - G's "To verify": which `wl_output` version this labwc offers.
 
-**The mod** (step 3). Unit tests: `not_ready` leaves the client `UNAVAILABLE` with its next try inside the normal
-backoff, never `INCOMPATIBLE`; `home_not_saved` sends the newest home again at the stated pace. Then
+**The mod** (step 3). Today every refused hello becomes `INCOMPATIBLE`, and the next try waits at least 30 s
+(`ShellClient.run`). A hello refused with `not_ready` counts as an unavailable helper instead: state `UNAVAILABLE`
+and the normal backoff (0.5 s, doubling to 10 s). In `ShellClientTest`, the real `ShellClient` runs against
+`FakeHelper`: the first hello gets the reply in `desktop-hello-not-ready-reply.json`, the second is accepted. The
+client is `UNAVAILABLE` in between; its second hello comes inside the normal backoff; and an `open` asked meanwhile
+completes. The helper's own example test shows that the real helper sends exactly that reply. Then
 `mod/dev/build.sh` and `mod/dev/client-test.sh --session`, two full passes, both green. The client suite and the
-mod's unit tests show the hotbar, gates, `/name`, the mod's search and its `shell_search` handling still work; neither
-reaches a real helper.
+mod's unit tests show the hotbar, gates, `/name`, the mod's search and its `shell_search` handling still work;
+neither reaches a real helper.
 
 **Hosted** (step 3), once each:
 - `gh workflow run "OS image" --ref pkg/361-session-helper -f check_build=build`: its VM pass runs `checks.py`, with
   E's assertions and a real JVM through the gate;
 - the same with `-f check_build=bench` and the existing health script: the helper starts without a nonce, the probe
-  uses the runtime file's token, health holds before and after the reboot. The bench VM has no world; it stays in
-  `SETUP`.
+  uses the runtime file's token, health holds before and after the reboot. That VM has no world and stays in `SETUP`.
 
 **Left unverified, for the owner's laptop or a VM pass.** List each in the report: under a running real world,
-killing the helper, replacing the supervisor, and starting the game from Prism's own window, each followed by the real
-mod's next hello and a hotbar click that opens an app; a restart after a crash waiting below the app in front with the
-real game's window. Mark any other check the rigs cannot run the same way.
+killing the helper, stopping it with SIGSTOP, replacing the supervisor, and starting the game from Prism's own
+window, each followed by the real mod's next hello and a hotbar click that opens an app; a restart after a crash
+waiting below the app in front with the real game's window. Mark any other check the rigs cannot run the same way.
 
 ## Known limits
 
 Low harm under the bar. Copy them into the report, each with its reason:
 - **The 3 s fallback.** A helper that has not acked within 3 s lets the game start before it has the nonce. The game's
-  first hello then gets `not_ready`, retried fast, or `not_authorized` if that helper still holds an older nonce,
-  retried after 30 s. The sync limit recycles such a helper within 10 s, and the new one gets the nonce in its first
-  packet. Minecraft usually takes longer than that to reach its first hello.
-- **A wrapper that dies during the deferred answer** (at most 3 s, normally milliseconds) follows today's lost
-  hand-off rule and can end in recovery, though Java never ran. Only Prism's Kill button in that moment gets there.
-- **After a broken `home.json`** the view revision starts again at 1. A view reads the whole home again after every
-  hello, and a cursor dies with the helper that made it, so no two homes mix.
-- **A slow disk** stalls the helper for one `fsync` per accepted publish: at most one a second, under 100 KB.
-- **Keep-foreground after the 5 s first-state deadline** applies only from the packet on: a desktop window that took
+  first hello then gets no answer or `not_ready`, both retried fast, or `not_authorized` from a helper that still
+  holds an older nonce, retried after 30 s. A silent helper is recycled 10 s after its first unanswered packet, and
+  its replacement has the nonce a few seconds later. Minecraft usually needs longer to reach its first hello.
+- **The session's first start** can wait up to 3 s for the helper's own start (its first catalogue scan). The
+  supervisor's input checks run meanwhile.
+- **A wrapper whose connection ends during the deferred answer** (Prism's Kill button, a wrapper that dies; at most
+  3 s, normally milliseconds) follows today's lost hand-off rule and can end in recovery, though Java never ran.
+- **A helper that needs over 10 s to start** is recycled and tried again. `build` waits up to 3 s for the first
+  catalogue scan, 5 s for the compositor and 5 s for systemd: they add up to that only when both stall, or when the
+  state folder hangs (which stops the start at `shell.log` today too).
+- **A helper the system freezes for 10 s** (memory pressure) is recycled though it would have come back. Its
+  replacement reads the journal and the home file again; no app is restarted.
+- **A helper that SIGKILL cannot end** (stuck in the kernel) keeps the socket, so each new helper refuses to start
+  (`prepare_socket`), as today. The retries go on at the slow pace.
+- **The file can lag the home** by one write, or for as long as the disk fails. A helper that starts with no game
+  then serves the last saved home until the mod publishes again. So a view revision can repeat after a helper
+  restart, or start again at 1 after a broken `home.json`. A view reads the whole home again after every hello, and
+  a cursor dies with the helper that made it, so no two homes mix.
+- **Keep-foreground after the 5 s first-state cutoff** applies only from the packet on: a desktop window that took
   the focus before it is not handed back.
-- **Recycling a hung helper** blocks the supervisor's loop for up to 6 s (`Runner.stop_helper`, as today). The
-  continuations are released before it.
-- **A failed home write** leaves views on the previous home until the mod's retry is accepted.
 
 ## Rules for this package
 
@@ -490,15 +490,14 @@ Low harm under the bar. Copy them into the report, each with its reason:
   `~/.local/state/aresos`, the running `aresos-desktop` or `aresos-shell`, `~/AresOS-try` or `hub-try`'s live run.
   Never use `WAYLAND_DISPLAY=wayland-0` or `DISPLAY=:0`. Tests use temporary folders for every state, runtime and
   config path. No test or check sets `ARESOS_SHELL_HOME_FILE` outside a temporary folder.
-- Compare tokens and nonces in tests; never print them.
 - Only named `os/tests` modules, never the whole suite, and never `test_owner_update.py`.
 - If the mod changes: build and test only with `mod/dev/build.sh` and `mod/dev/client-test.sh --session`. Before each,
   wait until no other Gradle build runs and 6 GB is free. On exit 75, wait about five minutes and retry, at most six
   times. Afterwards restore only the screenshots the suite overwrote in other packages' `reviews/` folders.
 - No `rc.xml` change. Package 1 needs none.
-- Write `reviews/361-session-helper/REPORT.md`: what changed; the state-reset list and the remaining `stop_helper`
-  callers (A); the world-state mapping as built (B); the bounds (B, C, D); the two verifications; test results; the
-  checks left for the laptop; Known limits. Mark a call this brief does not settle `JUDGMENT-CALL`.
+- Write `reviews/361-session-helper/REPORT.md`: what changed; the state-reset list (A); the tests rewritten to a new
+  rule; the world-state mapping as built (B); the bounds (B, C, D); the two verifications; test results; the checks
+  left for the laptop; Known limits. Mark a call this brief does not settle `JUDGMENT-CALL`.
 - Commit with the trailer `Codex-Model: gpt-6.2-sol xhigh`, push, and open a PR into `main` from step 1 on, as a
   draft until step 3. Never merge, never push to `main`, never `--no-verify`.
 
