@@ -1334,3 +1334,178 @@ other temporary file from this step were removed. There are no files over
 ## R29 change and test lists (the lead, 2026-11-27)
 
 The owner asked, via mac-capacity, for two lists while R29 waits for Deskflow: `R29-CHANGES.md` (what R29 changes since R28, in plain words, with the R28 try-out findings) and `R29-TEST-LIST.md` (89 tests a fresh session works through on the laptop after install, writing findings only to `~/AresOS-R29-FINDINGS.md`). A Codex Astra writer drafted them in `78be6316`. A read-only Codex Sol review found 19 fixes, and `19d87273` applied them with the lead's four decisions. **At the cut:** update both files for B321 in or out and for the final signed digest and jar pin.
+
+## Done · step 6 cut slice A · 2026-11-29
+
+Draft PR144 started this slice at `e43fb215bc309e272473deddd5cb085bde8251aa`.
+`git fetch origin` showed main at the named cut,
+`ebc117e8aeb09de1dc6a79eaf5ceadc0a32a4c9e`, with no later commits.
+`git merge --no-ff --no-commit ebc117e8` merged it cleanly in
+`46fced9ee82ee87af00503164f956004dfb34f5c`. The image profile is in `40ed8056` and the jar pin is in `942cf8ae`.
+Both parents' pending notes
+are present. Replaying the merge's 319 existing host hashes found zero
+changes. B321 is off main, awaiting Fedora stable, and the owner chose
+the fallback cut.
+
+### Image profile
+
+- **B333 · `4038b149`.** The jar brings back open windows and marks open
+  apps in the hotbar. The installed helper implements `aresos-shell/1.3`
+  with `apps_state`, `activate_app` and `open_app`. Admission counts
+  registered systemd app scopes. The OS lead read the helper delta CLEAN.
+  [Hub handoff](../../docs/HUB-HANDOFF.md#resume-here) ·
+  [B333 OS lead read](B333-LEAD-READ.md) ·
+  [Mod proof 45875785253 on `ef2a77da`](https://github.com/Ares-Empire/AresOS/actions/runs/45875785253)
+- **B343 · `70364fa9`.** The jar lets Up and Down tilt the view in edge
+  look. The helper's `ADMISSION_SCOPE_TIMEOUT` limits the scope listing
+  to one second for launch admission. The watcher and startup
+  reconciliation keep their five-second timeout. The OS lead read the
+  delta CLEAN at `d308bde6`.
+  [Hub handoff](../../docs/HUB-HANDOFF.md#resume-here) ·
+  [B343 review](../343-edge-tilt/REVIEW-1.md) ·
+  [Mod proof 45883148352 on `a62fde34`](https://github.com/Ares-Empire/AresOS/actions/runs/45883148352) ·
+  [Main Mod proof 45884009751 on `70364fa9`](https://github.com/Ares-Empire/AresOS/actions/runs/45884009751)
+- **Design note 332 and docs.** `84d7ca4c`, `ae0b7498` and `ebc117e8`
+  have no mounted image delta.
+
+Both hub packages affect the installed jar and `/usr/libexec/aresos-shell`
+plus the jar's lock and manifest. The labwc bindings, autostart, supervisor
+and app listing keep their existing expectations. The classifier compares
+the helper's regular-file type, root:root ownership, 0755 mode, empty
+xattrs and exact Git bytes with each image's source. The cut helper hashes
+to `179a332530bfbf42d181ec428e4b37f406647e7adc93db045fc588d77e077255`.
+The image fixture refuses B333-only bytes, a one-byte edit, mode 0744 and
+a neighbouring file. Both R29 guest boots read the installed helper's
+bytes and metadata. The local walk binds the probe settings and source,
+and the stand-in guest retains evidence when different bytes stop the
+walk. The existing guest `--list` probe has no protocol pin. The laptop
+home and bench fixtures still exercise the supported 1.2 clients. The
+laptop test list now checks the cut helper bytes and the two hub changes.
+
+### Jar pin and fallback labwc
+
+`gh run view 45884009751 --json databaseId,headSha,conclusion,status,name,url`
+reported the completed Mod run as `success` at
+`70364fa9bcf5b591bc23121c640e6f80f43fe643`. Filtering
+`gh run view 45884009751 --log` with `grep -E` confirmed both clean builds
+printed `BUILD SUCCESSFUL in 1m 45s` and `BUILD SUCCESSFUL in 1m 42s`.
+The compare step printed the same SHA-256 for both jars before comparing
+the jars byte for byte. `gh run download 45884009751 -D .work/331-cut-a/jar`
+and `find .work/331-cut-a/jar -type f -name '*.jar' -exec sha256sum {} +`
+confirmed the uploaded jar has that SHA-256 too.
+
+```text
+4846c24fbdd5fd69000bd68a4bac26a011aba6e3c6c8f8324852978aba00ab5f
+```
+
+`git diff --exit-code 70364fa9 ebc117e8 -- mod` exited 0 with an empty
+diff. Only the AresOS jar's SHA-256 changed in `os/minecraft/desktop.lock.json`.
+The lock has no source revision field. The built image's `aresos-mod.json`
+records the image build revision and both hashes. Its revision remains
+tied to the signed release record. The R29 image fixture uses the verified
+pin for the jar, lock and manifest and T11 compares all three. The lead's
+resolve on the pushed cut will check for `MOD_JAR_PINNED`.
+
+`git diff --exit-code f91aad16 HEAD -- os/labwc/labwc.lock.json os/Containerfile`
+exited 0 with an empty diff. R29's release classifier, labwc stage lock,
+Containerfile swap and image NEVRA check still expect 311's
+`labwc-0.9.6-1.fc44.aresos1.x86_64`.
+
+### Summary for the owner
+
+- **B333.** The hotbar now marks which apps are open and which is in front; a left click on an app brings its window back instead of opening a new one, and a right click opens a new window.
+- **B343.** In the edge look prototype, the Up and Down arrows now tilt the view, so you can look back down after looking up; a stalled system can no longer hold up the home for five seconds per app launch.
+
+### Verified locally
+
+Ran `python3 -m unittest discover -s os/tests -p <module>.py` from
+the repository root, one module at a time, with `TMPDIR` set to
+`.work/331-cut-a/tmp` and bytecode writes disabled. All 298 tests
+passed.
+
+| Module | Result |
+| --- | --- |
+| `test_release29.py` | `Ran 40 tests in 72.798s`, `OK` |
+| `test_release29_rehearsal.py` | `Ran 29 tests in 40.663s`, `OK` |
+| `test_release29_workflow.py` | `Ran 15 tests in 0.141s`, `OK` |
+| `test_owner_walk.py` | `Ran 40 tests in 624.802s`, `OK` |
+| `test_release28.py` | `Ran 94 tests in 75.646s`, `OK` |
+| `test_r29_image.py` | `Ran 10 tests in 0.005s`, `OK` |
+| `test_aresos_shell_open_apps.py` | `Ran 27 tests in 3.135s`, `OK` |
+| `test_aresos_shell_views.py` | `Ran 35 tests in 1.330s`, `OK` |
+| `test_aresos_desktop.py` with `-k ModJarPinTest` | `Ran 7 tests in 1.255s`, `OK` |
+| `test_everyday_account.py` with `-k test_app_helper_and_its_apps_run_absolute_commands` | `Ran 1 test in 0.001s`, `OK` |
+
+The R29 image fixtures printed `IMAGE_DIFF_PASSED` for 182, 182, 179
+and 184 paths, all explained. The rehearsal fixtures printed
+`CONTROL_CHROME_FILES_PASS`, `CONTROL_CHROME_SITES_FIRST_USE_PASS`
+and `CONTROL_CHROME_SITES_REBOOT_PASS`.
+
+`python3 -m py_compile os/ci/*.py os/ci/overlay/*.py os/owner-tools/*.py reviews/331-release-29/walk-host.py`
+exited 0 with its cache under `.work/331-cut-a/tmp`.
+`python3 reviews/331-release-29/walk-host.py` printed
+`PASS historical R29 baseline through confirmed R28 with tools v5` and
+`PASS package 331 synthetic baseline and candidate host walk with 320 sources`.
+All 320 source hashes matched the raw files and Git checkout replay.
+The [fixture diagnostics](diagnostics/step4-probes.json) retain 51 passing
+observations and 21 refusals. Five existing observations regenerated with
+a new synthetic Chrome ID and were otherwise identical. Their earlier
+IDs are retained to keep the changes focused on the helper.
+
+Both pending recomputations reported
+`pending: 25 bound files differ from the active bindings, 0 removed`.
+
+```sh
+python3 reviews/27-first-update-release/rebind.py pending '331 step 6 cut slice A: merge main through ebc117e8 with B333 and B343.'
+python3 reviews/27-first-update-release/rebind.py pending '331 step 6 cut slice A: bind the B333 and B343 helper checks and refresh the R29 host walk.'
+```
+
+`git diff --check 46fced9e HEAD` passed for the slice edits. The merged
+B333 analysis already contains whitespace-only lines. The cap file
+matched the starting branch byte for byte. The R29 source guard passed
+with only the AresOS jar SHA-256 differing from main after five old
+Python cache files were moved to `.work/331-cut-a/context-cache/`.
+There are no files over 500 MB in `.work/`.
+
+### Historical baseline
+
+`gh run download 45891398742 -n release-29-baseline-receipt -D .work/331-cut-a/previous-baseline`
+downloaded the last passing receipt. Three of its 73 inputs now differ.
+
+- `os/ci/release29_probes.py`
+- `os/ci/release29_walk.py`
+- `os/manifest/ci/331/host-walk.json`
+
+Both checks below exited 1 with
+`AssertionError: STOP: rerun the historical R29 baseline preflight on the current inputs`.
+
+```sh
+python3 -B os/ci/release29_walk.py check-receipt .work/331-baseline/release-29-baseline.json
+python3 -B os/ci/release29_walk.py check-receipt .work/331-cut-a/previous-baseline/release-29-baseline.json
+```
+
+### Left in order
+
+1. Include B321 in its own later slice only if it lands before hosted
+   checks and all four cut conditions hold. These are the final reviewed
+   handoff with the OS lead's clean read, a green VM run on the final
+   B321 head, the reviewed NEVRA and SHA-256 resolved from Fedora stable
+   updates, and VM unplug/replug evidence or the separately approved
+   laptop proof. Otherwise proceed with the fallback cut.
+2. The lead raises the reviewed checks, baseline and build allowances.
+3. Run hosted cut checks, including the full ways-back model.
+4. Rerun the historical baseline preflight and verify its new receipt.
+5. Resolve on the cut head and check `MOD_JAR_PINNED`.
+6. Dry-run the image and review the image diff and gate evidence.
+7. The lead reviews and opens the publish gate for the single private upload.
+
+### Limits
+
+- B333 counts scopes after they register. A burst can briefly exceed
+  the cap. Since B343, a stalled listing can hold the helper loop for
+  up to one second per launch.
+- With B343 a listing slower than one second refuses the view launch with
+  `journal_full`. The desktop launch still goes ahead. A retry works
+  after the listing recovers.
+- Hosted image and real-boot proof, the signed digest and live checks for
+  the owner remain open. This slice used zero workflow dispatches.
