@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import pwd
+import stat
 import subprocess
 import threading
 import time
@@ -85,20 +87,17 @@ def processes():
 DESKTOP_RUNTIME = pathlib.Path('/run/user/1001/aresos/desktop-runtime.json')
 
 
-def desktop_credentials(runtime=None, rows=None):
+def read_desktop_runtime():
+    try:
+        return json.loads(DESKTOP_RUNTIME.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def desktop_credentials(runtime=None):
     if runtime is None:
-        try:
-            runtime = json.loads(DESKTOP_RUNTIME.read_text())
-        except FileNotFoundError:
-            runtime = {}
-    token = runtime.get('view_token')
-    values = [runtime.get('nonce'), token]
-    if not token:
-        values.append(os.environ.get('ARESOS_VIEW_TOKEN'))
-        # Until the runtime file supplies the token, the keeper and helper have the inherited value.
-        for row in processes() if rows is None else rows:
-            if row['cmdline'][1:2] in (['/usr/libexec/aresos-desktop'], ['/usr/libexec/aresos-shell']):
-                values.append(row['env'].get('ARESOS_VIEW_TOKEN'))
+        runtime = read_desktop_runtime()
+    values = (runtime.get('nonce'), runtime.get('view_token'))
     return {value for value in values if isinstance(value, str) and value}
 
 
@@ -126,8 +125,8 @@ def desktop_session():
         status = run('runuser', '-u', 'ares', '--', 'env', '-i', 'HOME=/var/home/ares', 'XDG_RUNTIME_DIR=/run/user/1001',
                      '/usr/libexec/aresos-desktop', 'status')
         rows = processes()
-        runtime = json.loads(DESKTOP_RUNTIME.read_text()) if DESKTOP_RUNTIME.exists() else {}
-        credentials = desktop_credentials(runtime, rows)
+        runtime = read_desktop_runtime()
+        credentials = desktop_credentials(runtime)
         checked_status(status, credentials)
         prism = [r for r in rows if r['exe'].startswith('/usr/lib/prismlauncher/') or
                  any('/usr/lib/prismlauncher/' in part for part in r['cmdline'][:1])]
@@ -151,8 +150,14 @@ def desktop_session():
     assert helper[0]['env'].get('ARESOS_DESKTOP_INSTANCE') == state['instance'] == runtime['instance'], (
         process_commands(helper))
     assert 'ARESOS_LAUNCH_NONCE' not in helper[0]['env'], 'the helper takes the launch nonce by packet'
+    token = runtime.get('view_token')
+    assert token and helper[0]['env'].get('ARESOS_VIEW_TOKEN') == token, process_commands(helper)
+    home_file = pathlib.Path(pwd.getpwuid(1001).pw_dir) / '.local/state/aresos/home.json'
+    assert helper[0]['env'].get('ARESOS_SHELL_HOME_FILE') == str(home_file), process_commands(helper)
+    assert stat.S_IMODE(DESKTOP_RUNTIME.stat().st_mode) == 0o600, 'desktop runtime file must have mode 0600'
     assert prism, process_commands(ours)
     assert all('ARESOS_LAUNCH_NONCE' not in r['env'] for r in prism), 'Prism must not get the launch nonce'
+    assert all('ARESOS_VIEW_TOKEN' not in r['env'] for r in prism), process_commands(prism)
     scope = [r for r in prism if f'/aresos.slice/aresos-desktop-{runtime["launch"]}.scope' in r['cgroup']]
     assert scope, process_commands(prism)
     instance = pathlib.Path('/var/home/ares/.local/share/PrismLauncher/instances/AresDesktop')
@@ -229,6 +234,7 @@ def desktop_jvm():
     environ = dict(item.split('=', 1) for item in pathlib.Path(f'/proc/{jvm}/environ').read_text().split('\0')
                    if '=' in item)
     assert environ.get('ARESOS_LAUNCH_NONCE') == runtime['nonce'], 'the JVM has the launch nonce'
+    assert 'ARESOS_VIEW_TOKEN' not in environ, 'the JVM must not get the view token'
     assert environ.get('ARESOS_DESKTOP_INSTANCE') == runtime['instance']
     assert '__NV_PRIME_RENDER_OFFLOAD' not in environ, 'no NVIDIA offload without the NVIDIA driver'
     kill = run(*AS_ARES, '/usr/bin/systemctl', '--user', 'kill', '--signal=SIGKILL', unit)

@@ -1,5 +1,6 @@
 import json
 import pathlib
+import secrets
 import socket
 import subprocess
 import sys
@@ -24,7 +25,8 @@ class BenchAgentTest(unittest.TestCase):
         self.runtime = pathlib.Path(folder.name)
         (self.runtime / 'aresos').mkdir()
         self.identity = self.runtime / 'aresos/desktop-runtime.json'
-        self.identity.write_text(json.dumps({'nonce': NONCE, 'instance': INSTANCE}))
+        self.token = secrets.token_urlsafe(32)
+        self.identity.write_text(json.dumps({'nonce': NONCE, 'instance': INSTANCE, 'view_token': self.token}))
 
     def test_exec_exports_only_the_exit_code_even_if_it_reads_the_nonce(self):
         command = [sys.executable, '-c', 'import sys; print(open(sys.argv[1]).read()); sys.exit(4)', str(self.identity)]
@@ -37,19 +39,25 @@ class BenchAgentTest(unittest.TestCase):
             self.assertEqual(driver.run_step(guest, {'kind': 'exec', 'argv': command}, 1, {}), {})
         self.assertFalse(list(self.runtime.glob('001.*')))
 
-    def test_journal_refuses_an_embedded_live_nonce_before_export(self):
+    def test_journal_refuses_embedded_runtime_credentials_before_export(self):
         self.assertEqual(agent.journal_output(self.runtime, 'greetd ready'), 'greetd ready')
-        with self.assertRaisesRegex(ValueError, 'Credential-shaped'):
-            agent.journal_output(self.runtime, f'message{NONCE}suffix')
+        for key in ('nonce', 'view_token'):
+            with self.subTest(field=key), self.assertRaisesRegex(ValueError, 'Credential-shaped'):
+                value = json.loads(self.identity.read_text())[key]
+                agent.journal_output(self.runtime, f'message{value}suffix')
+        self.identity.write_text(json.dumps({'instance': INSTANCE, 'view_token': self.token}))
+        self.assertEqual(agent.journal_output(self.runtime, 'greetd ready'), 'greetd ready')
+
+    def test_desktop_start_passes_no_token_and_creates_no_sidecar(self):
+        before = set(self.runtime.rglob('*'))
+        with patch.dict(agent.os.environ, {'ARESOS_VIEW_TOKEN': self.token}), patch.object(agent.os, 'execve') as execve:
+            agent.start_desktop()
+        self.assertEqual(execve.call_args.args[1][-1], 'session')
+        self.assertFalse('ARESOS_VIEW_TOKEN' in execve.call_args.args[2])
+        self.assertEqual(set(self.runtime.rglob('*')), before)
 
     def test_authenticated_health_probe_preserves_a_live_desktop(self):
-        with patch.object(agent.os, 'execve') as execve:
-            agent.start_desktop(self.runtime)
-        token_file = self.runtime / agent.VIEW_TOKEN_FILE
-        token = token_file.read_text()
-        self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(execve.call_args.args[2]['ARESOS_VIEW_TOKEN'], token)
-        helper = shell.Helper(REGISTRY, INSTANCE, NONCE, self.runtime / 'shell-journal.json', view_token=token)
+        helper = shell.Helper(REGISTRY, INSTANCE, NONCE, self.runtime / 'shell-journal.json', view_token=self.token)
         path = str(self.runtime / 'aresos/shell.sock')
         server = shell.Server(path, helper)
         self.addCleanup(server.close)
@@ -71,10 +79,11 @@ class BenchAgentTest(unittest.TestCase):
                                        major=1, minor=2, instance=INSTANCE, nonce=NONCE)))
             self.assertTrue(replies.receive()['ok'])
             original = helper.desktop
-            token_file.write_text('X' * 43)
+            identity = json.loads(self.identity.read_text())
+            self.identity.write_text(json.dumps(dict(identity, view_token=secrets.token_urlsafe(32))))
             with self.assertRaisesRegex(ValueError, 'refused'):
                 agent.probe_helper(self.runtime)
-            token_file.write_text(token)
+            self.identity.write_text(json.dumps(identity))
             self.assertTrue(agent.probe_helper(self.runtime))
             desktop.sendall(frame(dict(protocol='aresos-shell/1.2', op='list_apps', id='still-connected')))
             reply = replies.receive()

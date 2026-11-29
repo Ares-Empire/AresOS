@@ -13,6 +13,7 @@ import shutil
 import signal
 import struct
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -2342,6 +2343,93 @@ class RecoveryReasonsTest(Base):
         self.assertEqual(sup.state, 'SETUP')
 
 
+class ViewTokenTest(Base):
+    def test_the_token_is_minted_once_across_retry_game_start_and_helper_recycle(self):
+        desktop.Persisted(latched=True, reason='state').save(self.paths.state_file)
+        sup = self.supervisor()
+        with mock.patch.object(desktop.secrets, 'token_urlsafe', wraps=desktop.secrets.token_urlsafe) as mint:
+            sup.start()
+            self.assertIsNone(sup.launch)
+            token = sup.read_runtime()['view_token']
+            self.assertTrue(bool(desktop.VIEW_TOKEN.fullmatch(token)))
+            self.assertTrue(self.runner.helpers[0][1]['ARESOS_VIEW_TOKEN'] == token)
+            self.assertTrue(sup.retry()[0])
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+            self.assertFalse('ARESOS_VIEW_TOKEN' in self.runner.prisms[-1][1])
+            _, env = self.run_game(sup)
+            self.assertFalse('ARESOS_VIEW_TOKEN' in env)
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+
+            self.runner.ack_helper = False
+            self.advance(desktop.HELPER_BEAT)
+            sup.tick()
+            self.advance(desktop.HELPER_SILENT)
+            sup.tick()
+            self.assertEqual(self.runner.stops, 1)
+            self.runner.ack_helper = True
+            self.advance(desktop.HELPER_RESTART)
+            sup.tick()
+            self.assertEqual(len(self.runner.helpers), 2)
+            self.assertTrue(self.runner.helpers[1][1]['ARESOS_VIEW_TOKEN'] == token)
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+        self.assertEqual([call for call in mint.call_args_list if call.args == (32,)], [mock.call(32)])
+
+    def test_first_runtime_write_keeps_all_adoption_fields_before_starting_the_helper(self):
+        sup = self.supervisor()
+        path = pathlib.Path(self.paths.runtime_file)
+        nonce = desktop.new_token()
+        prior = dict(launch='old-launch', mode='hub', automatic=True, accepted=True, reported=True, failed=False,
+                     jvm_pid=99, jvm_ticks=42, nonce=nonce, future_field={'saved': True})
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(prior), 0o600)
+        self.runner.processes[99] = (98, 42, '')
+        start_helper = self.runner.start_helper
+
+        def check_before_start(instance, env):
+            data = sup.read_runtime()
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(data.pop('instance'), instance)
+            self.assertTrue(data.pop('view_token') == env['ARESOS_VIEW_TOKEN'])
+            self.assertTrue(data == prior, 'the first write changed fields needed for adoption')
+            self.assertEqual(self.runner.watched, [99])
+            start_helper(instance, env)
+
+        with mock.patch.object(self.runner, 'start_helper', side_effect=check_before_start):
+            sup.start()
+        self.assertTrue(sup.launch.adopted)
+        self.assertEqual(self.runner.prisms, [])
+        self.assertTrue(sup.read_runtime()['nonce'] == nonce)
+
+    def test_restart_replaces_only_missing_or_malformed_tokens_without_changing_instance(self):
+        path = pathlib.Path(self.paths.runtime_file)
+        valid = desktop.secrets.token_urlsafe(32)
+        nonce = desktop.new_token()
+        for label, fields, mode, replaced in (
+                ('missing', {}, 0o600, True), ('null', {'view_token': None}, 0o600, True),
+                ('number', {'view_token': 42}, 0o600, True), ('wrong length', {'view_token': nonce}, 0o600, True),
+                ('wrong character', {'view_token': valid[:-1] + '!'}, 0o600, True),
+                ('valid', {'view_token': valid}, 0o600, False),
+                ('incorrect mode', {'view_token': valid}, 0o644, False)):
+            with self.subTest(case=label):
+                self.runner = FakeRunner()
+                self.runner.processes[99] = (98, 42, '')
+                sup = self.supervisor(environ={'ARESOS_VIEW_TOKEN': valid})
+                stored = dict(instance='desk-old', launch='old-launch', mode='hub', nonce=nonce,
+                              jvm_pid=99, jvm_ticks=42, **fields)
+                desktop.write_atomic(self.paths.runtime_file, json.dumps(stored), mode)
+                with mock.patch.object(desktop.secrets, 'token_urlsafe', wraps=desktop.secrets.token_urlsafe) as mint:
+                    sup.start()
+                self.assertEqual(mint.call_args_list, [mock.call(32)] if replaced else [])
+                data = sup.read_runtime()
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                self.assertEqual((data['instance'], data['launch'], data['jvm_pid']), ('desk-old', 'old-launch', 99))
+                self.assertTrue(data['nonce'] == nonce)
+                token = data['view_token']
+                self.assertTrue(bool(desktop.VIEW_TOKEN.fullmatch(token)))
+                self.assertEqual(token != valid, replaced)
+                self.assertTrue(self.runner.helpers[-1][1]['ARESOS_VIEW_TOKEN'] == token)
+                self.assertEqual(self.runner.prisms, [])
+
+
 class AdoptionTest(Base):
     def test_a_restarted_supervisor_watches_the_game_and_starts_only_a_helper(self):
         desktop.provision(self.paths, self.lock)
@@ -3613,30 +3701,36 @@ class DesktopCredentialCheckTest(unittest.TestCase):
         self.checks = checks
 
     def test_raw_excerpts_fail_with_only_the_excerpt_name(self):
-        nonce, token = desktop.new_token(), desktop.new_token()
+        nonce, token = desktop.new_token(), desktop.secrets.token_urlsafe(32)
         credentials = self.checks.desktop_credentials(dict(nonce=nonce, view_token=token))
-        for name, value in (('supervisor_log', nonce), ('prism_log', token), ('wrapper_output', nonce.encode()),
-                            ('wrapper communicate output', token.encode())):
-            with self.subTest(name=name), self.assertRaises(AssertionError) as failure:
-                self.checks.checked_excerpt(name, value, credentials)
-            self.assertTrue(str(failure.exception) == f'{name} contains a desktop credential')
-        with self.assertRaises(AssertionError) as failure:
-            self.checks.checked_status(dict(stdout='{}', stderr=token), credentials)
-        self.assertTrue(str(failure.exception) == 'status stderr contains a desktop credential')
+        for name, as_bytes in (('supervisor_log', False), ('prism_log', False), ('wrapper_output', True),
+                               ('wrapper communicate output', True)):
+            for kind, value in (('nonce', nonce), ('view_token', token)):
+                with self.subTest(name=name, field=kind), self.assertRaises(AssertionError) as failure:
+                    text = f'before{value}after'
+                    self.checks.checked_excerpt(name, text.encode() if as_bytes else text, credentials)
+                self.assertTrue(str(failure.exception) == f'{name} contains a desktop credential')
         self.assertEqual(self.checks.checked_excerpt('wrapper_output', b'clean', credentials), 'clean')
 
-    def test_status_guard_finds_the_inherited_token_before_runtime_tokens_exist(self):
-        token = desktop.new_token()
-        keeper = dict(pid=10, cmdline=['python3', '/usr/libexec/aresos-desktop', 'session'],
-                      env={'ARESOS_VIEW_TOKEN': token})
-        with mock.patch.object(self.checks, 'processes', return_value=[keeper]), tempfile.TemporaryDirectory() as root:
+    def test_status_guard_reads_both_credentials_from_the_runtime_file(self):
+        nonce, token = desktop.new_token(), desktop.secrets.token_urlsafe(32)
+        with tempfile.TemporaryDirectory() as root:
             runtime = pathlib.Path(root) / 'desktop-runtime.json'
-            with mock.patch.object(self.checks, 'DESKTOP_RUNTIME', runtime), mock.patch.object(
-                    self.checks, 'run', return_value=dict(returncode=1, stdout='', stderr=token)):
-                with self.assertRaises(AssertionError) as failure:
-                    self.checks.desktop_status()
-            self.assertTrue(str(failure.exception) == 'status stderr contains a desktop credential')
-        self.assertTrue(self.checks.process_commands([keeper]) == [(keeper['pid'], keeper['cmdline'])])
+            desktop.write_atomic(str(runtime), json.dumps(dict(nonce=nonce, view_token=token)), 0o600)
+            with mock.patch.object(self.checks, 'DESKTOP_RUNTIME', runtime), mock.patch.object(self.checks, 'run') as run:
+                for field in ('stdout', 'stderr'):
+                    for kind, value in (('nonce', nonce), ('view_token', token)):
+                        with self.subTest(excerpt=field, field=kind):
+                            run.return_value = dict(returncode=1, stdout='', stderr='')
+                            run.return_value[field] = value
+                            with self.assertRaises(AssertionError) as failure:
+                                self.checks.desktop_status()
+                            self.assertTrue(str(failure.exception) == f'status {field} contains a desktop credential')
+
+    def test_process_assertion_details_include_only_pids_and_commands(self):
+        helper = dict(pid=10, cmdline=['python3', '/usr/libexec/aresos-shell'],
+                      env={'ARESOS_VIEW_TOKEN': desktop.secrets.token_urlsafe(32)})
+        self.assertTrue(self.checks.process_commands([helper]) == [(helper['pid'], helper['cmdline'])])
 
 
 class PressureCheckTest(unittest.TestCase):

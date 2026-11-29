@@ -183,6 +183,7 @@ PRIVATE_ENVIRONMENT = ('ARESOS_LAUNCH_NONCE', 'ARESOS_DESKTOP_INSTANCE', 'ARESOS
                        'ARESOS_SHELL_SOCKET', 'NOTIFY_SOCKET', 'LISTEN_FDS', 'LISTEN_PID', 'LISTEN_FDNAMES',
                        'WATCHDOG_PID', 'WATCHDOG_USEC', 'ARESOS_DESKTOP_LIFECYCLE', 'ARESOS_VIEW_TOKEN',
                        'ARESOS_SHELL_HOME_FILE', 'ARESOS_SHELL_KEEP_FOREGROUND')
+VIEW_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}\Z')  # The helper's VIEW_TOKEN shape.
 # switcheroo-control's set for NVIDIA: render this one process on NVIDIA (OS-BASE section 2).
 NVIDIA_OFFLOAD = {'__NV_PRIME_RENDER_OFFLOAD': '1', '__GLX_VENDOR_LIBRARY_NAME': 'nvidia',
                   '__VK_LAYER_NV_optimus': 'NVIDIA_only'}
@@ -1615,11 +1616,14 @@ class Supervisor:
 
     def save_runtime(self):
         launch = self.launch
-        data = dict(instance=self.instance, nonce=launch.nonce if launch else None,
+        data = dict(instance=self.instance, view_token=self.view_token, nonce=launch.nonce if launch else None,
                     launch=launch.id if launch else None, mode=launch.mode if launch else None,
                     accepted=bool(launch and launch.accepted), reported=bool(launch and launch.reported),
                     failed=bool(launch and launch.failed), automatic=bool(launch and launch.automatic),
                     jvm_pid=launch.jvm_pid if launch else None, jvm_ticks=launch.jvm_ticks if launch else None)
+        self.write_runtime(data)
+
+    def write_runtime(self, data):
         write_atomic(self.paths.runtime_file, json.dumps(data) + '\n', 0o600)
 
     # -- state and views
@@ -1828,11 +1832,16 @@ class Supervisor:
 
     def start(self):
         runtime = self.read_runtime()
-        # The session's first supervisor: its runtime file (in XDG_RUNTIME_DIR) does not exist yet. Only its first
-        # hub launch gets the cover; a supervisor restarted in the middle of a session never covers his screen.
+        # Only the session's first supervisor gives its first hub launch the cover.
         first = not runtime.get('instance')
         self.instance = runtime.get('instance') or 'aresdesktop-' + secrets.token_hex(6)
-        self.view_token = self.environ.pop('ARESOS_VIEW_TOKEN', None)
+        token = runtime.get('view_token')
+        new_view_token = first or not isinstance(token, str) or not VIEW_TOKEN.fullmatch(token)
+        self.view_token = secrets.token_urlsafe(32) if new_view_token else token
+        if new_view_token or stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode) != 0o600:
+            # Keep the adoption record intact even if this supervisor dies before it watches the game.
+            runtime.update(instance=self.instance, view_token=self.view_token)
+            self.write_runtime(runtime)
         adopted = self.adopt(runtime)
         self.start_helper()
         if adopted:
@@ -3982,13 +3991,14 @@ class Runner:
 
     def scope_result(self, unit):
         """How systemd says the game's scope ended (for example 'oom-kill'), or None. Clears a failed scope."""
+        env = session_environment(os.environ)
         try:
             shown = subprocess.run([SYSTEMCTL, '--user', 'show', unit, '--property=Result', '--property=LoadState'],
-                                   capture_output=True, text=True, timeout=5)
+                                   env=env, capture_output=True, text=True, timeout=5)
             values = dict(line.split('=', 1) for line in shown.stdout.splitlines() if '=' in line)
             if values.get('LoadState') != 'loaded':
                 return None
-            subprocess.run([SYSTEMCTL, '--user', 'reset-failed', unit], capture_output=True, timeout=5)
+            subprocess.run([SYSTEMCTL, '--user', 'reset-failed', unit], env=env, capture_output=True, timeout=5)
             return values.get('Result') or None
         except (OSError, subprocess.SubprocessError, ValueError):
             return None
@@ -4070,7 +4080,8 @@ class Runner:
         clear answer within SYSTEM_STATE_WAIT."""
         try:
             done = subprocess.run([SYSTEMCTL, 'is-system-running'], capture_output=True, text=True,
-                                  stdin=subprocess.DEVNULL, timeout=SYSTEM_STATE_WAIT)
+                                  env=session_environment(os.environ), stdin=subprocess.DEVNULL,
+                                  timeout=SYSTEM_STATE_WAIT)
         except (OSError, subprocess.SubprocessError):
             return None
         state = done.stdout.strip()
@@ -4083,9 +4094,10 @@ class Runner:
         Only `active` counts: an error or no answer is not active. A guard that is just starting (`activating`: a
         login in the first moment after boot) is asked again inside the same wait."""
         deadline = time.monotonic() + GUARD_STATE_WAIT
+        env = session_environment(os.environ)
         while True:
             try:
-                done = subprocess.run([SYSTEMCTL, 'is-active', GUARD_UNIT], capture_output=True, text=True,
+                done = subprocess.run([SYSTEMCTL, 'is-active', GUARD_UNIT], env=env, capture_output=True, text=True,
                                       stdin=subprocess.DEVNULL, timeout=max(0.1, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 return False, f'systemd did not answer within {GUARD_STATE_WAIT:.0f} s'
@@ -4731,7 +4743,6 @@ def supervise(paths):
         LOG.error('cannot read the pinned inputs: %s', error)
         lock = None
     if lock is None:
-        os.environ.pop('ARESOS_VIEW_TOKEN', None)
         show_failure(paths, 'This AresOS image has no readable Minecraft pins '
                             f'({os.path.join(paths.share, LOCK_NAME)}), so the desktop cannot start.')
         return 1
@@ -4771,10 +4782,7 @@ def session(paths):
     while not stopping:
         now = time.monotonic()
         starts = [t for t in starts if now - t < KEEPER_BUDGET[1]] + [now]
-        env = session_environment(os.environ)
-        if 'ARESOS_VIEW_TOKEN' in os.environ:
-            env['ARESOS_VIEW_TOKEN'] = os.environ['ARESOS_VIEW_TOKEN']
-        child = subprocess.Popen([SELF, 'supervise'], env=env)
+        child = subprocess.Popen([SELF, 'supervise'], env=session_environment(os.environ))
         if stopping and child.poll() is None:
             child.terminate()  # the signal came before `child` named this supervisor
         # The keeper waits for the supervisor, which runs its stop routine before it exits (package 25, 3.2).

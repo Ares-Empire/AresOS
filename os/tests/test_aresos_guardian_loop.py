@@ -21,6 +21,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import textwrap
@@ -433,6 +434,10 @@ class GuardianLoopTest(base.Base):
             self.environment[0], f'XDG_RUNTIME_DIR={runtime}', self.environment[2]]
         done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', str(SUPERVISOR), *words],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, cwd=self.root)
+        if words == ('status',) and runtime is None:
+            self.runtime()
+            self.assertFalse(any(value in done.stdout or value in done.stderr for value in self.credentials),
+                             'status output contained a desktop credential')
         return done.returncode, done.stdout, done.stderr
 
     def mode(self, value):
@@ -450,13 +455,21 @@ class GuardianLoopTest(base.Base):
 
     def runtime(self):
         data = json.loads(pathlib.Path(self.paths.runtime_file).read_text())
-        if data.get('nonce'):
-            self.credentials.add(data['nonce'])
+        for key in ('nonce', 'view_token'):
+            if isinstance(data.get(key), str) and data[key]:
+                self.credentials.add(data[key])
         return data
 
     def helper_pids(self):
         pids = {int(path.suffix[1:]) for path in self.control.glob('helper-env.*')}
         return sorted(pids)
+
+    def helper_env(self, pid):
+        return json.loads((self.control / f'helper-env.{pid}').read_text())
+
+    def assert_helper_token(self, pid, token):
+        self.assertTrue(self.helper_env(pid).get('ARESOS_VIEW_TOKEN') == hashlib.sha256(token.encode()).hexdigest())
+        self.assertTrue(self.runtime()['view_token'] == token)
 
     def helper_events(self, pid):
         path = self.control / f'helper-state.{pid}'
@@ -505,20 +518,22 @@ class GuardianLoopTest(base.Base):
 
     # -- the tests
 
-    def test_the_keeper_hands_the_inherited_token_only_to_the_helper(self):
-        token = desktop.new_token()
-        self.start(keeper=True, token=token)
+    def test_the_keeper_drops_an_inherited_token_and_the_helper_gets_the_runtime_token(self):
+        inherited = desktop.secrets.token_urlsafe(32)
+        self.start(keeper=True, token=inherited)
         helper = self.first_helper()
-        env = json.loads((self.control / f'helper-env.{helper}').read_text())
-        self.assertTrue(env.get('ARESOS_VIEW_TOKEN') == hashlib.sha256(token.encode()).hexdigest())
-        self.assertNotIn('ARESOS_LAUNCH_NONCE', env)
-        self.assertNotIn('ARESOS_SHELL_KEEP_FOREGROUND', env)
+        env = self.helper_env(helper)
+        token = self.runtime()['view_token']
+        self.assertTrue(token != inherited)
+        self.assert_helper_token(helper, token)
+        self.assertEqual(stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode), 0o600)
+        self.assertFalse('ARESOS_LAUNCH_NONCE' in env)
+        self.assertFalse('ARESOS_SHELL_KEEP_FOREGROUND' in env)
         self.assertEqual(env['ARESOS_SHELL_HOME_FILE'], str(pathlib.Path(self.paths.state_dir) / 'home.json'))
         self.assertEqual(env['ARESOS_DESKTOP_INSTANCE'], self.runtime()['instance'])
-        self.assertFalse('view_token' in self.runtime())
-        self.assertNotIn('ARESOS_VIEW_TOKEN', self.game()[1])
+        self.assertFalse('ARESOS_VIEW_TOKEN' in self.game()[1])
         for path in self.control.glob('prism-env.*'):
-            self.assertNotIn('ARESOS_VIEW_TOKEN', json.loads(path.read_text()))
+            self.assertFalse('ARESOS_VIEW_TOKEN' in json.loads(path.read_text()))
         self.assertEqual(self.command('stop')[0], 0)
         self.wait(lambda: self.helper_states(helper)[-1]['launch'] is None)
         self.assertEqual(self.helper_states(helper)[-1]['world'], 'off')
@@ -526,14 +541,33 @@ class GuardianLoopTest(base.Base):
         for marker in ('supervisor-inherited-token', 'token-in-view', 'covers-token', 'inhibits-token',
                        'token-in-systemctl'):
             self.assertFalse((self.control / marker).exists(), marker)
-        self.assertTrue(token not in self.log())
-        self.assertTrue(token not in self.command('status')[1])
+        self.log()
+        self.assertEqual(self.command('status')[0], 0)
+
+    def test_a_direct_supervisor_uses_a_saved_token_and_filters_its_inherited_value(self):
+        token = desktop.secrets.token_urlsafe(32)
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(dict(instance='desk-kept', view_token=token)), 0o600)
+        self.start(token=desktop.secrets.token_urlsafe(32))
+        helper = self.first_helper()
+        self.assertTrue((self.control / 'supervisor-inherited-token').exists())
+        self.assert_helper_token(helper, token)
+        self.assertEqual(self.runtime()['instance'], 'desk-kept')
+        self.assertFalse('ARESOS_VIEW_TOKEN' in self.game()[1])
+        for path in self.control.glob('prism-env.*'):
+            self.assertFalse('ARESOS_VIEW_TOKEN' in json.loads(path.read_text()))
+        self.assertEqual(self.command('stop')[0], 0)
+        self.assertEqual(self.command('retry')[0], 0)
+        self.wait(lambda: self.games() == 2 and self.status().get('state') == 'IN_WORLD')
+        for marker in ('token-in-view', 'covers-token', 'inhibits-token', 'token-in-systemctl'):
+            self.assertFalse((self.control / marker).exists(), marker)
+        self.log()
+        self.assertEqual(self.command('status')[0], 0)
 
     def test_the_keeper_replaces_the_supervisor_and_adopts_the_same_game(self):
         self.start(keeper=True)
         helper = self.first_helper()
         game = self.game()[0]
-        nonce = self.runtime()['nonce']
+        runtime = self.runtime()
         supervisor = int((self.control / 'supervisors').read_text().splitlines()[0])
         self.assertTrue(self.mine(helper))
         os.kill(helper, signal.SIGSTOP)  # EOF or SIGTERM alone could not end a stopped helper
@@ -541,7 +575,9 @@ class GuardianLoopTest(base.Base):
         os.kill(supervisor, signal.SIGKILL)
         self.wait(lambda: not self.mine(helper), timeout=1)
         self.wait(lambda: len(self.helper_pids()) == 2)
-        self.assert_first_state_kept_nonce(self.helper_pids()[-1], nonce)
+        replacement = self.helper_pids()[-1]
+        self.assert_first_state_kept_nonce(replacement, runtime['nonce'])
+        self.assert_helper_token(replacement, runtime['view_token'])
         self.wait(lambda: self.status().get('lifecycle') is True)
         self.assertEqual((self.status()['jvm_pid'], self.games()), (game, 1))
         self.assertEqual(self.save()['result'], 'saved')
