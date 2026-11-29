@@ -3,7 +3,8 @@
 Board brief 362. The first step of package 3a in `docs/design/HOME-OUTSIDE.md`, section 10: "First the laptop home
 split into modules: no change in what it does, nothing removed." The owner sees nothing.
 
-**Status:** brief written Sunday 2026-11-29 by `linux-desktop` (a Claude Opus agent). **This brief's review:** one
+**Status:** brief written Sunday 2026-11-29 by `linux-desktop` (a Claude Opus agent). Review 1 (Claude Opus): READY;
+its SHOULDs 1–3 and NITs 4–8 and 10 folded in on 2026-11-29. Next: the Codex cross-review. **This brief's review:** one
 Claude review, then one Codex cross-review, then the build (`reviews/362-home-split/BRIEF-REVIEW-1.md`,
 `BRIEF-REVIEW-2.md`). **Builder:** Codex, two steps (below). Recommended: `gpt-6.2-sol` at `xhigh`, today's
 workhorse, for a mechanical refactor held by tests (`gpt-6.1-sol` is now the previous generation). The lead picks
@@ -29,8 +30,8 @@ not into a 2,600-line file.
 - **Behaviour.** Every surface, the hotbar's slots, the typing line, the clock, the battery, the town, the finder,
   the fallback window, the hello (view `laptop-home`, minor 2), the kept town at
   `$XDG_STATE_HOME/aresos/laptop-home/home.json`, every stderr line and every timer. Nothing is removed, renamed
-  or reworded. No moved line changes, except the two places named below (the painter's `__init__` and the
-  entry's new import lines).
+  or reworded. No moved line changes, except the places named below (the painter's `class` line and its
+  `__init__`, and the entry's new import lines).
 - **The entry point.** Path `/usr/libexec/aresos-laptop-home`, git mode `100755`, shebang `#!/usr/bin/python3`
   (no `-I` added: that would change which environment variables Python honours). It parses no arguments (GTK gets
   `[]`). The environment is handled as today:
@@ -64,9 +65,12 @@ not into a 2,600-line file.
   # Found from this file's own path. Not __file__: the tests load this file into a bare module without one.
   MODULES = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(sys._getframe().f_code.co_filename))),
                          'lib', 'aresos-home')
-  if MODULES not in sys.path:
-      sys.path.insert(0, MODULES)
+  # Always first, even when PYTHONPATH already lists it behind another folder.
+  sys.path[:] = [MODULES, *(p for p in sys.path if p != MODULES)]
   ```
+
+  Not an `if MODULES not in sys.path` guard: with `PYTHONPATH=<decoy>:/usr/lib/aresos-home` the folder is already
+  on the path, behind the decoy, and the decoy would win.
 
   Checked on the laptop's Python 3.14. The tests' `load_program` (`os/tests/laptop_home_headless.py:36`) runs the
   file in a bare `types.ModuleType`, where `__file__`, `__spec__` and `__loader__` are all missing. The code's
@@ -90,11 +94,11 @@ not into a 2,600-line file.
 |---|---|---|
 | entry `os/config/usr/libexec/aresos-laptop-home` (the core) | desktop | 1-28 imports, unchanged. New: the path lines and the six imports. 30 `APP_ID`; 54 `NO_BATTERY`; 57-63 `take_token`. 553-591 `battery`, `sysfs_battery`, `power_status` (the battery reading). 594-610 `laptop_monitor`, `place_window` (the output and the surface). 2221-2232 the window program's header, `Gui`, `KEY_NAMES`, `ICONS_KEPT`, `SETTLE_MS`, `IDLE_REDRAWS`. 2305-2636 `Allocator`, `load_gui`, `LaptopHome` (the main loop: GTK application, timers, input, redraw and trim), `run`, `__main__`. About 450 lines. |
 | `aresos_home/pictures.py` | desktop | 35-36 `MAX_ICON`, `MAX_ICON_SIDE`; 38 `PNG_HEADER`; 56 `FILE_FLAGS`. 70-94 `read_regular`, `read_icon`. 96-278 the decoder: `PNG_DECODER`, `BWRAP`, `MAX_DECODED`, `decoder_runtime`, `decoder_command`, `run_sandboxed`, `decode_png`. 1522-1554 `ICON_SIZE`, `icon_surface`. 2235-2302 `IconWorker`. About 320 lines. |
-| `aresos_home/look.py` | desktop | 1483 `SHADOW` (look A's `outline`, "the text's hard shadow", `docs/design/COMPONENTS.md:129`). 1486-1493 `rgb`, `mix`. Class `LookKit`, the painter's drawing tools: 1561-1569 `__init__` without the town's three caches; 1571-1705 `measure`, `colour`, `fill`, `rounded`, `ring`, `layout`, `style`, `extent`, `show`, `shadow_mask`, `glow`; 1760-1766 `blit`; 2062-2070 `ink_width`. About 170 lines. |
+| `aresos_home/look.py` | desktop | 1483 `SHADOW` (look A's `outline`, "the text's hard shadow", `docs/design/COMPONENTS.md:129`). 1486-1493 `rgb`, `mix`. Class `LookKit`, the painter's drawing tools, with a new `class LookKit:` line and a new one-line docstring: 1561-1569 `__init__` without the town's three caches; 1571-1705 `measure`, `colour`, `fill`, `rounded`, `ring`, `layout`, `style`, `extent`, `show`, `shadow_mask`, `glow`; 1760-1766 `blit`; 2062-2070 `ink_width`. About 170 lines. |
 | `aresos_home/helper.py` | hub | 31-34 `PROTOCOL`, `CAPABILITIES`, `MAX_MESSAGE`; 37 `MAX_HOME_APPS`; 39-53 `ID`, `EMPTY_HOME`, `encode_home`, `MAX_HOME_BYTES`; 55 `UNAVAILABLE`; 66-67 `valid_id`. 281-348 `page_home`, `cached_home`, `load_home`, `save_home`, `catalogue`, `launch_result`. 351-550 `HelperPeer`, `HelperView` (the view connection with its token, reconnecting). About 300 lines. |
 | `aresos_home/finder.py` | hub | 662-668 `row_columns`; 762-849 `squeeze`, `word_starts`, `score`, `number_weight`, `natural`, `search`, `catalogue_index`. About 100 lines. Pure ranking, with no package imports, so package 6's `aresos-search` can use it without the town. |
 | `aresos_home/town.py` | hub | 613-650 the model's header and constants (`LOOK` to `NIGHT_SOLID`, with `OFFLINE`, `HINT`, the bar's `SLOT` and `BAR_*`, the finder's `FINDER_*`, `ROW_HEIGHT`, `LIST_HEAD`). 652-659 `house_name_style`, `estimate_width`. 671-759 `js_round` to `hidden`. 852-1472 `star_field`, `STARS`, `hint_text`, `inside`, `in_polygon`, `inside_rounded`, `logo_shapes`, `frame_band`, `build_scene`, `hover_key`, `ease_out`, `hit_test`, `painted`, `Town`. About 750 lines. |
-| `aresos_home/paint.py` | hub | 1475-1482 the painter's header and the town's colours `WALL` to `NIGHT` (section 4: "the town keeps its own painter", laptop home `:1478-1482`). 1496-1519 `shade`, `idle_colour`. Class `Painter(LookKit)`: an `__init__` that calls the kit's and then sets `logos`, `slot_logos` and `icons`; 1707-1758 `logo_surface`, `house_logo`, `slot_logo`; 1768-2060 `paint` to `house_sign`, with `clock` and `battery`; 2072-2218 `pad`, `hotbar`, `hint`, `fades`, `street_ends`, `finder`. About 560 lines. |
+| `aresos_home/paint.py` | hub | 1475-1482 the painter's header and the town's colours `WALL` to `NIGHT` (section 4: "the town keeps its own painter", laptop home `:1478-1482`). 1496-1519 `shade`, `idle_colour`. Class `Painter(LookKit)`: 1557 `class Painter:` becomes `class Painter(LookKit):`, and 1558-1559 its docstring stays on it unchanged; an `__init__` that calls the kit's and then sets `logos`, `slot_logos` and `icons`; 1707-1758 `logo_surface`, `house_logo`, `slot_logo`; 1768-2060 `paint` to `house_sign`, with `clock` and `battery`; 2072-2218 `pad`, `hotbar`, `hint`, `fades`, `street_ends`, `finder`. About 560 lines. |
 
 Notes on the map:
 - **The bar model and the menu rows stay inside `build_scene`.** It builds the streets, the nine slots and the
@@ -186,15 +190,20 @@ Add these to `os/ci/image-checks.sh`, beside the package 53f block (:906-937). L
 1. `/usr/lib/aresos-home` holds exactly `aresos_home`. That folder holds exactly the seven files `__init__.py`,
    `finder.py`, `helper.py`, `look.py`, `paint.py`, `pictures.py` and `town.py`.
 2. Everything under `/usr/lib/aresos-home` is owned by `root:root`. Folders are `0755`, files `0644`, nothing is
-   group- or world-writable, and there is no `__pycache__`, neither there nor in `/usr/libexec`.
+   group- or world-writable. There is no `__pycache__` in `/usr/lib/aresos-home/**` and no
+   `/usr/libexec/__pycache__`.
 3. In the 53f block's first Python heredoc (:909-937), after it loads the entry: every loaded `aresos_home` module
    came from `/usr/lib/aresos-home/aresos_home/`, and all six were loaded.
 4. **The entry as a program**, as `ares`, from `/`, with
    `env -i HOME=/tmp PATH=/usr/bin PYTHONPATH=<decoy>`:
    - the decoy is a root-made, readable folder holding an `aresos_home/__init__.py` that exits with the text
-     `decoy`;
+     `decoy`. `mktemp -d` makes a folder at `0700`, and Python silently skips a folder it can't read, so
+     `chmod 0755` it, as the precedent at `os/ci/image-checks.sh:545-550` does;
+   - the decoy works: with the same `runuser … env -i … PYTHONPATH=<decoy>`, `python3 -c 'import aresos_home'`
+     must print `decoy`;
    - with no `XDG_RUNTIME_DIR`, the entry must exit 1 printing exactly
-     `aresos-laptop-home: runtime directory unavailable`.
+     `aresos-laptop-home: runtime directory unavailable`, both with `PYTHONPATH=<decoy>` and with
+     `PYTHONPATH=<decoy>:/usr/lib/aresos-home`.
 
    This shows that its imports work from the shebang path, before the working directory, the user site and
    `PYTHONPATH`. Under `set -e`, capture the status explicitly.
@@ -212,6 +221,13 @@ the source, checkout modes), so `os/ci/release_diff.py` needs nothing in this pa
   (the checks above).
 - **Unchanged:** `rc.xml`, units, `aresos-shell`, `aresos-desktop`, `build.sh`, `os/.containerignore`, packages.
 
+## For `linux-hub`
+
+- **The hub's modules bring OpenSSL into any other program that imports them.** `helper.py` imports `asyncio` and
+  relies on the entry's `ssl` line (today's line 8) to keep OpenSSL out. `town.py` imports `helper` for
+  `UNAVAILABLE` (today's `:627`). So any other program that imports `town` or `helper` loads OpenSSL (about 2 MiB).
+  `finder.py` stays pure.
+
 ## Steps
 
 One fresh Codex agent per step, about 80 tool calls at most. Each step:
@@ -222,8 +238,9 @@ One fresh Codex agent per step, about 80 tool calls at most. Each step:
   commit, the numbers;
 - stops after its step.
 
-Evidence (script outputs, JSON lines, comparison summaries) goes in `reviews/362-home-split/evidence/`. The scripts
-themselves stay in `.work/362/`, not committed.
+Evidence (script outputs, JSON lines, comparison summaries) goes in `reviews/362-home-split/evidence/`. That folder
+is gitignored (`.gitignore:29`), so add its files with `git add -f`. The scripts themselves stay in `.work/362/`,
+not committed.
 
 **Step 1: the split.**
 1. Record the base commit (the branch head before your first change) in PROGRESS.
@@ -255,6 +272,9 @@ themselves stay in `.work/362/`, not committed.
    - Run `bash -n os/ci/image-checks.sh`.
    - Compile each changed heredoc's Python with `compile()`, as `test_r29_image.py` does for its blocks.
    - Run `python3 -m unittest discover -s os/tests -p 'test_r29_image.py'`.
+   - Run `python3 -m unittest discover -s os/tests -p 'test_shell_assertions.py'`. It rejects a bare `!`,
+     `&& false` and `&& exit N` in every `.sh` under `os/` (`os/tests/test_shell_assertions.py:15-19,132-136`),
+     and check 4's status capture is exactly where `! runuser …` could slip in.
    - Run the 53f block's Python locally against the worktree, with its two image paths pointed at the worktree's
      entry and module folder, under `env -i HOME=/tmp PATH=/usr/bin`, as 53f did.
 2. `docs/design/TEST-BENCH.md`: point lines 60 (`build_scene`) and 585 (`run_sandboxed`) at their new files. Leave
@@ -287,18 +307,23 @@ themselves stay in `.work/362/`, not committed.
    - Then alternate base and split, three runs each, in one sitting:
      `cd .work/362/<tree>/os/tests && python3 laptop_home_memory.py --runs 1`.
    - Pass: the split's median `Pss` is at most 512 KiB over the base's.
+   - Then delete every `__pycache__` under the worktree's `os/config` too: steps 1 and 2 wrote bytecode there,
+     and the child would load it instead of compiling from source like the image.
    - Then `LAPTOP_HOME_MEMORY_GUARD=1 python3 -m unittest discover -s os/tests -p 'test_aresos_laptop_home_native.py' -k MemoryGuardTest`
      in the worktree.
    - If the bound fails, stop and report the numbers and the largest mappings. Don't tune code to meet it.
 8. **Hosted.** Dispatch `gh workflow run "OS image" --ref pkg/362-home-split -f checks_only=true` (the full
    suite) and `-f check_build=build` (a throwaway image with `image-checks.sh`; never published, so no OK is
-   needed). Watch each with `gh run watch <id> --exit-status --interval 60`, or leave the IDs in PROGRESS for the
-   lead. At most two dispatches of each kind; the lead raises that.
+   needed). Both share the concurrency group `os-image-<ref>` with `cancel-in-progress: false`
+   (`.github/workflows/os-image.yml:60-64`), so the second waits for the first: watch them one after the other,
+   each with `gh run watch <id> --exit-status --interval 60`, or leave the IDs in PROGRESS for the lead. At most
+   two dispatches of each kind; the lead raises that.
 9. Write `reviews/362-home-split/REPORT.md` (AGENTS.md's format):
    - the map as built;
    - every check above, with what it printed;
    - Known limits;
-   - "For linux-aresos" (the paths above) and "For linux-hub" (the hub's modules and their boundaries).
+   - "For linux-aresos" (the paths above) and "For linux-hub" (the hub's modules and their boundaries, with the
+     note above).
 10. Delete PROGRESS.md, list what is left in `.work/362/`, then push. The lead opened the branch's PR. If none
     exists, open one into `main`.
 
@@ -337,6 +362,12 @@ the reason. For this package, real harm includes:
 - a module found anywhere but the image's folder;
 - a sandbox that sees more.
 
+## Known limits
+
+- **A local build from a used checkout fails image check 2.** A checkout where the tests ran carries `__pycache__`
+  folders under `os/config`, because `os/.containerignore:7` drops only `tests/__pycache__/`. Check 2 then fails
+  loudly. Hosted builds start from fresh checkouts. Carry this into the report's Known limits.
+
 ## Decided by the lead (2026-11-29)
 
 1. **The old clock and battery drawing** stay in the hub's `Painter` until package 4 removes them. Moving them now
@@ -349,3 +380,9 @@ the reason. For this package, real harm includes:
    `linux-laptop-home` is paused (board T531) and was told by board T625; no open branch edits
    `os/config/usr/libexec/aresos-laptop-home` (53c and 53f merged, 53e closed). `linux-aresos` reads the `os/ci`
    change and the new image paths before the merge, which waits for the R29 cut.
+
+## After the merge
+
+The lead (not the builder) updates the records that disagree with decision 3 and the harness line:
+`docs/design/HOME-OUTSIDE.md:1197` and `:1254`, and `docs/HUB-HANDOFF.md:120` (the `linux-laptop-home` owner line,
+at `:118` on main `ebc117e8`).
