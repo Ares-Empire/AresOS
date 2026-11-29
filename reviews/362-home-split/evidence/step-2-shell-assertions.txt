@@ -1,0 +1,14 @@
+test_all_os_scripts_and_embedded_snippets_have_no_bare_negative_assertion (test_shell_assertions.ShellAssertionTest.test_all_os_scripts_and_embedded_snippets_have_no_bare_negative_assertion) ... ok
+test_daily_login_requires_the_image_brew_command (test_shell_assertions.ShellAssertionTest.test_daily_login_requires_the_image_brew_command) ... ok
+test_daily_policy_requires_password_admin_and_rejects_each_manager_and_competing_process (test_shell_assertions.ShellAssertionTest.test_daily_policy_requires_password_admin_and_rejects_each_manager_and_competing_process) ... ok
+test_install_transactions_stop_on_failure_and_never_include_the_reboot (test_shell_assertions.ShellAssertionTest.test_install_transactions_stop_on_failure_and_never_include_the_reboot) ... ok
+test_owner_switch_prerequisites_stop_before_the_transaction (test_shell_assertions.ShellAssertionTest.test_owner_switch_prerequisites_stop_before_the_transaction) ... ok
+test_payload_no_longer_carries_the_three_old_scripts_and_their_repository_copies_stay (test_shell_assertions.ShellAssertionTest.test_payload_no_longer_carries_the_three_old_scripts_and_their_repository_copies_stay) ... ok
+test_static_guard_rejects_negation_and_and_false_including_embedded_shell (test_shell_assertions.ShellAssertionTest.test_static_guard_rejects_negation_and_and_false_including_embedded_shell) ... ok
+test_stock_and_rollback_guard_refuses_daily_account (test_shell_assertions.ShellAssertionTest.test_stock_and_rollback_guard_refuses_daily_account) ... ok
+test_switch_refuses_existing_daily_name_even_with_uid_1001_free (test_shell_assertions.ShellAssertionTest.test_switch_refuses_existing_daily_name_even_with_uid_1001_free) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 2.908s
+
+OK

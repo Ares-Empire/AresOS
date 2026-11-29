@@ -1,0 +1,7 @@
+bash -n os/ci/image-checks.sh: OK
+compile(): package 53f Python heredoc OK
+LAPTOP_HOME_LAYER: identical to 25c12453
+env -i HOME=/tmp PATH=/usr/bin /usr/bin/python3 - (worktree paths):
+LAPTOP_HOME_IMPORTS aresos_home aresos_home.finder aresos_home.helper aresos_home.look aresos_home.paint aresos_home.pictures aresos_home.town
+LAPTOP_HOME_GTK 4 22 cairo 1.28.0
+LAPTOP_HOME_DECODER decoded in bubblewrap

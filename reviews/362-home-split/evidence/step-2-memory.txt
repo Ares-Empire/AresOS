@@ -1,0 +1,11 @@
+.work/362/base/os/config: removed 1 bytecode directories
+.work/362/split/os/config: removed 2 bytecode directories
+base 1: Pss 67916 KiB, anon 31320 KiB, file 20396 KiB, 2 buffers (16200 KiB), GskCairoRenderer
+split 1: Pss 67255 KiB, anon 30740 KiB, file 20315 KiB, 2 buffers (16200 KiB), GskCairoRenderer
+base 2: Pss 67751 KiB, anon 31304 KiB, file 20247 KiB, 2 buffers (16200 KiB), GskCairoRenderer
+split 2: Pss 67031 KiB, anon 30720 KiB, file 20111 KiB, 2 buffers (16200 KiB), GskCairoRenderer
+base 3: Pss 67599 KiB, anon 31296 KiB, file 20103 KiB, 2 buffers (16200 KiB), GskCairoRenderer
+split 3: Pss 66921 KiB, anon 30744 KiB, file 19977 KiB, 2 buffers (16200 KiB), GskCairoRenderer
+Base median: 67751 KiB. Split median: 67031 KiB. Split minus base: -720 KiB.
+PASS: the split median is within 512 KiB of the base
+os/config: removed 2 bytecode directories

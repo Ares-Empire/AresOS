@@ -1,0 +1,15 @@
+test_absolute_library_is_checked_directly (test_r29_image.DriverManifestCheckTest.test_absolute_library_is_checked_directly) ... ok
+test_relative_library_path_is_rejected (test_r29_image.DriverManifestCheckTest.test_relative_library_path_is_rejected) ... ok
+test_soname_requires_an_existing_x86_64_cache_entry (test_r29_image.DriverManifestCheckTest.test_soname_requires_an_existing_x86_64_cache_entry) ... ok
+test_the_image_checks_both_regular_package_owned_manifests (test_r29_image.DriverManifestCheckTest.test_the_image_checks_both_regular_package_owned_manifests) ... ok
+test_fontconfig_must_choose_our_font_as_the_everyday_user (test_r29_image.JetBrainsMonoTest.test_fontconfig_must_choose_our_font_as_the_everyday_user) ... ok
+test_the_image_checks_pin_the_copied_font_and_licence (test_r29_image.JetBrainsMonoTest.test_the_image_checks_pin_the_copied_font_and_licence) ... ok
+test_the_image_checks_the_pin_and_preloads_the_library_for_laptop_home (test_r29_image.LayerShellCheckTest.test_the_image_checks_the_pin_and_preloads_the_library_for_laptop_home) ... ok
+test_only_the_x86_64_layer_library_is_pinned (test_r29_image.PackageLockTest.test_only_the_x86_64_layer_library_is_pinned) ... ok
+test_the_lock_is_the_resolved_candidate_in_its_order (test_r29_image.PackageLockTest.test_the_lock_is_the_resolved_candidate_in_its_order) ... ok
+test_layer_shell_is_in_all_four_resolve_commands (test_r29_image.ResolveRequestsTest.test_layer_shell_is_in_all_four_resolve_commands) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.005s
+
+OK

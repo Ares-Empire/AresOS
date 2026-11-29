@@ -1,0 +1,306 @@
+LAPTOP_HOME_TEST_BROKEN=background python3 -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k WindowTest.test_day -v
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ...
+FAIL
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1060, in test_day
+    self.play('day')
+    ~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 1024, in play
+    self.check_terraces(photo)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 832, in check_terraces
+    self.assertEqual(samples, [TURF, PAVING, TURF, BANK_EDGE], 'terraces')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [(13, 13, 16), (43, 40, 50), (13, 13, 16), (13, 13, 16)] != [(138, 178, 84), (43, 40, 50), (138, 178, 84), (54, 80, 42)]
+
+First differing element 0:
+(13, 13, 16)
+(138, 178, 84)
+
+- [(13, 13, 16), (43, 40, 50), (13, 13, 16), (13, 13, 16)]
+?        ^  ^^                       ^  ^^    ^^  ^^  ^^
+
++ [(138, 178, 84), (43, 40, 50), (138, 178, 84), (54, 80, 42)]
+?     +   ^^  ^^                    +   ^^  ^^    ^^  ^^  ^^
+ : terraces
+
+----------------------------------------------------------------------
+Ran 1 test in 0.727s
+
+FAILED (failures=1)
+Confirmed expected assertion: terraces
+
+LAPTOP_HOME_TEST_BROKEN=plots python3 -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k WindowTest.test_day -v
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ...
+  test_day (test_aresos_laptop_home_native.WindowTest.test_day) (road_y=312) ... FAIL
+  test_day (test_aresos_laptop_home_native.WindowTest.test_day) (road_y=514) ... FAIL
+  test_day (test_aresos_laptop_home_native.WindowTest.test_day) (road_y=716) ... FAIL
+  test_day (test_aresos_laptop_home_native.WindowTest.test_day) (road_y=918) ... FAIL
+
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ... FAIL
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day) (road_y=312)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 880, in check_empty_plots
+    self.assertEqual(pixel(photo, 1170, base - 3), SLAB, 'empty plot slab')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (138, 178, 84) != (185, 199, 162)
+
+First differing element 0:
+138
+185
+
+- (138, 178, 84)
++ (185, 199, 162) : empty plot slab
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day) (road_y=514)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 880, in check_empty_plots
+    self.assertEqual(pixel(photo, 1170, base - 3), SLAB, 'empty plot slab')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (138, 178, 84) != (185, 199, 162)
+
+First differing element 0:
+138
+185
+
+- (138, 178, 84)
++ (185, 199, 162) : empty plot slab
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day) (road_y=716)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 880, in check_empty_plots
+    self.assertEqual(pixel(photo, 1170, base - 3), SLAB, 'empty plot slab')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (138, 178, 84) != (185, 199, 162)
+
+First differing element 0:
+138
+185
+
+- (138, 178, 84)
++ (185, 199, 162) : empty plot slab
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day) (road_y=918)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 880, in check_empty_plots
+    self.assertEqual(pixel(photo, 1170, base - 3), SLAB, 'empty plot slab')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (138, 178, 84) != (185, 199, 162)
+
+First differing element 0:
+138
+185
+
+- (138, 178, 84)
++ (185, 199, 162) : empty plot slab
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1060, in test_day
+    self.play('day')
+    ~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 1053, in play
+    self.check_cut_ends(scene)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 895, in check_cut_ends
+    self.assertEqual(pixel(photo, covered, base - 3), SLAB, 'past EDGE')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (138, 178, 84) != (185, 199, 162)
+
+First differing element 0:
+138
+185
+
+- (138, 178, 84)
++ (185, 199, 162) : past EDGE
+
+----------------------------------------------------------------------
+Ran 1 test in 3.313s
+
+FAILED (failures=5)
+Confirmed expected assertion: empty plot slab (four subtests, plus past EDGE)
+
+LAPTOP_HOME_TEST_BROKEN=idle python3 -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k WindowTest.test_day -v
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ...
+FAIL
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1060, in test_day
+    self.play('day')
+    ~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 1026, in play
+    self.check_houses()
+    ~~~~~~~~~~~~~~~~~^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 847, in check_houses
+    self.assertTrue(near(pixel(photo, x, y), idle_reference, 2), ('idle house', pixel(photo, x, y),
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                                                  idle_reference))
+                                                                  ^^^^^^^^^^^^^^^^
+AssertionError: False is not true : ('idle house', (25, 130, 143), (76, 112, 116))
+
+----------------------------------------------------------------------
+Ran 1 test in 0.938s
+
+FAILED (failures=1)
+Confirmed expected assertion: idle house
+
+LAPTOP_HOME_TEST_BROKEN=gold_door python3 -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k WindowTest.test_day -v
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ...
+FAIL
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1060, in test_day
+    self.play('day')
+    ~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 1026, in play
+    self.check_houses()
+    ~~~~~~~~~~~~~~~~~^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 856, in check_houses
+    self.assertTrue(near(got, want, 3), ('gold door', row, got, want))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : ('gold door', 1, (5, 5, 6), (253, 226, 158))
+
+----------------------------------------------------------------------
+Ran 1 test in 0.901s
+
+FAILED (failures=1)
+Confirmed expected assertion: gold door
+
+LAPTOP_HOME_TEST_BROKEN=frame python3 -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k WindowTest.test_day -v
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ...
+FAIL
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1060, in test_day
+    self.play('day')
+    ~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 1026, in play
+    self.check_houses()
+    ~~~~~~~~~~~~~~~~~^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 869, in check_houses
+    self.assertTrue(near(pixel(photo, fx + 1, fy + fh // 2), GOLD_HI, 2), 'frame')
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : frame
+
+----------------------------------------------------------------------
+Ran 1 test in 1.132s
+
+FAILED (failures=1)
+Confirmed expected assertion: frame
+
+LAPTOP_HOME_TEST_BROKEN=view_mask python3 -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k WindowTest.test_day -v
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ...
+FAIL
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1060, in test_day
+    self.play('day')
+    ~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 1053, in play
+    self.check_cut_ends(scene)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 889, in check_cut_ends
+    self.assertEqual(pixel(photo, 19, base - 3), TURF, 'fade at EDGE / 2')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (38, 38, 40) != (138, 178, 84)
+
+First differing element 0:
+38
+138
+
+- (38, 38, 40)
+?      ^    -
+
++ (138, 178, 84)
+?  +    ^^   +
+ : fade at EDGE / 2
+
+----------------------------------------------------------------------
+Ran 1 test in 3.321s
+
+FAILED (failures=1)
+Confirmed expected assertion: fade at EDGE / 2
+
+LAPTOP_HOME_TEST_BROKEN=street_ends python3 -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k WindowTest.test_day -v
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ...
+FAIL
+
+======================================================================
+FAIL: test_day (test_aresos_laptop_home_native.WindowTest.test_day)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1060, in test_day
+    self.play('day')
+    ~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 1053, in play
+    self.check_cut_ends(scene)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 906, in check_cut_ends
+    self.assertLessEqual(max(pixel(photo, end[0] + 3, end[1] + 16)), 26, 'end sign plate')
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 127 not less than or equal to 26 : end sign plate
+
+----------------------------------------------------------------------
+Ran 1 test in 3.274s
+
+FAILED (failures=1)
+Confirmed expected assertion: end sign plate
+
+LAPTOP_HOME_TEST_BROKEN=fades python3 -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k WindowTest.test_night -v
+test_night (test_aresos_laptop_home_native.WindowTest.test_night) ...
+FAIL
+
+======================================================================
+FAIL: test_night (test_aresos_laptop_home_native.WindowTest.test_night)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1063, in test_night
+    self.play('night')
+    ~~~~~~~~~^^^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 1053, in play
+    self.check_cut_ends(scene)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "os/tests/test_aresos_laptop_home_native.py", line 900, in check_cut_ends
+    self.assertEqual(pixel(photo, 5, base + 8), WALL, 'night fade')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (24, 24, 28) != (13, 13, 16)
+
+First differing element 0:
+24
+13
+
+- (24, 24, 28)
++ (13, 13, 16) : night fade
+
+----------------------------------------------------------------------
+Ran 1 test in 4.267s
+
+FAILED (failures=1)
+Confirmed expected assertion: night fade

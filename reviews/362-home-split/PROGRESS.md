@@ -11,24 +11,27 @@
   - `python3 -m unittest discover -s os/tests -p 'test_aresos_laptop_home_native.py' -v` ran 38 tests in 54.467 s and printed `OK (skipped=3)`. [Native test output](evidence/step-1-laptop-home-native.txt)
   - `python3 -m unittest discover -s os/tests -p 'test_aresos_shell_guardian.py' -k test_the_names_the_three_programs_share -v` ran one test in 0.033 s and printed `OK`. [Guardian test output](evidence/step-1-shell-guardian.txt)
 - `git diff --cached --check` passed. Git records the shebang entry at `100755` and all seven package files at `100644`.
+- Added the layout, ownership, mode, bytecode, import-origin and shebang decoy checks beside the 53f block. `bash -n` and `compile()` passed. The pinned `LAPTOP_HOME_LAYER` body is identical to `25c12453`. The local 53f block loaded the package and all six modules, printed `LAPTOP_HOME_GTK 4 22 cairo 1.28.0`, and decoded in bubblewrap. `test_r29_image.py` ran 10 tests and `test_shell_assertions.py` ran nine, both `OK`. [Local image checks](evidence/step-2-image-local.txt)
+- Updated `TEST-BENCH.md` to point to `town.py` and `pictures.py`.
+- Verified `gtk4-layer-shell-1.3.0-1.fc44.x86_64` against the lock and extracted the library and typelib in `.work/362/layer`. [RPM verification](evidence/step-2-layer.txt)
+- With the absolute verified layer path and `LAPTOP_HOME_REQUIRE_HEADLESS=1`, `test_aresos_laptop_home.py` ran 16 tests and printed `OK`, and `test_aresos_laptop_home_native.py` ran 38 and printed `OK (skipped=2)`. Layer and fallback reconnect passed. The two skips were the opt-in memory tests. [Native suite](evidence/step-2-laptop-home-native.txt)
+- All eight paint breaks triggered their expected assertions. [Paint breaks](evidence/step-2-paint-breaks.txt)
+- Exported `25c12453` into `.work/362/split`, patched the same particle wait into both exports, and ran `WindowTest` in each. Both printed `Ran 4 tests` and `OK`. All five day pairs matched exactly. The five night pairs differed only in star squares, with 21 pixels in `night-helper-away` and eight in `night-typing`. [Particle wait](evidence/step-2-particle-wait.patch) · [Pixel comparison](evidence/step-2-pixel-comparison.txt)
+- Cleared export caches and took three alternating Pss samples per tree. Median was 67,751 KiB for base and 67,031 KiB for split, a decrease of 720 KiB, within the 512 KiB increase bound. Cleared worktree config caches before running the opt-in guard with `python3 -B`. The median guard passed. The first after-use check rose from 66,549 to 67,937 KiB, 57.02 KiB above its 2% limit. [Memory comparison](evidence/step-2-memory.txt) · [First guard output](evidence/step-2-memory-guard-first.txt)
+- In the paired diagnostic, the base moved from 66,786 to 66,590 KiB and the split from 65,014 to 67,657 KiB. File Pss fell by 1,260 KiB in the base and rose by 1,391 KiB in the split. On the unchanged guard rerun, the median check passed again and the after-use check rose from 65,847 to 67,194 KiB, 30.06 KiB above its 2% limit. Step 2 paused at this check. [Diagnostic samples](evidence/step-2-memory-after-use.txt) · [Guard rerun](evidence/step-2-memory-guard.txt)
 
 ## Left in order for step 2
 
-1. Add the image layout, ownership, import-origin and decoy checks beside the 53f block. Preserve the pinned `LAPTOP_HOME_LAYER` heredoc. Run the shell syntax check, compile the changed Python heredoc, run `test_r29_image.py` and `test_shell_assertions.py`, and exercise the 53f Python block locally with the worktree paths and a clean environment.
-2. Update the `build_scene` and `run_sandboxed` references in `docs/design/TEST-BENCH.md`. Record the historical references in the report.
-3. Fetch the locked layer RPM, verify its digest and extract it to `.work/362/layer`. Set the absolute layer folder for the tests. Follow the brief's fallback procedure if verification or fetching fails.
-4. Rerun both laptop-home test modules one at a time with required headless coverage and the verified layer, or use the fallback procedure.
-5. Confirm that all eight paint breaks fail their respective checks and collect evidence.
-6. Export the split, apply the same particle wait to both exports, and compare the ten screenshot pairs using the brief's night-star allowance.
-7. Clear the fixture bytecode caches, alternate three memory runs per export, and check the 512 KiB median Pss bound. Clear the worktree fixture caches and run the opt-in memory guard with `python3 -B`.
-8. Commit and push the checks, docs, evidence and progress first. Dispatch the hosted full suite and throwaway image build on that head, verify both head SHAs, and record the runs.
-9. Write `REPORT.md` with the module map, verification, hosted runs, known limits and handover notes.
-10. Delete `PROGRESS.md`, inventory `.work/362/`, then commit and push the report.
+1. Resolve the repeated post-use memory guard failure within the brief's allowed scope. The split's six-run comparison passed. The post-use test failed twice with the existing assertion.
+2. Once the memory gate clears, confirm the pushed head. Dispatch the hosted full suite and throwaway build on that head and verify both head SHAs. Watch each in order at a 60-second interval. This checkpoint has zero dispatches of either kind.
+3. Update `REPORT.md` with the remaining verification and hosted outcomes.
+4. Delete `PROGRESS.md`, inventory `.work/362/`, then commit and push the completed report.
 
 ## What the code does not show
 
-- The native suite exercised the fallback window. The layer reconnect test skipped for missing `gtk4-layer-shell`. Both memory tests stayed opt-in for step 2.
+- In step 1, the native suite exercised the fallback window and skipped layer reconnect for missing `gtk4-layer-shell`. Step 2's layer came from the Fedora release repository after discarding the Koji response that failed checksum verification.
 - Repeated test loads get a fresh entry and share `aresos_home.*` through `sys.modules`. The in-process battery and `subprocess.Popen` patches restore the original bindings. The paint-break patch runs in the fixture child.
 - `helper` imports `asyncio`, and `town` imports `helper`. Other programs importing either can load OpenSSL. The entry's original `ssl` setup still runs before `asyncio`, and `finder` has only standard-library imports.
-- The base export and the two comparison and slicing scripts are retained under `.work/362/` for the fresh run. Step 1 made zero downloads, containers or CI dispatches. `.work/` has zero files larger than 500 MB.
+- Both exports and their screenshots live under `.work/362/`. The particle wait is confined to the exports. Step 1 made zero downloads, containers or CI dispatches. `.work/` has zero files larger than 500 MB as of the screenshot comparison.
 - A used checkout can carry `__pycache__` into the image context. Run step 2's cleanup in the specified order and record this known limit in the report.
+- Both opt-in attempts used the verified layer, an empty config bytecode cache and the unchanged guard. The diagnostics show that file-backed Pss moved during these runs. They do not establish why the guard missed its limit twice.

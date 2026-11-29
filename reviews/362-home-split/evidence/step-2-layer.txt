@@ -1,0 +1,6 @@
+Koji response did not match the lock and was discarded.
+Fedora 44 release repository: https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/x86_64/os/Packages/g/gtk4-layer-shell-1.3.0-1.fc44.x86_64.rpm
+.work/362/layer/gtk4-layer-shell-1.3.0-1.fc44.x86_64.rpm.part: OK
+143 blocks
+Verified 9dd6c2bfc53b9dd1a7a03c9c18f381dcbd350a0abd692a9cae7377d658f852a1
+Extracted the layer library and its typelib into .work/362/layer/usr/lib64

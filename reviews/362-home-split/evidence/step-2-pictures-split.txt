@@ -1,0 +1,9 @@
+test_day (test_aresos_laptop_home_native.WindowTest.test_day) ... ok
+test_full_kept_town_lights_on_first_draw_while_catalogue_is_pending (test_aresos_laptop_home_native.WindowTest.test_full_kept_town_lights_on_first_draw_while_catalogue_is_pending) ... ok
+test_night (test_aresos_laptop_home_native.WindowTest.test_night) ... ok
+test_saved_town_without_battery_and_place_assignment (test_aresos_laptop_home_native.WindowTest.test_saved_town_without_battery_and_place_assignment) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 42.323s
+
+OK

@@ -1,0 +1,12 @@
+Compared 10 PIL RGBA pairs at 1920 × 1080. Night allowance: 90 squares, 2 × 2 pixels each.
+day-forty-five.png: 0 differing pixels, 0 outside the allowance
+day-helper-away.png: 0 differing pixels, 0 outside the allowance
+day-home.png: 0 differing pixels, 0 outside the allowance
+day-opened.png: 0 differing pixels, 0 outside the allowance
+day-typing.png: 0 differing pixels, 0 outside the allowance
+night-forty-five.png: 0 differing pixels, 0 outside the allowance
+night-helper-away.png: 21 differing pixels, 0 outside the allowance
+night-home.png: 0 differing pixels, 0 outside the allowance
+night-opened.png: 0 differing pixels, 0 outside the allowance
+night-typing.png: 8 differing pixels, 0 outside the allowance
+PASS: all day pixels equal, all night differences confined to star squares

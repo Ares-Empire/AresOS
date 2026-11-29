@@ -1,0 +1,22 @@
+test_median_of_three_after_a_redraw (test_aresos_laptop_home_native.MemoryGuardTest.test_median_of_three_after_a_redraw) ... ok
+test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent (test_aresos_laptop_home_native.MemoryGuardTest.test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent)
+REVIEW-1 finding 4: typing, slides, rotating finder results (with their icons) and a cleared query leave ... FAIL
+
+======================================================================
+FAIL: test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent (test_aresos_laptop_home_native.MemoryGuardTest.test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent)
+REVIEW-1 finding 4: typing, slides, rotating finder results (with their icons) and a cleared query leave
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "os/tests/test_aresos_laptop_home_native.py", line 1270, in test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent
+    self.assertLessEqual(run['after_use']['Pss'], run['Pss'] * 1.02,
+    ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                         dict(first=run['Pss'], after=run['after_use']['Pss'],
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                              largest=run['after_use']['mappings']))
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 67194 not less than or equal to 67163.94 : {'first': 65847, 'after': 67194, 'largest': [(13812, '5569009a8000-55690188d000', '[heap]'), (8100, '7ff8d3817000-7ff8d4000000', '/memfd:gdk-wayland (deleted)'), (8100, '7ff8d302e000-7ff8d3817000', '/memfd:gdk-wayland (deleted)'), (4636, '7ff906bd3000-7ff90715d000', '/usr/lib64/libgtk-4.so.1.2200.5'), (3068, '7ff8f4ff7000-7ff8f535a000', '[anonymous]'), (2516, '7ff90715d000-7ff9076f9000', '/usr/lib64/libgtk-4.so.1.2200.5'), (2016, '7ff8f4a83000-7ff8f4c83000', '[anonymous]'), (1024, '7ff8f4d40000-7ff8f4e40000', '[anonymous]'), (1008, '7ff8f4ea3000-7ff8f4fa3000', '[anonymous]'), (1008, '7ff8f459f000-7ff8f469f000', '[anonymous]')]}
+
+----------------------------------------------------------------------
+Ran 2 tests in 81.796s
+
+FAILED (failures=1)
