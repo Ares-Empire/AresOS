@@ -1165,6 +1165,13 @@ After the final Fable review, the lead raised the package budget from 8 to 12 be
 had never been reached, the cause of VM 7's timeout was unknown and needed logging, and the reviewed head
 had never been built. After run 11 the lead raised the budget from 12 to 16 because it left one product fix
 and three test fixtures unverified. Dispatch 16 is reserved for the lead.
+On 2026-11-29 the OS lead approved one more check build (B331 read 3, `reviews/331-release-29/B321-LEAD-READ-3.md`
+on `pkg/331-release-29`), raising the budget from 16 to 17. The merge needs two modes on the final head:
+`resolve-deskflow-stable` writes the `DESKFLOW_RESOLVED repo=updates` receipt, and `deskflow` runs the VM gate with
+the relogin case and the second screen's unplug and replug. The stable re-resolve changes no code or lock:
+`os/deskflow-rpm.sh` falls back to `updates-testing` only when the stable repositories lack the exact RPM, and
+`os/packages.lock.json` keeps its bytes. The two `checks_only` runs (the full `os/tests`, no image) are counted
+here too.
 
 | # | Step | Run | What |
 |---|---|---|---|
@@ -1183,6 +1190,10 @@ and three test fixtures unverified. Dispatch 16 is reserved for the lead.
 | 13 of 16 | TLS clipboard and Off fixtures | [45082274952](https://github.com/Ares-Empire/AresOS/actions/runs/45082274952), verified at `e071b38e8913ce37c089cf840d9fe0bce02ec859` | `check_build=deskflow`. **`DESKFLOW_VM_GATE_FAILED`**. The daily-use boot passed every check. The reboot-On fixture waited for an unused X11 recorder and timed out before checking persistence. The watch returned 1. All 18 VM unit tests passed by discovery. |
 | 14 of 16 | Reboot persistence fixture | [45089791226](https://github.com/Ares-Empire/AresOS/actions/runs/45089791226), verified at `453a4f834246c0ee6e146dfd411079a2ba967b1c` | `check_build=deskflow`. **`DESKFLOW_VM_GATE_PASSED`**. All 59 daily-use records passed, both reboot checks passed, and all six DRM boots gave their expected results. The watch returned 0. All 19 VM unit tests passed by discovery. |
 | 15 of 16 | OS lead's read fixes | [45100258961](https://github.com/Ares-Empire/AresOS/actions/runs/45100258961), verified at `2a98bc3f72bb8bf38fcbf53ded7c43937d5784c8` | `check_build=deskflow`. **`DESKFLOW_VM_GATE_FAILED`**. The image, polkit, 11 added layers, backend pin, Chrome checker, six DRM cases and both reboot checks gave their expected results. The daily-use boot recorded 58 passes and one failure at logout/login. `gh run watch 45100258961 --exit-status --interval 60` returned 1. |
+| `checks_only` 1 | Main merge (`ebc117e8`) and brief line 3 | [46286396978](https://github.com/Ares-Empire/AresOS/actions/runs/46286396978), on `96739d83` | `checks_only=true`. **Failed** only on `test_aresos_deskflow`'s PySide6 import: the job installs no Qt for Python. Every other module passed, including the merged `aresos-shell` tests. Fixed in `43582d72`: the module skips with its reason, as the indicator tests do; the OS lead accepted it as a known limit and keeps `os-image.yml` as it is. |
+| `checks_only` 2 | PySide6 skip | [46290914447](https://github.com/Ares-Empire/AresOS/actions/runs/46290914447), on `43582d72` | `checks_only=true`. Running. |
+| 16 of 17 | Stable resolve | planned, once Fedora pushes | `check_build=resolve-deskflow-stable` on the final head. Expected receipt: `DESKFLOW_RESOLVED repo=updates nevra=deskflow-0:1.27.0-1.fc44.x86_64 sha256=21a404d8bd0488fdc7ec635ed26447d623b132dc4ae3d12e5f944991ab76484b`. |
+| 17 of 17 | Final VM gate | planned, same head | `check_build=deskflow`: the daily-use checks with relogin, both reboots, and the second screen's unplug and replug. |
 
 ### Dispatch 15 evidence
 

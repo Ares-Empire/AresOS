@@ -10,4 +10,4 @@ RESOLVED at `111ea084` on `pkg/321-deskflow-image`.
 - Both saved clean-build binaries hash to `81bdc5c1abd1e97e1a02c1ec4edd4c37745c022e6670abce1d332508452b0fda`, matching `os/manifest/input-portal.sha256` and the `PROGRESS.md` record.
 
 Read-only recheck. No tests rerun.
-Lead: resolved. linux-aresos read the os/ delta 52c99893..111ea084 clean; its read-clean carries to 111ea084. Merge after dispatch 16 (the stable re-resolve) is green with the relogin case.
+Lead: resolved. linux-aresos read the os/ delta 52c99893..111ea084 clean; its read-clean carries to 111ea084. Merge after dispatches 16 (the stable resolve's receipt) and 17 (the VM gate with the relogin case) are green on the final head (corrected 2026-11-29 after B331 read 3).
