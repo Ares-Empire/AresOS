@@ -15,10 +15,19 @@
 - **D.** The loop fences status by socket object, drains to would-block on each wake, and drains again before recycle. Startup timeout, silence, exit and spawn failure each schedule a retry. `Runner.end_helper` closes the status socket and sends SIGTERM. The loop schedules SIGKILL and reaps via the pidfd. The helper also gets SIGKILL on supervisor death. The old six-second wait inside the event loop is gone.
 - **E.** The keeper `session` takes its filtered environment and explicitly adds the inherited `ARESOS_VIEW_TOKEN` for `supervise`. `Supervisor.start` removes it from its own environment before any child starts and holds it for explicit delivery to each helper. The wrapper drops any value inherited from Prism. The CI assertion expects a helper started without a launch nonce. The CI raw-text guard checks runtime credentials and the inherited token while the runtime file lacks one. Process assertion details are limited to PIDs and command lines. CI omits both credential fields from exported runtime metadata.
 
+## Done in step 2b
+
+- **E.** `Supervisor.start` makes the view token with `secrets.token_urlsafe(32)` when it creates the session instance. It atomically writes those two fields before attempting adoption or starting any child, preserving the other fields it read. A restarted supervisor reads the saved token and keeps it when it matches the helper's 43-character format. A missing or malformed token is replaced under the same instance, and a running game is adopted with its existing launch identity.
+- The session file is `aresos/desktop-runtime.json` relative to the runtime directory. It has mode `0600`. After launch or adoption, its fields are `instance`, `view_token`, `nonce`, `launch`, `mode`, `accepted`, `reported`, `failed`, `automatic`, `jvm_pid` and `jvm_ticks`. An initial write without a launch can contain only the session fields. Every normal runtime rewrite keeps `view_token` through game starts and retries.
+- The keeper filters its environment before starting `supervise`. The supervisor takes the token from the runtime file and explicitly passes it as `ARESOS_VIEW_TOKEN` to each helper, including replacements. Prism, Java, message windows, covers, inhibitors and `systemctl` calls receive filtered environments. The token stays out of status and logs.
+- CI compares the helper's token and home path against their expected values, verifies the runtime file mode, and checks Prism and Java for token absence. The credential guard reads the nonce and token from the runtime file and checks raw supervisor and Prism logs, wrapper output and status. Both credentials are omitted from the runtime export. The bench starts the keeper with a filtered environment, authenticates its probe from the runtime file and checks that file's credentials before exporting journal output. The bench's token sidecar has been removed.
+- **Review 1.** The guardian-loop rig drops the first ack for a new nonce and sends readiness ahead of the ack. A subsequent window report shows that the supervisor processed the early readiness while the stand-in holds the ack. The next beat repeats the same sequence. After the ack, the supervisor accepts a new readiness report from the same helper PID.
+
 ## Left, in order
 
-1. **2b.** Make and persist the session token in the supervisor, including the initial atomic write that keeps adoption fields and the `view_token` field on every subsequent runtime write. Switch CI and bench to the runtime file, including the remaining process-environment, home-path and mode assertions. The runtime writes require the 2b credential source. Step 2a uses the keeper's inherited value in memory.
-2. **3.** Implement and test the mod's fast retry on `not_ready`. Run the real managed helper in the isolated labwc rig, including the version of `wl_output` it offers. Run the hosted image and bench checks and the mod passes from the brief. Update the protocol examples and notes, fold this file into `REPORT.md`, and record the laptop or VM checks still due.
+**3.** Implement and test the mod's fast retry on `not_ready`. Run the real managed helper in the isolated labwc rig, including the version of `wl_output` it offers. Run the hosted image and bench checks and the mod passes from the brief. Update the protocol examples and notes, fold this file into `REPORT.md`, and record the laptop or VM checks still due.
+
+Package 3a starts the laptop and native homes with the token and handles the laptop home's restart when the token changes.
 
 ## Supervisor transitions and bounds
 
@@ -101,8 +110,25 @@ In `test_aresos_desktop.py`, tests that expected a helper per launch now inspect
 
 Step 2a leaves no scratch directories or files over 500 MB in `.work/`.
 
+### Step 2b
+
+Ran each module with `python3 -m unittest discover -s os/tests -p <module>.py`, one at a time. Each run had an empty inherited environment, private process and network namespaces, a masked session directory, and separate temporary home, runtime, config, state, cache and data directories.
+
+| Module | Result |
+|---|---|
+| `test_bench_agent.py` | `Ran 5 tests in 0.024s` · `OK` |
+| `test_aresos_guardian.py` | `Ran 110 tests in 2.264s` · `OK` |
+| `test_aresos_guardian_loop.py` | `Ran 38 tests in 98.570s` · `OK` · `External gate sync to ack: 0.008 s` |
+| `test_aresos_desktop.py` | `Ran 202 tests in 221.320s` · `OK (skipped=1)` |
+| `test_aresos_shell_views.py` | `Ran 43 tests in 0.396s` · `OK` |
+
+The desktop suite emitted its expected lost-handoff diagnostics. Its JVM scope test took the existing skip because the test namespace has no user systemd manager. The keeper test and CI status guard now check the runtime token. The bench probe checks both a credential mismatch and successful authentication against the same live helper.
+
+`git diff --check` and the Repo privacy pattern passed. Step 2b leaves no scratch directories or files over 500 MB in `.work/`.
+
 ## Judgment calls
 
+- **JUDGMENT-CALL, 2b.** If the runtime file has a valid token and a mode other than `0600`, rewrite it atomically with the existing data and mode `0600` before starting the helper. This repairs the file while keeping the session credential inside the private runtime directory. Rotating for a mode error would invalidate the valid token. Dropping the repair later would take one condition and its test case.
 - **JUDGMENT-CALL, 2a.** An immediate state send starts the next one-second beat interval. This gives the latest snapshot a full interval to be read, including when a socket write would block. A fixed-phase beat would send some packets twice in close succession. Changing the phase later affects only the beat scheduling and its tests.
 - **JUDGMENT-CALL, 2a.** A recycle leaves a pending logout window check on its existing deadline. The old socket cannot answer, and a replacement's unsolicited window report cannot satisfy the request. An immediate refusal would add a special stop transition. The existing timeout already bounds the wait to `LOGOUT_WINDOWS_WAIT` (2 s or the remaining stop budget).
 - **JUDGMENT-CALL.** Use a 20 s kernel startup timer for local operations that can block in file I/O or logging. An individual timer per file operation would add complexity and could not reliably interrupt a blocked syscall. This keeps the existing startup order, including completing the home load before serving. A local startup stall ends the helper for retry, with the 30 s supervisor limit providing extra margin. Adjusting the cap later takes a constant change and an update to the 2a budget test.
@@ -116,4 +142,4 @@ Step 2a leaves no scratch directories or files over 500 MB in `.work/`.
 - A helper frozen past the 10 s silence limit is recycled. Its replacement reloads the home and launch journal, and the existing apps keep running. A helper stuck in the kernel can retain its socket past SIGKILL. Replacement attempts then continue at the slow pace.
 - The 20 s startup cap covers local file and log operations. A helper stalled beyond the 30 s first-ack allowance is recycled even if the stall eventually clears.
 
-Apps still open from the world because the launch sends its nonce before Prism starts or the wrapper answers, the beat repeats the latest packet and any replacement starts with it.
+Apps still open from the world because the launch sends its nonce before Prism starts or the wrapper answers, the beat repeats it, and the view token is used by the helper for view authentication.
