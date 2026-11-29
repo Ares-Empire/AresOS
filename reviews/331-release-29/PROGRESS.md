@@ -1682,3 +1682,16 @@ modules ran on the committed state.
 - The new isolation paths assume the current CI overlay. A new overlay
   file still needs its own line, and the complete image diff remains
   the backstop.
+
+## Step 7 wiring reviewed (the lead, 2026-11-30)
+
+- **Hosted results on the cut head `83ce002e`:**
+  - Checks 6: [run 46303032193](https://github.com/Ares-Empire/AresOS/actions/runs/46303032193) PASSED, `Ran 2777 tests`, `OK (skipped=24)`, with the full ways-back model.
+  - Baseline preflight 4: [run 46306373733](https://github.com/Ares-Empire/AresOS/actions/runs/46306373733) PASSED in about 118 minutes. `check-receipt` printed `PASS recorded historical R29 baseline matches the current inputs`.
+  - Dry run 1: [run 46317607463](https://github.com/Ares-Empire/AresOS/actions/runs/46317607463) stopped at the unwired placeholder. The dispatch counts.
+- **B321** is off this cut. The cut checks were dispatched at 20:50 CET on 2026-11-29 with Fedora's update still in testing, so under the owner's decision B321 moves to R30.
+- **The wiring** (`4bb7a0f8`, `3ad02cd7`, `b4429dfd`, built by a Claude Opus agent) is reviewed SAFE by a read-only Claude Fable agent in [REVIEW-16.md](REVIEW-16.md). The lead takes its NITs and known limits as checks on dry run 2's evidence.
+- **Allowances:** checks 6 → 7 and release-29-baseline 4 → 5, because the workflow is a bound baseline input. The minute cap stays 1405, which covers the 678 minutes spent plus 100 + 345 + 180 reserved. Both publish caps stay 0, and dry run 2 of 2 remains. R28's source `7d5fbbf2` is reachable through `origin/pkg/42-release-28`.
+- **Known limit for R29:** a supervisor crash mid-logout, after the game closed and before labwc's SIGTERM, leaves the successor in STOPPING 'session' (`aresos-desktop` start(), the `blocked()` branch). The session stays black until the power button or the recovery chord. It is rare and puts no data at risk; the R30 fix is on the board.
+- **Next on this head:** checks 7, the baseline preflight rerun 5 with its receipt check, then dry run 2 with REVIEW-16's evidence list.
+
