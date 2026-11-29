@@ -21,12 +21,14 @@
 - In the paired diagnostic, the base moved from 66,786 to 66,590 KiB and the split from 65,014 to 67,657 KiB. File Pss fell by 1,260 KiB in the base and rose by 1,391 KiB in the split. On the unchanged guard rerun, the median check passed again and the after-use check rose from 65,847 to 67,194 KiB, 30.06 KiB above its 2% limit. Step 2 paused at this check. [Diagnostic samples](evidence/step-2-memory-after-use.txt) · [Guard rerun](evidence/step-2-memory-guard.txt)
 - Pushed the checks, documentation and local evidence at `94b9489fd4e57167e0aa3db2116cf69155d238b8` and verified the remote branch SHA. Removed the RPM extraction and retained the one verified RPM. `REPORT.md` records the checkpoint in draft PR #179.
 
+- Reverified and re-extracted the locked layer, then ran the unchanged base guard twice with cleared config caches. Both passed. Initial to post-use Pss was 66,267 → 67,403 KiB (+1,136 KiB, +1.714%) and 66,254 → 67,273 KiB (+1,019 KiB, +1.538%).
+- Alternated five base and five split used samples. The median post-use growth in `Pss`, `Pss_Anon` and `Pss_File` was +1,114, +1,020 and +94 KiB on base and +1,409, +1,260 and +129 KiB on split. The anonymous-growth difference was 240 KiB, within the lead’s 256 KiB threshold. The rule classifies the split guard failures as measurement noise. The report has each run and the raw samples. Removed the layer extraction again and kept its verified RPM.
+
 ## Left in order for step 2
 
-1. Resolve the repeated post-use memory guard failure within the brief's allowed scope. The split's six-run comparison passed. The post-use test failed twice with the existing assertion.
-2. Once the memory gate clears, confirm the pushed head. Dispatch the hosted full suite and throwaway build on that head and verify both head SHAs. Watch each in order at a 60-second interval. This checkpoint has zero dispatches of either kind.
-3. Update `REPORT.md` with the remaining verification and hosted outcomes.
-4. Delete `PROGRESS.md`, inventory `.work/362/`, then commit and push the completed report.
+1. Push the follow-up evidence and record the pushed head. Dispatch the hosted regression suite and throwaway build on that head and verify both head SHAs. Watch each in order at a 60-second interval.
+2. Update `REPORT.md` with the hosted outcomes.
+3. Delete `PROGRESS.md`, inventory `.work/362/`, then commit and push the completed report.
 
 ## What the code does not show
 

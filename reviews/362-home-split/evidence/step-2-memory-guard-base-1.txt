@@ -1,0 +1,16 @@
+test_median_of_three_after_a_redraw (test_aresos_laptop_home_native.MemoryGuardTest.test_median_of_three_after_a_redraw) ...
+GUARD_SAMPLE rest Pss=66259 KiB
+
+GUARD_SAMPLE rest Pss=66000 KiB
+
+GUARD_SAMPLE rest Pss=66124 KiB
+ok
+test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent (test_aresos_laptop_home_native.MemoryGuardTest.test_rest_after_typing_sliding_and_finder_results_stays_within_two_percent)
+REVIEW-1 finding 4: typing, slides, rotating finder results (with their icons) and a cleared query leave ...
+GUARD_SAMPLE used initial=66267 KiB post_use=67403 KiB change=+1136 KiB (+1.714277%)
+ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 81.474s
+
+OK

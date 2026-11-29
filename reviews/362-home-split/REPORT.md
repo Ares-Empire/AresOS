@@ -1,6 +1,6 @@
 # Package 362 laptop-home split
 
-Step 2 stopped at the post-use memory guard. The split passed the pixel comparison and the 512 KiB median Pss bound. The existing 2% post-use assertion failed twice. `PROGRESS.md` holds the remaining work. [Draft PR #179](https://github.com/Ares-Empire/AresOS/pull/179)
+The split passed the pixel comparison and the 512 KiB median Pss bound. The lead’s follow-up rule cleared the memory gate after two failures of the existing 2% post-use assertion. Hosted verification is pending. [Draft PR #179](https://github.com/Ares-Empire/AresOS/pull/179)
 
 ## Done
 
@@ -75,11 +75,43 @@ The median fell by 720 KiB and met the allowed increase of 512 KiB. Cleared work
 | First, 81.472 s | 66,549 KiB | 67,937 KiB | +2.086% | 57.02 KiB |
 | Rerun, 81.796 s | 65,847 KiB | 67,194 KiB | +2.046% | 30.06 KiB |
 
-The largest mappings in the failed samples were the heap (13,832 and 13,812 KiB), the two 8,100 KiB Wayland buffers in each attempt, the largest GTK mapping (4,572 and 4,636 KiB), and the largest anonymous mapping outside the heap (3,036 and 3,068 KiB). In a separate paired `--runs 1 --used` diagnostic, base Pss changed from 66,786 to 66,590 KiB and split Pss from 65,014 to 67,657 KiB. Base file Pss fell by 1,260 KiB while split file Pss rose by 1,391 KiB. The measurements show variation in shared-library accounting. They leave the cause of the repeated assertion failure unconfirmed. [Diagnostic summary](evidence/step-2-memory-after-use.txt) · [Diagnostic mappings](evidence/step-2-memory-after-use-samples.jsonl)
+The largest mappings in the failed samples were the heap (13,832 and 13,812 KiB), the two 8,100 KiB Wayland buffers in each attempt, the largest GTK mapping (4,572 and 4,636 KiB), and the largest anonymous mapping outside the heap (3,036 and 3,068 KiB). In a separate paired `--runs 1 --used` diagnostic, base Pss changed from 66,786 to 66,590 KiB and split Pss from 65,014 to 67,657 KiB. Base file Pss fell by 1,260 KiB while split file Pss rose by 1,391 KiB. The paired diagnostic prompted the lead’s follow-up rule. [Diagnostic summary](evidence/step-2-memory-after-use.txt) · [Diagnostic mappings](evidence/step-2-memory-after-use-samples.jsonl)
+
+#### Base guards and alternating used samples
+
+Reverified the RPM against the lock (`OK`, then `143 blocks` on extraction). The base export ran the unchanged `LAPTOP_HOME_MEMORY_GUARD=1 python3 -B -m unittest discover -s os/tests -p test_aresos_laptop_home_native.py -k MemoryGuardTest -v` command twice with cleared config bytecode caches, `LAPTOP_HOME_REQUIRE_HEADLESS=1` and the absolute layer path. A Python return observer in the test runner logged the sampler results used by the assertions, including the values for passing tests. It restored the original `PYTHONPATH` and Python import path before the guard loaded. [Attempt 1](evidence/step-2-memory-guard-base-1.txt) · [Attempt 2](evidence/step-2-memory-guard-base-2.txt)
+
+| Attempt | Initial | Post-use | Growth | Rest median | Result |
+|---|---:|---:|---:|---:|---|
+| 1 | 66,267 | 67,403 | +1,136 (+1.714%) | 66,124 | `OK` (81.474 s) |
+| 2 | 66,254 | 67,273 | +1,019 (+1.538%) | 65,998 | `OK` (81.556 s) |
+
+All memory values are in KiB. With both export config caches cleared, the headless sampler ran `python3 laptop_home_memory.py --runs 1 --used` from each export’s `os/tests`, alternating base and split five times in that order with the same layer. It read `Pss`, `Pss_Anon` and `Pss_File` from `/proc/<pid>/smaps_rollup` at rest after a redraw and again at rest after use. The same process and two Wayland buffers were observed at both points in each run. Each cell shows initial → post-use (change). [Samples and largest mappings](evidence/step-2-memory-alternating-used.jsonl)
+
+| Run | Pss | Pss_Anon | Pss_File |
+|---|---:|---:|---:|
+| Base 1 | 66,926 → 68,040 (+1,114) | 31,236 → 32,256 (+1,020) | 19,490 → 19,584 (+94) |
+| Split 1 | 66,357 → 67,791 (+1,434) | 30,732 → 31,972 (+1,240) | 19,425 → 19,619 (+194) |
+| Base 2 | 66,785 → 67,985 (+1,200) | 31,176 → 32,312 (+1,136) | 19,409 → 19,473 (+64) |
+| Split 2 | 66,476 → 67,862 (+1,386) | 30,708 → 31,968 (+1,260) | 19,568 → 19,694 (+126) |
+| Base 3 | 66,982 → 68,042 (+1,060) | 31,276 → 32,272 (+996) | 19,506 → 19,570 (+64) |
+| Split 3 | 66,294 → 67,647 (+1,353) | 30,696 → 31,920 (+1,224) | 19,398 → 19,527 (+129) |
+| Base 4 | 67,021 → 68,095 (+1,074) | 31,268 → 32,236 (+968) | 19,553 → 19,659 (+106) |
+| Split 4 | 66,264 → 67,676 (+1,412) | 30,720 → 32,008 (+1,288) | 19,344 → 19,468 (+124) |
+| Base 5 | 66,875 → 68,106 (+1,231) | 31,176 → 32,236 (+1,060) | 19,499 → 19,670 (+171) |
+| Split 5 | 66,094 → 67,503 (+1,409) | 30,716 → 31,996 (+1,280) | 19,178 → 19,307 (+129) |
+
+Median growth is the median of the five per-run changes in each field.
+
+| Export | Pss growth | Pss_Anon growth | Pss_File growth |
+|---|---:|---:|---:|
+| Base | +1,114 | +1,020 | +94 |
+| Split | +1,409 | +1,260 | +129 |
+| Split − base | +295 | +240 | +35 |
 
 ### Hosted runs
 
-Pushed and verified `94b9489fd4e57167e0aa3db2116cf69155d238b8` on `origin/pkg/362-home-split`. The repeated post-use failure triggered the brief's stop condition. Both required runs are pending and there are zero dispatches for this step.
+The image checks and earlier evidence were pushed and verified at `94b9489fd4e57167e0aa3db2116cf69155d238b8`. Dispatch will use the pushed step 2 head containing the follow-up evidence.
 
 | Workflow input | Run ID | Head SHA | Result |
 |---|---|---|---|
@@ -94,17 +126,19 @@ Pushed and verified `94b9489fd4e57167e0aa3db2116cf69155d238b8` on `origin/pkg/36
 
 ## Known limits
 
+- The guard’s relative total-`Pss` check moves with shared-library accounting on a live desktop. The earlier split attempts exceeded the 2% limit by 57.02 and 30.06 KiB. Both base guards passed. In the alternating samples, median post-use `Pss_Anon` grew by 1,020 KiB on base and 1,260 KiB on split, a difference of 240 KiB. That meets the lead’s preset 256 KiB branch of the rule, so the split guard failures count as measurement noise. In the earlier diagnostic pair, file-backed Pss moved by −1,260 KiB on base and +1,391 KiB on split. The lead owns the follow-up to count anonymous memory in the guard.
+
 - A local image build from a used checkout can pick up `__pycache__` from `os/config`. The image check rejects it. The worktree's config caches were cleared for the guard, and hosted builds start from fresh checkouts.
 - Repeated loads get a fresh entry and share cached `aresos_home.*` modules in the process. The entry battery patch and the shared `subprocess.Popen` patch are restored by their tests. The `idle_colour` paint break runs in the fixture child.
 - The checkpoint retains one verified 37,357-byte RPM under `.work/362/layer/` after extraction cleanup. The 23 MiB in `.work/362/` includes `base/` and `split/` with their source and screenshots, `check_split.py`, `split_home.py`, `compare_pictures.py`, `measure-memory.sh`, and the layer-fetch, paint and memory logs. The `.work/` inventory found zero files over 500 MB.
 
 ## JUDGMENT-CALL
 
-The brief set the entry contract, module boundaries and thresholds. I retained `PROGRESS.md` with the hosted checks pending because the unchanged guard failed on both attempts.
+The lead set the guard decision rule before the follow-up measurements. The 512 KiB redraw-median bound and the existing guard assertions remain the same.
 
 ## PLAN-GAP
 
-The existing relative guard counts file-backed shared pages at two separate times. The paired diagnostic recorded file Pss movement comparable to the size of the entire allowed increase. The 512 KiB base-versus-split criterion passed, and the post-use criterion remains open.
+The lead supplied the baseline guard runs and the anonymous-growth criterion after the original brief paused on the relative guard. The follow-up results are in Known limits.
 
 ## For linux-aresos
 
@@ -118,4 +152,4 @@ The existing relative guard counts file-backed shared pages at two separate time
 
 ## Open questions
 
-- What accounts for the repeated post-use Pss increase in the split's guard under the current laptop conditions?
+- The lead’s anonymous-memory guard follow-up is recorded under Known limits.
