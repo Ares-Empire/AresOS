@@ -15,8 +15,28 @@ supervisor
   - learns about the real Java process from the instance's wrapper command
     (/usr/libexec/aresos-desktop-java), which asks it for the launch's
     environment, reports the JVM's PID and later its exit status,
-  - learns readiness from the helper's status pipe (world_ready/heartbeat),
+  - learns readiness from the helper's status socket (world_ready/heartbeat),
   - and applies B2's restart policy.
+
+The managed helper starts once per supervisor, after adoption and before
+Prism, and is replaced on failure. It takes the instance, session view token,
+home file path and a two-way SOCK_SEQPACKET status FD from its environment.
+Only a standalone helper takes its nonce and keep-foreground flag from its
+environment. A managed helper exits on status EOF or failure.
+The managed status socket carries one UTF-8 JSON state object per packet.
+  {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}
+Packets are limited to 4096 bytes. The sequence is an integer from 1 to below
+2^53, the launch can be null, and world is starting, awake or off. A change
+sends a fresh sequence and the one-second beat repeats the current packet.
+An ack means the helper applied the state and is serving. Readiness requires
+an ack for the current nonce or a later state. Prism and the JVM gate proceed
+immediately. A well-formed desktop hello without a current nonce gets
+not_ready and retries at the mod's normal pace. A first ack is due in 30 seconds
+and later acks within 10 seconds of the first unanswered send attempt.
+
+The legacy windows request shares the status socket. The supervisor passes its
+state directory's home.json to the helper, which loads and saves the home and
+owns the view revision reported by get_home and home_changed.
 
 The startup cover (package 23b, /usr/libexec/aresos-cover) hides Minecraft's own
 start (Prism's launch dialog, Mojang's loading screen, joining the world) for

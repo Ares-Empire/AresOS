@@ -132,8 +132,8 @@ Two routes run the same script.
 - The real game or Prism sign-in. A fresh VM has no account and stays in `SETUP` (`checks.py`, `desktop_session`).
 - Hardware.
 - The laptop home, for now:
-  - The helper gets its view token only with package 23c (`LAPTOP-HOME.md` section 5, PLAN-GAP).
-  - After 23c it runs only with the launcher's screen override: the VM's one output is `Virtual-1` (`briefs/321-deskflow-image.md`), not `eDP`.
+  - The supervisor supplies the helper's view token and the probe reads it from the runtime file. Starting the laptop home still waits for package 3a (`LAPTOP-HOME.md` section 5, PLAN-GAP).
+  - The laptop home's launcher needs the screen override in the VM, whose one output is `Virtual-1` (`briefs/321-deskflow-image.md`).
 - The real installer route. That stays with the two-disk rehearsal (`os/ci/two_disk_vm.py`) and under the install hold (`docs/INSTALL-STATUS.md`).
 
 **How Claude sees, acts and reads**

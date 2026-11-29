@@ -62,15 +62,30 @@ the app's windows. window.instance is "multi" when every launch is its own
 process, and "single" when a launch hands over to an already running instance
 and exits (Chrome), so an early clean exit is not a failure.
 
-The supervisor that starts the desktop (package 23) gives this helper and the
-game the same ARESOS_DESKTOP_INSTANCE and ARESOS_LAUNCH_NONCE. The mod must
-present both in hello, world_ready and heartbeat. This binds a connection to
-the supervised desktop; it is a local session protocol, not a security
-boundary against other programs of the same user.
+The mod presents its instance and launch nonce in hello, world_ready and
+heartbeat. The supervisor gives the helper ARESOS_DESKTOP_INSTANCE and the
+session's ARESOS_VIEW_TOKEN. The helper runs in one of two modes.
 
-Readiness for the supervisor: when ARESOS_SHELL_STATUS_FD names a pipe the
-supervisor passed in, the helper writes one JSON object per line to it for
-every authenticated desktop event, and never reads from it:
+Managed mode takes the launch identity and keep-foreground flag from the
+two-way SOCK_SEQPACKET socket in ARESOS_SHELL_STATUS_FD and exits on its EOF
+or failure. It waits up to 5 seconds for the first valid state, then serves
+views even if it is still waiting. A valid desktop hello with no current
+nonce receives not_ready and closes. The mod retries at its normal pace.
+Standalone mode takes ARESOS_LAUNCH_NONCE and ARESOS_SHELL_KEEP_FOREGROUND
+from its environment. Its optional FD can be a write-only status pipe or a
+packet socket that accepts the same state updates. EOF on a standalone
+packet socket ends the reads while the helper continues serving.
+
+One state packet is a UTF-8 JSON object of at most 4096 bytes.
+  {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}
+The sequence is an integer from 1 to below 2^53. The launch can be null and
+world is starting, awake or off. Unknown keys are ignored. The supervisor
+sends each change at once and repeats the current state every second. The
+helper sends {"event": "ack", "seq": 4} only from the serving loop after
+listening and applying the state. The same sequence gets another ack without
+being reapplied. Older and malformed packets do not get an ack.
+
+The helper reports authenticated desktop and window events over the same FD.
   {"event": "desktop_connected"}
   {"event": "world_ready", "world": <save folder name>}
   {"event": "heartbeat", "ready": <bool>, "world": <save folder name or null>}
@@ -80,12 +95,18 @@ and, whether or not a desktop is connected (package 25, the black screen and
    "names": [<up to 8 of their names>]}
 An app window is every window but the desktop's, the covers', the
 supervisor's message window and the laptop home, minimized ones included. The count is null while
-window tracking is off, and once more when the compositor is lost.
+window tracking is off, and once more when the compositor is lost. The packet
+socket also takes the legacy windows request with its compositor barrier.
 
-After the supervisor restarts a crashed desktop it sets
-ARESOS_SHELL_KEEP_FOREGROUND=1: when the new desktop window takes focus while
-another window was in front, the helper gives that window its focus back once,
-so the restored hub waits below the app the owner is using (B2).
+An automatic restart without a cover sets keep_foreground. When the new desktop
+window takes focus, the helper can return focus to the app in front once per nonce.
+
+The optional absolute ARESOS_SHELL_HOME_FILE path holds a schema 1 home of at
+most 512 KiB. The helper loads it at startup and renames an invalid file with
+the .broken suffix. Each accepted complete publish updates memory and advances
+the helper's view revision before a writer thread saves the file atomically
+with mode 0600. get_home and home_changed report that revision as a decimal
+string. The publisher's revision only identifies its parts.
 """
 import argparse
 import dataclasses
