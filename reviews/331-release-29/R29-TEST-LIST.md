@@ -17,7 +17,7 @@ The main cut at `ebc117e8` is the fallback build with `labwc-0.9.6-1.fc44.aresos
   | 4 | Windows, keys and indicators | R29-T43–T58 |
   | 5 | The home, apps and the R28 findings | R29-T59–T71 |
   | 6 | Look modes, the guardian and the world-off toggle | R29-T72–T79 |
-  | 7 | Deskflow and the Mac (only if R29 ships it, otherwise mark them skipped) | R29-T80–T90 |
+  | 7 | Deskflow and the Mac (without Deskflow in R29, run T80 and mark T81–T90 skipped) | R29-T80–T90 |
 
   Batch 1 goes first: if R29 isn't the running image, the pass stops there. Within a batch, keep output bounded and read logs with `grep` or `tail`. Use no further subagents except the two disposable sessions of the messaging tests. Stop a failed test after recording the evidence. Mark tests awaiting a normal login, shutdown or the owner’s time and finish the handoff in this sitting. A config match is evidence for a config test. A visual or hardware test needs an observation.
 - **must** covers an R29 change or release promise. **should** covers everyday use. **could** is optional. **the owner** means wait for the indicated action or OK. **outside** means an external service, account or device is involved. Use Bash as the daily user with `set -o pipefail`. Mark missing evidence explicitly. For grouped checks, record each case and count the ID once. An observed mismatch fails. Pass only when all required cases were observed. Paths starting with `~` refer to that user's home.
@@ -180,7 +180,7 @@ Use Terminal and blank test windows. For Chrome use only owner-approved harmless
 
 ## Deskflow and the Mac, conditional on the cut
 
-- **R29-T80 · must.** Follow the signed cut. Use `rpm -q --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' deskflow` and `test -x /usr/bin/aresos-input-sharing`. Expect `deskflow-0:1.27.0-1.fc44.x86_64` (or the superseding signed pin) and the executable. On the fallback require an uninstalled RPM and an absent image path, then skip T81–T90 as deferred. Missing promised parts fail.
+- **R29-T80 · must.** Follow the signed cut. Use `rpm -q --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' deskflow` and `test -x /usr/bin/aresos-input-sharing`. Expect `deskflow-0:1.27.0-1.fc44.x86_64` (or the superseding signed pin) and the executable. On the fallback require an uninstalled RPM and an absent image path (`test ! -e /usr/bin/aresos-input-sharing && test ! -L /usr/bin/aresos-input-sharing`), then skip T81–T90 as deferred. Missing promised parts fail.
 - **R29-T81 · must.** Require `Exec=/usr/libexec/aresos-input-portal` in `/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aresos-input.service` and `org.deskflow.deskflow` as the sole ID in `/usr/share/aresos/input-portal/allowed-apps`. Expect on-demand activation.
 - **R29-T82 · must.** Run `/usr/bin/aresos-input-sharing status`. Expect `off` at first use or the owner’s last choice. Record it. Schedule T88’s Off hotplug while already Off, before enabling if possible.
 - **R29-T83 · must · the owner · outside.** Get OK for the specific Mac and both clipboard changes. Save work and put harmless text on both clipboards before enabling. Turn on **Mouse and keyboard sharing** with the password and open Deskflow from the hub. Use the Mac’s exact screen name and TLS. Compare the Mac’s own fingerprint in the laptop dialog and the laptop’s on the Mac if prompted. Accept only matches. Preserve existing pairings.

@@ -1936,7 +1936,7 @@ CONFIG_REASONS_29 = {
     'usr/libexec/aresos-cover': '25 (#125): black cover on every output while the guardian saves the world',
     'usr/libexec/aresos-shell': (
         '25, 56, 53c, 53d and #134: planned-stop and view IPC, focus and search, stale cursor invalidation and bounded view launch checks. '
-        'B333 (#150, 4038b149): aresos-shell/1.3 adds apps_state, activate_app and open_app, and counts systemd scopes for launch admission. '
+        'B333 (#150, 4038b149): aresos-shell/1.3 adds apps_state and activate_app while retaining open_app, and counts systemd scopes for launch admission. '
         'B343 (#177, 70364fa9): the scope listing for launch admission uses a one-second timeout'),
     'usr/libexec/aresos-laptop-home': '53c and 53f (#114 and #120): native GTK 4 and Cairo laptop-home executable, awaiting 23c launch wiring',
     'usr/share/aresos/desktop-view.bashrc': '25 (#125): offer the supervisor restart command in the desktop message window',
