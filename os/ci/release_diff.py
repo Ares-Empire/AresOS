@@ -1960,6 +1960,13 @@ CONFIG_REASONS_29 = {
        for cell in FRAME_CELLS_29},
     **{'usr/share/fonts/aresos/' + name: reason for name, reason in FONT_REASONS_29.items()},
 }
+# R29 dry run 46518609072: `dnf5 clean all` after the package step's local RPM install leaves the command-line
+# repository's cache folder and its packages folder, both empty. R28's image has neither. The release diff allows
+# exactly these two root:root 0755 folders, and only while both are empty. os/build.sh is main's at the merge base
+# apart from its reviewed cut fix (BRANCH_SOURCE_CHANGES), so the folders are explained here rather than removed there.
+DNF_COMMANDLINE_29 = re.compile(r'var/cache/libdnf5/@commandline-[0-9a-f]{16}(?:/packages)?')
+DNF_COMMANDLINE_REASON_29 = ("dnf5's empty cache folder for the command-line repository of the package step's local RPM "
+                             'install, left by dnf5 clean all')
 CONFIG_DIRECTORIES_29 = {
     'usr/share/aresos/look': 'B320 (#131): parent directory of the indicator look pack',
     'usr/share/aresos/look/sprites': 'B320 (#131): directory of indicator sprites',
@@ -2092,6 +2099,9 @@ def plain_file(value, mode):
 
 def plain_directory(value):
     return value is not None and value['kind'] == stat.S_IFDIR and root_owned(value, 0o755) and not value['xattrs']
+
+
+SYSUSERS_CONTROL_TOKEN = re.compile(r'aresos-tools|(?<![0-9])250(?![0-9])')
 
 
 def sysusers_lines(raw):
@@ -2566,6 +2576,12 @@ class Classifier29(Classifier28):
         mode = 0o600 if rel == 'var/cache/ldconfig/aux-cache' else 0o644
         if rel in GENERATED_29 and all(plain_file(value, mode) for value in (before, after)):
             return 'generated', GENERATED_29[rel]
+        if before is None and DNF_COMMANDLINE_29.fullmatch(rel) and plain_directory(after):
+            # Exactly the two empty folders, nothing below them: a file in either stays unexplained.
+            inventory = self.policy['inventory']
+            below = {path for path in inventory if path.startswith(rel + '/')}
+            if below == (set() if rel.endswith('/packages') else {rel + '/packages'}):
+                return 'generated', DNF_COMMANDLINE_REASON_29
         return None
 
     def control_identity_problems(self, side, inventory):
@@ -2601,7 +2617,14 @@ class Classifier29(Classifier28):
                         if sysusers_claims_control(line):
                             yield f'Control sysusers rule in {side}: {rel}:{number} also claims aresos-tools or UID/GID 250'
                     except ValueError as error:
-                        yield f'Control sysusers rule in {side}: {rel}:{number}: {error}'
+                        # A line this parser can't read is a problem only when it names the account or the ID.
+                        # Ranges (r), path-derived and dynamic IDs in the base image's declarations are left to two
+                        # other proofs: every changed sysusers file must be explained by the diff like any other path,
+                        # and the release walks assert on the booted image that exactly aresos-tools holds UID and
+                        # GID 250 (release28_walk.py, control release_checks.py). Failing closed on standard Fedora
+                        # syntax would stop a release on files R28 shipped unchanged.
+                        if SYSUSERS_CONTROL_TOKEN.search(line):
+                            yield f'Control sysusers rule in {side}: {rel}:{number}: {error}'
             except (OSError, ValueError):
                 yield f'Control sysusers rule in {side}: {rel} is not a readable regular UTF-8 file'
 
