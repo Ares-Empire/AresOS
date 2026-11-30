@@ -115,6 +115,16 @@ prove() {
         # The fill job resolves against the package state from before its own network install.
         options+=(-o "Dir::State::status=$ARESOS_TOOLCHAIN_STATUS")
     fi
+    # A proof changes nothing on the runner, apt's auto/manual marks included: `install` records that a
+    # requested package already installed is now manual, also with --print-uris (run without sudo) and
+    # --download-only. Hosted run 46449878020's proof failed at download on exactly that ("Failed to write
+    # temporary StateFile /var/lib/apt/extended_states"). The proof writes a copy in its own state instead.
+    if [[ -e /var/lib/apt/extended_states ]]; then
+        cp /var/lib/apt/extended_states "$state/extended_states"
+    else
+        : > "$state/extended_states"
+    fi
+    options+=(-o "Dir::State::extended_states=$state/extended_states")
     stage pins
     "${tool[@]}" pins mirror "$tested" | tee "$state/inrelease.txt"
     stage update

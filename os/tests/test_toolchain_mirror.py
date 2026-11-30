@@ -704,6 +704,11 @@ def refuse(text):
     print('E: ' + text, file=sys.stderr)
     sys.exit(100)
 fetching = '--print-uris' not in rest
+# Like apt (hosted run 46449878020): a proof's install, --print-uris or --download-only, records auto/manual marks.
+# On the mirror route that must go to the proof's own copy, never the runner's /var/lib/apt/extended_states.
+if (route == 'mirror' and rest[0] == 'install' and ('--print-uris' in rest or '--download-only' in rest)
+        and not options.get('Dir::State::extended_states', '').startswith(os.environ['FAKE_WORK'])):
+    refuse('Failed to write temporary StateFile /var/lib/apt/extended_states')
 if rest[0] == 'update' and local:
     for suite in config['suites']:
         base = pathlib.Path(local[1]) / 'dists' / suite
@@ -804,7 +809,7 @@ class StandIns(World):
         env.update({**dict(PATH=f"{self.bin}{os.pathsep}{env['PATH']}", FAKE_LOG=str(self.root / 'apt.log'),
                            FAKE_SNAPSHOT=str(self.served['lists']), FAKE_ARCHIVES=str(self.served['archives']),
                            FAKE_SOURCE=str(self.served['source']), FAKE_INDEXES=str(self.served['indexes']),
-                           FAKE_CONFIG=str(self.work / 'os/ci/toolchain.json')),
+                           FAKE_CONFIG=str(self.work / 'os/ci/toolchain.json'), FAKE_WORK=str(self.work)),
                     **environment})
         result = subprocess.run(['bash', *script], cwd=self.work, env=env, capture_output=True, text=True)
         log = self.root / 'apt.log'
