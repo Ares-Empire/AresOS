@@ -1809,3 +1809,72 @@ There were no files over 500 MB in `.work/`.
 Hosted artifact lookup, apt installation and baseline preflight remain for
 the lead's hosted runs. The local toolchain tests use stand-ins.
 B367b remains a separate follow-up.
+
+## Step 7d: the image-diff rules
+
+Dry run 2 passed both VM runs, then `Classifier29.extra()` reported nine
+problems. The new-directory rule expected `session-.scope.d` to be absent in
+R28, but both inventories contain it as root:root 0755 with the recovery
+drop-in. The account rule expected baked-in `aresos-tools` rows in four files
+on each side. In both images, `passwd` and `group` and their backups have
+identical bytes and omit the Control rows. Both images ship the same 89-byte
+sysusers declaration, and systemd-sysusers creates UID/GID 250 at boot.
+[Dry run 2](https://github.com/Ares-Empire/AresOS/actions/runs/46518609072) · [sysusers.d](https://www.freedesktop.org/software/systemd/man/latest/sysusers.d.html)
+
+The diff now requires the existing session drop-in directory to be plain
+root:root 0755 on both sides. The guardian drop-in still has its own exact
+config rule. Each image must supply the reviewed Control declaration as a
+plain root:root 0644 file and have no conflicting sysusers declaration or
+`/etc` override. The scanner accepts the literal `u`, `u!`, `g` and `m`
+forms in the images and fails closed on syntax it cannot resolve, including
+path-based IDs and specifiers in account names or IDs. Every account file and
+its backup must either omit the Control row or contain exactly the expected
+row, with no other account claiming UID/GID 250. The existing account diff
+comparisons retain their rules.
+
+`git show origin/main:os/ci/release_diff.py` at `c9bf0172` showed that
+`main` ends at `Classifier28`. It has the historical `control_accounts`
+comparison for R28 file changes. Both R29 checks that stopped dry run 2
+are specific to the release branch.
+
+The R29 walk's baseline and host-walk path lists and
+`os/manifest/ci/16/pending-rebind.json` exclude both edited Python files.
+The archived result also lists two unexplained paths under
+`var/cache/libdnf5/@commandline-f1fcf1ce45c07955`. Those are separate from
+the nine problems covered here.
+
+### Local verification
+
+The full diff fixture passes with the recovery drop-in and no Control
+account rows on either side. A second passing fixture uses the exact baked-in
+rows and changed shadow creation dates. Refusal cases cover a different
+declaration name or ID, conflicting sysusers records, malformed sysusers
+syntax, a vendor declaration override, UID/GID collisions including in
+backups, wrong or duplicate Control rows, and directory mode or ownership
+changes.
+
+Each module ran separately with
+`python3 -B -m unittest discover -s os/tests -p '<module>.py'` on Python
+3.14.8.
+
+| Module | Tests | Result |
+| --- | ---: | --- |
+| `test_release29` | 45 | `OK` |
+| `test_release29_workflow` | 31 | `OK` |
+| `test_release28` | 94 | `OK` |
+| `test_aresos_guardian` | 110 | `OK` |
+| `test_guardian_vm` | 20 | `OK` |
+| `test_release28_control` | 15 | `OK` |
+
+All 315 tests passed across the six modules. The 45-test R29 module passed
+again after the final parser checks. Verification used local fixtures and
+the archived inventory data. A hosted run remains outstanding.
+
+An isolated Python check read both archived inventories as data. For each
+inventory it verified the session directory metadata, matched and parsed all
+50 sysusers configs by SHA-256 using the installed copies, and matched the
+four readable shipped passwd and group files and backups. None of those
+four account files contained a Control row or a collision. The shipped
+shadow and gshadow files and backups were unreadable without elevated
+permissions, so their contents were verified only through fixtures.
+`git diff --check` passed. `.work/` contained no files over 500 MB.
