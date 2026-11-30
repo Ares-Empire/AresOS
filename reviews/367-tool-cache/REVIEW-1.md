@@ -401,3 +401,67 @@ All OK:
 
 I ran each module on its own with `ARESOS_MODEL_SCOPE=slice` and without `REHEARSAL_PACKAGE`. The tree stayed clean
 apart from this file.
+
+## Re-check 2: the proof's own auto/manual marks (`eceac2f8..15b536f4`)
+
+Same reviewer, 2026-11-30 at about 16:35 CET.
+
+### Verdict: SAFE, no must-fix
+
+**The three runs on 15b536f4 hadn't started when I wrote this:** build 46451467212, fill re-proof 46451511932 and
+checks 46451545007 were all queued or pending.
+
+The fill re-proof is the fix's real test: a fresh runner, no network install first, and the v2 mirror. That mirror
+is artifact 15393207203, 116 MB, uploaded by fill 46439147359 on 18e6f133, which succeeded and expires 2027-02-28.
+
+### The cause is right, with one detail corrected
+
+**The failing call:** build 46449878020's own `toolchain-mirror-proof.txt` shows it.
+- The first sudo `--download-only` finished ("Download complete and in download only mode").
+- The next failure is `E: Could not create temporary file for /var/lib/apt/extended_states - mkstemp (13: Permission
+  denied)`. That is a non-root `apt-get install --print-uris` call.
+
+**Why apt writes there** (apt 2.7.14, `apt-private/private-install.cc`):
+- A requested package that is already installed and marked automatic becomes manual (`:1105-1114`).
+- The state file is then written at once when nothing is installed or removed, unless it is a simulation
+  (`:801-805`). `--print-uris` is not a simulation.
+
+**Which call does it:** in the proof, that is the `dpkg-dev python3-yaml` call. Both are usually preinstalled, so
+nothing is installed, and on the runner image at least one of them is marked automatic.
+
+**Why the fill's proof passed:** its network install had already made them manual. So the lead's reading holds.
+
+**The correction:** the mark change skips `--download-only` and `--reinstall` (`:1107-1109`). So the sudo proof calls
+never wrote the runner's file, before or after this fix. The only attempt was the non-root one, and it failed loudly.
+The new comment in `prove()` ("also … --download-only") overstates this. That is harmless.
+
+### The real install path is unchanged
+
+- The new option is added inside `prove()`, which always runs as its own process: `bash "$0" prove …` from
+  `install_tools`, `toolchain-fill.sh`, and the negative proof's subprocess.
+- The real install's options come from a later `prepare`, which sets `options=(…)` afresh.
+- So the real install still records its marks in `/var/lib/apt/extended_states`, as before.
+- The copy starts as the runner's own file, so the proof resolves with the same marks. Marks don't change
+  candidates anyway.
+
+### No other proof call writes runner state
+
+- **`apt-get indextargets` and `apt-cache policy`:** they read the lists. The only cache they may write is
+  `Dir::Cache`, which is the proof's own.
+- **`apt-get source --print-uris` and `--download-only`:** they touch no marks, take no dpkg lock, and write only into
+  the proof's `source/` directory and `Dir::Cache`.
+- **sudo `install --download-only`:** it changes no marks (source above). It stops before dpkg, so it writes no history
+  or term logs, and its archives are the proof's own.
+- **sudo `update`:** it writes the proof's lists and cache. As every `apt-get update` already did before this package,
+  it also runs the runner image's own `Post-Invoke-Success` hooks (update stamps, cnf and appstream refresh of the
+  system lists). These are benign, and they have nothing to do with apt marks or dpkg.
+
+### Tests and binding
+
+- **Tests:** `test_toolchain_mirror` passes, 43 tests.
+- **The stand-in:** it now refuses a mirror proof's `install` (`--print-uris` or `--download-only`) unless the option
+  points into the work tree. That is stricter than real apt, which is fine.
+- **Optional:** a stand-in check that the *real* install carries no proof `extended_states` would pin the previous
+  point. Today it holds by structure: separate processes, and `prepare` resetting the options.
+- **Binding:** `os/ci/install-tools.sh` and `os/tests/test_toolchain_mirror.py` are not in the active bound tables at
+  15b536f4. A replay of `rebind.changed()` there still gives exactly the 9 pending rows, so no rebind is needed.

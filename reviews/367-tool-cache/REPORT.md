@@ -1,8 +1,37 @@
-# 367 progress
+# 367 report: the signed tool cache
 
-**Step 5, the fixes for REVIEW-1 (SAFE, two should-fixes) and for the first fill's failed proof: done on 2026-11-30
-by a fresh fixer (Claude Opus 5.5), with the lead's choice of findings and the lead's decision on the mirror's
-indexes.** The build step's report follows from "Retention" on.
+**Done on 2026-11-30; merged by the lead.** Every hosted job that installs the pinned Ubuntu tools now fetches a
+proven mirror (a workflow artifact) and serves it to apt as a local `file:` source. apt still checks the Ubuntu
+keyring and the hash chain, and the three InRelease sha256s are pinned in `toolchain.json`. The snapshot server is
+the fallback. Built by Claude Fable 5.2 (design, build), fixed by Claude Opus 5.5 and the lead, and reviewed by fresh
+Claude Opus agents (BRIEF-REVIEW-1 READY; REVIEW-1 SAFE, with re-checks 1 and 2 SAFE).
+
+## Final hosted proof (head `15b536f4`, the last code commit)
+
+- **The fill:** `check_build=toolchain-cache`, run 46439147359 on `18e6f133`. It learned from the network in about
+  53 minutes against a slow, 503-prone server, built a mirror of 112 files (116,902,994 bytes), and proved it:
+  - the proof read exactly the manifest's pool;
+  - both routes gave the pinned packages the same candidates and priorities;
+  - the five damaged copies were all refused where expected (a Packages.xz byte at update; a missing or changed
+    .deb at download; a changed InRelease and today's live genuine noble-updates InRelease at the pins), and the
+    control passed.
+
+  It uploaded `toolchain-mirror-v2-a6b1d2aa…d4a`: 111 MB, kept to 2027-02-28, tar sha256 `b7cf1e7e…3fa3`.
+- **The re-proof:** run 46451511932 on `15b536f4` found that mirror and proved it with the final `prove()`, with no
+  snapshot server.
+- **The build:** `check_build=build`, run 46451467212 on `15b536f4`, logged
+  `route=mirror artifact=15393207203 run=46439147359 … days_left=89.95`. The install step took 45 s
+  (15:39:40–15:40:25Z), and the image build and checks after it passed.
+  - Its `toolchain-installed.txt`, `toolchain-sha256.txt`, `toolchain-packages.txt` and `firmware-contract.json` are
+    byte-identical to the last green network install (`evidence/baseline-46340818078/`).
+- **The checks:** `checks_only`, run 46451545007 on `15b536f4`, green.
+- **Earlier runs, for the record:**
+  - the first fill 46426930440 failed at its proof, because apt asks a `file:` mirror for `.xz` indexes (fixed in
+    `60efa6ad`);
+  - build 46449878020 failed at its proof, because a non-root `install --print-uris` tried to write
+    `/var/lib/apt/extended_states` (fixed in `15b536f4`, re-check 2).
+
+  Both failed closed: the route line said why and fell back to the network.
 
 ## The first fill's failed proof: the mirror serves compressed indexes (`60efa6ad`)
 
@@ -122,31 +151,6 @@ Aresus tab on 2026-11-30 with "Yes, standing copy" (`board` shows it answered; t
 - **The baseline:** `reviews/367-tool-cache/evidence/baseline-46340818078/` (decision 8).
 - **The rebind row:** `os-image.yml` and `test_ci_api_permissions.py`, recorded once after the last change to either.
 - **`firmware_contract.py`: no change.** Its `source_origin` text is true on both routes.
-
-## Hosted runs (dispatched, not watched)
-
-Both on `bffb51cb`, the last code commit, dispatched 2026-11-30 at 14:17 CET:
-
-- **`checks_only=true`: run 46426847124.** Green: both of its jobs passed.
-- **`check_build=toolchain-cache`: run 46426930440.** It started only the job `toolchain-cache`; the checks run went
-  on beside it (the fill's own queue). **It failed in its fill step,** at the mirror proof's `update`, after a good
-  network install. The top of this file has the details and the fix. It uploaded no mirror, only its evidence.
-
-This file's own commit comes after them with `[skip ci]`; no run is on it.
-
-## Left, in order
-
-1. **The lead reads the fixes** (or has them reread) and dispatches the final-head runs. This file's commit is
-   `[skip ci]`, so its push started no run.
-   - `checks_only=true`;
-   - `check_build=toolchain-cache`. No mirror exists, so it learns anew: the network install (about 45 minutes at
-     the first fill's speed), the 15 `.xz` downloads (about 7), the build, the proof, `complete`, `same-policy`, the
-     negative proof, then the upload at 90 days. It is the first runner to show apt reading the `.xz` mirror, and
-     `apt-helper download-file` with these options as the runner user. Read `toolchain-indexes.txt` and
-     `toolchain-fill.txt` first;
-   - then `check_build=build`, expecting `route=mirror`, and `toolchain-installed.txt`, `toolchain-sha256.txt` and
-     `firmware-contract.json` equal to the baseline folder's.
-2. The merge, once all three are green.
 
 ## After the merge
 
