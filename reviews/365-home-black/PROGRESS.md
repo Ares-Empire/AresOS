@@ -1,8 +1,9 @@
 # Package 365 progress
 
-Steps 1 and 2 are complete. The step 1 base was `5d925181` after merging `origin/main` at `6b1b82f6`.
+Steps 1–3 are complete. The step 1 base was `5d925181` after merging `origin/main` at `6b1b82f6`.
 Step 2 pulled at `94ff544e` and merged `origin/main` at `053d5ddc` (B361, including the token step).
 The step 2 base is the resulting merge commit `e95f7a87`.
+Step 3 pulled at `bb164e80` and merged `origin/main` at `3bf739c9`. The step 3 base is `89a0776c`.
 
 ## Done
 
@@ -18,18 +19,30 @@ The step 2 base is the resulting merge commit `e95f7a87`.
   check exercise the actual layer and confirm that hiding the picture unmaps the `gdk-wayland` buffers.
 - `9d977269` adds `screens` to `aresos-shell/1.3` for desktops and views that request it when window
   tracking is live, including when there is no seat. The helper sends the snapshot immediately after
-  hello and on change, at most once per serving pass. It chooses the world's first named output in
+  hello and on change. It chooses the world's first named output in
   announcement order, then falls back to the first eDP output or first named output. The wire example
   is in `mod/src/test/resources/shell-1.3/`.
 - `0744b7ef` excludes only `view:home` from the two-screen focus return. The regression checks both
   reviewed and discovered apps with no view, `home` alone, and each of `laptop-home` and
   `bench-health` with and without `home`.
+- `543950a4` keeps the last `screens` snapshot on each connection. A changed snapshot can follow the
+  hello snapshot in the same serving pass. An unchanged snapshot is sent only once.
+- `00237e81` and `35bbe9e2` implement one pidfd-driven attempt for startup and every retry. The query,
+  scope kill and launch each have their own bound. The home survives supervisor exit. A replacement
+  adopts a matching home, rotates a stale token, and rechecks the session gate before starting.
+- The supervisor retries after 2, 10, 30 and then 60 seconds, returning to 2 seconds after a healthy
+  run. STOPPING holds the retry without scheduling an expired deadline. `35bbe9e2` includes the
+  FakeRunner coverage for the attempt, gates and error paths.
+- `33dd1962` covers all six initial and retry command holds in the private guardian loop, plus restart
+  timing, file descriptors, adoption, token rotation, and supervisor teardown.
+- `1aef7221` keeps credential values out of the home tests' command and log diagnostics.
 
 ## Left in order
 
-3. After linux-hub reads `aresos_home/helper.py` and the step 2 diffs, implement and test the
-   supervisor's bounded, asynchronous home start, adoption, token rotation and restart paths. Have
-   linux-aresos read both diffs.
+- Have linux-aresos read `89a0776c..33dd1962` for
+  `os/config/usr/libexec/aresos-desktop` and `os/config/usr/libexec/aresos-shell`. The two supervisor
+  diffs are `543950a4..00237e81` and `00237e81..35bbe9e2`.
+
 4. Add the image and VM checks, real-helper headless check and the two entry docstring updates.
    Run the named shell and image test modules.
 5. Run the five-pair memory comparison and both hosted checks, record the real-session checks still
@@ -51,8 +64,18 @@ The step 2 base is the resulting merge commit `e95f7a87`.
   `wl_output` version 4 and sends each output's name. The step 2 test ran the real helper's serving
   loop against the same private labwc fixture and verified that `HomeView` received the named
   `HEADLESS-1` snapshot at hello and again after a managed `starting` state packet.
-- The supervisor lifecycle, the real helper and graphical home together, stacking under the image
-  window rules, and the package memory gate are still due. No CI job was dispatched in steps 1 or 2.
+- The held-command rig gives each command four seconds. Its status calls have a 0.75 s budget, and
+  it checks that the real wrapper admits its stand-in JVM and the helper reports the world ready
+  while the command is still running. The FakeRunner checks the production bounds of 2, 2 and 10
+  seconds.
+- Three existing timer tests adopt a running stand-in home before checking the pending timers. The guardian
+  guard test waits for the stand-in game's lifecycle hello before counting game starts. These fixture
+  changes preserve the original assertions.
+- The first desktop run invoked a legacy live-systemd probe. The probe failed and the test skipped
+  before the JVM test started. The final laptop run excludes that specific test with a local
+  unittest loader. The existing test stays in the suite for environments with a private manager.
+- The real-session lifecycle, the real helper and graphical home together, stacking under the image
+  window rules, and the package memory gate are still due. No CI job was dispatched in steps 1–3.
 
 ## Numbers
 
@@ -68,7 +91,12 @@ The step 2 base is the resulting merge commit `e95f7a87`.
 | Step 2 `test_aresos_shell_views.py` | 44 passed |
 | Step 2 `test_aresos_shell_windows.py` | 33 passed |
 | Step 2 `test_aresos_home.py` with headless required | 21 passed, including the real helper with `HomeView` |
+| Step 3 `test_aresos_shell_open_apps.py` | 32 passed |
+| Step 3 `test_aresos_desktop.py` | 219 passed, one legacy live-systemd test excluded |
+| Step 3 `test_aresos_desktop.py -k NativeHomeTest` after `1aef7221` | 16 passed |
+| Step 3 `test_aresos_guardian_loop.py` | 46 passed, including all six held-command cases |
 
 Commands and results are in [step-1-tests.txt](evidence/step-1-tests.txt) and
-[step-2-tests.txt](evidence/step-2-tests.txt). The fixture produced the step 1
+[step-2-tests.txt](evidence/step-2-tests.txt), with the step 3 runs in
+[step-3-tests.txt](evidence/step-3-tests.txt). The fixture produced the step 1
 [black picture](evidence/step-1-black.png).
