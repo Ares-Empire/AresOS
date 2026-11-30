@@ -737,6 +737,22 @@ class RouteTest(StandIns):
         self.assertEqual([line.split()[:2] + line.split()[-1:] for line in checked], [['lists', suite, 'ok'] for suite in SUITES])
         self.assertNotIn('file:', (self.work / 'evidence/toolchain-sources.list').read_text())
 
+    def test_an_earlier_jobs_mirror_evidence_never_stands_beside_this_installs_route(self):
+        # Review 1, N6: the switch job restores the image job's evidence before its own install.
+        inherited = ('toolchain-mirror-manifest.json', 'toolchain-mirror-used.txt', 'toolchain-mirror-proof.txt',
+                     'toolchain-route.txt')
+        (self.work / 'evidence').mkdir()
+        for name in inherited:
+            (self.work / 'evidence' / name).write_text('route=mirror artifact=1 from an earlier job\n')
+        (self.work / 'evidence/other-job.txt').write_text('kept\n')
+        result, calls, route = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(route[-1], 'route=network reason=the fetch step left no outcome')
+        left = {path.name for path in (self.work / 'evidence').iterdir()}
+        self.assertEqual(left & set(inherited), {'toolchain-route.txt'})
+        self.assertNotIn('toolchain-mirror-', ' '.join(left))
+        self.assertIn('other-job.txt', left)
+
     def test_a_proven_mirror_serves_the_whole_install_and_is_removed_afterwards(self):
         result, calls, route = self.install(self.zipped(self.mirror, 'good.zip'))
         self.assertEqual(result.returncode, 0, result.stderr)

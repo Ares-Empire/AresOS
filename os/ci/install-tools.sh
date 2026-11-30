@@ -152,6 +152,9 @@ install_tools() {
     local work="$PWD/.work/apt" fetched="$PWD/.work/toolchain-fetch" mirror="$PWD/.work/toolchain-mirror"
     local route=network reason='' opened='' line
     mkdir -p evidence "$work"
+    # A job may start with an earlier job's evidence (the switch job restores the image job's). Its mirror
+    # files and route line must never stand beside this install's own (review 1, N6).
+    rm -f evidence/toolchain-mirror-* evidence/toolchain-route.txt
     if [[ ${ARESOS_TOOLCHAIN_ROUTE:-} == network ]]; then
         reason='this job installs from the snapshot server on purpose'
     elif [[ -n ${ARESOS_TOOLCHAIN_ROUTE:-} ]]; then
