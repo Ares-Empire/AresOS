@@ -460,6 +460,24 @@ class FetchTest(unittest.TestCase):
         self.assertIn('::warning title=Tool mirror download failed::the download of artifact 3 failed',
                       printed.call_args_list[-1].args[0])
 
+    def test_a_failed_later_run_lookup_keeps_the_candidates_already_downloaded(self):
+        # CodeRabbit on PR190: like a failed later download, a failed lookup of a later candidate's run keeps what
+        # is already downloaded. Only a failed first lookup or download makes the outcome an error.
+        api = FakeApi([artifact(4, '2026-11-30T04:00:00Z', run=7), artifact(3, '2026-11-30T03:00:00Z', run=8),
+                       artifact(2, '2026-11-30T02:00:00Z', run=9)], fail='actions/runs/8')
+        outcome = self.fetch(api)
+        self.assertEqual((outcome['status'], [row['artifact'] for row in outcome['candidates']]), ('found', [4]))
+        self.assertEqual(outcome['incomplete'], 'the lookup of run 8 failed: GET repos/o/r/actions/runs/8 failed: HTTP 502')
+        self.assertEqual(outcome['dropped'], [dict(artifact=3, created_at='2026-11-30T03:00:00Z', reason=outcome['incomplete'])])
+        # Nothing older is looked up or downloaded after the failure.
+        self.assertNotIn('repos/o/r/actions/runs/9', api.calls)
+        self.assertEqual([call for call in api.calls if '/zip' in call], ['repos/o/r/actions/artifacts/4/zip'])
+
+    def test_a_failed_first_run_lookup_is_an_error(self):
+        api = FakeApi([artifact(4, '2026-11-30T04:00:00Z', run=7)], fail='actions/runs/7')
+        with self.assertRaises(tm.Refused):
+            self.fetch(api)
+
     def test_renewal_is_due_below_half_of_the_one_retention_constant(self):
         self.assertTrue(tm.renewal_due(tm.RETENTION_DAYS / 2 - 0.01))
         self.assertFalse(tm.renewal_due(tm.RETENTION_DAYS / 2))
@@ -706,6 +724,11 @@ def refuse(text):
 fetching = '--print-uris' not in rest
 # Like apt (hosted run 46449878020): a proof's install, --print-uris or --download-only, records auto/manual marks.
 # On the mirror route that must go to the proof's own copy, never the runner's /var/lib/apt/extended_states.
+# Like apt on a runner whose image carries a newer version of a pinned package (CodeRabbit on PR190): a download-only
+# --reinstall of the pinned version plans a downgrade, which -y refuses without --allow-downgrades.
+if (os.environ.get('FAKE_NEWER_INSTALLED') and rest[0] == 'install' and '--reinstall' in rest
+        and '--download-only' in rest and '--allow-downgrades' not in rest):
+    refuse('Packages were downgraded and -y was used without --allow-downgrades.')
 if (route == 'mirror' and rest[0] == 'install' and ('--print-uris' in rest or '--download-only' in rest)
         and not options.get('Dir::State::extended_states', '').startswith(os.environ['FAKE_WORK'])):
     refuse('Failed to write temporary StateFile /var/lib/apt/extended_states')
@@ -860,6 +883,14 @@ class RouteTest(StandIns):
         self.assertEqual(left & set(inherited), {'toolchain-route.txt'})
         self.assertNotIn('toolchain-mirror-', ' '.join(left))
         self.assertIn('other-job.txt', left)
+
+    def test_a_runner_with_a_newer_pinned_package_still_takes_the_mirror(self):
+        # CodeRabbit on PR190: the proof's download-only --reinstall must allow the downgrade the real install makes.
+        result, calls, route = self.install(self.zipped(self.mirror, 'good.zip'), FAKE_NEWER_INSTALLED='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(route[-1].startswith('route=mirror '), route)
+        proof_reinstall = [call for call in calls if '--reinstall' in call and '--download-only' in call]
+        self.assertTrue(proof_reinstall and all('--allow-downgrades' in call for call in proof_reinstall), proof_reinstall)
 
     def test_a_proven_mirror_serves_the_whole_install_and_is_removed_afterwards(self):
         result, calls, route = self.install(self.zipped(self.mirror, 'good.zip'))

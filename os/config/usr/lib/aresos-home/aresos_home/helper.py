@@ -330,12 +330,154 @@ def check_screens(message):
             raise ValueError('invalid screen entry')
 
 
-class HomeView(_HelperWorker):
-    """Read the helper's screen state and publish it on the GTK thread."""
+# Package 366: what the native home asks for. It requires views only; each grant read from the reply turns on only
+# what needs it.
+_HOME_CAPABILITIES = ['views', 'screens', 'search_view', 'view_alive', 'notices', 'list_apps', 'list_paging',
+                      'app_details', 'apps_changed', 'home_state', 'open_app', 'app_state', 'activate_app']
+_SURFACES = (None, 'search', 'icons')
+_NOTICE_TEXT = 200
 
-    def __init__(self, socket_path, instance, token, publish, schedule):
+
+def _plain_text(text):
+    """A notice the toast can show: 1 to 200 characters, none of them a C0 or C1 control, DEL or a lone surrogate (the
+    helper's own rule for the supervisor's notices)."""
+    return (isinstance(text, str) and 0 < len(text) <= _NOTICE_TEXT
+            and not any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 or 0xd800 <= ord(c) < 0xe000 for c in text))
+
+
+def _open_result(reply):
+    """An open from the native search: activate_app's bring-back ({"state": "activated"}) is a success. launch_result
+    stays exactly as the old laptop home reads open_app."""
+    if reply.get('ok') is True and reply.get('state') == 'activated':
+        return {'state': 'activated'}
+    return launch_result(reply)
+
+
+def _search_programs(rows):
+    """The catalogue as the search ranks it: id, name, generic_name and keywords. A row whose name the finder could not
+    read ends the connection, as a bad screens event does."""
+    programs = []
+    for row in rows:
+        name, generic, keywords = row.get('name'), row.get('generic_name'), row.get('keywords')
+        if not isinstance(name, str):
+            raise ValueError('invalid catalogue name')
+        programs.append({'id': row['id'], 'name': name, 'generic_name': generic if isinstance(generic, str) else None,
+                         'keywords': [word for word in keywords if isinstance(word, str)]
+                         if isinstance(keywords, list) else []})
+    return programs
+
+
+def _search_houses(fields, rows, programs):
+    """My apps for the search: each house's id, short name and name, the catalogue's or else its short name, as
+    page_home names them. No home yet (revision null) is no house."""
+    revision = fields.get('revision')
+    if revision is None:
+        return []
+    if not isinstance(revision, str) or not revision or len(rows) > MAX_HOME_APPS:
+        raise ValueError('invalid home revision')
+    names = {program['id']: program['name'] for program in programs}
+    houses = []
+    for row in rows:
+        if not isinstance(short := row.get('short'), str):
+            raise ValueError('invalid house')
+        houses.append({'id': row['id'], 'short': short, 'name': names.get(row['id'], short)})
+    return houses
+
+
+class HomeView(_HelperWorker):
+    """The native home's view: the screens, the catalogue and home for the search, Super's requests and the
+    supervisor's notices, each handed to the GTK thread through schedule(callback, *args).
+
+    The socket runs on the worker thread. focus_changed, alive and open are called on the GTK thread and hop to the
+    worker with call_soon_threadsafe, so the order GTK calls them in is their order on the socket. Callbacks:
+    publish(screens or None); apps((programs, houses) or None); search_requested(); notice(text)."""
+
+    def __init__(self, socket_path, instance, token, publish, schedule, *, apps=None, search_requested=None,
+                 notice=None):
         self.socket_path, self.instance, self.token = socket_path, instance, token
         self.publish, self.schedule = publish, schedule
+        self.apps, self.search_requested, self.notice = apps, search_requested, notice
+        self.loop = None
+        # The worker's own: the connection once its hello is accepted, what that hello granted, the last focus report
+        # (replayed after each accepted hello) and the opens that wait for a reply.
+        self.peer = None
+        self.granted = frozenset()
+        self.focus = (False, None)
+        self.opening = set()
+
+    # -- the GTK thread
+
+    def focus_changed(self, focused, surface=None):
+        """The view's keyboard focus and the surface that holds or held it: 'search', 'icons' or None. Sent at once
+        while connected and again after each accepted hello; no reply is awaited."""
+        if type(focused) is not bool or surface not in _SURFACES:
+            raise ValueError('invalid view focus')
+        self._hop(self._report_focus, focused, surface)
+
+    def alive(self):
+        """One keyboard beat (view_alive). HomeView keeps no timer: the search surface calls this once a second while
+        it holds the keyboard. Dropped while not connected or without the view_alive grant; no reply is awaited."""
+        self._hop(self._beat)
+
+    def open(self, app_id, callback):
+        """Open the app or bring its window back, on the world's screen. callback(result) runs on the GTK thread with
+        {'state': 'activated' | 'starting' | 'focused' | 'background' | 'closed'} or {'state': 'failed', 'message':
+        ...}; while not connected the message is "Opening is back in a moment" (UNAVAILABLE)."""
+        if not self._hop(self._open, app_id, callback):
+            self.schedule(callback, dict(UNAVAILABLE))
+
+    # -- the worker thread
+
+    def _hop(self, callback, *args):
+        try:
+            self.loop.call_soon_threadsafe(callback, *args)
+        except (AttributeError, RuntimeError):
+            # Not started yet, or stopped: the loop is gone.
+            return False
+        return True
+
+    def _report_focus(self, focused, surface):
+        self.focus = (focused, surface)
+        if self.peer is not None:
+            self._send_focus(self.peer)
+
+    def _send_focus(self, peer):
+        focused, surface = self.focus
+        fields = {'focused': focused}
+        # The helper takes "search" only from the search_view holder; without that grant the report is the plain one.
+        if surface == 'icons' or (surface == 'search' and 'search_view' in self.granted):
+            fields['surface'] = surface
+        peer.send('view_focus', **fields)
+
+    def _beat(self):
+        if self.peer is not None and 'view_alive' in self.granted:
+            self.peer.send('view_alive')
+
+    def _open(self, app_id, callback):
+        peer, granted = self.peer, self.granted
+        op = 'activate_app' if 'activate_app' in granted else 'open_app' if 'open_app' in granted else None
+        if peer is None or op is None:
+            self.schedule(callback, dict(UNAVAILABLE))
+            return
+        # The hint is the search_view holder's only: the helper refuses it from any other view.
+        fields = {'screen': 'world'} if 'search_view' in granted else {}
+        # Written here, not in a task's first step, so a later focus report cannot pass it on the socket.
+        request_id = peer.send(op, app_id=app_id, **fields)
+        future = peer.requests[request_id] = self.loop.create_future()
+        task = self.loop.create_task(self._opened(peer, request_id, future, callback))
+        self.opening.add(task)
+        task.add_done_callback(self.opening.discard)
+
+    async def _opened(self, peer, request_id, future, callback):
+        result = dict(UNAVAILABLE)
+        try:
+            await asyncio.wait_for(peer.writer.drain(), 5)
+            result = _open_result(await asyncio.wait_for(future, 5))
+        except (OSError, EOFError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+        finally:
+            peer.requests.pop(request_id, None)
+        self.schedule(callback, result)
 
     async def run(self):
         attempt = 0
@@ -344,33 +486,53 @@ class HomeView(_HelperWorker):
             try:
                 reader, writer = await asyncio.wait_for(
                     asyncio.open_unix_connection(self.socket_path, limit=MAX_MESSAGE), 5)
-                await self.read_screens(reader, writer)
+                await self._connection(reader, writer)
             except (OSError, EOFError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
                 pass
             if self.connected:
                 attempt = 0
             self.schedule(self.publish, None)
+            if self.apps is not None:
+                self.schedule(self.apps, None)
             await asyncio.sleep(RECONNECT_DELAYS[min(attempt, len(RECONNECT_DELAYS) - 1)])
             attempt += 1
 
-    async def read_screens(self, reader, writer):
+    async def _connection(self, reader, writer):
         granted = None
         kept = None
+        early = []
+
+        def deliver(capability, callback, *args):
+            # The reader can take events before the hello's waiter resumes (B365 B): they wait for the reply's check,
+            # on this connection only.
+            if granted is None:
+                early.append((capability, callback, args))
+            elif capability in granted and callback is not None:
+                self.schedule(callback, *args)
 
         def screens(message):
             nonlocal kept
             check_screens(message)
-            # The reader can consume the first event before the hello's waiter resumes.
+            # Before the check only the newest is kept (B365 B).
             if granted is None:
                 kept = message
-            elif granted:
+            elif 'screens' in granted:
                 self.schedule(self.publish, message)
 
-        peer = HelperPeer(reader, writer, protocol=HOME_PROTOCOL, events={'screens': screens})
+        def notice(message):
+            # Best effort, as the supervisor sends it: a notice the toast could not show is dropped, and never ends
+            # the connection.
+            if _plain_text(text := message.get('text')):
+                deliver('notices', self.notice, text)
+
+        peer = HelperPeer(reader, writer, protocol=HOME_PROTOCOL, events={
+            'screens': screens, 'notice': notice,
+            'search_requested': lambda _message: deliver('search_view', self.search_requested)})
         read = asyncio.create_task(peer.read(lambda *_: None))
         hello = asyncio.create_task(peer.request(
             'hello', major=1, minor=3, instance=self.instance, role='view', view='home',
-            token=self.token, capabilities=['views', 'screens'], requires=['views']))
+            token=self.token, capabilities=_HOME_CAPABILITIES, requires=['views']))
+        tasks = [read, hello]
         try:
             done, _ = await asyncio.wait((read, hello), return_when=asyncio.FIRST_COMPLETED)
             if hello not in done:
@@ -379,14 +541,43 @@ class HomeView(_HelperWorker):
             if reply.get('ok') is not True or reply.get('minor') != 3:
                 raise ValueError('helper rejected home view')
             capabilities = reply.get('capabilities')
-            granted = isinstance(capabilities, list) and 'screens' in capabilities
+            granted = frozenset(name for name in capabilities if isinstance(name, str)) if isinstance(
+                capabilities, list) else frozenset()
             self.connected = True
-            if not granted or kept is not None:
-                self.schedule(self.publish, kept if granted else None)
+            peer.authenticated = True
+            self.peer, self.granted = peer, granted
+            # A new helper judges a search that is still open, and does not take the next Super for "open".
+            self._send_focus(peer)
+            if 'screens' not in granted or kept is not None:
+                self.schedule(self.publish, kept if 'screens' in granted else None)
             kept = None
-            await read
+            for capability, callback, args in early:
+                deliver(capability, callback, *args)
+            early.clear()
+            if 'list_apps' in granted and self.apps is not None:
+                tasks.append(asyncio.create_task(self._read_apps(peer, granted)))
+            done, _ = await asyncio.wait((read, *tasks[2:]), return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                await task
         finally:
-            read.cancel()
-            hello.cancel()
+            if self.peer is peer:
+                self.peer, self.granted = None, frozenset()
+            for task in tasks:
+                task.cancel()
             writer.close()
-            await asyncio.gather(read, hello, writer.wait_closed(), return_exceptions=True)
+            await asyncio.gather(*tasks, writer.wait_closed(), return_exceptions=True)
+
+    async def _read_apps(self, peer, granted):
+        """The catalogue and the home, again on apps_changed and home_changed, with HelperView's rules for pages that
+        move: a read during which either changed, or whose cursor the helper no longer knows, starts again."""
+        while True:
+            await peer.refresh.wait()
+            peer.refresh.clear()
+            home = await peer.pages('get_home') if 'home_state' in granted else ({'revision': None}, [])
+            apps = await peer.pages('list_apps')
+            if peer.refresh.is_set() or home is None or apps is None:
+                peer.refresh.set()
+                await asyncio.sleep(0.05)
+                continue
+            programs = _search_programs(apps[1])
+            self.schedule(self.apps, (programs, _search_houses(*home, programs)))

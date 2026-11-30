@@ -138,7 +138,10 @@ prove() {
         sudo apt-get "${options[@]}" install --download-only -y "$@"
     }
     proof_install --allow-downgrades "${packages[@]}"
-    proof_install --reinstall "${packages[@]}"
+    # Download-only leaves the runner's packages as they are. Where its image carries a newer version than the pin,
+    # the real install has already downgraded it when its --reinstall runs; here the reinstall still plans that
+    # downgrade, which -y refuses without --allow-downgrades (CodeRabbit on PR190). The real call keeps its guard.
+    proof_install --reinstall --allow-downgrades "${packages[@]}"
     proof_install --no-install-recommends dpkg-dev python3-yaml
     # The install asks for the source of the ovmf it installed; firmware_contract.py requires that to be
     # the pinned ovmf version.

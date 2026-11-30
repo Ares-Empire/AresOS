@@ -13,7 +13,8 @@ Wire format: one UTF-8 JSON object per line, at most 64 KiB per line.
            {"protocol": ..., "id": <request id or null>, "ok": false, "error": <code>, "message": <text>}
   event    {"protocol": ..., "id": <event id>, "event": "app_state" | "shell_focus" | "apps_changed"
                                                  | "shell_covered" | "home_changed" | "apps_running"
-                                                 | "shell_search" | "apps_state" | "screens", ...}
+                                                 | "shell_search" | "apps_state" | "screens"
+                                                 | "search_requested" | "notice", ...}
 
 Minor 1 adds app_details, list_paging and apps_changed. list_apps returns an
 ID-ordered page with revision and optional next; cursor requests the next page.
@@ -39,7 +40,7 @@ completed home revisions and running apps. Readiness and desktop focus events
 belong to the desktop connection. Examples: mod/src/test/resources/shell-1.2/.
 
 shell_search (package 53d, minor 2, with window tracking, the desktop only) asks
-the mod for its search over the world: {"event": "shell_search"}. Super sends it:
+the mod for its search over the world: {"event": "shell_search"}. Super's route 2 sends it:
 the supervisor's `aresos-desktop search` (package 23c) signals this helper with
 SIGUSR1, and the serving loop gives the world's window the keyboard first. A
 minor-2 desktop's open_app may carry "screen": "world" (the app opens on the
@@ -51,6 +52,30 @@ only window tracking. It sends the supervisor's world state and the chosen
 output's home, world and coverage flags after hello and on change. The native
 home reads these updates to decide when to show its background. See
 HOME-OUTSIDE.md section 5 and mod/src/test/resources/shell-1.3/.
+
+Package 366 adds three named capabilities within 1.3, for views only; 1.2
+views and the mod get nothing new. view_alive goes to a 1.3 view that asks:
+it may send {"op": "view_alive"}, the native search's keyboard beat, and any
+other client gets invalid_state. notices goes to a 1.3 view that asks; its
+holder receives the supervisor's notices, {"event": "notice", "text": ...}.
+search_view goes only to the view named home that also asks for view_alive.
+Its holder receives {"event": "search_requested"}, may name the surface in
+view_focus ("surface": "search" or "icons"; icons is only recorded), and may
+send "screen": "world" with open_app or activate_app, recorded with the
+launch. view_focus still only records the connection's focus.
+
+Super's routes (Helper.search), after SIGUSR1 and SEARCH_COALESCE. With the
+state's search field none (a stop is saving) Super does nothing. Route 1, the
+native search: the view home holding search_view gets search_requested
+("Super: asked the native search") and has 1 s to report view_focus true for
+search ("Super: the native search has the keyboard", also when late). At
+the deadline, checked in tick, or when the view leaves first ("Super: the
+native search did not answer within 1 s"), route 2 runs. While it holds the
+keyboard for search, Super sends search_requested again, which closes it,
+with no deadline; while a request waits, Super does nothing more. Its
+view_focus false for search logs "Super: the native search closed". Route 2,
+the mod's search over the world (shell_search above), only with the search
+field world. Route 3: one "Super ignored: <why>" line.
 
 Desktop operations (B1): hello, list_apps, open_app, world_ready, heartbeat,
 and publish_home in 1.2. Other desktop operations return unknown_operation.
@@ -82,11 +107,31 @@ packet socket ends the reads while the helper continues serving.
 One state packet is a UTF-8 JSON object of at most 4096 bytes.
   {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}
 The sequence is an integer from 1 to below 2^53. The launch can be null and
-world is starting, awake or off. Unknown keys are ignored. The supervisor
+world is starting, awake or off. The optional search field is world (the mod's
+search is allowed), view (only a view may handle Super), or none (stopping).
+Its default is world. Unknown keys are ignored. The supervisor
 sends each change at once and repeats the current state every second. The
 helper sends {"event": "ack", "seq": 4} only from the serving loop after
 listening and applying the state. The same sequence gets another ack without
 being reapplied. Older and malformed packets do not get an ack.
+
+The ack carries "home_silent": k (package 366) on every ack once the native
+search has gone silent k times, and leaves it out while k is 0; a helper with
+no state yet sends it with its first ack. Only the view home holding
+view_alive whose last view_focus was true for search is judged: its beat is
+view_alive (view_focus true for search counts as one), timed when the helper
+reads it. More than 3 s since the last beat, judged after the round's reads,
+means silent, once per connection: one log line, k goes up by one and an
+extra ack for the current seq goes out at once. The old laptop home, any
+other view name and a search that closed are never judged.
+
+The supervisor's notice shares the socket, best effort, with no seq and no ack:
+  {"op": "notice", "text": "The search stopped responding, so it was restarted."}
+The text has 1 to 200 characters and no control character; a malformed one is
+logged and dropped. Each view holding notices gets {"event": "notice", "text":
+...} at once. The newest is kept 90 s for the view connections that gain
+notices after it, once per connection. One that arrives before the first
+state is kept for the loop.
 
 The helper reports authenticated desktop and window events over the same FD.
   {"event": "desktop_connected"}
@@ -164,6 +209,17 @@ WAYLAND_STARTUP_TIMEOUT = 5.0
 # the remaining local work. The supervisor's first-ack budget (step 2a) is 30 seconds.
 STARTUP_TIMEOUT = 20.0
 MAX_STATUS_PACKET = 4096
+# One read of the status socket takes everything queued on it (package 366): far more packets than its buffer holds,
+# as the supervisor's own drain of the helper's packets (aresos-desktop's HELPER_DRAIN_PACKETS). The drain reads
+# without select saying the socket is readable (Server.step after the Super flag, and on later loops) and stops at
+# BlockingIOError. Server sets O_NONBLOCK on the status fd itself where it registers it, so no read there can block,
+# whoever made the socket; StatusPipe sets it on the same open file for its writes.
+STATUS_DRAIN_PACKETS = 1024
+# The supervisor's notice for the views (package 366): its text's length, and how long the newest one waits for the
+# view connections that gain notices after it: longer than HOME_RESTART's longest wait (60 s) plus a start, so a home
+# that restarts after its third end within a minute still shows why.
+NOTICE_CHARS = 200
+NOTICE_HOLD = 90.0
 SEQUENCE_LIMIT = 1 << 53
 ADMISSION_SCOPE_TIMEOUT = 1.0
 JOURNAL_LIMIT = 256
@@ -217,7 +273,20 @@ BASE_CAPABILITIES = frozenset({'list_apps', 'open_app', 'app_state', 'world_read
 DETAIL_CAPABILITIES = frozenset({'app_details', 'apps_changed', 'list_paging'})
 VIEW_CAPABILITIES = frozenset({'views', 'home_state', 'apps_running'})
 VIEW_OPERATIONS = frozenset({'hello', 'list_apps', 'open_app', 'get_home', 'view_focus'})
-VIEW_EVENTS = frozenset({'app_state', 'apps_changed', 'home_changed', 'apps_running', 'screens'})
+VIEW_EVENTS = frozenset({'app_state', 'apps_changed', 'home_changed', 'apps_running', 'screens', 'search_requested',
+                         'notice'})
+# Package 366's named capabilities within 1.3, for views only. view_alive and notices go to a 1.3 view that asks;
+# search_view only to the view SEARCH_VIEW that also asks for view_alive, so a search that holds the keyboard always
+# has a beat the supervisor can act on.
+VIEW_GRANTS = frozenset({'view_alive', 'notices'})
+SEARCH_VIEW = 'view:home'
+# view_focus's optional surface (1.3): "search" only from a search_view holder; "icons" is recorded only.
+VIEW_SURFACES = frozenset({'search', 'icons'})
+# Super's route 1: how long the native search has to report that it holds the keyboard before route 2 runs.
+NATIVE_SEARCH_WAIT = 1.0
+# The native search's keyboard beat (package 366): more than this since the last beat the helper read, while its
+# search holds the keyboard, and the view is silent (home_silent on the ack).
+VIEW_SILENT = 3.0
 APP_WINDOW_CAPABILITIES = frozenset({'apps_state', 'activate_app'})
 APP_ACTIVATION_TIMEOUT = 1.0
 MAX_HOME_PARTS = 16
@@ -411,10 +480,26 @@ class SessionState:
     nonce: str | None = dataclasses.field(repr=False)
     keep_foreground: bool
     world: str
+    search: str = 'world'
+
+
+@dataclasses.dataclass(frozen=True)
+class Notice:
+    """A line from the supervisor for the views (package 366). Best effort: no seq, no ack."""
+    text: str
+
+
+def parse_notice(message):
+    text = message.get('text')
+    # A lone surrogate (Cs) from a JSON escape could never be sent on to a view.
+    if (not isinstance(text, str) or not 1 <= len(text) <= NOTICE_CHARS
+            or any(unicodedata.category(character) in ('Cc', 'Cs') for character in text)):
+        raise ValueError('invalid notice text')
+    return Notice(text)
 
 
 def parse_status(packet):
-    """Read a legacy windows request or a snapshot. Error messages describe fields only."""
+    """Read a legacy windows request, a notice or a snapshot. Error messages describe fields only."""
     if re.fullmatch(rb'windows [0-9a-f]{32}', packet):
         return packet[8:].decode('ascii')
     if len(packet) > MAX_STATUS_PACKET:
@@ -423,6 +508,8 @@ def parse_status(packet):
         message = json.loads(packet.decode('utf-8'), parse_constant=_reject_constant)
     except (ValueError, RecursionError):
         raise ValueError('invalid UTF-8 JSON') from None
+    if isinstance(message, dict) and message.get('op') == 'notice':
+        return parse_notice(message)
     if not isinstance(message, dict) or message.get('op') != 'state':
         raise ValueError('expected a state object')
     seq = message.get('seq')
@@ -431,16 +518,19 @@ def parse_status(packet):
     world = message.get('world')
     if world not in ('starting', 'awake', 'off'):
         raise ValueError('invalid world')
+    search = message.get('search', 'world')
+    if search not in ('world', 'view', 'none'):
+        raise ValueError('invalid search')
     launch = message.get('launch')
     if launch is None and 'launch' in message:
-        return SessionState(seq, None, False, world)
+        return SessionState(seq, None, False, world, search)
     if not isinstance(launch, dict):
         raise ValueError('invalid launch')
     nonce = launch.get('nonce')
     keep = launch.get('keep_foreground')
     if not isinstance(nonce, str) or not NONCE.fullmatch(nonce) or type(keep) is not bool:
         raise ValueError('invalid launch fields')
-    return SessionState(seq, nonce, keep, world)
+    return SessionState(seq, nonce, keep, world, search)
 
 
 def read_status(fd):
@@ -455,8 +545,9 @@ def read_status(fd):
     return parse_status(packet)
 
 
-def wait_first_state(fd, timeout=FIRST_STATE_WAIT, clock=time.monotonic):
-    """Take only the first valid state, saving the latest windows request for the loop."""
+def wait_first_state(fd, timeout=FIRST_STATE_WAIT, clock=time.monotonic, notices=None):
+    """Take only the first valid state, saving the latest windows request for the loop. A notice that comes first is
+    kept for the loop too, in `notices` as (Notice, when it was read), and is never taken for a windows request."""
     deadline = clock() + timeout
     windows_request = None
     faults = set()
@@ -477,6 +568,10 @@ def wait_first_state(fd, timeout=FIRST_STATE_WAIT, clock=time.monotonic):
                     raise EOFError
                 if isinstance(message, SessionState):
                     return message, windows_request
+                if isinstance(message, Notice):
+                    if notices is not None:
+                        notices.append((message, clock()))
+                    continue
                 windows_request = message
         return None, windows_request
     finally:
@@ -3107,6 +3202,16 @@ class SearchHandoff:
     off: str = None
 
 
+@dataclasses.dataclass
+class NativeSearchRequest:
+    """Super's route 1 (package 366): search_requested went to the native search, which has not said it holds the
+    keyboard yet."""
+    # The view home's connection it went to: once it leaves or is replaced, route 2 runs at once.
+    conn: object
+    # Route 2 runs once this has passed (NATIVE_SEARCH_WAIT after the request).
+    deadline: float
+
+
 class WaylandError(Exception):
     pass
 
@@ -3587,6 +3692,7 @@ class Helper:
         self.kept = None
         self.nonce = nonce
         self.supervisor_world = supervisor_world
+        self.supervisor_search = 'world'
         if view_token and not VIEW_TOKEN.fullmatch(view_token):
             LOG.warning('ignoring a malformed ARESOS_VIEW_TOKEN')
             view_token = None
@@ -3660,6 +3766,12 @@ class Helper:
         self.search_at = None
         # Super's request to activate the world that the compositor has not answered yet (SearchHandoff), or None.
         self.search_handoff = None
+        # Super's request to the native search that waits for its answer (route 1, package 366), or None.
+        self.native_request = None
+        # How many times the native search went silent while it held the keyboard (package 366): home_silent on every
+        # ack from the first time on. The newest notice from the supervisor and when it came, or None.
+        self.home_silent = 0
+        self.held_notice = None
         self.reconcile(restart_entries)
         if windows is not None:
             # The compositor has listed its windows by now: tie restarted launches to them, then take stock.
@@ -3669,6 +3781,7 @@ class Helper:
 
     def apply_session_state(self, state):
         self.supervisor_world = state.world
+        self.supervisor_search = state.search
         if state.nonce is None or state.nonce != self.nonce:
             if self.desktop is not None:
                 self.desktop.close()
@@ -3823,6 +3936,14 @@ class Helper:
         conn.app_windows = None
         conn.screens = None
         conn.focused = False
+        # The surface the last view_focus named (package 366): None, 'search' or 'icons'.
+        conn.focus_surface = None
+        # What the hello reply offered: package 366's view grants are read from here.
+        conn.granted = frozenset()
+        # When the helper last read this view's beat, view_alive or view_focus true for search (package 366), and
+        # whether it was judged silent: once per connection.
+        conn.alive_at = None
+        conn.silent = False
         # What this connection was last told about covering; both sides start a connection uncovered.
         conn.covered = False
         conn.focus_reported = False
@@ -3895,14 +4016,17 @@ class Helper:
             if not isinstance(operation, str):
                 raise Failure('malformed', 'op must be a string')
             activation = operation == 'activate_app' and self.app_window_capable(conn, operation)
-            if conn.authenticated and conn.client != DESKTOP and operation not in VIEW_OPERATIONS and not activation:
+            # view_alive is a view operation only for a view that holds its grant (package 366).
+            alive = operation == 'view_alive' and 'view_alive' in conn.granted
+            if (conn.authenticated and conn.client != DESKTOP and operation not in VIEW_OPERATIONS and not activation
+                    and not alive):
                 raise Failure('invalid_state', 'operation is not available to a view')
             if operation in ('publish_home', 'get_home') and conn.authenticated and conn.minor < 2:
                 raise Failure('unknown_operation', f'unknown operation {operation!r}')
             handler = {'hello': self.hello, 'list_apps': self.list_apps, 'open_app': self.open_app,
                        'world_ready': self.world_ready, 'heartbeat': self.heartbeat,
                        'publish_home': self.publish_home, 'get_home': self.get_home,
-                       'view_focus': self.view_focus}.get(operation)
+                       'view_focus': self.view_focus, 'view_alive': self.view_alive}.get(operation)
             if activation:
                 handler = self.activate_app
             if handler is None:
@@ -3920,6 +4044,7 @@ class Helper:
                 self.report_screens((conn,))
                 if conn.client != DESKTOP:
                     self.report_running(conn)
+                    self.report_notice(conn)
                 self.report_app_windows((conn,))
 
     def reply(self, conn, request_id, result):
@@ -3948,6 +4073,10 @@ class Helper:
         if event in APP_WINDOW_CAPABILITIES and not self.app_window_capable(conn, event):
             return
         if event == 'screens' and not self.screens_capable(conn):
+            return
+        if event == 'search_requested' and 'search_view' not in conn.granted:
+            return
+        if event == 'notice' and 'notices' not in conn.granted:
             return
         if conn.client == DESKTOP:
             if (event not in conn.capabilities or (event in LATER_CAPABILITIES and conn.minor < 1)
@@ -4089,6 +4218,10 @@ class Helper:
             offered |= APP_WINDOW_CAPABILITIES & capabilities
         if minor >= 3 and self.windows is not None and 'screens' in capabilities:
             offered |= {'screens'}
+        if minor >= 3 and client != DESKTOP:
+            offered |= VIEW_GRANTS & capabilities
+            if client == SEARCH_VIEW and {'search_view', 'view_alive'} <= capabilities:
+                offered |= {'search_view'}
         missing = sorted(required - offered)
         if missing:
             raise Failure('incompatible_version', 'missing capabilities: ' + ', '.join(missing), close=True,
@@ -4105,6 +4238,7 @@ class Helper:
         conn.client = client
         conn.minor = min(minor, MINOR)
         conn.capabilities = capabilities
+        conn.granted = frozenset(offered)
         result = {'major': MAJOR, 'minor': conn.minor, 'capabilities': sorted(offered)}
         if client != DESKTOP:
             previous = self.views.get(client)
@@ -4188,7 +4322,33 @@ class Helper:
         focused = message.get('focused')
         if type(focused) is not bool:
             raise Failure('malformed', 'focused must be a boolean')
+        # Package 366: a 1.3 view may name the surface that holds (or held) the keyboard. A 1.2 view's request is
+        # exactly what it was: its fields beyond focused are not read.
+        surface = None
+        if conn.minor >= 3 and 'surface' in message:
+            surface = message['surface']
+            if not isinstance(surface, str) or surface not in VIEW_SURFACES:
+                raise Failure('malformed', 'surface must be "search" or "icons"')
+            if surface == 'search' and 'search_view' not in conn.granted:
+                raise Failure('malformed', 'surface "search" needs the search_view capability')
+        searching = conn.focused and conn.focus_surface == 'search'
+        # Only recorded, as ever: nothing is activated and no return starts here.
         conn.focused = focused
+        conn.focus_surface = surface
+        if focused and surface == 'search':
+            # It counts as a beat (part C): the search that just took the keyboard is judged from here.
+            conn.alive_at = self.clock()
+            if not searching:
+                self.native_search_answered(conn)
+        elif searching:
+            LOG.info('Super: the native search closed')
+        return {}
+
+    def view_alive(self, conn, request_id, message):
+        """The native search's keyboard beat (package 366), timed when it is read; tick judges it (judge_beat)."""
+        if self.views.get(conn.client) is not conn or 'view_alive' not in conn.granted:
+            raise Failure('invalid_state', 'only a view that holds view_alive can send it')
+        conn.alive_at = self.clock()
         return {}
 
     def publish_home(self, conn, request_id, message):
@@ -4296,8 +4456,9 @@ class Helper:
             raise Failure('malformed', 'app_id must be a string')
         screen = message.get('screen')
         if 'screen' in message:
-            # Package 53d: only the search over the world names a screen, and only a 1.2 desktop has that search.
-            if conn.client != DESKTOP or conn.minor < 2:
+            # Package 53d: only a search names a screen: the world's, which only a 1.2 desktop has, and the native
+            # one, from the view that holds search_view (package 366). Recorded with the launch; nothing places it yet.
+            if (conn.client != DESKTOP or conn.minor < 2) and 'search_view' not in conn.granted:
                 version = protocol(max(2, conn.minor))
                 raise Failure('malformed', f'screen is a hint of an {version} desktop')
             if not isinstance(screen, str) or screen not in SCREENS:
@@ -4804,11 +4965,15 @@ class Helper:
                     self.set_state(launch, state_after, **fields)
         self.watcher.watch(self.watched_units())
 
-    def tick(self):
+    def tick(self, read_at=None):
+        """`read_at`: when this round's select returned, before its reads (Server.step). The beat is judged then, so
+        a stall of the helper after the reads (here, or in the round's other work) never counts against the view."""
         self.refresh_catalogue()
         self.checks_answered()
         now = self.clock()
         self.search_expired(now)
+        self.native_search_due(now)
+        self.judge_beat(now if read_at is None else read_at)
         for conn in list(self.connections):
             if not conn.authenticated and now - conn.opened > HELLO_TIMEOUT:
                 conn.finish()
@@ -5161,6 +5326,10 @@ class Helper:
     def search_blocked(self):
         """Why Super cannot open the search over the world now, or None. Read again when the world's activation comes:
         only the current state counts (review 1, should-fix 1)."""
+        if self.supervisor_search == 'none':
+            return 'AresOS is stopping'
+        if self.supervisor_search != 'world':
+            return "the world's search is unavailable in this session state"
         conn = self.desktop
         if conn is None or conn.closing or conn.minor < 2 or 'shell_search' not in conn.capabilities:
             return 'no desktop that offered shell_search on aresos-shell/1.2'
@@ -5173,21 +5342,127 @@ class Helper:
         return None
 
     def search(self):
-        """Super (package 53d): the world gets the keyboard, then the mod opens its search over the world.
+        """Super (packages 53d and 366): the first of three routes that holds.
 
-        Runs in the serving loop after SIGUSR1, never in the signal handler (SearchSignal). It acts only for a ready
-        minor-2 desktop that offered shell_search, with window tracking and the world's window known; otherwise Super
-        does nothing. Not return_to_desktop: that tells the mod an app closed and marks the world in front before the
-        compositor does.
+        Runs in the serving loop after SIGUSR1, never in the signal handler (SearchSignal), and outside the guard
+        each request has, so it has one of its own (guard_super). With the supervisor's search field `none` (a stop
+        is saving) Super does nothing. Signals within SEARCH_COALESCE are one press.
+        1. The native search: the view home holding search_view gets search_requested and has NATIVE_SEARCH_WAIT to
+           report view_focus true for search (native_search_answered). Nothing is activated, minimized or woken. At
+           the deadline, or when the view leaves first, route 2 runs (native_search_due). While the view holds the
+           keyboard for search, Super asks it again, which closes it, with no deadline; while a request waits for its
+           answer, Super does nothing more.
+        2. The mod's search over the world (search_world), only with the search field `world`.
+        3. Otherwise one `Super ignored: <why>` line.
+        """
+        self.guard_super(self.route_super)
+
+    def guard_super(self, route, *arguments):
+        """Super's route code runs from Server.step, outside the per-connection guard: guarded as a request is, an
+        error logs one line and the helper keeps serving. A lost compositor still ends it, as from a request."""
+        try:
+            route(*arguments)
+        except WaylandError:
+            raise
+        except Exception:
+            log_unexpected("unexpected error in Super's route; the helper keeps serving")
+
+    def route_super(self):
+        if self.supervisor_search == 'none':
+            LOG.info('Super ignored: AresOS is stopping')
+            return
+        now = self.clock()
+        if self.search_at is not None and now - self.search_at < SEARCH_COALESCE:
+            return
+        self.search_at = now
+        home = self.search_view()
+        if self.native_request is not None:
+            # One press is in flight. It ends with the view's answer or with route 2, once: a request whose view
+            # left meanwhile goes on to route 2 here and now rather than at this round's tick.
+            LOG.info('Super: the native search was asked already and has not answered yet')
+            self.native_search_due(now)
+        elif home is None:
+            self.search_world(now)
+        elif home.focused and home.focus_surface == 'search':
+            # A second Super closes it (the view's side): no deadline, no fallback.
+            LOG.info('Super: asked the native search again, which has the keyboard')
+            self.emit_to(home, 'search_requested')
+        else:
+            # Kept before the event goes out: a send that fails ends the connection, which native_search_due reads.
+            self.native_request = NativeSearchRequest(home, now + NATIVE_SEARCH_WAIT)
+            LOG.info('Super: asked the native search')
+            self.emit_to(home, 'search_requested')
+
+    def search_view(self):
+        """The native search (package 366): the connected view home that holds search_view, or None."""
+        conn = self.views.get(SEARCH_VIEW)
+        if conn is None or conn.closing or 'search_view' not in conn.granted:
+            return None
+        return conn
+
+    def native_search_answered(self, conn):
+        """The native search reports that it holds the keyboard: Super's request is done, also when this answer comes
+        after route 2 already ran (a late answer; the world's search may then be open behind it, a Known limit)."""
+        self.native_request = None
+        LOG.info('Super: the native search has the keyboard')
+
+    def judge_beat(self, now):
+        """The native search's keyboard beat (package 366, part C). Only the view home holding view_alive whose last
+        view_focus was true for search is judged: the old laptop home reports focus with no beat, and the view token
+        lets its holder claim any other name. Its last beat more than VIEW_SILENT before `now` means silent, once per
+        connection: one line, and home_silent goes up by one; Server.step sends the extra ack. The supervisor then
+        ends the home, so a connection judged silent is not judged again."""
+        conn = self.views.get(SEARCH_VIEW)
+        if (conn is None or conn.closing or conn.silent or 'view_alive' not in conn.granted or not conn.focused
+                or conn.focus_surface != 'search' or conn.alive_at is None or now - conn.alive_at <= VIEW_SILENT):
+            return
+        conn.silent = True
+        self.home_silent += 1
+        LOG.warning('the native search held the keyboard with no beat for %.0f s; the supervisor is told (%d)',
+                    VIEW_SILENT, self.home_silent)
+
+    def notice(self, text, at=None):
+        """A notice from the supervisor (package 366, part D): each view holding notices gets it now. The newest is
+        kept, with when it came, for the view connections that gain notices within NOTICE_HOLD (report_notice)."""
+        self.held_notice = (text, self.clock() if at is None else at)
+        views = [conn for conn in self.views.values() if 'notices' in conn.granted and not conn.closing]
+        for conn in views:
+            self.emit_to(conn, 'notice', text=text)
+        LOG.info('a notice from the supervisor went to %d view(s)', len(views))
+
+    def report_notice(self, conn):
+        """After a view's hello: the held notice once, if the connection gained notices within NOTICE_HOLD of it."""
+        if self.held_notice is None or 'notices' not in conn.granted:
+            return
+        text, at = self.held_notice
+        if self.clock() - at > NOTICE_HOLD:
+            self.held_notice = None
+            return
+        self.emit_to(conn, 'notice', text=text)
+
+    def native_search_due(self, now):
+        """Route 1's deadline, read in tick after the round's reads: a view_focus that came in this round counts."""
+        request = self.native_request
+        if request is None:
+            return
+        conn = request.conn
+        if now < request.deadline and not conn.closing and self.views.get(SEARCH_VIEW) is conn:
+            return
+        self.native_request = None
+        LOG.warning('Super: the native search did not answer within %.0f s', NATIVE_SEARCH_WAIT)
+        self.guard_super(self.search_world, now)
+
+    def search_world(self, now):
+        """Route 2, the mod's search over the world (package 53d), or route 3's line when it does not hold.
+
+        It acts only for a ready minor-2 desktop that offered shell_search, with window tracking, the world's window
+        known and the supervisor's search field `world`. Not return_to_desktop: that tells the mod an app closed and
+        marks the world in front before the compositor does.
 
         The compositor is always asked to activate the world, also when the world looks active already: what the
         helper last read can be half of a change of focus (review 2, finding 1). shell_search and the uncovering
         follow only once the world is the one active window (search_landed), at once if it is that now.
         """
-        now = self.clock()
-        if self.search_at is not None and now - self.search_at < SEARCH_COALESCE:
-            return
-        self.search_at = now
         why = self.search_blocked()
         if why is not None:
             LOG.info('Super ignored: %s', why)
@@ -5435,6 +5710,10 @@ class Server:
         self.saved_windows_request = windows_request
         self.managed = managed
         self.seq = initial_seq
+        # The supervisor's packet socket while it is read; None for a pipe, no FD, or once it has ended.
+        self.status_fd = None
+        # The helper's home_silent as the last ack carried it (package 366): a higher count sends an extra ack.
+        self.silent_acked = 0
         prepare_socket(path, self.uid)
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)
@@ -5453,7 +5732,11 @@ class Server:
         if search is not None and search.reader is not None:
             self.selector.register(search.reader, selectors.EVENT_READ, 'search')
         if status_fd is not None and is_packet_socket(status_fd):
+            # The drain reads until BlockingIOError (STATUS_DRAIN_PACKETS): never a blocking read, also when a caller
+            # passes a blocking socket and no StatusPipe (the hub lead's decision on 366 step 3's finding).
+            os.set_blocking(status_fd, False)
             self.selector.register(status_fd, selectors.EVENT_READ, 'status')
+            self.status_fd = status_fd
 
     def watch(self, peer):
         events = selectors.EVENT_READ | (selectors.EVENT_WRITE if peer.outbuf else 0)
@@ -5489,19 +5772,33 @@ class Server:
             self.request_windows(self.saved_windows_request)
             self.saved_windows_request = None
             self.watch_wayland()
-        for key, mask in self.selector.select(timeout):
+        ready = self.selector.select(timeout)
+        # Before this round's reads: the native search's beat is judged at this time (Helper.tick).
+        read_at = self.helper.clock()
+        for key, mask in ready:
             self.handle(key, mask)
             if self.stopping:
                 return
         # After this round's compositor news, so the search sees the windows as they are now. The flag is read every
         # round: a signal that came before the wake-up pipe existed is not lost.
         if self.search is not None and self.search.take():
+            # The supervisor sends a changed state before it signals (package 366, step 1), so the flag is taken
+            # first and the status socket read after it: Super then acts on the state that came with it, never on an
+            # older beat read earlier in this round (the OS lead's read of step 1).
+            if self.status_fd is not None:
+                self.handle_status(self.status_fd)
+                if self.stopping:
+                    return
             self.helper.search()
         if self.windows_request is not None and (self.wayland is None
                                                 or self.windows_sync not in self.wayland.callbacks):
             self.helper.report_windows(request=self.windows_request)
             self.windows_request = self.windows_sync = None
-        self.helper.tick()
+        self.helper.tick(read_at)
+        if self.helper.home_silent != self.silent_acked and self.seq:
+            # The native search went silent (package 366): an extra ack for the current seq at once, which B361
+            # allows. With no state yet (seq 0) the first ack carries it.
+            self.ack()
         self.check_status_write()
         self.watch_wayland()
 
@@ -5563,34 +5860,54 @@ class Server:
         self.windows_sync = self.wayland.sync() if self.wayland is not None else None
 
     def handle_status(self, fd):
-        try:
-            message = read_status(fd)
-        except BlockingIOError:
-            return
-        except OSError as error:
-            LOG.warning('status socket read failed (%s, errno %s)', *exception_type(error))
-            message = None
-        except ValueError as error:
-            LOG.warning('malformed status packet (%s)', error)
-            return
-        if message is None:
+        """Read every packet queued on the status socket. The newest state is applied and acknowledged once, so an
+        older beat queued ahead of a change never decides what this round does (package 366: a beat with the old
+        state ahead of STOPPING's `none` let Super uncover the world during a stop's save)."""
+        state = None
+        ended = False
+        for _ in range(STATUS_DRAIN_PACKETS):
+            try:
+                message = read_status(fd)
+            except BlockingIOError:
+                break
+            except OSError as error:
+                LOG.warning('status socket read failed (%s, errno %s)', *exception_type(error))
+                message = None
+            except ValueError as error:
+                LOG.warning('malformed status packet (%s)', error)
+                continue
+            if message is None:
+                ended = True
+                break
+            if isinstance(message, str):
+                self.request_windows(message)
+            elif isinstance(message, Notice):
+                # In order, now; never a state or a windows request (package 366).
+                self.helper.notice(message.text)
+            elif state is None or message.seq > state.seq:
+                state = message
+        if state is not None and state.seq >= self.seq:
+            if state.seq > self.seq:
+                self.helper.apply_session_state(state)
+                self.seq = state.seq
+            self.ack()
+        if ended:
             self.selector.unregister(fd)
+            self.status_fd = None
             if self.managed:
                 self.stopping = True
-        elif isinstance(message, str):
-            self.request_windows(message)
-        elif message.seq >= self.seq:
-            if message.seq > self.seq:
-                self.helper.apply_session_state(message)
-                self.seq = message.seq
-            self.ack()
 
     def check_status_write(self):
         if self.managed and isinstance(self.helper.status, StatusPipe) and self.helper.status.fd is None:
             self.stopping = True
 
     def ack(self):
-        self.helper.status(event='ack', seq=self.seq)
+        fields = dict(event='ack', seq=self.seq)
+        if self.helper.home_silent:
+            # On every ack once it is at least 1 (package 366): a lost one is repeated by the next.
+            fields['home_silent'] = self.helper.home_silent
+        self.silent_acked = self.helper.home_silent
+        self.helper.status(**fields)
         self.check_status_write()
 
     def run(self, started=None):
@@ -5718,9 +6035,10 @@ def startup(search, argv):
     initial = windows_request = None
     keep_foreground = False
     world = 'off'
+    notices = []
     if managed:
         try:
-            initial, windows_request = wait_first_state(status_fd)
+            initial, windows_request = wait_first_state(status_fd, notices=notices)
         except EOFError:
             return 0
         except OSError as error:
@@ -5734,6 +6052,11 @@ def startup(search, argv):
         keep_foreground = os.environ.get('ARESOS_SHELL_KEEP_FOREGROUND') == '1'
     helper, wayland = build(args.registry, instance, nonce, os.path.join(os.path.dirname(path), 'shell-journal.json'),
                             status=status, keep_foreground=keep_foreground, supervisor_world=world)
+    if initial is not None:
+        helper.supervisor_search = initial.search
+    for notice, at in notices[-1:]:
+        # A notice that came before the first state (package 366): held for the views from when it was read.
+        helper.notice(notice.text, at)
     search.wake_through_pipe()
     server = Server(path, helper, wayland, search=search, status_fd=status_fd, managed=managed,
                     initial_seq=initial.seq if initial is not None else 0, windows_request=windows_request)

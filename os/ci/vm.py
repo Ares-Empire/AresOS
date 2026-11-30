@@ -120,8 +120,25 @@ try:
     request('power-events')
     assert 'power-events.json' in export()
     assert monitor.command('query-status')['status'] == 'running', 'Ignored power events stopped the VM'
+    # Package 366: the native home is up before any key; the recovery key's first action ends its scope. Then a lone
+    # Super in the fresh session (SETUP) opens the native search, and Escape closes it before the next keys. Super is
+    # pressed again only while the helper or the home's view was not ready yet.
+    home = request('native-home')
+    lines = home['lines']
+    for _ in range(5):
+        keys(['meta_l'])
+        opened = request('super-open', lines=lines)
+        lines = opened['lines']
+        if opened['opened']:
+            break
+        time.sleep(3)
+    else:
+        raise AssertionError('Super never opened the native search')
+    screenshot('aresos-search.png')
+    keys(['esc'])
+    closed = request('super-closed', lines=lines, pid=home['pid'], started=home['started'])
     keys(['ctrl', 'meta_l', 'esc'])
-    request('shortcut')
+    request('shortcut', home_ends=closed['home_ends'])
     screenshot('aresos-labwc.png')
     # Package 23b: the startup cover over the session (SETUP view, recovery terminal), then the session again.
     request('cover')
@@ -175,7 +192,7 @@ try:
                                                          shutdown=shutdown_event), indent=2) + '\n')
     guardian_host.check(evidence, guardian, {key: value for key, value in armed.items() if key not in ('id', 'stdout')},
                         watched, power_off_seconds, before_lit)
-    print('UEFI VM checks passed: session, updater/sleep policy, recovery shortcut, tty3 getty, password authentication via login PAM, ignored lid/sleep events, clean ACPI poweroff', flush=True)
+    print('UEFI VM checks passed: session, updater/sleep policy, Super and the native search, recovery shortcut, tty3 getty, password authentication via login PAM, ignored lid/sleep events, clean ACPI poweroff', flush=True)
 finally:
     if monitor:
         if qemu.poll() is None:

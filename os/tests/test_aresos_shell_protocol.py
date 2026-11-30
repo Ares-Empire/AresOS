@@ -275,6 +275,18 @@ class Protocol11Test(Base):
         self.current.tick()
         self.assertEqual(self.listing(), listing)
 
+    def test_the_mod_gets_nothing_of_the_native_search(self):
+        # Package 366: the view grants are never the desktop's, at any minor, and view_alive is invalid_state for it.
+        for minor in (0, 1):
+            with self.subTest(minor=minor):
+                self.start(minor=minor, capabilities=ALL)
+                plain = self.conn.sent[-1]['capabilities']
+                self.conn = self.negotiate(minor, ALL + ['search_view', 'view_alive', 'notices'])
+                self.assertEqual(self.conn.sent[-1]['capabilities'], plain)
+                self.assertEqual(self.request(self.current, self.conn, 'view_alive')['error'], 'invalid_state')
+                self.current.emit_to(self.conn, 'search_requested')
+                self.assertEqual(self.conn.events('search_requested'), [])
+
     def test_new_client_requires_no_new_capabilities_and_accepts_future_envelopes(self):
         self.start(capabilities=ALL)
         self.assertEqual(self.conn.sent[0]['minor'], 1)
