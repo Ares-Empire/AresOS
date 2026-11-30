@@ -93,6 +93,9 @@ class HomeHeadless(Headless):
         self.request('capture', output=output)
         return self.path / 'picture.png'
 
+    def output_mode(self, size):
+        self.request('output-mode', size=size)
+
     def watch_windows(self, windows):
         from test_aresos_shell import shell
 
@@ -154,7 +157,9 @@ def session(path, check=None):
         env = dict(os.environ, WAYLAND_DISPLAY=str(display))
         subprocess.run(['/usr/bin/wlr-randr', '--output', 'HEADLESS-1', '--custom-mode', '1920x1080'],
                        env=env, check=True, timeout=5)
-        write(path, 'parent', {'pid': os.getpid(), 'display': str(display)})
+        write(path, 'parent', dict(pid=os.getpid(), display=str(display),
+                                   drm_hidden=not Path('/dev/dri').exists()
+                                   and not any(Path('/dev').glob('nvidia*'))))
         if check is not None:
             return check(env, spawn)
         home = None
@@ -187,6 +192,9 @@ def session(path, check=None):
                                env=env, check=True, timeout=5)
             elif body['op'] == 'output-off':
                 subprocess.run(['/usr/bin/wlr-randr', '--output', body['output'], '--off'],
+                               env=env, check=True, timeout=5)
+            elif body['op'] == 'output-mode':
+                subprocess.run(['/usr/bin/wlr-randr', '--output', 'HEADLESS-1', '--custom-mode', body['size']],
                                env=env, check=True, timeout=5)
             elif body['op'] == 'foot':
                 spawn(['/usr/bin/foot', '--app-id=home-test-foot', '/bin/sh', '-c',
