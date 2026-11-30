@@ -39,12 +39,13 @@
     "331: requalified the rehearsal-only live ISO after the upstream replacement on 2026-11-25 (062c93ac, 9102135296 bytes, embedded stock 98a6a6a3)",
     "331 step 6 cut slice A: merge main through ebc117e8 with B333 and B343.",
     "331 step 6 cut slice A: bind the B333 and B343 helper checks and refresh the R29 host walk.",
-    "331 step 7: wire the R29 dry-run and release jobs."
+    "331 step 7: wire the R29 dry-run and release jobs.",
+    "331 step 7c: B367 tool mirror port"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "6d94a6c24fa98660a306627884d6e760082e3690b9a77031dfb1efd60afd7561",
+      "sha256": "8835dcab5183ee56d709cdf491df7417e300ca2bf1f2b5b661bc4600001f3718",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -80,7 +81,7 @@
       "path": "os/ci/registry_auth.py"
     },
     {
-      "sha256": "e04207eed18463f0ab3e2fe06332aec15e75a506b304d29dec17a3b2cb0bc455",
+      "sha256": "924c17d77d77bd07e9e47add15415716e871f11a5ac343a7873060796f6af8bc",
       "path": "os/ci/rehearsal-packages.json"
     },
     {
@@ -114,6 +115,10 @@
     {
       "sha256": "cf0067a533f5040893407cf36bd01b13692176f73706ca780d4a73ccb977a857",
       "path": "os/manifest/installer-isos.json"
+    },
+    {
+      "sha256": "6548e4e33e7ae1061b35654c94990d349cbdfbdb67d6f0f0ade54ce15dab32e5",
+      "path": "os/tests/test_ci_api_permissions.py"
     },
     {
       "sha256": "7172613c5998a2f53f2632cb66586e8db514f079a0e2205912336b71371bebbe",

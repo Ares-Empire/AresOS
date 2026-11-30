@@ -119,7 +119,7 @@
       "path": ".gitattributes"
     },
     {
-      "sha256": "6d94a6c24fa98660a306627884d6e760082e3690b9a77031dfb1efd60afd7561",
+      "sha256": "8835dcab5183ee56d709cdf491df7417e300ca2bf1f2b5b661bc4600001f3718",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -251,7 +251,7 @@
       "path": "os/ci/grub_bls.py"
     },
     {
-      "sha256": "c95592b8daf45cb4f9972038f9f73269fbcea00d54ae700fcffb7806df4ead50",
+      "sha256": "bea00f4f18d13614ce916bb933dccb5388c9e734283cd0b4555901a593730541",
       "path": "os/ci/install-tools.sh"
     },
     {
@@ -351,7 +351,7 @@
       "path": "os/ci/registry_auth.py"
     },
     {
-      "sha256": "e04207eed18463f0ab3e2fe06332aec15e75a506b304d29dec17a3b2cb0bc455",
+      "sha256": "924c17d77d77bd07e9e47add15415716e871f11a5ac343a7873060796f6af8bc",
       "path": "os/ci/rehearsal-packages.json"
     },
     {
@@ -375,7 +375,7 @@
       "path": "os/ci/release29_probes.py"
     },
     {
-      "sha256": "2c971c59381f9d6bb44b35db055eca77399733235dc2c66c925ed4a5adcb9395",
+      "sha256": "aa23f279f430679590763ec5e700056eaa6aa46c787c4166ec972c8b690ab6d1",
       "path": "os/ci/release29_walk.py"
     },
     {
@@ -399,8 +399,16 @@
       "path": "os/ci/switch_vm.py"
     },
     {
-      "sha256": "21be54e8cbcf29447708e79ddf2c3547bc16b43d2a913e450279fd6aa82ceadd",
+      "sha256": "c41c01faa6f630035c2cdc011c933d53b28f6211ff3d80a44b52e884e0ecd7ec",
+      "path": "os/ci/toolchain-fill.sh"
+    },
+    {
+      "sha256": "a6b1d2aa456ec2bb65930b3d60dd42a3b1181731d6f25e705b8f96c98b7a6d4a",
       "path": "os/ci/toolchain.json"
+    },
+    {
+      "sha256": "ec35b1ccfdbf8205f2be8dfc1c729eac582375fab8898c1a0dd037edbb29aafa",
+      "path": "os/ci/toolchain_mirror.py"
     },
     {
       "sha256": "51a956e82522d2a0c4ef8bd526a83546bd22094e15741766d4a994ea78a67d15",
@@ -1107,7 +1115,7 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "f61605426a07b0eedd1d9429c923d36147203320eb31125092ccc5d8478ef87c",
+      "sha256": "6548e4e33e7ae1061b35654c94990d349cbdfbdb67d6f0f0ade54ce15dab32e5",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
@@ -1327,7 +1335,7 @@
       "path": "os/tests/test_release28_rehearsal.py"
     },
     {
-      "sha256": "cdfeba767d677f3f21b4d1dd811cb41241a0e644368abdafc67821e82d0896c7",
+      "sha256": "df6380463f2bd706b79c0c5c179947baecf8f38db52f47dd837b85808454fcd4",
       "path": "os/tests/test_release29_rehearsal.py"
     },
     {
