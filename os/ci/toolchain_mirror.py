@@ -14,7 +14,8 @@ Commands (install-tools.sh, toolchain-fill.sh and the workflows use them):
   fetch DIR                     the token step: list the artifacts and download at most three zips, open none
   open FETCHED DEST             without a token: unpack the first candidate that passes every check
   pins mirror|lists DIR         the three InRelease pins, on a mirror or on apt's lists
-  build LISTS ARCHIVES SOURCE DEST   the fill: lay the learned files out as a mirror
+  indexes LISTS                 the fill: each compressed index a mirror serves, with its sha256 from the pinned InRelease
+  build LISTS ARCHIVES SOURCE INDEXES DEST   the fill: lay the learned files out as a mirror
   used MIRROR URIS              the mirror files a proof's apt calls read
   complete MIRROR USED          the fill: the proof read exactly the mirror's pool
   same-policy A B               the fill: both routes' policy for the pinned packages
@@ -40,7 +41,8 @@ import urllib.parse
 import zipfile
 import zlib
 
-FORMAT = 1
+# 2: the mirror serves each index compressed, as the snapshot publishes it (no artifact of format 1 was uploaded).
+FORMAT = 2
 # A standing copy of Ubuntu's packages, downloadable from the public repository: the owner said yes in his board
 # tab (T669, 2026-11-30, "Yes, standing copy"), so 90 days, GitHub's most for a public repository. The workflows
 # read it from here, and a mirror with less than half of it left is uploaded again without the snapshot server.
@@ -547,6 +549,18 @@ def renewal_due(days_left):
 
 # The fill: lay the files apt fetched from the snapshot server out as a mirror.
 
+# A mirror serves each index compressed, byte for byte as the snapshot publishes it, like any other mirror. apt
+# asks a file: mirror for the form it prefers among those InRelease names, .xz on the runners, and does not fall
+# back to an uncompressed copy (the first fill, run 46426930440, failed its proof on exactly that).
+COMPRESSED = '.xz'
+
+
+def index_files(config):
+    """Every index both routes fetch, by its uncompressed name under dists/<suite>/: (kind, name)."""
+    return ([('deb', f'{component}/binary-{ARCH}/Packages') for component in config['components']]
+            + [('source', f'{component}/source/Sources') for component in config['source_components']])
+
+
 def inrelease_hashes(text):
     """The SHA256 section of an InRelease file: path -> (sha256, size)."""
     entries, inside = {}, False
@@ -603,11 +617,27 @@ def scan_sources(path, wanted, found):
                 inside = False
 
 
-def build(lists, archives, source, dest, config, config_sha, built):
-    """The mirror tree from one network install: apt's lists, its archives directory and the source files.
+def compressed_indexes(lists, config):
+    """The compressed indexes a mirror serves, from the pinned InRelease files in apt's lists: (path, sha256, size)."""
+    inrelease = lists_inrelease(lists, config)
+    check_pins(inrelease, config, 'lists')
+    rows = []
+    for suite in config['suites']:
+        hashes = inrelease_hashes(inrelease[suite].read_bytes().decode('utf-8', errors='replace'))
+        for _, name in index_files(config):
+            if name + COMPRESSED not in hashes:
+                raise Refused(f'the pinned InRelease of {suite} names no {name}{COMPRESSED}')
+            rows.append((f'dists/{suite}/{name}{COMPRESSED}', *hashes[name + COMPRESSED]))
+    return rows
+
+
+def build(lists, archives, source, indexes, dest, config, config_sha, built):
+    """The mirror tree from one network install: apt's lists, its archives directory, the source files, and the
+    compressed indexes the fill downloaded (INDEXES/dists/<suite>/...).
 
     Every index must be the file its pinned InRelease names, and every pool file is placed by its sha256 as a
-    checked index lists it, never by its name. A file no index knows stops the fill.
+    checked index lists it, never by its name. A file no index knows stops the fill. apt's uncompressed lists
+    place the pool files; the mirror serves the compressed indexes only.
     """
     lists, dest = pathlib.Path(lists), pathlib.Path(dest)
     os.mkdir(dest)
@@ -629,16 +659,21 @@ def build(lists, archives, source, dest, config, config_sha, built):
         (dest / 'dists' / suite).mkdir(parents=True)
         (dest / 'dists' / suite / 'InRelease').write_bytes(raw)
         hashes = inrelease_hashes(raw.decode('utf-8', errors='replace'))
-        for kind, components, leaf, scan in (('deb', config['components'], f'binary-{ARCH}/Packages', scan_packages),
-                                             ('source', config['source_components'], 'source/Sources', scan_sources)):
-            for component in components:
-                listed = find_list(lists, f"_dists_{suite}_{component}_{leaf.replace('/', '_')}")
-                target = dest / 'dists' / suite / component / leaf
-                target.parent.mkdir(parents=True)
-                shutil.copyfile(listed, target)
-                if hashes.get(f'{component}/{leaf}') != sha256_file(target):
-                    raise Refused(f'{suite} {component}/{leaf} is not the file its pinned InRelease names')
-                scan(target, learned[kind], placed[kind])
+        for kind, name in index_files(config):
+            # The uncompressed copy apt checked and resolved from places the pool files.
+            listed = find_list(lists, f"_dists_{suite}_{name.replace('/', '_')}")
+            if hashes.get(name) != sha256_file(listed):
+                raise Refused(f"{suite} {name} in apt's lists is not the file its pinned InRelease names")
+            {'deb': scan_packages, 'source': scan_sources}[kind](listed, learned[kind], placed[kind])
+            # The mirror serves the compressed form the snapshot publishes.
+            fetched = pathlib.Path(indexes) / 'dists' / suite / (name + COMPRESSED)
+            if not fetched.is_file() or fetched.is_symlink():
+                raise Refused(f'the fill downloaded no {suite} {name}{COMPRESSED}')
+            target = dest / 'dists' / suite / (name + COMPRESSED)
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(fetched, target)
+            if hashes.get(name + COMPRESSED) != sha256_file(target):
+                raise Refused(f'{suite} {name}{COMPRESSED} is not the file its pinned InRelease names')
     for kind in ('deb', 'source'):
         for digest, original in learned[kind].items():
             if digest not in placed[kind]:
@@ -702,7 +737,9 @@ def damaged_copy(mirror, copy, case, config, config_sha, other_inrelease=None):
     if case == 'control':
         changed = 'nothing'
     elif case == 'packages-byte':
-        changed = next(entry['path'] for entry in manifest['files'] if entry['path'].endswith('/Packages') and entry['size'])
+        # A byte of the largest compressed Packages index.
+        changed = max((entry for entry in manifest['files'] if entry['path'].endswith('/Packages' + COMPRESSED)),
+                      key=lambda entry: (entry['size'], entry['path']))['path']
         flip(copy / changed)
     elif case == 'deb-missing':
         changed = debs[0]
@@ -795,9 +832,13 @@ def main(argv):
             print('\n'.join(getattr(refusal, 'lines', [])))
             print(f'InRelease pin check refused: {refusal}', file=sys.stderr)
             return 1
+    elif command == 'indexes':
+        lists, = arguments
+        for path, digest, _ in compressed_indexes(lists, config):
+            print(path, digest)
     elif command == 'build':
-        lists, archives, source, dest = arguments
-        manifest = build(lists, archives, source, dest, config, config_sha, built_by_run())
+        lists, archives, source, indexes, dest = arguments
+        manifest = build(lists, archives, source, indexes, dest, config, config_sha, built_by_run())
         print(f"mirror built: {len(manifest['files'])} files, {sum(entry['size'] for entry in manifest['files'])} bytes")
     elif command == 'used':
         mirror, uris = arguments

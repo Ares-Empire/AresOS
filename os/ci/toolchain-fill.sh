@@ -69,9 +69,14 @@ fi
 #    What apt fetched and checked is the file set: its lists, its archives directory, the edk2 source files.
 ARESOS_TOOLCHAIN_ROUTE=network bash os/ci/install-tools.sh
 
-# 3. Build the mirror. Every index must be the file its pinned InRelease names; every pool file is
+# 3. The indexes a mirror serves: each compressed, as the snapshot publishes it, because apt reads a
+#    file: mirror as it reads any other. apt's own downloader checks each against the pinned InRelease
+#    whose pins the network install passed, with this step's patience.
+bash os/ci/install-tools.sh indexes .work/apt/network/lists "$work/indexes" 2>&1 | tee evidence/toolchain-indexes.txt
+
+#    Build the mirror. Every index must be the file its pinned InRelease names; every pool file is
 #    placed by its sha256 as a checked index lists it.
-"${tool[@]}" build .work/apt/network/lists .work/apt/network/cache/archives .work/edk2-source "$mirror" \
+"${tool[@]}" build .work/apt/network/lists .work/apt/network/cache/archives .work/edk2-source "$work/indexes" "$mirror" \
     | tee -a evidence/toolchain-fill.txt
 
 # 4. Prove it the way every consumer will, against the package state from before the install. The proof

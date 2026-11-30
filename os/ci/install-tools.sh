@@ -3,6 +3,7 @@
 #
 #   install-tools.sh                      install them
 #   install-tools.sh prove MIRROR STATE   prove a mirror without installing anything
+#   install-tools.sh indexes LISTS DEST   the fill only: download the compressed indexes a mirror serves
 #
 # Two routes serve the same pinned bytes (package 367):
 # - network: the snapshot server itself;
@@ -62,7 +63,8 @@ prepare() {
     if [[ ! $retries =~ ^[0-9]+$ ]]; then echo 'ARESOS_APT_RETRIES must be a number' >&2; exit 2; fi
     # Isolate apt from the runner's mutable Ubuntu and third-party repositories: the sources, the
     # preferences, the lists and the package cache are ours. Phased updates always count and the lists
-    # stay uncompressed (the fill copies them into the mirror), whatever a later runner image configures.
+    # stay uncompressed (the fill reads them to place the pool files), whatever a later runner image
+    # configures.
     options=(-o Acquire::Retries="$retries" -o "Dir::Etc::sourcelist=$state/sources.list" -o Dir::Etc::sourceparts=-
              -o "Dir::State::lists=$state/lists" -o "Dir::Etc::preferences=$state/preferences"
              -o Dir::Etc::preferencesparts=- -o "Dir::Cache=$state/cache/"
@@ -140,6 +142,26 @@ prove() {
     stage used
     "${tool[@]}" used "$tested" "$state/uris.txt" > "$state/used.txt"
     stage passed
+}
+
+# indexes LISTS DEST: the fill only. A mirror serves each index compressed, byte for byte as the snapshot
+# publishes it: apt asks a file: mirror for the .xz the pinned InRelease names and does not fall back to an
+# uncompressed copy (the first fill, run 46426930440). LISTS are the network route's lists, whose pins
+# passed. apt's own downloader keeps a file only when its sha256 is the one that InRelease names, with this
+# job's retries, timeouts and patience; the mirror's build checks each file again.
+indexes() {
+    local lists=$1 dest=$2 listing helper repository path digest
+    prepare network "$dest.apt"
+    listing=$("${tool[@]}" indexes "$lists")
+    if [[ -z $listing ]]; then echo 'the pinned InRelease files name no index to download' >&2; exit 1; fi
+    repository=$(jq -r .repository "$config")
+    if ! helper=$(PATH="$PATH:/usr/lib/apt" command -v apt-helper); then echo 'apt-helper not found' >&2; exit 1; fi
+    mkdir "$dest"
+    while read -r path digest; do
+        mkdir -p "$(dirname "$dest/$path")"
+        patient "$helper" "${options[@]}" download-file "$repository$path" "$dest/$path" "SHA256:$digest" < /dev/null
+    done <<< "$listing"
+    rm -rf "$dest.apt"
 }
 
 # One of the install's dpkg calls. With the fill job's patience its downloads come first.
@@ -246,7 +268,9 @@ main() {
     case ${1:-install}/$# in
         install/0|install/1) install_tools ;;
         prove/3) prove "$(realpath "$2")" "$(realpath -m "$3")" ;;
-        *) echo 'usage: install-tools.sh [install] | install-tools.sh prove MIRROR STATE' >&2; exit 2 ;;
+        indexes/3) indexes "$(realpath "$2")" "$(realpath -m "$3")" ;;
+        *) echo 'usage: install-tools.sh [install] | install-tools.sh prove MIRROR STATE | install-tools.sh indexes LISTS DEST' >&2
+           exit 2 ;;
     esac
 }
 
