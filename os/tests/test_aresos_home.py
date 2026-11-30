@@ -5,18 +5,27 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import signal
 import socket
 import subprocess
+import time
 import unittest
 from unittest import mock
 
 from home_headless import HomeHeadless, PROGRAM, PROTOCOL, ScreensHelper, screens, wire
-from laptop_home_headless import headless_available, layer_library, load_program, needs, scratch, wait_for
-from laptop_home_helper import INSTANCE, TOKEN
+from laptop_home_headless import ROOT, headless_available, layer_library, load_program, needs, scratch, wait_for
+from laptop_home_helper import INSTANCE, TOKEN, StandIn
 
 load_program(PROGRAM)
-from aresos_home import helper
+from aresos_home import helper, search
 from aresos_home.surfaces import picture_monitor
+import test_aresos_shell as shell_tests
+import test_aresos_shell_views as shell_views
+
+# What the real helper grants the native home's hello (package 366), in its reply's sorted order.
+GRANTS = ['activate_app', 'app_details', 'app_state', 'apps_changed', 'home_state', 'list_apps', 'list_paging',
+          'notices', 'open_app', 'screens', 'search_view', 'view_alive', 'views']
+NOTICE = 'The search stopped responding, so it was restarted.'
 
 
 class MonitorTest(unittest.TestCase):
@@ -64,20 +73,28 @@ class ViewTest(unittest.TestCase):
     def next(self):
         return self.updates.get(timeout=4)
 
-    def test_exact_hello_and_only_write_over_whole_connection(self):
+    def test_exact_hello_and_writes_over_whole_connection(self):
+        # Package 366: the hello asks for the search's grants, and its current view_focus follows it. A helper that
+        # grants screens only gets no catalogue read.
         self.server.first = first = screens()
         self.start()
         self.assertEqual(self.next(), first)
         self.server.send_screens(second := screens(world='starting'))
         self.assertEqual(self.next(), second)
         self.stop()
-        self.assertEqual(len(self.server.requests), 1)
+        self.assertEqual(len(self.server.requests), 2)
         # Keep the token out of any assertion's displayed payload.
         request = self.server.requests[0].copy()
         self.assertTrue(request.pop('token', None) == TOKEN, 'hello token differs')
         self.assertTrue(isinstance(request.pop('id', None), str))
         self.assertEqual(request, dict(protocol=PROTOCOL, op='hello', major=1, minor=3, instance=INSTANCE,
-                                       role='view', view='home', capabilities=['views', 'screens'], requires=['views']))
+                                       role='view', view='home', capabilities=[
+                                           'views', 'screens', 'search_view', 'view_alive', 'notices', 'list_apps',
+                                           'list_paging', 'app_details', 'apps_changed', 'home_state', 'open_app',
+                                           'app_state', 'activate_app'], requires=['views']))
+        focus = self.server.requests[1].copy()
+        self.assertTrue(isinstance(focus.pop('id', None), str))
+        self.assertEqual(focus, dict(protocol=PROTOCOL, op='view_focus', focused=False))
 
     def test_first_screens_in_same_write_as_hello_reply(self):
         self.server.first = state = screens('HEADLESS-2', 'awake', on_output=True)
@@ -112,7 +129,8 @@ class ViewTest(unittest.TestCase):
         self.assertIsNone(self.next())
         self.server.accept = True
         self.server.first = None
-        wait_for(lambda: len(self.server.requests) == 2)
+        # Package 366: an accepted hello is followed at once by view_focus, so wait for the second hello itself.
+        wait_for(lambda: [request['op'] for request in self.server.requests].count('hello') == 2)
         self.server.send_screens(replacement := screens())
         self.assertEqual(self.next(), replacement)
 
@@ -171,6 +189,537 @@ class PeerTest(unittest.IsolatedAsyncioTestCase):
         changed.assert_called_once_with(peer, ['mail'])
         self.assertTrue(peer.refresh.is_set())
         self.assertEqual(future.result(), reply)
+
+
+class SearchHelper(StandIn):
+    """A 1.3 stand-in helper for the native home's view (package 366). Its hello grants `grants`, with `first` in the
+    same write; it pages the home and the catalogue (one page without list_paging, no details without app_details),
+    answers view_focus and view_alive with {}, and an open from `results`, else as starting."""
+
+    def __init__(self, path, *, grants=GRANTS, **fields):
+        super().__init__(path, page_size=fields.pop('page_size', 5), **fields)
+        self.grants = list(grants)
+        self.first = []
+
+    @staticmethod
+    def write(peer, *messages):
+        peer.wfile.write(wire(*({**message, 'protocol': PROTOCOL} for message in messages)))
+
+    def answer(self, peer, request):
+        op = request['op']
+        reply = dict(id=request['id'], ok=True)
+        if op == 'hello':
+            self.write(peer, dict(reply, minor=3, capabilities=self.grants), *self.first)
+            return
+        if op in ('get_home', 'list_apps'):
+            if self.before_page is not None:
+                self.before_page(request)
+            if op == 'get_home':
+                rows = self.houses if self.revision is not None else []
+                reply.update(revision=self.revision, palette=self.palette if self.revision is not None else {})
+            else:
+                rows = self.programs
+                if 'app_details' not in self.grants:
+                    rows = [{key: row[key] for key in ('id', 'name')} for row in rows]
+                reply.update(revision=self.catalogue_revision)
+            if request.get('cursor') == 'stale':
+                reply = dict(id=request['id'], ok=False, error='invalid_cursor')
+            else:
+                size = self.page_size if 'list_paging' in self.grants else len(rows)
+                start = int(request.get('cursor', '0'))
+                if start + size < len(rows):
+                    reply['next'] = str(start + size)
+                reply['apps'] = rows[start:start + size]
+        elif op in ('open_app', 'activate_app'):
+            self.opens.append(request['app_id'])
+            reply.update(self.results.get(request['app_id'], {'state': 'starting'}))
+        elif op not in ('view_focus', 'view_alive'):
+            reply = dict(id=request['id'], ok=False, error='invalid_state')
+        self.write(peer, reply)
+
+    def event(self, name, peers=None, **fields):
+        # StandIn's publish and change_catalogue send their events through here, in 1.3.
+        self.serial += 1
+        for peer in list(self.peers if peers is None else peers):
+            try:
+                self.write(peer, dict(id=f'e-{self.serial}', event=name, **fields))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def emit(self, name, **fields):
+        with self.lock:
+            self.event(name, **fields)
+
+    def send(self, message):
+        with self.lock:
+            for peer in list(self.peers):
+                self.write(peer, message)
+
+    def sent(self, start=0):
+        """The requests after the hello, without their IDs: the hello's token never reaches an assertion."""
+        return [{key: value for key, value in request.items() if key not in ('id', 'protocol')}
+                for request in self.requests[start:] if request['op'] != 'hello']
+
+    def hellos(self):
+        return [index for index, request in enumerate(self.requests) if request['op'] == 'hello']
+
+
+class SearchViewTest(unittest.TestCase):
+    """Package 366, part E: HomeView's grants, catalogue, focus, beat and opens against a 1.3 stand-in."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(scratch()))
+        self.got = queue.Queue()
+        self.skipped = []
+
+    def helper(self, name='helper', **fields):
+        server = SearchHelper(self.folder / f'{name}.sock', **fields)
+        self.addCleanup(server.drop)
+        return server
+
+    def view(self, server):
+        view = helper.HomeView(server.path, INSTANCE, TOKEN, lambda message: self.got.put(('screens', message)),
+                               lambda callback, *args: callback(*args),
+                               apps=lambda pair: self.got.put(('apps', pair)),
+                               search_requested=lambda: self.got.put(('search',)),
+                               notice=lambda text: self.got.put(('notice', text)))
+        view.start()
+        self.addCleanup(lambda: view.thread.is_alive() and view.stop())
+        return view
+
+    def until(self, kind, live=False):
+        """The next callback of this kind (with live, the next that is not None) within 8 s; the others before it are
+        kept in self.skipped. A deadline of its own: a view that keeps reconnecting keeps publishing."""
+        deadline = time.monotonic() + 8
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                item = self.got.get(timeout=left)
+            except queue.Empty:
+                break
+            value = item[1] if len(item) > 1 else None
+            if item[0] == kind and (value is not None or not live):
+                return value
+            self.skipped.append(item)
+        self.fail(f'no {kind} callback within 8 s')
+
+    def open(self, view, app_id='test-web-1'):
+        results = queue.Queue()
+        view.open(app_id, results.put)
+        return results.get(timeout=6)
+
+    def connected(self, server, count=1):
+        """Wait for the count-th accepted hello: the view_focus that follows it."""
+        def ready():
+            hellos = server.hellos()
+            return len(hellos) >= count and any(
+                request['op'] == 'view_focus' for request in server.requests[hellos[count - 1]:])
+        wait_for(ready, duration=5)
+
+    def test_hello_reads_the_catalogue_and_home_as_one_pair(self):
+        server = self.helper()
+        server.first = [screens()]
+        server.start()
+        view = self.view(server)
+        self.assertEqual(self.until('screens'), screens())
+        programs, houses = self.until('apps')
+        self.assertEqual(len(programs), 12)
+        self.assertEqual(programs[0], dict(id='test-game-1', name='Test Game 1', generic_name='Test Program',
+                                           keywords=['keyword-1']))
+        self.assertEqual(len(houses), 12)
+        self.assertEqual(houses[0], dict(id='test-game-1', short='game-1', name='Test Game 1'))
+        self.assertEqual([request['op'] for request in server.sent()][:2], ['view_focus', 'get_home'])
+        self.assertEqual(server.sent()[0], dict(op='view_focus', focused=False))
+        self.assertTrue(view.granted == frozenset(GRANTS))
+
+    def test_each_grant_missing_in_turn(self):
+        for missing in GRANTS:
+            if missing == 'views':
+                continue
+            with self.subTest(missing=missing):
+                self.got, self.skipped = queue.Queue(), []
+                grants = [name for name in GRANTS if name != missing]
+                server = self.helper(missing, grants=grants)
+                server.first = [screens()]
+                server.start()
+                view = self.view(server)
+                self.connected(server)
+                self.assertEqual(self.until('screens'), None if missing == 'screens' else screens())
+                if missing != 'list_apps':
+                    programs, houses = self.until('apps', live=True)
+                    self.assertEqual(len(programs), 12)
+                    self.assertEqual(len(houses), 0 if missing == 'home_state' else 12)
+                    self.assertEqual((programs[0]['generic_name'], programs[0]['keywords']),
+                                     (None, []) if missing == 'app_details' else ('Test Program', ['keyword-1']))
+                # The missing grant's event first: the open's reply behind them shows that it was dropped.
+                moved = dict(screens(world='starting'), id='e-3')
+                events = [('search_view', dict(id='e-1', event='search_requested'), ('search',)),
+                          ('notices', dict(id='e-2', event='notice', text=NOTICE), ('notice', NOTICE)),
+                          ('screens', moved, ('screens', moved))]
+                events.sort(key=lambda event: event[0] != missing)
+                for _grant, message, _callback in events:
+                    server.send(message)
+                view.focus_changed(True, 'search')
+                view.alive()
+                self.assertEqual(self.open(view), {'state': 'starting'})
+                wanted = [callback for grant, _message, callback in events if grant != missing]
+                delivered = []
+                while not self.got.empty():
+                    delivered.append(self.got.get_nowait())
+                self.assertEqual(self.skipped + delivered, wanted)
+                sent = server.sent()
+                self.assertEqual(sent[0], dict(op='view_focus', focused=False))
+                self.assertEqual([request for request in sent if request['op'] not in ('get_home', 'list_apps')][1:], [
+                    dict(op='view_focus', focused=True, **({} if missing == 'search_view' else {'surface': 'search'})),
+                    *([] if missing == 'view_alive' else [dict(op='view_alive')]),
+                    dict(op='open_app' if missing == 'activate_app' else 'activate_app', app_id='test-web-1',
+                         **({} if missing == 'search_view' else {'screen': 'world'})),
+                ])
+                reads = {request['op'] for request in sent} & {'get_home', 'list_apps'}
+                self.assertEqual(reads, set() if missing == 'list_apps' else {'list_apps'} if missing == 'home_state'
+                                 else {'get_home', 'list_apps'})
+                pages = sum(request['op'] == 'list_apps' for request in sent)
+                self.assertEqual(pages, 0 if missing == 'list_apps' else 1 if missing == 'list_paging' else 3)
+                self.assertEqual(len(server.connections), 1, 'a missing grant never ends the connection')
+                view.stop()
+                server.drop()
+
+    def test_no_open_grant_answers_unavailable(self):
+        server = self.helper(grants=[name for name in GRANTS if name not in ('open_app', 'activate_app')])
+        server.start()
+        view = self.view(server)
+        self.connected(server)
+        self.assertEqual(self.open(view), helper.UNAVAILABLE)
+        self.assertEqual(server.opens, [])
+
+    def test_view_focus_is_sent_again_after_a_reconnect_while_the_search_is_open(self):
+        server = self.helper()
+        server.start()
+        view = self.view(server)
+        self.until('apps')
+        view.focus_changed(True, 'search')
+        wait_for(lambda: dict(op='view_focus', focused=True, surface='search') in server.sent(), duration=5)
+        server.drop()
+        self.assertIsNone(self.until('apps'), 'no catalogue while the helper is away')
+        server.start()
+        self.connected(server, 2)
+        second = server.hellos()[1]
+        self.assertEqual(server.sent(second)[0], dict(op='view_focus', focused=True, surface='search'))
+        self.until('apps', live=True)
+        view.focus_changed(False, 'search')
+        wait_for(lambda: server.sent(second)[-1] == dict(op='view_focus', focused=False, surface='search'),
+                 duration=5)
+        view.focus_changed(True, 'icons')
+        wait_for(lambda: server.sent(second)[-1] == dict(op='view_focus', focused=True, surface='icons'),
+                 duration=5)
+        with self.assertRaises(ValueError):
+            view.focus_changed(True, 'bar')
+        with self.assertRaises(ValueError):
+            view.focus_changed(1, 'search')
+
+    def test_pages_that_move_restart_the_read(self):
+        server = self.helper(page_size=2)
+        server.start()
+
+        def change(request):
+            if request['op'] == 'get_home' and 'cursor' in request:
+                server.before_page = None
+                server.revision = 'new'
+                server.houses, server.programs = server.houses[:4], server.programs[:5]
+
+        server.before_page = change
+        self.view(server)
+        programs, houses = self.until('apps')
+        self.assertEqual((len(programs), len(houses)), (5, 4), 'only the whole read after the change is handed over')
+        first_pages = [request for request in server.sent() if request['op'] == 'get_home' and 'cursor' not in request]
+        self.assertEqual(len(first_pages), 2)
+
+        # A catalogue that changes between its pages, and a cursor the helper no longer knows, start the read again.
+        def stale(request):
+            if request['op'] == 'list_apps' and 'cursor' in request:
+                server.before_page = None
+                request['cursor'] = 'stale'
+
+        server.before_page = stale
+        before = len(server.requests)
+        server.change_catalogue('second', server.programs[:3], server.houses[:2])
+        programs, houses = self.until('apps')
+        self.assertEqual(([row['id'] for row in programs], len(houses)), ([row['id'] for row in server.programs], 2))
+        self.assertGreaterEqual(sum(request['op'] == 'list_apps' and 'cursor' not in request
+                                    for request in server.requests[before:]), 2)
+
+        server.publish('third', server.houses[:1])
+        programs, houses = self.until('apps')
+        self.assertEqual((len(programs), houses), (3, [dict(id=server.houses[0]['id'], short=server.houses[0]['short'],
+                                                           name=programs[0]['name'])]))
+        # A change event during the read, with pages that still agree with each other: the read starts again, so
+        # no pair mixes the old first page with a new second one.
+        def renamed(request):
+            if request['op'] == 'list_apps' and 'cursor' in request:
+                server.before_page = None
+                server.programs = [dict(row, name=row['name'] + ' renamed') for row in server.programs]
+                server.event('apps_changed', revision=server.catalogue_revision)
+
+        server.before_page = renamed
+        server.emit('apps_changed', revision=server.catalogue_revision)
+        programs, _houses = self.until('apps')
+        self.assertEqual([row['name'].endswith(' renamed') for row in programs], [True] * 3)
+        server.publish(None, [])
+        self.assertEqual(self.until('apps')[1], [], 'no home yet is no house')
+
+    def test_a_house_the_catalogue_does_not_list_is_named_by_its_short_name(self):
+        server = self.helper()
+        server.programs = [row for row in server.programs if row['id'] != 'test-web-1']
+        server.start()
+        self.view(server)
+        programs, houses = self.until('apps')
+        self.assertEqual(next(house for house in houses if house['id'] == 'test-web-1'),
+                         dict(id='test-web-1', short='web-1', name='web-1'))
+
+    def test_bad_catalogue_rows_end_the_connection(self):
+        for case, change in (('name', lambda rows: rows[0].update(name=7)),
+                             ('short', lambda rows: rows[0].update(short=None))):
+            with self.subTest(case=case):
+                self.got, self.skipped = queue.Queue(), []
+                server = self.helper(case)
+                change(server.programs if case == 'name' else server.houses)
+                server.start()
+                view = self.view(server)
+                wait_for(lambda: len(server.connections) >= 2, duration=5)
+                self.assertEqual([item for item in list(self.got.queue) if item[0] == 'apps' and item[1] is not None],
+                                 [])
+                view.stop()
+
+    def test_the_cases_file_through_the_view_and_the_model(self):
+        """The pair HomeView hands over is the one the model's test builds from search-cases.json."""
+        cases = json.loads((ROOT / 'mod/src/test/resources/search-cases.json').read_text())
+        server = self.helper()
+        server.programs = sorted(cases['catalogue'], key=lambda row: row['id'])
+        server.houses = sorted((dict(row, group='internet', place='N0L0', cells='.' * 144) for row in cases['home']),
+                               key=lambda row: row['id'])
+        server.start()
+        self.view(server)
+        found = search.Search()
+        found.set_catalogue(self.until('apps'))
+        for case in cases['cases']:
+            with self.subTest(query=case['query']):
+                found.reset()
+                found.add_text(case['query'])
+                self.assertEqual(found.ranked, case['expected'])
+
+    def test_order_of_view_focus_and_activate_app_on_the_socket(self):
+        server = self.helper()
+        server.start()
+        view = self.view(server)
+        self.until('apps')
+        start = len(server.requests)
+        results = queue.Queue()
+        # Enter's close order (part F): view_focus false, then the open. And the other way round: the open is written
+        # in the hop itself, so a later focus report never passes it.
+        view.focus_changed(False, 'search')
+        view.open('test-web-1', results.put)
+        view.open('test-web-2', results.put)
+        view.focus_changed(True, 'search')
+        view.alive()
+        view.open('test-web-3', results.put)
+        for _ in range(3):
+            self.assertEqual(results.get(timeout=6), {'state': 'starting'})
+        wait_for(lambda: len(server.requests) >= start + 6, duration=5)
+        self.assertEqual(server.sent(start), [
+            dict(op='view_focus', focused=False, surface='search'),
+            dict(op='activate_app', app_id='test-web-1', screen='world'),
+            dict(op='activate_app', app_id='test-web-2', screen='world'),
+            dict(op='view_focus', focused=True, surface='search'),
+            dict(op='view_alive'),
+            dict(op='activate_app', app_id='test-web-3', screen='world'),
+        ])
+
+    def test_open_app_to_a_helper_without_activate_app(self):
+        server = self.helper(grants=[name for name in GRANTS if name != 'activate_app'])
+        server.results['test-web-1'] = dict(ok=False, state='failed', message='not_installed')
+        server.start()
+        view = self.view(server)
+        self.until('apps')
+        self.assertEqual(self.open(view, 'test-web-2'), {'state': 'starting'})
+        self.assertEqual(self.open(view), {'state': 'failed', 'message': 'not_installed'})
+        self.assertEqual([request for request in server.sent() if request['op'] in ('open_app', 'activate_app')], [
+            dict(op='open_app', app_id='test-web-2', screen='world'),
+            dict(op='open_app', app_id='test-web-1', screen='world')])
+
+    def test_an_app_that_is_already_open_shows_no_failure(self):
+        server = self.helper()
+        server.results['test-web-1'] = dict(state='activated')
+        server.results['test-web-2'] = dict(ok=False, state='failed', error='activation_timeout',
+                                            message='the compositor did not activate the app window')
+        server.results['test-web-3'] = dict(state='future')
+        server.start()
+        view = self.view(server)
+        found = search.Search()
+        found.set_catalogue(self.until('apps'))
+        result = self.open(view)
+        self.assertEqual(result, {'state': 'activated'})
+        self.assertIsNone(found.toast('test-web-1', result))
+        failed = self.open(view, 'test-web-2')
+        self.assertEqual(failed, {'state': 'failed', 'message': 'Could not open the app'})
+        self.assertEqual(found.toast('test-web-2', failed), "Couldn't open Test Web 2: Could not open the app")
+        self.assertEqual(self.open(view, 'test-web-3'), {'state': 'failed', 'message': 'Could not open the app'})
+        # The old laptop home's reading of an open is unchanged: it never asks activate_app.
+        self.assertEqual(helper.launch_result(dict(ok=True, state='activated')),
+                         {'state': 'failed', 'message': 'Could not open the app'})
+
+    def test_beats_dropped_and_opens_unavailable_while_offline(self):
+        server = self.helper()
+        unstarted = helper.HomeView(server.path, INSTANCE, TOKEN, lambda _: None, lambda callback, *args: callback(*args))
+        results = queue.Queue()
+        unstarted.open('test-web-1', results.put)
+        self.assertEqual(results.get_nowait(), helper.UNAVAILABLE)
+        unstarted.alive()
+        unstarted.focus_changed(True, 'search')
+
+        view = self.view(server)
+        self.assertIsNone(self.until('screens'), 'no helper yet')
+        for _ in range(3):
+            view.alive()
+        view.focus_changed(True, 'search')
+        began = time.monotonic()
+        self.assertEqual(self.open(view), helper.UNAVAILABLE)
+        self.assertLess(time.monotonic() - began, 1, 'an open while offline is answered at once')
+        server.start()
+        self.connected(server)
+        self.assertEqual(server.sent()[0], dict(op='view_focus', focused=True, surface='search'))
+        self.until('apps', live=True)
+        server.drop()
+        self.assertIsNone(self.until('apps'))
+        view.alive()
+        self.assertEqual(self.open(view), helper.UNAVAILABLE)
+        server.start()
+        self.connected(server, 2)
+        self.until('apps', live=True)
+        view.alive()
+        self.assertEqual(self.open(view), {'state': 'starting'})
+        self.assertEqual([request['op'] for request in server.sent()].count('view_alive'), 1,
+                         'only the beat sent while connected')
+        self.assertEqual(server.opens, ['test-web-1'])
+        view.stop()
+        results = queue.Queue()
+        view.open('test-web-1', results.put)
+        self.assertEqual(results.get_nowait(), helper.UNAVAILABLE)
+        view.alive()
+
+    def test_events_before_the_hello_check_wait_for_it(self):
+        server = self.helper()
+        server.first = [dict(id='e-1', event='search_requested'), dict(id='e-2', event='notice', text=NOTICE),
+                        screens()]
+        server.start()
+        self.view(server)
+        # Sorted: whether they come in the hello reply's read or just after it, each is handed over once.
+        self.assertEqual(sorted(self.got.get(timeout=5) for _ in range(3)),
+                         sorted([('screens', screens()), ('search',), ('notice', NOTICE)]))
+        server.grants = [name for name in GRANTS if name not in ('search_view', 'notices')]
+        server.drop()
+        server.start()
+        self.assertEqual(self.until('screens', live=True), screens())
+        self.until('apps', live=True)
+        self.assertEqual([item for item in self.skipped if item[0] in ('search', 'notice')], [])
+
+    def test_bad_notices_are_dropped_and_the_connection_stays(self):
+        server = self.helper()
+        server.start()
+        view = self.view(server)
+        self.until('apps')
+        for text in ('', 'x' * 201, 'bell\x07', 'c1\x85', 'del\x7f', 7, None, ['a']):
+            server.emit('notice', text=text)
+        server.emit('notice', text='x' * 200)
+        server.emit('notice', text='Line with a non-breaking\u00a0space and \u00e9')
+        self.assertEqual(self.until('notice'), 'x' * 200)
+        self.assertEqual(self.until('notice'), 'Line with a non-breaking\u00a0space and \u00e9')
+        self.assertEqual(self.skipped, [])
+        self.assertEqual(self.open(view), {'state': 'starting'})
+        self.assertEqual(len(server.connections), 1)
+
+    def test_no_new_public_name_in_helper(self):
+        # The old laptop home star-imports helper.py: a new public name could shadow one of its own.
+        self.assertEqual(sorted(name for name in vars(helper) if not name.startswith('_')), [
+            'CAPABILITIES', 'EMPTY_HOME', 'HOME_PROTOCOL', 'HelperPeer', 'HelperView', 'HomeView', 'ID',
+            'MAX_HOME_APPS', 'MAX_HOME_BYTES', 'MAX_MESSAGE', 'PROTOCOL', 'Path', 'RECONNECT_DELAYS', 'UNAVAILABLE',
+            'asyncio', 'cached_home', 'catalogue', 'check_screens', 'encode_home', 'json', 'launch_result',
+            'load_home', 'os', 'page_home', 're', 'read_regular', 'save_home', 'string', 'sys', 'tempfile',
+            'threading', 'valid_id'])
+
+
+class RealHelperTest(shell_views.ViewBase):
+    """HomeView against the real helper in this process (package 366): Super's search_requested, the beat, the
+    supervisor's notice, and an open that brings a window back. No compositor: the windows are the helper's model."""
+
+    def test_search_requested_notice_and_an_open(self):
+        service = self.start(tracked=True, token=TOKEN)
+        supervisor, status = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        for end in (supervisor, status):
+            self.addCleanup(end.close)
+            end.setblocking(False)
+        service.status = shell_tests.shell.StatusPipe(status.fileno())
+        super_key = shell_tests.shell.SearchSignal()
+        path = os.path.join(self.folder.name, 'shell.sock')
+        server = shell_tests.shell.Server(path, service, search=super_key, status_fd=status.fileno(), managed=True)
+        self.addCleanup(server.close)
+        got = queue.Queue()
+        view = helper.HomeView(path, shell_tests.INSTANCE, TOKEN, lambda _screens: None,
+                               lambda callback, *args: callback(*args),
+                               apps=lambda pair: got.put(('apps', pair)),
+                               search_requested=lambda: got.put(('search',)),
+                               notice=lambda text: got.put(('notice', text)))
+        view.start()
+        self.addCleanup(view.stop)
+
+        def pump(predicate, duration=5):
+            def step():
+                server.step(timeout=0.025)
+                return predicate()
+            return wait_for(step, duration=duration)
+
+        def callback(kind):
+            def arrived():
+                while not got.empty():
+                    item = got.get_nowait()
+                    if item[0] == kind:
+                        return item
+            return pump(arrived)
+
+        shell = shell_tests.shell
+        with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'INFO') as logs:
+            programs, houses = callback('apps')[1]
+            self.assertIn('browser', [program['id'] for program in programs])
+            home = service.views['view:home']
+            self.assertTrue({'search_view', 'view_alive', 'notices', 'activate_app'} <= home.granted)
+
+            super_key.record(signal.SIGUSR1, None)
+            callback('search')
+            self.assertIsNotNone(service.native_request)
+            view.focus_changed(True, 'search')
+            pump(lambda: service.native_request is None and home.focused and home.focus_surface == 'search')
+            self.now[0] += 1
+            view.alive()
+            pump(lambda: home.alive_at == self.now[0])
+
+            supervisor.send(json.dumps(dict(op='notice', text=NOTICE)).encode())
+            self.assertEqual(callback('notice')[1], NOTICE)
+
+            self.show(service.windows, 30, 'google-chrome')
+            service.windows_changed()
+            results = queue.Queue()
+            view.focus_changed(False, 'search')
+            view.open('browser', results.put)
+            pump(lambda: self.activations == [30])
+            service.windows.state(30, True)
+            service.windows.done(30)
+            service.windows_changed()
+            self.assertEqual(pump(lambda: None if results.empty() else results.get_nowait()), {'state': 'activated'})
+            self.assertFalse(home.focused)
+        lines = [line.split(':', 2)[2] for line in logs.output]
+        for line in ('Super: asked the native search', 'Super: the native search has the keyboard',
+                     'Super: the native search closed', 'a notice from the supervisor went to 1 view(s)'):
+            self.assertIn(line, lines)
+        self.assertFalse(any(TOKEN in line for line in logs.output))
+        self.assertEqual(self.popen.call_count, 0, 'a window was brought back, nothing was started')
 
 
 class EntryTest(unittest.TestCase):
