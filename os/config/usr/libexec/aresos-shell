@@ -208,6 +208,8 @@ MESSAGE_WINDOW_APP_ID = 'aresos.desktop'
 WINDOW_NAMES = 8
 WINDOW_NAME_CHARS = 40
 LAPTOP_HOME_APP_ID = 'aresos.laptop-home'
+# The background-only home counts for focus return once it can show beside the world (3b2).
+RETURN_IGNORED_VIEWS = frozenset({'view:home'})
 BASE_CAPABILITIES = frozenset({'list_apps', 'open_app', 'app_state', 'world_ready', 'heartbeat'})
 DETAIL_CAPABILITIES = frozenset({'app_details', 'apps_changed', 'list_paging'})
 VIEW_CAPABILITIES = frozenset({'views', 'home_state', 'apps_running'})
@@ -5128,7 +5130,9 @@ class Helper:
                     self.set_state(launch, 'closed')
 
     def closed_on_other_screen(self, closed):
-        desktop_outputs = self.windows.desktop_outputs() if self.views else frozenset()
+        if not self.views.keys() - RETURN_IGNORED_VIEWS:
+            return set()
+        desktop_outputs = self.windows.desktop_outputs()
         if not desktop_outputs:
             return set()
         # The last closed window for each app decides, including ordinary (unmaximized) windows.

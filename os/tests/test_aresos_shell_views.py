@@ -1023,6 +1023,60 @@ class WindowViewsTest(ViewBase):
                         self.assertEqual(desktop.events('shell_focus')[-1]['reason'], 'desktop_activated')
                         self.assertEqual(self.activations, [])
 
+    def test_only_the_native_home_is_ignored_by_the_two_screen_return(self):
+        for app_id in (NOTEPAD, WEB.app_ids[0]):
+            for names in ((), ('home',), ('laptop-home',), ('laptop-home', 'home'),
+                          ('bench-health',), ('bench-health', 'home')):
+                for outputs, move in (((2,), False), ((1,), False), ((), False), ((1,), True)):
+                    with self.subTest(app_id=app_id, views=names, outputs=outputs, moved=move):
+                        self.activations.clear()
+                        helper = self.start(tracked=True)
+                        desktop = self.desktop(helper, minor=1)
+                        views = []
+                        for name in names:
+                            if name == 'home':
+                                view = Conn()
+                                helper.connected(view)
+                                reply = self.send(helper, view, dict(
+                                    example('view-hello-request'), protocol='aresos-shell/1.3', minor=3,
+                                    view=name, capabilities=['views', 'screens']))
+                                self.assertTrue(reply['ok'])
+                                self.assertIn('screens', reply['capabilities'])
+                            else:
+                                view = self.view(helper, name)
+                            views.append(view)
+
+                        windows = helper.windows
+                        self.show(windows, 1, GAME, active=True, outputs=(1,))
+                        helper.windows_changed()
+                        windows.state(1, False)
+                        windows.done(1)
+                        self.show(windows, 2, app_id, active=True, outputs=outputs, maximized=True)
+                        helper.windows_changed()
+                        if move:
+                            windows.output(2, 1, False)
+                            windows.output(2, 2, True)
+                            windows.done(2)
+                            helper.windows_changed()
+                        windows.gone(2)
+                        helper.windows_changed()
+                        self.now[0] += shell.HANDOFF + 0.01
+                        helper.tick()
+
+                        returns = not ((move or outputs == (2,)) and any(name != 'home' for name in names))
+                        self.assertEqual(self.activations, [1] if returns else [])
+                        focus = [event['reason'] for event in desktop.events('shell_focus')]
+                        self.assertEqual(focus, ['app_activated', 'app_closed'] if returns else ['app_activated'])
+                        for view in views:
+                            self.assertEqual(view.events('shell_focus'), [])
+                            self.assertEqual(view.events('shell_covered'), [])
+                        if not returns:
+                            windows.state(1, True)
+                            windows.done(1)
+                            helper.windows_changed()
+                            self.assertEqual(desktop.events('shell_focus')[-1]['reason'], 'desktop_activated')
+                            self.assertEqual(self.activations, [])
+
     def test_laptop_home_does_not_cover_or_interfere_with_return(self):
         helper = self.start(tracked=True)
         self.desktop(helper)
