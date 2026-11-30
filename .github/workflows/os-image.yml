@@ -300,6 +300,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         timeout-minutes: 20
         run: |
@@ -401,6 +407,12 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare -Urm true
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install tools on disposable runner
         env:
           ARESOS_MODEL_SCOPE: slice
@@ -551,6 +563,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
         # 500/504 answers; this job retries longer than the shared default.
@@ -668,6 +686,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
         # 500/504 answers; this job retries longer than the shared default.
@@ -786,6 +810,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
         # 500/504 answers; this job retries longer than the shared default.
@@ -925,6 +955,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
         # 500/504 answers; this job retries longer than the shared default.
@@ -1062,6 +1098,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
         # 500/504 answers; this job retries longer than the shared default.
@@ -1224,6 +1266,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned rehearsal tools on disposable runner
         timeout-minutes: 40
         env:
@@ -1341,6 +1389,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install tools and construct stock upstream disk
         timeout-minutes: 45
         run: |
@@ -1396,6 +1450,12 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned rehearsal tools on disposable runner
         # Package 27's update rehearsal (run 42933781975 took 16 of 20 minutes
         # here) gets the release job's patience with the snapshot mirror; every

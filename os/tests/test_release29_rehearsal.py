@@ -403,7 +403,8 @@ class InputTest(unittest.TestCase):
         with patch.object(pathlib.Path, 'read_bytes', changed):
             for changed_path in ('os/manifest/installer-isos.json', 'os/ci/installer_webui.py',
                                  'os/manifest/releases/28.json', 'os/ci/release28_walk.py',
-                                 'os/ci/install-tools.sh', 'os/ci/toolchain.json', 'os/ci/firmware_contract.py'):
+                                 'os/ci/install-tools.sh', 'os/ci/toolchain.json', 'os/ci/toolchain_mirror.py',
+                                 'os/ci/toolchain-fill.sh', 'os/ci/firmware_contract.py'):
                 with self.subTest(path=changed_path), self.assertRaisesRegex(AssertionError, 'rerun the historical'):
                     walk.check_receipt(vm, dict(status='passed', inputs=inputs))
             for changed_path in ('os/manifest/release.json', 'os/owner-tools/payload/SHA256SUMS'):

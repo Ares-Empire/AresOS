@@ -220,6 +220,7 @@ GATES = {
     'checkout': lambda step: step.get('uses', '').startswith('actions/checkout@'),
     'authorize': lambda step: step.get('run') == 'python3 os/ci/rehearsal_guard.py ci 180',
     'space': lambda step: step.get('uses', '').startswith('ublue-os/remove-unwanted-software@'),
+    'fetch': lambda step: step.get('run') == 'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch',
     'tools': lambda step: 'bash os/ci/install-tools.sh' in step.get('run', ''),
     'cosign': lambda step: step.get('uses', '').startswith('sigstore/cosign-installer@'),
     'base': lambda step: 'cosign verify --key os/keys/bazzite.pub' in step.get('run', ''),
@@ -268,7 +269,10 @@ class ReleaseJobsTest(unittest.TestCase):
                 self.assertEqual(len(steps), len(order))
                 for gate, (index,) in found.items():
                     step = steps[index]
-                    self.assertNotIn('continue-on-error', step)
+                    if gate == 'fetch':
+                        self.assertEqual(step['continue-on-error'], 'true')
+                    else:
+                        self.assertNotIn('continue-on-error', step)
                     if gate == 'cleanup':
                         self.assertEqual(step['if'], 'always()')
                     elif gate not in ('bound', 'upload'):
@@ -277,7 +281,7 @@ class ReleaseJobsTest(unittest.TestCase):
                     if gate in ('resolve', 'guardian', 'credentials', 'diff', 'cleanup', 'prospective', 'publish', 'authorize'):
                         self.assertEqual(step['env']['REHEARSAL_MODE'], mode)
                     if 'GH_TOKEN' in step.get('env', {}):
-                        self.assertIn(gate, ('authorize', 'credentials', 'publish'))
+                        self.assertIn(gate, ('authorize', 'fetch', 'credentials', 'publish'))
 
     def test_the_dry_run_is_the_release_job_without_its_publish_step(self):
         def normal(job, mode):
@@ -367,6 +371,7 @@ class ReleaseJobsTest(unittest.TestCase):
             flag = 'inputs.release_29' if mode == 'publish-29' else 'inputs.dry_run_29'
             world = inputs() | {'github.ref_name': BRANCH, 'github.ref': REF, flag: True}
             github = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY=guard.REPOSITORY,
+                          GITHUB_REPOSITORY_ID='1',
                           GITHUB_REF_NAME=BRANCH, GITHUB_REF=REF, GITHUB_SHA=SHA, GITHUB_RUN_ID='29',
                           GITHUB_RUN_ATTEMPT='1', GITHUB_SERVER_URL='https://github.com', GITHUB_JOB=job)
             merged = WORKFLOW['env'] | WORKFLOW['jobs'][job].get('env', {})
@@ -391,7 +396,11 @@ class ReleaseJobsTest(unittest.TestCase):
                             self.assertEqual(gates.require_job(), (mode, SHA))
                         elif script == 'os/ci/publish.sh':
                             self.assertEqual((env['GITHUB_JOB'], env['REHEARSAL_MODE']), ('release-29', 'publish-29'))
-            expected = {'os/ci/install-tools.sh', 'os/ci/build_tools.py', 'os/ci/check-build.sh',
+                        elif script == 'os/ci/toolchain_mirror.py':
+                            self.assertEqual((env['GH_TOKEN'], env['GITHUB_REPOSITORY']), ('secret', guard.REPOSITORY))
+                            self.assertTrue(env['GITHUB_REPOSITORY_ID'].isdigit())
+                            self.assertNotIn('REHEARSAL_MODE', env)
+            expected = {'os/ci/install-tools.sh', 'os/ci/toolchain_mirror.py', 'os/ci/build_tools.py', 'os/ci/check-build.sh',
                         'os/ci/release29_gates.py', 'os/ci/registry_auth.py'}
             expected.add('os/ci/rehearsal_guard.py' if mode == 'dry-run-29' else 'os/ci/publish.sh')
             self.assertEqual(seen, expected)

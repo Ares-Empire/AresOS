@@ -1746,7 +1746,16 @@ class WorkflowGateTest(unittest.TestCase):
         self.assertTrue(condition(reserve['if'], mode='', **{'github.ref_name': BRANCH}))
         for other in ('main', 'pkg/22d-tools-without-stick', 'pkg/27-first-update-release'):
             self.assertFalse(condition(reserve['if'], mode='', **{'github.ref_name': other}))
-        self.assertEqual([step.get('env', {}).get('GH_TOKEN') for step in steps[2:] if step.get('env', {}).get('GH_TOKEN')], [])
+        # Package 367 (brief review 1, S5): one later step holds the job token, the tool mirror's fetch step. It only
+        # lists and downloads artifacts and never fails the job. The install step after it holds no token.
+        holders = [index for index, step in enumerate(steps) if step.get('env', {}).get('GH_TOKEN')]
+        self.assertEqual(len(holders), 2)
+        fetch = steps[holders[1]]
+        self.assertEqual((holders[0], fetch['name'], fetch['run'], fetch['continue-on-error']),
+                         (1, 'Fetch the signed tool mirror (never fails the job)',
+                          'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch', 'true'))
+        self.assertIn('bash os/ci/install-tools.sh', steps[holders[1] + 1]['run'])
+        self.assertNotIn('env', steps[holders[1] + 1])
         # The checks-only run reads its cap on this branch before the suite.
         steps = WORKFLOW['jobs']['regressions']['steps']
         reserve, = [i for i, step in enumerate(steps) if 'rehearsal_guard.py ci' in step.get('run', '')]

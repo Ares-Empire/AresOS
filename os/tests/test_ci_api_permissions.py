@@ -54,6 +54,8 @@ def api_requirements(sources):
         'verify_release.py': ["['gh', 'api', f'repos/{repository}/actions/runs/{run_id}{suffix}']"],
         'registry_auth.py': ["['gh', 'api', 'orgs/Ares-Empire/packages/container/aresos']"],
         'rehearsal_guard.py': ["['gh', 'api', '--method', 'GET', path]"],
+        # Package 367: the tool mirror's fetch step.
+        'toolchain_mirror.py': ["['gh', 'api', '--method', 'GET', path]"],
     }
     actual = {name: calls for name, text in sources.items() if name.endswith('.py')
               and (calls := python_api_commands(text))}
@@ -98,8 +100,23 @@ def api_requirements(sources):
     budget_get, = [n for n in ast.walk(guard) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                   and n.func.id == 'read_only' and ast.unparse(n.args[0]) == 'budget_path']
     assert budget_get in list(ast.walk(billing)), 'Budget GET must stay in host-only billing helper'
+    # Package 367: the tool mirror's GET wrapper has three callers, all actions: read. It lists the mirror's
+    # artifacts by name, reads a candidate's producing run and downloads a candidate's zip. fetch() takes the
+    # wrapper as its `get` parameter, so calls by either name count and no other reference may exist.
+    mirror = ast.parse(sources['toolchain_mirror.py'])
+    mirror_calls = collections.Counter(('get', ast.unparse(n.args[0])) for n in ast.walk(mirror)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ('api_get', 'get'))
+    expected_mirror_calls = collections.Counter({
+        ('get', "f'repos/{repository}/actions/artifacts?name={name}&per_page=100&page={page}'"): 1,
+        ('get', "f'repos/{repository}/actions/runs/{run_id}'"): 1,
+        ('get', "f'repos/{repository}/actions/artifacts/{artifact_id}/zip'"): 1,
+    })
+    assert canonical(mirror_calls) == canonical(expected_mirror_calls), 'Unreviewed tool mirror GET caller'
+    references = [n for n in ast.walk(mirror) if isinstance(n, ast.Name) and n.id == 'api_get']
+    defaults = [d for n in ast.walk(mirror) if isinstance(n, ast.FunctionDef) for d in n.args.defaults]
+    assert len(references) == 1 and references[0] in defaults, 'Unreviewed use of the tool mirror GET wrapper'
     result = {'verify_release.py': {'actions'}, 'registry_auth.py': {'packages'},
-              'rehearsal_guard.py': {'actions'}}
+              'rehearsal_guard.py': {'actions'}, 'toolchain_mirror.py': {'actions'}}
     for name, text in sources.items():
         if name.endswith('.sh'):
             result[name] = shell_api_permissions(text)
@@ -154,7 +171,9 @@ class CiApiPermissionsTest(unittest.TestCase):
 
     def test_missing_job_permissions_fail_closed(self):
         for job, permission in (('regressions', 'packages'), ('image', 'actions'),
-                                ('switch', 'actions'), ('rehearsal', 'packages'), ('rehearsal', 'actions')):
+                                ('switch', 'actions'), ('rehearsal', 'packages'), ('rehearsal', 'actions'),
+                                ('check-build', 'actions'), ('release-28-dry-run', 'actions'),
+                                ('release-29-dry-run', 'actions')):
             changed = copy.deepcopy(self.workflow); changed['jobs'][job]['permissions'].pop(permission)
             with self.subTest(job=job, permission=permission), self.assertRaisesRegex(AssertionError, 'missing'):
                 audit(changed, self.sources)
@@ -171,6 +190,11 @@ class CiApiPermissionsTest(unittest.TestCase):
                      "\napi('pulls/12')\n", "\nread_only('organizations/Ares-Empire/settings/billing')\n"]
         for addition in additions:
             changed = dict(self.sources); changed['rehearsal_guard.py'] += addition
+            with self.subTest(addition=addition), self.assertRaisesRegex(AssertionError, 'Unreviewed'):
+                audit(self.workflow, changed)
+        for addition in ("\napi_get('repos/Ares-Empire/AresOS/pulls/12')\n", "\nget(f'repos/{repository}/actions/caches')\n",
+                         "\nfetcher = api_get\n"):
+            changed = dict(self.sources); changed['toolchain_mirror.py'] += addition
             with self.subTest(addition=addition), self.assertRaisesRegex(AssertionError, 'Unreviewed'):
                 audit(self.workflow, changed)
         for line in ('gh api repos/Ares-Empire/AresOS/pulls/12',
