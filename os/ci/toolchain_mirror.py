@@ -416,7 +416,16 @@ def fetch(directory, name, repository, repository_id, get=api_get, now=None):
                 reason = 'too many runs to look up'
             else:
                 if run_id not in runs:
-                    runs[run_id] = json.loads(get(f'repos/{repository}/actions/runs/{run_id}'))
+                    try:
+                        runs[run_id] = json.loads(get(f'repos/{repository}/actions/runs/{run_id}'))
+                    except Exception as error:
+                        if not candidates:
+                            raise
+                        # As for a failed download below (CodeRabbit on PR190): the candidates already downloaded
+                        # still serve, and nothing older is tried after a failed lookup.
+                        incomplete = clean(f'the lookup of run {run_id} failed: {describe(error)}')[:200]
+                        dropped.append(dict(artifact=item.get('id'), created_at=item.get('created_at'), reason=incomplete))
+                        break
                 reason = run_reason(runs[run_id], repository_id)
         if reason is None:
             artifact_id, file = item['id'], f'candidate-{len(candidates) + 1}.zip'
