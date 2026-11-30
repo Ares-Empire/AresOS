@@ -561,6 +561,10 @@ restarts (with each new game start), opening is off for those seconds, as above.
   - **Super with the pointer on the laptop screen** opens the same search over the world: the owner chose "over
     the world" without exception (board #334). The app then opens on the world's screen, so `open_app` must name
     that screen rather than follow the pointer (the report's open question, now a build requirement).
+  - **Superseded first in line (B366, 2026-11-30).** Super now opens the native search (`aresos-search`, drawn by the
+    native home over whatever is there) first, and activates and minimizes nothing. The mod's search over the world
+    above is the fallback: it opens only while the world is awake and the native search is absent or does not take
+    the keyboard within a second. HOME-OUTSIDE.md section 8, "Search", has Super's one route.
 - **Superseded for the native home (B365, 2026-11-30).** The native home (`aresos-home`) starts at the session's
   start and restarts forever, as HOME-OUTSIDE.md section 4 says. The start, stop and "then no more in this session"
   below describe only this laptop home, until 3b2 replaces it.
