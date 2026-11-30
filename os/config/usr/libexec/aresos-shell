@@ -13,7 +13,7 @@ Wire format: one UTF-8 JSON object per line, at most 64 KiB per line.
            {"protocol": ..., "id": <request id or null>, "ok": false, "error": <code>, "message": <text>}
   event    {"protocol": ..., "id": <event id>, "event": "app_state" | "shell_focus" | "apps_changed"
                                                  | "shell_covered" | "home_changed" | "apps_running"
-                                                 | "shell_search" | "apps_state", ...}
+                                                 | "shell_search" | "apps_state" | "screens", ...}
 
 Minor 1 adds app_details, list_paging and apps_changed. list_apps returns an
 ID-ordered page with revision and optional next; cursor requests the next page.
@@ -45,9 +45,12 @@ SIGUSR1, and the serving loop gives the world's window the keyboard first. A
 minor-2 desktop's open_app may carry "screen": "world" (the app opens on the
 screen that shows the world); the hint stays with the launch's journal entry.
 
-Minor 3 adds apps_state and activate_app for desktops and views that ask for
-them, when the compositor can activate windows. See HOME-OUTSIDE.md section 5
-and mod/src/test/resources/shell-1.3/.
+Minor 3 offers apps_state and activate_app to desktops and views that ask for
+them when the compositor can activate windows. The screens capability needs
+only window tracking. It sends the supervisor's world state and the chosen
+output's home, world and coverage flags after hello and on change. The native
+home reads these updates to decide when to show its background. See
+HOME-OUTSIDE.md section 5 and mod/src/test/resources/shell-1.3/.
 
 Desktop operations (B1): hello, list_apps, open_app, world_ready, heartbeat,
 and publish_home in 1.2. Other desktop operations return unknown_operation.

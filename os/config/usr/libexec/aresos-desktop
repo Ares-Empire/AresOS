@@ -12,6 +12,11 @@ supervisor
   - starts the app helper (/usr/libexec/aresos-shell) and Prism
     (`prismlauncher --launch AresDesktop --world AresHub`) in its own systemd
     user scope,
+  - starts or adopts the native home (/usr/libexec/aresos-home) in
+    aresos-home.scope through an asynchronous attempt. The home gets the
+    session view token and runs independently of world readiness. The
+    supervisor retries whenever the home ends while the session is running.
+    The home outlives the supervisor and exits when labwc closes its display,
   - learns about the real Java process from the instance's wrapper command
     (/usr/libexec/aresos-desktop-java), which asks it for the launch's
     environment, reports the JVM's PID and later its exit status,

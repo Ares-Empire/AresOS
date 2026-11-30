@@ -907,11 +907,12 @@ pass 'the indicator loads GTK 4, Pango, Cairo and Gtk4LayerShell as the everyday
 home_modules=/usr/lib/aresos-home
 home_package=$home_modules/aresos_home
 home_entry=/usr/libexec/aresos-laptop-home
+native_home_entry=/usr/libexec/aresos-home
 for directory in "$home_modules" "$home_package"; do
     test "$(LC_ALL=C stat -c '%F %U:%G %a' "$directory")" = 'directory root:root 755'
 done
 test "$(LC_ALL=C ls -A "$home_modules")" = aresos_home
-home_files=(__init__.py finder.py helper.py look.py paint.py pictures.py town.py)
+home_files=(__init__.py finder.py helper.py look.py paint.py pictures.py process.py surfaces.py town.py)
 test "$(LC_ALL=C ls -A "$home_package")" = "$(printf '%s\n' "${home_files[@]}")"
 for module in "${home_files[@]}"; do
     test "$(LC_ALL=C stat -c '%F %U:%G %a' "$home_package/$module")" = 'regular file root:root 644'
@@ -919,7 +920,8 @@ done
 test ! -e /usr/libexec/__pycache__
 test ! -L /usr/libexec/__pycache__
 test "$(LC_ALL=C stat -c '%F %U:%G %a' "$home_entry")" = 'regular file root:root 755'
-pass 'the laptop home entry and its seven package files have the expected paths, ownership and modes, with no bytecode cache'
+test "$(LC_ALL=C stat -c '%F %U:%G %a' "$native_home_entry")" = 'regular file root:root 755'
+pass 'both home entries and the nine package files have the expected paths, ownership and modes, with no bytecode cache'
 # Package 53f: the laptop home draws natively. Load the program's own load_gui() without a display, as the cover's
 # check does: GTK 4, Pango and Cairo as ares, with the Cairo renderer and no GPU device asked for.
 test -x /usr/libexec/aresos-laptop-home
@@ -933,7 +935,8 @@ loader.exec_module(home)
 package = Path('/usr/lib/aresos-home/aresos_home')
 loaded = {name: module for name, module in sys.modules.items()
           if name == 'aresos_home' or name.startswith('aresos_home.')}
-expected = {'aresos_home', *(f'aresos_home.{name}' for name in ('finder', 'helper', 'look', 'paint', 'pictures', 'town'))}
+expected = {'aresos_home', *(f'aresos_home.{name}'
+                            for name in ('finder', 'helper', 'look', 'paint', 'pictures', 'process', 'town'))}
 assert loaded.keys() == expected, sorted(loaded)
 for name, module in loaded.items():
     assert Path(module.__file__).resolve().parent == package, (name, module.__file__)
@@ -962,6 +965,30 @@ else:
     print('LAPTOP_HOME_DECODER decoded in bubblewrap')
 PY
 pass 'the laptop home loads GTK 4, Pango and Cairo as ares with the Cairo renderer, and its icon decoder is sandboxed'
+# Package 365: the native home needs the layer library preloaded before GTK is imported.
+runuser -u ares -- env -i HOME=/tmp PATH=/usr/bin LD_PRELOAD="$layer" /usr/bin/python3 - <<'NATIVE_HOME_IMPORTS'
+import importlib.machinery, importlib.util, os, sys
+from pathlib import Path
+
+loader = importlib.machinery.SourceFileLoader('aresos_native_home', '/usr/libexec/aresos-home')
+spec = importlib.util.spec_from_loader('aresos_native_home', loader)
+home = importlib.util.module_from_spec(spec)
+loader.exec_module(home)
+gui = home.load_gui()
+assert gui.Gtk.get_major_version() == 4
+assert (os.environ['GDK_DISABLE'], os.environ['GSK_RENDERER']) == ('gl,vulkan', 'cairo')
+assert gui.layer.get_major_version() >= 1
+package = Path('/usr/lib/aresos-home/aresos_home')
+loaded = {name: module for name, module in sys.modules.items()
+          if name == 'aresos_home' or name.startswith('aresos_home.')}
+assert not ({'aresos_home.town', 'aresos_home.paint', 'aresos_home.finder'} & loaded.keys()), sorted(loaded)
+for name, module in loaded.items():
+    assert Path(module.__file__).resolve().parent == package, (name, module.__file__)
+print('NATIVE_HOME_IMPORTS', *sorted(loaded))
+print('NATIVE_HOME_GTK', gui.Gtk.get_major_version(), gui.Gtk.get_minor_version(), 'cairo',
+      'gtk4-layer-shell', gui.layer.get_major_version(), gui.layer.get_minor_version(), gui.layer.get_micro_version())
+NATIVE_HOME_IMPORTS
+pass 'the native home loads its own package, GTK 4 and Gtk4LayerShell as ares with the Cairo renderer'
 (
     cd /
     decoy=$(mktemp -d /tmp/laptop-home-decoy.XXXXXX)
@@ -975,12 +1002,14 @@ pass 'the laptop home loads GTK 4, Pango and Cairo as ares with the Cairo render
     test "$LAST_STATUS" = 1
     test "$LAST_FAILURE" = decoy
     for pythonpath in "$decoy" "$decoy:$home_modules"; do
-        expect_failure runuser -u ares -- env -i HOME=/tmp PATH=/usr/bin PYTHONPATH="$pythonpath" "$home_entry"
-        test "$LAST_STATUS" = 1
-        test "$LAST_FAILURE" = 'aresos-laptop-home: runtime directory unavailable'
+        for entry in "$home_entry" "$native_home_entry"; do
+            expect_failure runuser -u ares -- env -i HOME=/tmp PATH=/usr/bin PYTHONPATH="$pythonpath" "$entry"
+            test "$LAST_STATUS" = 1
+            test "$LAST_FAILURE" = "${entry##*/}: runtime directory unavailable"
+        done
     done
 )
-pass 'the laptop home uses its own modules when executed from / with a readable PYTHONPATH decoy'
+pass 'both homes use their own modules when executed from / with a readable PYTHONPATH decoy'
 # Package 323: the laptop home also loads the layer library when preloaded.
 layer_nevra=$(python3 -I - /usr/share/aresos/manifest/packages.lock.json <<'LAYER_NEVRA'
 import json, sys
