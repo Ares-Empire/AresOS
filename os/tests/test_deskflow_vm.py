@@ -21,6 +21,14 @@ CUSTOM = {'width': 1022, 'height': 766, 'current': True}
 HOSTED = dict(GITHUB_ACTIONS='true', RUNNER_ENVIRONMENT='github-hosted', GITHUB_JOB='check-build')
 
 
+def setUpModule():
+    # Guest actions can stop the VM or its login. Every command in these unit tests must be a stand-in.
+    for module, name in ((actions.subprocess, 'Popen'), (actions.os, 'system')):
+        guard = patch.object(module, name, side_effect=AssertionError('unexpected host command in Deskflow VM test'))
+        guard.start()
+        unittest.addModuleCleanup(guard.stop)
+
+
 class DeskflowVMTest(unittest.TestCase):
     def test_entry_requires_all_hosted_job_markers_before_accessing_vm_work(self):
         for env in ({}, dict(HOSTED, GITHUB_ACTIONS='false'), dict(HOSTED, RUNNER_ENVIRONMENT='self-hosted'),
@@ -420,9 +428,10 @@ class DeskflowSessionTest(unittest.TestCase):
             ('different live app', (live.replace('org.deskflow.deskflow', 'org.aresos.other'), leftover)),
             ('different leftover app', (live, leftover.replace('org.deskflow.deskflow', 'org.aresos.other'))),
         ):
-            with self.subTest(label=label):
-                self.assertIsNone(actions.deskflow_session(lines, self.LOG, self.SENDERS, self.CORES))
-                self.assertIsNone(actions.deskflow_session(lines, self.LOG, self.SENDERS, self.CORES, armed=False))
+            for ordered in (lines, lines[::-1]):
+                with self.subTest(label=label, lines=ordered):
+                    self.assertIsNone(actions.deskflow_session(ordered, self.LOG, self.SENDERS, self.CORES))
+                    self.assertIsNone(actions.deskflow_session(ordered, self.LOG, self.SENDERS, self.CORES, armed=False))
 
     def test_two_session_log_rejections(self):
         leftover_started, live_started, live_eis = self.LOG.splitlines(keepends=True)
@@ -449,21 +458,69 @@ class DeskflowSessionTest(unittest.TestCase):
             ('no core', self.STATUS, self.LOG, self.SENDERS, ()),
             ('two cores', self.STATUS, self.LOG, self.SENDERS, (2934, 2935)),
         ):
-            with self.subTest(label=label):
-                self.assertIsNone(actions.deskflow_session(lines, log, senders, cores))
+            for ordered in (lines, lines[::-1]):
+                with self.subTest(label=label, lines=ordered):
+                    self.assertIsNone(actions.deskflow_session(ordered, log, senders, cores))
+
+    def test_daily_armed_requires_a_clipboard_grant_for_its_live_path(self):
+        pid, = self.CORES
+        core_env = {'WAYLAND_DISPLAY': 'wayland-fixture', 'DBUS_SESSION_BUS_ADDRESS': 'fixture'}
+        session = {'wayland': 'wayland-fixture', 'bus': 'fixture'}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(actions, 'PROC', pathlib.Path(directory)),
+            patch.object(actions, 'session', session),
+            patch.object(actions, 'daily_state', {}),
+            patch.object(actions, 'status', return_value=self.STATUS[0]) as status,
+            patch.object(actions, 'session_log') as log,
+            patch.object(actions, 'core_pids', return_value=list(self.CORES)),
+            patch.object(actions, 'backend_owner', return_value=':1.55'),
+            patch.object(actions, 'backend_pid', side_effect={':1.53': pid, ':1.55': 2950}.__getitem__),
+            patch.object(actions, 'environ', return_value=core_env),
+            patch.object(actions, 'wayland_connections', return_value=1),
+        ):
+            core = pathlib.Path(directory) / str(pid)
+            core.mkdir()
+            (core / 'cgroup').write_text('0::/app-aresos-org.deskflow.deskflow-0123456789abcdef.scope\n')
+            request = {'op': 'armed', 'monitor': False}
+            live_started = self.LOG.splitlines(keepends=True)[1]
+            for rejected in (live_started.replace('clipboard_enabled=true', 'clipboard_enabled=false'),
+                             live_started.replace(self.LIVE, self.LIVE + '0')):
+                with self.subTest(log=rejected), self.assertRaisesRegex(AssertionError, 'confirmed clipboard grant'):
+                    log.return_value = rejected
+                    actions.daily_server(request)
+
+            log.return_value = live_started
+            result = actions.daily_server(request)
+            self.assertEqual(result['session'], self.LIVE)
+            self.assertIsNone(result['leftover'])
+            self.assertIsNone(result['clipboard_retried'])
+
+            status.return_value = '\n'.join(self.STATUS[::-1])
+            log.return_value = self.LOG
+            core_env['XDG_STATE_HOME'] = str(core)
+            (core / 'Deskflow.state').write_text('[server]\nxdpClipboardRetried=true\n')
+            result = actions.daily_server(request)
+            self.assertEqual(result['session'], self.LIVE)
+            self.assertEqual(result['leftover'], self.LEFTOVER)
+            self.assertIs(result['clipboard_retried'], True)
+
+            status.return_value = self.STATUS[0]
+            self.assertIsNone(actions.daily_server(request)['leftover'])
 
     def test_wrapper_records_a_tolerated_path_once_in_diagnostics_and_shutdown(self):
         counts = {self.LEFTOVER: 1}
         with (
+            tempfile.TemporaryDirectory() as state,
             patch.object(actions, 'status', return_value='\n'.join(self.STATUS)),
             patch.object(actions, 'core_pids', return_value=list(self.CORES)),
+            patch.object(actions, 'environ', return_value={'XDG_STATE_HOME': state}),
             patch.object(actions, 'bus', return_value='u 2934') as bus,
             patch.object(actions, 'session_log', return_value=self.LOG),
             patch.object(actions, 'session', {'daily': True, 'home': pathlib.Path('/fixture')}),
             patch.object(actions, 'daily_state', {}),
             patch.object(actions, 'backend_connections', return_value=1),
             patch.object(actions, 'guest_command', return_value=Mock(stdout='\n'.join(self.STATUS), returncode=0)),
-            patch.object(actions.subprocess, 'Popen'),
         ):
             self.assertEqual(actions.backend_session(), self.LIVE)
             bus.assert_called_once_with('call', actions.DBUS_SERVICE, actions.DBUS_PATH, actions.DBUS_SERVICE,
@@ -471,8 +528,14 @@ class DeskflowSessionTest(unittest.TestCase):
             self.assertEqual(actions.backend_session(), self.LIVE)
             bus.side_effect = AssertionError('sender disappeared')
             self.assertIsNone(actions.backend_session())
-            self.assertEqual(actions.diagnostics({})['leftover_sessions_tolerated'], counts)
-            self.assertEqual(actions.daily_proof({'op': 'poweroff'})['leftover_sessions_tolerated'], counts)
+            (pathlib.Path(state) / 'Deskflow.state').write_text('[server]\nxdpClipboardRetried=false\n')
+            evidence = actions.diagnostics({})
+            self.assertEqual(evidence['leftover_sessions_tolerated'], counts)
+            self.assertIs(evidence['clipboard_retried'], False)
+            # Test the evidence used by poweroff without invoking the guest's shutdown action.
+            self.assertEqual(actions.daily_session_evidence(self.CORES),
+                             {'leftover_sessions_tolerated': counts, 'clipboard_retried': False})
+            self.assertIsNone(actions.daily_session_evidence(())['clipboard_retried'])
 
     def test_daily_result_counts_each_boot_snapshot_once(self):
         key = 'leftover_sessions_tolerated'

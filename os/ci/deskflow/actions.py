@@ -1,7 +1,7 @@
 """Guest actions for the DRM output gate. The virtio layer is the only caller."""
-from collections import Counter
+from collections import Counter, defaultdict
 import contextlib
-from configparser import ConfigParser
+from configparser import ConfigParser, Error as ConfigError
 import ctypes
 import errno
 import json
@@ -462,7 +462,7 @@ def identity(_request):
 
 def diagnostics(request):
     if session is None:
-        return dict(returncode=0, daily=True)
+        return dict(returncode=0, daily=True, clipboard_retried=None)
     if session.get('daily'):
         return dict(returncode=0, daily=True, **startup_diagnostics())
     return dict(returncode=0, labwc_pid=labwc_pid(session['uid']), connectors=drm_connectors(),
@@ -505,6 +505,16 @@ def session_sender(path):
     return f':{match[1]}.{match[2]}' if match else None
 
 
+def session_clipboard_grants(log):
+    grants = defaultdict(set)
+    for path, enabled in re.findall(
+        r'(?:^|aresos_input_portal::portal: )session started session=(\S+) [^\n]*\bclipboard_enabled=(true|false)$',
+        log, re.MULTILINE,
+    ):
+        grants[path].add(enabled)
+    return grants
+
+
 def deskflow_session(lines, log='', sender_pids=None, cores=(), *, armed=True, capture=None):
     """Return (live path, tolerated leftover path or None) for a matching inventory."""
     if len(lines) == 1:
@@ -538,12 +548,8 @@ def deskflow_session(lines, log='', sender_pids=None, cores=(), *, armed=True, c
             or sender_pids.get(sender) != cores[0]):
         return None
 
-    started = set(re.findall(
-        r'(?:^|aresos_input_portal::portal: )session started session=(\S+) [^\n]*\bclipboard_enabled=(true|false)$',
-        log, re.MULTILINE,
-    ))
-    if ({enabled for path, enabled in started if path == live_path} != {'true'}
-            or {enabled for path, enabled in started if path == leftover_path} != {'false'}):
+    grants = session_clipboard_grants(log)
+    if grants[live_path] != {'true'} or grants[leftover_path] != {'false'}:
         return None
     handed = Counter(re.findall(
         r'(?:^|aresos_input_portal::portal: )handed EIS socket to client session=(\S+)$', log, re.MULTILINE,
@@ -553,7 +559,7 @@ def deskflow_session(lines, log='', sender_pids=None, cores=(), *, armed=True, c
     return live_path, leftover_path
 
 
-def backend_session(armed=True, capture=None):
+def backend_session_inventory(armed=True, capture=None):
     lines = status().splitlines()
     evidence = {}
     if len(lines) == 2:
@@ -569,11 +575,16 @@ def backend_session(armed=True, capture=None):
     match = deskflow_session(lines, armed=armed, capture=capture, **evidence)
     if match is None:
         return None
-    path, leftover = match
+    _, leftover = match
     if leftover is not None:
         # A wait can read the same inventory repeatedly. Count each leftover path once per boot.
         daily_state.setdefault('leftover_sessions_tolerated', Counter()).setdefault(leftover, 1)
-    return path
+    return match
+
+
+def backend_session(armed=True, capture=None):
+    match = backend_session_inventory(armed=armed, capture=capture)
+    return match[0] if match is not None else None
 
 
 def current_owner(name):
@@ -633,6 +644,23 @@ def off_refusals(log):
     return sum(OFF_REFUSAL in line and f'app_id="{DESKTOP_ID}"' in line for line in log.splitlines())
 
 
+def clipboard_retried(pid):
+    try:
+        state = environ(pid).get('XDG_STATE_HOME')
+        if state:
+            settings = ConfigParser(interpolation=None)
+            settings.read(pathlib.Path(state) / 'Deskflow.state', encoding='utf-8')
+            return settings.getboolean('server', 'xdpClipboardRetried', fallback=None)
+    except (OSError, ValueError, ConfigError):
+        pass
+    return None
+
+
+def daily_session_evidence(cores):
+    return dict(leftover_sessions_tolerated=daily_state.get('leftover_sessions_tolerated', {}),
+                clipboard_retried=clipboard_retried(cores[0]) if len(cores) == 1 else None)
+
+
 def startup_diagnostics():
     try:
         log = session_log()
@@ -642,9 +670,10 @@ def startup_diagnostics():
     core = log + '\n' + (probe_log('server') if 'server' in daily_state.get('processes', {}) else '')
     lines = log.splitlines()
     safe_lines = [line for line in lines if not LOG_DATA.search(line)]
+    cores = core_pids()
     evidence = dict(
-        core_pids=core_pids(), source_profile=(session['home'] / '.config/Deskflow/Deskflow.conf').is_file(),
-        leftover_sessions_tolerated=daily_state.get('leftover_sessions_tolerated', {}),
+        core_pids=cores, source_profile=(session['home'] / '.config/Deskflow/Deskflow.conf').is_file(),
+        **daily_session_evidence(cores),
         created=log.count('session created'),
         off_refusals=off_refusals(log), worker_started='Wayland worker started' in log,
         worker_failed='could not start the Wayland worker' in log,
@@ -804,7 +833,9 @@ def daily_server(request):
                  'server and guarded profile stopped')
         wait_for(lambda: status() == 'no sessions', 'portal session closed after server stop')
     elif action == 'armed':
-        path = wait_for(backend_session, 'one armed Deskflow session')
+        path, leftover = wait_for(backend_session_inventory, 'one armed Deskflow session')
+        assert session_clipboard_grants(session_log())[path] == {'true'}, (
+            f'armed Deskflow session lacks a confirmed clipboard grant: {path}')
         pid, = core_pids()
         scope = (PROC / str(pid) / 'cgroup').read_text().strip().split('/')[-1]
         assert re.fullmatch(r'app-aresos-org\.deskflow\.deskflow-[0-9a-f]{16}\.scope', scope), scope
@@ -823,7 +854,7 @@ def daily_server(request):
             assert sender and sender.startswith(':') and backend_pid(sender) == pid, (
                 'D-Bus credentials did not identify the scoped core as the CreateSession2 caller')
         return dict(returncode=0, session=path, scope=scope, pid=pid, backend=backend, owner=owner,
-                    sender=sender, worker_connections=1)
+                    sender=sender, worker_connections=1, leftover=leftover, clipboard_retried=clipboard_retried(pid))
     elif action == 'kill-backend':
         stop_pid(backend_pid(backend_owner()), signal.SIGKILL)
     elif action == 'kill-frontend':
@@ -1459,10 +1490,11 @@ def daily_proof(request):
         require(subprocess.run(['systemctl', 'start', '--no-block', 'greetd.service'],
                                capture_output=True, text=True, timeout=10))
     elif op == 'poweroff':
+        evidence = daily_session_evidence(core_pids() if session is not None else ())
         # Leave time for the response to reach the host before systemd stops the CI channel.
         subprocess.Popen(['sh', '-c', 'sleep 1; exec systemctl poweroff'], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return dict(returncode=0, leftover_sessions_tolerated=daily_state.get('leftover_sessions_tolerated', {}))
+        return dict(returncode=0, **evidence)
     else:
         raise ValueError(op)
     return dict(returncode=0)
