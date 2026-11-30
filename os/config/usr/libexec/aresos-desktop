@@ -237,6 +237,10 @@ HELPER_FIRST_ACK = 30.0
 HELPER_BEAT = 1.0
 HELPER_SILENT = 10.0
 HELPER_KILL_WAIT = 1.0
+# The most status packets one wake reads. The helper's send buffer (net.core.wmem_default, about 208 KiB, with each
+# queued packet charged well over 200 bytes) holds a few hundred at most, so one call still drains every backlog
+# before a recycle is judged, and a helper that writes without end cannot hold the loop (the selector wakes again).
+HELPER_DRAIN_PACKETS = 1024
 # The game's memory, from package 41's measurements (reviews/41-home-memory/REPORT.md; brief 23d). The live heap
 # after GC was about 250 to 410 MiB, so a 1024 MiB ceiling leaves about 2.5 times it. MEMORY_HIGH is the game scope's
 # soft target. Its worst case is about 1.85 GiB of anonymous memory: a full 1 GiB heap (no run reached it) plus the
@@ -1858,7 +1862,11 @@ class Supervisor:
         token = runtime.get('view_token')
         new_view_token = first or not isinstance(token, str) or not VIEW_TOKEN.fullmatch(token)
         self.view_token = secrets.token_urlsafe(32) if new_view_token else token
-        if new_view_token or stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode) != 0o600:
+        try:
+            private = stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode) == 0o600
+        except FileNotFoundError:
+            private = False
+        if new_view_token or not private:
             # Keep the adoption record intact even if this supervisor dies before it watches the game.
             runtime.update(instance=self.instance, view_token=self.view_token)
             self.write_runtime(runtime)
@@ -4616,7 +4624,9 @@ class Loop:
 
     def on_helper_status(self, key, buffer):
         pipe = key.fileobj
-        while pipe.fileno() != -1:
+        for _ in range(HELPER_DRAIN_PACKETS):
+            if pipe.fileno() == -1:
+                return
             try:
                 data = pipe.recv(65536)
             except BlockingIOError:

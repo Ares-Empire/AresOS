@@ -1,5 +1,6 @@
 """The AresOS desktop supervisor and its Java wrapper (package 23; OS-BASE.md section 5, B1, B2, B5)."""
 import collections
+import contextlib
 import gzip
 import hashlib
 import importlib.machinery
@@ -2430,6 +2431,26 @@ class ViewTokenTest(Base):
                 self.assertEqual(self.runner.prisms, [])
 
 
+    def test_a_runtime_file_gone_before_its_mode_check_is_rewritten_with_its_token(self):
+        valid = desktop.secrets.token_urlsafe(32)
+        stored = dict(instance='desk-old', view_token=valid)
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(stored), 0o600)
+        sup = self.supervisor()
+        real_stat = desktop.os.stat
+
+        def vanished(path, *args, **kwargs):
+            if os.fspath(path) == os.fspath(self.paths.runtime_file):
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(desktop.os, 'stat', side_effect=vanished):
+            sup.start()
+        data = sup.read_runtime()
+        self.assertEqual(data['instance'], 'desk-old')
+        self.assertTrue(data['view_token'] == valid)
+        self.assertEqual(stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode), 0o600)
+        self.assertTrue(self.runner.helpers[-1][1]['ARESOS_VIEW_TOKEN'] == valid)
+
 class AdoptionTest(Base):
     def test_a_restarted_supervisor_watches_the_game_and_starts_only_a_helper(self):
         desktop.provision(self.paths, self.lock)
@@ -2788,6 +2809,37 @@ class HelperTest(Base):
                 sup.tick()
         self.assertEqual(self.runner.stops, 0)
         self.assertEqual(sup.app_windows(), [])
+
+    def test_a_flooding_helper_cannot_hold_the_loop_and_a_full_backlog_still_drains(self):
+        loop = object.__new__(desktop.Loop)
+        loop.supervisor = mock.Mock()
+        loop.runner = mock.Mock()
+        line = b'{"event": "heartbeat", "ready": false, "world": null}\n'
+        # A helper that never stops writing: one wake reads at most HELPER_DRAIN_PACKETS packets, then returns.
+        flood = mock.Mock()
+        flood.fileno.return_value = 7
+        flood.recv.return_value = line
+        loop.runner.helper_pipe = flood
+        loop.on_helper_status(mock.Mock(fileobj=flood), [b''])
+        self.assertEqual(flood.recv.call_count, desktop.HELPER_DRAIN_PACKETS)
+        self.assertEqual(loop.supervisor.on_helper_status.call_count, desktop.HELPER_DRAIN_PACKETS)
+        # A real packet socket filled until the sender would block holds fewer, so one wake drains all of it.
+        loop.supervisor.reset_mock()
+        sender, pipe = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with sender, pipe:
+            sender.setblocking(False)
+            pipe.setblocking(False)
+            queued = 0
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    sender.send(line)
+                    queued += 1
+            self.assertLess(queued, desktop.HELPER_DRAIN_PACKETS)
+            loop.runner.helper_pipe = pipe
+            loop.on_helper_status(mock.Mock(fileobj=pipe), [b''])
+            self.assertEqual(loop.supervisor.on_helper_status.call_count, queued)
+            with self.assertRaises(BlockingIOError):
+                pipe.recv(65536)
 
     def test_ending_a_helper_signals_without_waiting_for_it(self):
         loop = mock.Mock()
