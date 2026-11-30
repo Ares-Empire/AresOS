@@ -582,8 +582,8 @@ class MinimalStatusTest(unittest.TestCase):
         essential = b'Package: base\r\nStatus: install ok installed\r\nPriority: optional\r\nEssential:\tyes  \r\nDescription: \xff\r\n continued\r\n'
         required = b'Package: required\nStatus: install ok installed\nEssential: no\nPriority: required\n'
         important = b'Package: important\nStatus: install ok triggers-pending\npRiOrItY: important'
-        optional = b'Package: optional\nPriority: optional\nDescription: detail\n Essential: yes\n'
-        extra = b'Package: extra\nPriority: extra\n'
+        optional = b'Package: optional\nStatus: install ok installed\nPriority: optional\nDescription: detail\n Essential: yes\n'
+        extra = b'Package: extra\nStatus: install ok installed\nPriority: extra\n'
         status = essential + b'\r\n' + optional + b'\n' + required + b'\n' + extra + b'\n' + important
         self.assertEqual(tm.minimal_status(status), (essential + b'\r\n' + required + b'\n' + important, 3, 2))
         self.assertEqual(tm.minimal_status(b''), (b'', 0, 0))
