@@ -65,14 +65,20 @@ The full output includes the trace line numbers for the three commits in each ru
 
 ### Hosted runs
 
-Both dispatches were verified against pushed code head `3e513e9af8d8549be5a388322dd5f0baf5012036`.
+The lead watched every run from a shell loop. The final results are the build on `0a6c0e02` and the regressions on `564aa985`. Since `0a6c0e02`, the code has changed only in test files and in `os/manifest/ci/16/pending-rebind.json`, and the image build doesn't read either.
 
-| Command | Run | Result |
-| --- | --- | --- |
-| `gh workflow run "OS image" --ref pkg/365-home-black -f checks_only=true` | [46337842636](https://github.com/Ares-Empire/AresOS/actions/runs/46337842636) | Pending |
-| `gh workflow run "OS image" --ref pkg/365-home-black -f check_build=build` | [46337845325](https://github.com/Ares-Empire/AresOS/actions/runs/46337845325) | Pending |
+| Command | Run | Head | Result |
+| --- | --- | --- | --- |
+| `checks_only=true` | [46337842636](https://github.com/Ares-Empire/AresOS/actions/runs/46337842636) | `3e513e9a` | **Failed**, 4 of 2,789 tests. All four were main's own failures, which B361 (`053d5ddc`) introduced and PR185 fixed (`57e30664`): `test_checkout_sources` (aresos-desktop's waiting bytes) and `test_aresos_shell_followups.HomeCursorTest` ×3. |
+| `check_build=build` | [46337845325](https://github.com/Ares-Empire/AresOS/actions/runs/46337845325) | `3e513e9a` | Cancelled while pending, replaced by the next pending dispatch. The OS image workflow keeps one running and one pending run per branch. |
+| `checks_only=true` | [46340814681](https://github.com/Ares-Empire/AresOS/actions/runs/46340814681) | `0a6c0e02` | Cancelled while pending, for the same reason. |
+| `check_build=build` | [46340818078](https://github.com/Ares-Empire/AresOS/actions/runs/46340818078) | `0a6c0e02` | **Green**: image build and checks, and the VM session check with review 1's steady-home check. |
+| `checks_only=true` | [46341240387](https://github.com/Ares-Empire/AresOS/actions/runs/46341240387) | `0a6c0e02` | Cancelled while pending, replaced by the run on `2125b686`. |
+| `checks_only=true` | [46346859375](https://github.com/Ares-Empire/AresOS/actions/runs/46346859375) | `2125b686` | **Failed**, 1 of 2,789: `test_aresos_guardian_loop`'s use-home test. Its game count raced the stand-in helper's early world readiness. Fixed in `65e8390f`: the test waits for the game's lifecycle hello. |
+| `checks_only=true` | [46352990908](https://github.com/Ares-Empire/AresOS/actions/runs/46352990908) | `65e8390f` | **Failed**, 1 of 2,789, on a slow runner (2,968 s against about 1,900 s): `test_logout_keeps_its_windows_deadline_when_the_helper_is_recycled`, which allows 3 s. In `564aa985` the loop harness stops an unused native home stand-in from retrying, so the older timing-bound tests run with their earlier process load. |
+| `checks_only=true` | [46358656538](https://github.com/Ares-Empire/AresOS/actions/runs/46358656538) | `564aa985` | **Green**: 2,789 tests, OK (skipped=35), in 2,934 s. |
 
-The lead watches both runs and records the results.
+The brief allowed two dispatches of each kind; this package used two builds and six regressions runs. Three of the regressions dispatches were caused by the workflow's pending-run replacement and by main's own failures; the other two found the loop-test race and the timing load that `65e8390f` and `564aa985` fixed. Mod and Repo privacy ran green on every code push.
 
 ## Not verified
 
@@ -86,6 +92,11 @@ The lead watches both runs and records the results.
 - `linux-hub` read step 2 (part A) as clean on 2026-11-30 and asked to drop `screens_sent`. Commit `543950a4` did so and keeps the last payload per connection.
 - `linux-aresos` read step 3 (`89a0776c..33dd1962`) as clean on 2026-11-30 once the lead's two fixes landed in `bfa94f37`. The guardian test counts three `pidfd_send_signal` calls, and failed signals and releases clear `home_started` to preserve backoff. The unreadable-environ rotation is the known limit from this read.
 - `linux-aresos` read step 4 (part E, `bfa94f37..978d18fb`) as clean on 2026-11-30. Its merge read of the final head follows the hosted runs.
+- Package review 1 (a fresh Opus agent, read-only, at `712581b2`): SAFE with one should-fix, the VM check's single sighting of the home. It also had three nits. The lead fixed the should-fix and nit 1 in `0a6c0e02` and added nit 2 to the hung-home known limit. Review 2, the same reviewer rechecking the fix: SAFE. ([REVIEW-1.md](REVIEW-1.md), [REVIEW-2.md](REVIEW-2.md))
+- After review 2, the lead made the following test-only and manifest changes:
+  - merged main with PR185 (`551df169`);
+  - recorded this branch's aresos-desktop bytes with `rebind.py pending` (`2125b686`);
+  - made the two guardian loop test fixes (`65e8390f`, `564aa985`).
 
 ## JUDGMENT-CALL
 
