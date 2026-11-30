@@ -1,62 +1,246 @@
 #!/usr/bin/bash
+# The pinned host tools of every hosted job, from one dated Ubuntu snapshot (os/ci/toolchain.json).
+#
+#   install-tools.sh                      install them
+#   install-tools.sh prove MIRROR STATE   prove a mirror without installing anything
+#
+# Two routes serve the same pinned bytes (package 367):
+# - network: the snapshot server itself;
+# - mirror: a copy of exactly the needed files, which the job's fetch step downloaded as a workflow
+#   artifact and which apt reads as a local file: source.
+# The copy is untrusted storage, like the network. On both routes apt checks every index against the
+# Ubuntu keyring and every package against its index, and the three InRelease files must be the ones
+# toolchain.json pins. No route sets trusted=yes or allows an unauthenticated file.
+#
+# The route is decided before the first package is installed and never changes afterwards. A mirror
+# must first pass a download-only proof of every apt call below, in apt state of its own. If it does
+# not, the install uses the network and evidence/toolchain-route.txt says why. Once a real install has
+# begun, any failure fails the job, so the route line is always the whole truth (brief review 1, M1).
 set -euo pipefail
 
-# Isolate APT from the runner's mutable Ubuntu and third-party repositories.
-directory="$PWD/.work/apt"
-mkdir -p "$directory/lists/partial"
-repository=$(jq -r .repository os/ci/toolchain.json)
-while read -r suite; do
-    printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] %s %s main universe restricted multiverse\n' "$repository" "$suite"
-    printf 'deb-src [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg check-valid-until=no] %s %s main universe restricted multiverse\n' "$repository" "$suite"
-done < <(jq -r '.suites[]' os/ci/toolchain.json) > "$directory/sources.list"
-printf 'Package: *\nPin: release o=Ubuntu\nPin-Priority: 1001\n' > "$directory/preferences"
-# A job may ask for more patience with the snapshot mirror (package 27's release
-# job does); every other job keeps three retries and apt's own timeouts.
-retries=${ARESOS_APT_RETRIES:-3}
-[[ $retries =~ ^[0-9]+$ ]]
-options=(-o Acquire::Retries="$retries" -o "Dir::Etc::sourcelist=$directory/sources.list" -o Dir::Etc::sourceparts=-
-         -o "Dir::State::lists=$directory/lists" -o "Dir::Etc::preferences=$directory/preferences"
-         -o Dir::Etc::preferencesparts=-)
-if [[ -n ${ARESOS_APT_TIMEOUT:-} ]]; then
-    [[ $ARESOS_APT_TIMEOUT =~ ^[0-9]+$ ]]
-    options+=(-o Acquire::http::Timeout="$ARESOS_APT_TIMEOUT" -o Acquire::https::Timeout="$ARESOS_APT_TIMEOUT")
-fi
-sudo apt-get "${options[@]}" update
-packages=()
-names=()
-while IFS=$'\t' read -r package version; do
-    candidate=$(apt-cache "${options[@]}" policy "$package" | awk '/Candidate:/ {print $2}')
-    test "$candidate" = "$version"
-    packages+=("$package=$version")
-    names+=("$package")
-done < <(jq -r '.packages | to_entries[] | [.key, .value] | @tsv' os/ci/toolchain.json)
-printf '%s\n' "${packages[@]}" | tee evidence/toolchain-packages.txt
-sudo apt-get "${options[@]}" install -y --allow-downgrades "${packages[@]}"
-# Reinstall even preinstalled packages so the tools/firmware bytes come from
-# the signed dated archive, rather than trusting the mutable runner image.
-sudo apt-get "${options[@]}" install -y --reinstall "${packages[@]}"
-cp os/ci/toolchain.json evidence/toolchain.json
-cp "$directory/sources.list" evidence/toolchain-sources.list
-apt-cache "${options[@]}" policy > evidence/toolchain-policy.txt
-dpkg-query -W > evidence/host-packages.txt
-dpkg-query -W -f='${Package} ${Version}\n' "${names[@]}" > evidence/toolchain-installed.txt
-for package in "${packages[@]}"; do
-    apt-cache "${options[@]}" show "$package"
-done > evidence/toolchain-package-metadata.txt
-sha256sum /usr/bin/podman /usr/bin/skopeo /usr/bin/qemu-system-x86_64 /usr/bin/qemu-img /usr/bin/qemu-nbd \
-    /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd > evidence/toolchain-sha256.txt
-{
-    printf 'ImageOS=%s\nImageVersion=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
-    uname -a
-    modinfo kvm || true
-    modinfo nbd || true
-} > evidence/host-platform.txt
+tool=(python3 -B os/ci/toolchain_mirror.py)
+config=os/ci/toolchain.json
 
-# Use the patched source for the exact installed binary, authenticated by the
-# same dated Ubuntu indexes. This downloads/extracts source, never builds it.
-sudo apt-get "${options[@]}" install -y --no-install-recommends dpkg-dev python3-yaml
-source_directory="$PWD/.work/edk2-source"
-mkdir -p "$source_directory"
-source_version=$(dpkg-query -W -f='${source:Version}' ovmf)
-(cd "$source_directory"; apt-get "${options[@]}" source "edk2=$source_version")
-python3 os/ci/firmware_contract.py "$source_directory"
+# Only the fill job sets ARESOS_APT_PATIENCE (minutes): a failed fetch from the snapshot server is then
+# tried again until that time is up, and every install downloads first, so no dpkg call is repeated.
+# apt keeps the files it has, resumes partial ones and verifies them all.
+deadline=
+if [[ -n ${ARESOS_APT_PATIENCE:-} ]]; then
+    if [[ ! $ARESOS_APT_PATIENCE =~ ^[0-9]+$ ]]; then echo 'ARESOS_APT_PATIENCE must be a number' >&2; exit 2; fi
+    deadline=$(( $(date +%s) + ARESOS_APT_PATIENCE * 60 ))
+fi
+
+patient() {
+    until "$@"; do
+        if [[ -z $deadline || $(date +%s) -ge $deadline ]]; then return 1; fi
+        echo 'A fetch from the snapshot server failed; trying again in 30 seconds'
+        sleep 30
+    done
+}
+
+# prepare ROUTE STATE [MIRROR]: apt's options for a route, with apt state and an archives directory of
+# its own. apt takes a .deb that already lies in its archives directory by name and size, unhashed, so
+# no route and no proof ever reuses one.
+prepare() {
+    local route=$1
+    state=$2
+    if [[ -e $state ]]; then echo "apt state $state exists already" >&2; exit 2; fi
+    mkdir -p "$state/lists/partial" "$state/cache/archives/partial"
+    if [[ $route == mirror ]]; then
+        "${tool[@]}" sources mirror "$3" > "$state/sources.list"
+    else
+        "${tool[@]}" sources network > "$state/sources.list"
+    fi
+    printf 'Package: *\nPin: release o=Ubuntu\nPin-Priority: 1001\n' > "$state/preferences"
+    # A job may ask for more patience with the snapshot server (package 27's release
+    # job does); every other job keeps three retries and apt's own timeouts.
+    retries=${ARESOS_APT_RETRIES:-3}
+    if [[ ! $retries =~ ^[0-9]+$ ]]; then echo 'ARESOS_APT_RETRIES must be a number' >&2; exit 2; fi
+    # Isolate apt from the runner's mutable Ubuntu and third-party repositories: the sources, the
+    # preferences, the lists and the package cache are ours, and phased updates always count, whatever a
+    # later runner image configures.
+    options=(-o Acquire::Retries="$retries" -o "Dir::Etc::sourcelist=$state/sources.list" -o Dir::Etc::sourceparts=-
+             -o "Dir::State::lists=$state/lists" -o "Dir::Etc::preferences=$state/preferences"
+             -o Dir::Etc::preferencesparts=- -o "Dir::Cache=$state/cache/"
+             -o "Dir::Cache::archives=$state/cache/archives/" -o APT::Keep-Downloaded-Packages=true
+             -o APT::Get::Always-Include-Phased-Updates=true)
+    if [[ -n ${ARESOS_APT_TIMEOUT:-} ]]; then
+        if [[ ! $ARESOS_APT_TIMEOUT =~ ^[0-9]+$ ]]; then echo 'ARESOS_APT_TIMEOUT must be a number' >&2; exit 2; fi
+        options+=(-o Acquire::http::Timeout="$ARESOS_APT_TIMEOUT" -o Acquire::https::Timeout="$ARESOS_APT_TIMEOUT")
+    fi
+    if [[ $route == mirror ]]; then
+        # Copy the source files out of the mirror instead of linking into it: the mirror is removed afterwards.
+        options+=(-o Acquire::Source-Symlinks=false)
+    fi
+}
+
+# after_update RECORD: what must hold after every `apt-get update`, before anything is resolved from its lists.
+after_update() {
+    # apt's own copies of InRelease must be the pinned files: any genuine Ubuntu InRelease for these
+    # suites, older or newer, passes the keyring.
+    "${tool[@]}" pins lists "$state/lists" | tee -a "$1"
+    # Only Packages and Sources are index targets. apt ignores a misspelled source option silently.
+    local targets
+    targets=$(apt-get "${options[@]}" indextargets | sed -n 's/^Created-By: //p' | sort -u | tr '\n' ' ')
+    if [[ $targets != 'Packages Sources ' ]]; then echo "unexpected index targets: $targets" >&2; exit 1; fi
+    packages=()
+    names=()
+    local package version candidate
+    while IFS=$'\t' read -r package version; do
+        candidate=$(apt-cache "${options[@]}" policy "$package" | awk '/Candidate:/ {print $2}')
+        if [[ $candidate != "$version" ]]; then
+            echo "E: $package: the candidate is '$candidate', not the pinned $version" >&2
+            exit 1
+        fi
+        packages+=("$package=$version")
+        names+=("$package")
+    done < <(jq -r '.packages | to_entries[] | [.key, .value] | @tsv' "$config")
+    if [[ ${#packages[@]} -eq 0 ]]; then echo 'toolchain.json names no packages' >&2; exit 1; fi
+}
+
+# prove MIRROR STATE: every apt call of the install, download-only, against MIRROR. Nothing is installed.
+# apt hashes each file it would use where it lies. The fill job proves a new mirror with this, and the
+# install proves a fetched one with it before it trusts the mirror with the first real install.
+prove() {
+    local tested=$1 edk2
+    prepare mirror "$2" "$tested"
+    stage() { echo "$1" > "$state/stage"; echo "PROOF STAGE $1"; }
+    if [[ -n ${ARESOS_TOOLCHAIN_STATUS:-} ]]; then
+        # The fill job resolves against the package state from before its own network install.
+        options+=(-o "Dir::State::status=$ARESOS_TOOLCHAIN_STATUS")
+    fi
+    stage pins
+    "${tool[@]}" pins mirror "$tested" | tee "$state/inrelease.txt"
+    stage update
+    sudo apt-get "${options[@]}" update --error-on=any
+    stage lists
+    after_update "$state/inrelease.txt"
+    apt-cache "${options[@]}" policy "${names[@]}" > "$state/pinned-policy.txt"
+    stage download
+    proof_install() {
+        apt-get "${options[@]}" install --print-uris -y "$@" >> "$state/uris.txt"
+        sudo apt-get "${options[@]}" install --download-only -y "$@"
+    }
+    proof_install --allow-downgrades "${packages[@]}"
+    proof_install --reinstall "${packages[@]}"
+    proof_install --no-install-recommends dpkg-dev python3-yaml
+    # The install asks for the source of the ovmf it installed; firmware_contract.py requires that to be
+    # the pinned ovmf version.
+    edk2="edk2=$(jq -r .packages.ovmf "$config")"
+    mkdir "$state/source"
+    (
+        cd "$state/source"
+        apt-get "${options[@]}" source --print-uris "$edk2" >> "$state/uris.txt"
+        apt-get "${options[@]}" source --download-only "$edk2"
+    )
+    stage used
+    "${tool[@]}" used "$tested" "$state/uris.txt" > "$state/used.txt"
+    stage passed
+}
+
+# One of the install's dpkg calls. With the fill job's patience its downloads come first.
+real_install() {
+    if [[ -n $deadline ]]; then patient sudo apt-get "${options[@]}" install --download-only "$@"; fi
+    sudo apt-get "${options[@]}" install "$@"
+}
+
+install_tools() {
+    local work="$PWD/.work/apt" fetched="$PWD/.work/toolchain-fetch" mirror="$PWD/.work/toolchain-mirror"
+    local route=network reason='' opened='' line
+    mkdir -p evidence "$work"
+    if [[ ${ARESOS_TOOLCHAIN_ROUTE:-} == network ]]; then
+        reason='this job installs from the snapshot server on purpose'
+    elif [[ -n ${ARESOS_TOOLCHAIN_ROUTE:-} ]]; then
+        echo 'ARESOS_TOOLCHAIN_ROUTE can only be "network"' >&2
+        exit 2
+    elif opened=$("${tool[@]}" open "$fetched" "$mirror"); then
+        # A candidate passed the strict readers, its manifest and the pins. Now it must serve every apt call.
+        if bash "$0" prove "$mirror" "$work/proof" > evidence/toolchain-mirror-proof.txt 2>&1; then
+            route=mirror
+            cp "$mirror/manifest.json" evidence/toolchain-mirror-manifest.json
+            cp "$work/proof/used.txt" evidence/toolchain-mirror-used.txt
+        else
+            reason="the mirror's proof failed at $(cat "$work/proof/stage" 2>/dev/null || echo start): $(
+                grep -E '^(E:|Err:|InRelease pin check refused|refused:)' evidence/toolchain-mirror-proof.txt \
+                    | tail -n 1 | tr -cd '\40-\176' | cut -c1-300 || true)"
+            # A mirror that passed its manifest and still fails is damaged or a decoy: show it on the run page.
+            echo "::warning title=Tool mirror refused::$reason"
+            rm -rf "$mirror"
+        fi
+        sudo rm -rf "$work/proof"
+    else
+        reason=${opened:-the mirror could not be opened (see the log above)}
+    fi
+    rm -rf "$fetched"/candidate-*.zip
+    if [[ $route == mirror ]]; then
+        line="route=mirror $opened"
+    else
+        line="route=network reason=$reason"
+    fi
+    # The route line is written before the first install and is never changed. Release and dry-run jobs
+    # show with it whether the mirror served them.
+    {
+        printf 'snapshot=%s\n' "$(jq -r .repository "$config")"
+        printf 'mirror_artifact_name=%s\n' "$("${tool[@]}" name)"
+        printf '%s\n' "$line"
+    } > evidence/toolchain-route.txt
+    echo "::notice title=Tool route::$line"
+
+    prepare "$route" "$work/$route" "$mirror"
+    : > evidence/toolchain-inrelease.txt
+    if [[ $route == mirror ]]; then
+        "${tool[@]}" pins mirror "$mirror" | tee -a evidence/toolchain-inrelease.txt
+    fi
+    # An incomplete update fails (--error-on=any): apt alone only warns about an index it could not fetch.
+    patient sudo apt-get "${options[@]}" update --error-on=any
+    after_update evidence/toolchain-inrelease.txt
+    apt-cache "${options[@]}" policy "${names[@]}" > evidence/toolchain-pinned-policy.txt
+    printf '%s\n' "${packages[@]}" | tee evidence/toolchain-packages.txt
+    real_install -y --allow-downgrades "${packages[@]}"
+    # Reinstall even preinstalled packages so the tools/firmware bytes come from
+    # the signed dated archive, rather than trusting the mutable runner image.
+    real_install -y --reinstall "${packages[@]}"
+    cp "$config" evidence/toolchain.json
+    # On the mirror route these are file: lines; toolchain-route.txt names the snapshot they stand for.
+    cp "$state/sources.list" evidence/toolchain-sources.list
+    apt-cache "${options[@]}" policy > evidence/toolchain-policy.txt
+    dpkg-query -W > evidence/host-packages.txt
+    dpkg-query -W -f='${Package} ${Version}\n' "${names[@]}" > evidence/toolchain-installed.txt
+    local package
+    for package in "${packages[@]}"; do
+        apt-cache "${options[@]}" show "$package"
+    done > evidence/toolchain-package-metadata.txt
+    sha256sum /usr/bin/podman /usr/bin/skopeo /usr/bin/qemu-system-x86_64 /usr/bin/qemu-img /usr/bin/qemu-nbd \
+        /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd > evidence/toolchain-sha256.txt
+    {
+        printf 'ImageOS=%s\nImageVersion=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+        uname -a
+        modinfo kvm || true
+        modinfo nbd || true
+    } > evidence/host-platform.txt
+
+    # Use the patched source for the exact installed binary, authenticated by the
+    # same dated Ubuntu indexes. This downloads/extracts source, never builds it.
+    real_install -y --no-install-recommends dpkg-dev python3-yaml
+    local source_directory="$PWD/.work/edk2-source" source_version
+    mkdir -p "$source_directory"
+    source_version=$(dpkg-query -W -f='${source:Version}' ovmf)
+    (
+        cd "$source_directory"
+        if [[ -n $deadline ]]; then patient apt-get "${options[@]}" source --download-only "edk2=$source_version"; fi
+        apt-get "${options[@]}" source "edk2=$source_version"
+    )
+    python3 os/ci/firmware_contract.py "$source_directory"
+    # The image job measures its disk right after this script.
+    rm -rf "$mirror"
+}
+
+main() {
+    case ${1:-install}/$# in
+        install/0|install/1) install_tools ;;
+        prove/3) prove "$(realpath "$2")" "$(realpath -m "$3")" ;;
+        *) echo 'usage: install-tools.sh [install] | install-tools.sh prove MIRROR STATE' >&2; exit 2 ;;
+    esac
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi
