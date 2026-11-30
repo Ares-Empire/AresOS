@@ -241,6 +241,15 @@ HELPER_KILL_WAIT = 1.0
 # queued packet charged well over 200 bytes) holds a few hundred at most, so one call still drains every backlog
 # before a recycle is judged, and a helper that writes without end cannot hold the loop (the selector wakes again).
 HELPER_DRAIN_PACKETS = 1024
+HOME_PROGRAM = '/usr/libexec/aresos-home'
+HOME_UNIT = 'aresos-home.scope'
+HOME_LAYER = '/usr/lib64/libgtk4-layer-shell.so.0'
+HOME_VENDORS = {'__EGL_VENDOR_LIBRARY_FILENAMES': '/usr/share/glvnd/egl_vendor.d/50_mesa.json',
+                'VK_DRIVER_FILES': '/usr/share/vulkan/icd.d/intel_icd.x86_64.json'}
+HOME_RESTART = (2.0, 10.0, 30.0, 60.0)
+HOME_HEALTHY = 60.0
+HOME_SCOPE_WAIT = 10.0
+HOME_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
 # The game's memory, from package 41's measurements (reviews/41-home-memory/REPORT.md; brief 23d). The live heap
 # after GC was about 250 to 410 MiB, so a 1024 MiB ceiling leaves about 2.5 times it. MEMORY_HIGH is the game scope's
 # soft target. Its worst case is about 1.85 GiB of anonymous memory: a full 1 GiB heap (no run reached it) plus the
@@ -1117,6 +1126,14 @@ def session_environment(environ):
     return env
 
 
+def home_command():
+    command = [SYSTEMD_RUN, '--user', '--scope', '--quiet', '--collect', '--slice=aresos.slice',
+               f'--unit={HOME_UNIT}', '--property=MemoryHigh=640M', '--']
+    if os.path.isfile(HOME_LAYER):
+        command += ['/usr/bin/env', f'LD_PRELOAD={HOME_LAYER}']
+    return command + [HOME_PROGRAM]
+
+
 def game_environment(instance, nonce, nvidia):
     """What the wrapper adds to the game's environment (B1's launch identity, the GPU choice)."""
     env = {'ARESOS_DESKTOP_INSTANCE': instance, 'ARESOS_LAUNCH_NONCE': nonce, LIFECYCLE_GATE: '1',
@@ -1598,6 +1615,9 @@ class Supervisor:
         self.helper_slow = False
         self.helper_restart_at = None
         self.helper_kill_at = None
+        self.home_due = self.home_step_by = None
+        self.home_step = self.home_child = self.home_started = None
+        self.home_ends = 0
         self.view = None
         # The startup cover (package 23b): whether one is up, and when stopped covers get SIGKILL.
         self.cover = False
@@ -2591,6 +2611,78 @@ class Supervisor:
         if self.state is not None:
             self.begin()
 
+    # -- the native home
+
+    def home_wanted(self):
+        return not self.labwc_gone and self.session_over is None and self.state != STOPPING
+
+    def home_environment(self):
+        env = session_environment(self.environ)
+        env.pop('LD_PRELOAD', None)
+        return env
+
+    def start_home_step(self, step, command, env, timeout):
+        child = self.runner.start_home_step(step, command, env)
+        self.home_step, self.home_child = step, child
+        self.home_step_by = self.clock() + timeout
+
+    def launch_home(self):
+        if not self.home_wanted():
+            self.home_due = self.clock()
+            return
+        env = self.home_environment()
+        env.update(HOME_VENDORS, ARESOS_DESKTOP_INSTANCE=self.instance, ARESOS_VIEW_TOKEN=self.view_token)
+        try:
+            self.start_home_step('launch', home_command(), env, HOME_SCOPE_WAIT)
+        except HOME_ERRORS as error:
+            self.home_ended(f'could not start ({type(error).__name__})')
+            return
+        self.home_started = self.clock()
+        LOG.info('started the native home scope')
+
+    def clear_home_step(self):
+        self.home_step = self.home_step_by = None
+
+    def home_ended(self, reason):
+        now = self.clock()
+        if self.home_started is not None and now - self.home_started >= HOME_HEALTHY:
+            self.home_ends = 0
+        self.home_started = self.home_child = None
+        self.clear_home_step()
+        delay = HOME_RESTART[min(self.home_ends, len(HOME_RESTART) - 1)]
+        self.home_ends += 1
+        self.home_due = now + delay
+        LOG.warning('the native home %s; retry in %g s', reason, delay)
+
+    def on_home_child(self, child, code):
+        if child is self.home_child:
+            self.home_ended(f'ended ({describe_status(code)})')
+
+    def home_step_timeout(self):
+        child = self.home_child
+        # The pidfd may have become ready since the selector last polled.
+        code = child.poll()
+        if code is not None:
+            self.on_home_child(child, code)
+            return
+        self.clear_home_step()
+        reason = 'scope start timed out'
+        try:
+            if self.runner.home_process_matches(child.pid):
+                return
+        except HOME_ERRORS as error:
+            reason += f' ({type(error).__name__})'
+        self.home_ended(self.kill_home_step(child, reason))
+
+    def kill_home_step(self, child, reason):
+        try:
+            child.kill()
+        except ProcessLookupError:
+            pass
+        except HOME_ERRORS as error:
+            reason += f'; SIGKILL failed ({type(error).__name__})'
+        return reason
+
     # -- time
 
     def pending(self):
@@ -2608,6 +2700,8 @@ class Supervisor:
             items.append((self.helper_beat_at, self.beat_helper))
         if self.helper_first_ack is not None and self.helper_failures:
             items.append((self.helper_first_ack + HELPER_HEALTHY, self.clear_helper_failures))
+        if self.home_step_by is not None:
+            items.append((self.home_step_by, self.home_step_timeout))
         if self.cover_kill_at is not None:
             items.append((self.cover_kill_at, self.kill_covers))
         if self.black_end_at is not None:
@@ -3874,6 +3968,14 @@ def set_parent_death_signal(signum):
         raise OSError(ctypes.get_errno(), 'prctl(PR_SET_PDEATHSIG) failed')
 
 
+def die_with_parent(parent):
+    def install():
+        set_parent_death_signal(signal.SIGKILL)
+        if os.getppid() != parent:
+            os._exit(1)
+    return install
+
+
 def labwc_problem(pid, runtime, proc='/proc'):
     """Why the process LABWC_PID names is not this session's labwc, or None when it is (3.2): it is named labwc, it
     has our uid, and its environment has this supervisor's XDG_RUNTIME_DIR. ProcessLookupError: no such process."""
@@ -3915,6 +4017,7 @@ def kill_and_leave(process, what):
 class Runner:
     """Real processes. Each child gets a pidfd in the loop's selector; the helper's status pipe too."""
     real = True
+    home_cmdline = (b'/usr/bin/python3', os.fsencode(HOME_PROGRAM))
 
     def __init__(self, paths, loop):
         self.paths = paths
@@ -3936,13 +4039,6 @@ class Runner:
         return self.helper is not None and self.helper.poll() is None
 
     def start_helper(self, instance, env):
-        supervisor_pid = os.getpid()
-
-        def die_with_supervisor():
-            set_parent_death_signal(signal.SIGKILL)
-            if os.getppid() != supervisor_pid:
-                os._exit(1)
-
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         process = None
         try:
@@ -3950,7 +4046,7 @@ class Runner:
                 fd = child.fileno()
                 env = dict(env, ARESOS_DESKTOP_INSTANCE=instance, ARESOS_SHELL_STATUS_FD=str(fd))
                 process = subprocess.Popen([HELPER], env=env, pass_fds=(fd,), stdin=subprocess.DEVNULL,
-                                           preexec_fn=die_with_supervisor)
+                                           preexec_fn=die_with_parent(os.getpid()))
             self.loop.watch_helper(process, parent)
         except OSError:
             if process is not None:
@@ -3998,6 +4094,43 @@ class Runner:
                 self.helper_ending = None
                 if process.poll() is None:
                     process.kill()
+
+    # the native home and its scope commands
+    def start_home_step(self, step, command, env):
+        launch = step == 'launch'
+        process = subprocess.Popen(command, env=env, cwd=self.paths.home, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE if step == 'query' else subprocess.DEVNULL,
+                                   close_fds=True, start_new_session=launch,
+                                   preexec_fn=None if launch else die_with_parent(os.getpid()))
+        try:
+            if process.stdout is not None:
+                os.set_blocking(process.stdout.fileno(), False)
+            self.loop.watch_child('home-child', process)
+        except HOME_ERRORS:
+            try:
+                process.kill()
+            finally:
+                if process.stdout is not None:
+                    process.stdout.close()
+            raise
+        return process
+
+    def home_process_matches(self, pid, group=None):
+        if self.real:
+            cgroup = self.home_proc(pid, 'cgroup')
+            groups = [line[3:] for line in cgroup.splitlines() if line.startswith(b'0::')]
+            if len(groups) != 1 or not groups[0].endswith(os.fsencode(f'/aresos.slice/{HOME_UNIT}')):
+                return False
+            if group is not None and groups[0] != os.fsencode(group):
+                return False
+        return self.home_proc(pid, 'cmdline') == b'\0'.join((*self.home_cmdline, b''))
+
+    def home_proc(self, pid, name, bound=4096):
+        with open(f'/proc/{pid}/{name}', 'rb') as source:
+            data = source.read(bound + 1)
+        if len(data) > bound:
+            raise ValueError('oversized home process record')
+        return data
 
     # Prism
     def start_prism(self, command, env):
@@ -4618,6 +4751,17 @@ class Loop:
         elif self.runner.helper_ending is not None and process is self.runner.helper_ending[0]:
             self.runner.helper_ending = None
 
+    def on_home_child(self, key, process):
+        code = process.poll()
+        if code is None:
+            return
+        self.forget_fd(key.fd)
+        try:
+            self.supervisor.on_home_child(process, code)
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+
     def drain_helper(self, pipe):
         key = self.selector.get_key(pipe)
         self.on_helper_status(key, key.data[1])
@@ -4711,8 +4855,10 @@ class Loop:
         # only this process's ends of its pipes close.
         for key in list(self.selector.get_map().values()):
             kind, data = key.data
-            if kind == 'helper':
-                self.forget_fd(key.fd)  # a recycled helper may still be exiting after SIGKILL
+            if kind in ('helper', 'home-child'):
+                self.forget_fd(key.fd)
+                if kind == 'home-child' and data.stdout is not None:
+                    data.stdout.close()
             elif kind == 'peer':
                 data.sock.close()
             elif kind == 'prism-output':
