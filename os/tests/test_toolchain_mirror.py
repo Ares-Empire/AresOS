@@ -812,6 +812,11 @@ def refuse(text):
 fetching = '--print-uris' not in rest
 # Like apt (hosted run 46449878020): a proof's install, --print-uris or --download-only, records auto/manual marks.
 # On the mirror route that must go to the proof's own copy, never the runner's /var/lib/apt/extended_states.
+# Like apt against the minimal status (hosted fill 46495645329): dpkg-dev pulls in packages whose exact base
+# dependency the runner has newer, so apt plans a downgrade, which -y refuses without --allow-downgrades.
+if (options.get('Dir::State::status', '').endswith('minimal-status') and rest[0] == 'install' and 'dpkg-dev' in rest
+        and ('--download-only' in rest or '--print-uris' in rest) and '--allow-downgrades' not in rest):
+    refuse('Packages were downgraded and -y was used without --allow-downgrades.')
 # Like apt on a runner whose image carries a newer version of a pinned package (CodeRabbit on PR190): a download-only
 # --reinstall of the pinned version plans a downgrade, which -y refuses without --allow-downgrades.
 if (os.environ.get('FAKE_NEWER_INSTALLED') and rest[0] == 'install' and '--reinstall' in rest
@@ -1185,6 +1190,18 @@ class FillScriptTest(StandIns):
                                         FAKE_STATUS=str(self.status), FAKE_CLOSURE_ARCHIVES=str(self.closure), **environment)
         return result, calls, dict(line.split('=', 1) for line in self.output.read_text().splitlines())
 
+    def test_only_the_minimal_status_passes_allow_a_base_downgrade(self):
+        # Fill 46495645329: the closure pass and the minimal-status proofs allow the dpkg-dev call's downgrade. The
+        # runner-status proof and a consumer's install keep the guard, so they predict the real install.
+        result, calls, _ = self.fill('fill')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dpkg_dev = [call for call in calls if call[1] == 'install' and 'dpkg-dev' in call]
+        self.assertTrue(any('--allow-downgrades' in call for call in dpkg_dev), dpkg_dev)
+        self.assertTrue(any('--allow-downgrades' not in call for call in dpkg_dev), dpkg_dev)
+        script = (ROOT / 'os/ci/install-tools.sh').read_text()
+        self.assertIn("install_tools() {\n    # The fill's minimal-status learning only; a consumer's install never allows a base downgrade.\n"
+                      "    unset ARESOS_TOOLCHAIN_MINIMAL\n", script)
+
     def test_a_broken_minimal_status_stops_the_fill_before_any_apt_call(self):
         self.status.write_text('Package: e2fsprogs\nStatus: install ok installed\nPriority: required\n'
                                'Depends: libext2fs2t64 (>= 1.47) | missing\n')
@@ -1206,7 +1223,9 @@ class FillScriptTest(StandIns):
         self.assertEqual([call for call in calls if call[0] == 'closure' and call[1] != 'indextargets'], [
             ['closure', 'install', '--download-only', '-y', '--allow-downgrades', *packages],
             ['closure', 'install', '--download-only', '-y', '--reinstall', '--allow-downgrades', *packages],
-            ['closure', 'install', '--download-only', '-y', '--no-install-recommends', 'dpkg-dev', 'python3-yaml'],
+            # Against the minimal status this call may downgrade a base package; it only downloads (fill 46495645329).
+            ['closure', 'install', '--download-only', '-y', '--no-install-recommends', '--allow-downgrades', 'dpkg-dev',
+             'python3-yaml'],
         ])
         seeded = self.work / '.work/toolchain-fill/closure/cache/archives' / pathlib.Path(DEB).name
         original = self.work / '.work/apt/network/cache/archives' / seeded.name

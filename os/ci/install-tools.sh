@@ -143,12 +143,19 @@ download_package_state() {
 }
 
 # Both download-only passes resolve against an unchanged dpkg status across all three calls.
+# ARESOS_TOOLCHAIN_MINIMAL (the fill only: the closure pass and the minimal-status proofs) also allows a downgrade
+# in the dpkg-dev call. Against the minimal status, dpkg-dev pulls in packages such as perl at the snapshot's
+# version, whose exact base dependency (perl-base) the runner has newer, so apt plans a downgrade (hosted fill
+# 46495645329). These passes only download and learn. A consumer's proof and its real install keep the guard, so
+# a runner that would need that downgrade still fails honestly.
 download_installs() {
+    local base_downgrades=()
+    if [[ ${ARESOS_TOOLCHAIN_MINIMAL:-} == 1 ]]; then base_downgrades=(--allow-downgrades); fi
     "$@" --allow-downgrades "${packages[@]}"
     # A runner may still have a newer version than the pin here. The real reinstall has already
     # downgraded it in the first install, so its call keeps the downgrade guard.
     "$@" --reinstall --allow-downgrades "${packages[@]}"
-    "$@" --no-install-recommends dpkg-dev python3-yaml
+    "$@" --no-install-recommends "${base_downgrades[@]}" dpkg-dev python3-yaml
 }
 
 # prove MIRROR STATE: every apt call of the install, download-only, against MIRROR. Nothing is installed.
@@ -202,7 +209,7 @@ learn_closure() {
     # The saved runner status lets the dependency listing include providers that the reduction dropped.
     LC_ALL=C apt-cache "${options[@]}" -o "Dir::State::status=$runner_status" depends --important --recurse "${packages[@]}" \
         | "${tool[@]}" dropped-deps "$runner_status" "$status_file" | tee -a evidence/toolchain-fill.txt
-    download_installs patient sudo apt-get "${options[@]}" install --download-only -y
+    ARESOS_TOOLCHAIN_MINIMAL=1 download_installs patient sudo apt-get "${options[@]}" install --download-only -y
 }
 
 # indexes LISTS DEST: the fill only. A mirror serves each index compressed, byte for byte as the snapshot
@@ -232,6 +239,8 @@ real_install() {
 }
 
 install_tools() {
+    # The fill's minimal-status learning only; a consumer's install never allows a base downgrade.
+    unset ARESOS_TOOLCHAIN_MINIMAL
     local work="$PWD/.work/apt" fetched="$PWD/.work/toolchain-fetch" mirror="$PWD/.work/toolchain-mirror"
     local route=network reason='' opened='' line
     mkdir -p evidence "$work"

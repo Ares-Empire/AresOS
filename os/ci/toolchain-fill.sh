@@ -42,7 +42,10 @@ ask_for_upload() {
 
 prove_pool() {
     local label=$1 proof=$2 log=$3
-    if ! ARESOS_TOOLCHAIN_STATUS="$work/$label" bash os/ci/install-tools.sh prove "$mirror" "$proof" > "$log" 2>&1; then
+    local minimal=
+    if [[ $label == minimal-status ]]; then minimal=1; fi
+    if ! ARESOS_TOOLCHAIN_MINIMAL=$minimal ARESOS_TOOLCHAIN_STATUS="$work/$label" \
+            bash os/ci/install-tools.sh prove "$mirror" "$proof" > "$log" 2>&1; then
         echo "the $label proof failed at $(cat "$proof/stage" 2>/dev/null || echo start); see $log" | tee -a evidence/toolchain-fill.txt
         return 1
     fi
@@ -121,7 +124,7 @@ if curl -sS --fail --max-time 60 --retry 3 -o "$work/other/InRelease" \
         echo "gpgv did not accept today's live noble-updates InRelease: $(tail -n 1 "$work/other/gpgv.txt")"
     fi | tee -a evidence/toolchain-fill.txt
 fi
-ARESOS_TOOLCHAIN_STATUS="$work/minimal-status" "${tool[@]}" negative "$mirror" "$work/negative" \
+ARESOS_TOOLCHAIN_MINIMAL=1 ARESOS_TOOLCHAIN_STATUS="$work/minimal-status" "${tool[@]}" negative "$mirror" "$work/negative" \
     evidence/toolchain-negative-proof.json "${other[@]}" | tee -a evidence/toolchain-fill.txt
 mkdir evidence/toolchain-negative-logs
 cp "$work"/negative/*.log evidence/toolchain-negative-logs/
