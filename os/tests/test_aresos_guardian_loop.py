@@ -58,6 +58,10 @@ HARNESS = textwrap.dedent('''\
         [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
     desktop.game_scope = lambda launch_id: []
     desktop.Runner.real = False
+    if not (Path(config['control']) / 'home-enabled').exists():
+        # Package 365: where a test doesn't use the native home, its stand-in fails at once. Keep it from retrying
+        # every few seconds, so the older timing-bound tests run with the process load they had before the home.
+        desktop.HOME_RESTART = (3600.0,)
     for name, value in config['numbers'].items():
         setattr(desktop, name, value)
     paths = desktop.Paths(os.environ['HOME'], os.environ['XDG_RUNTIME_DIR'], config['share'])
