@@ -3223,6 +3223,40 @@ class NativeHomeTest(Base):
                 self.assertEqual(sup.home_ends, 0)
                 self.assert_logs_clean(sup)
 
+    def test_failed_rotation_signals_and_releases_keep_backing_off(self):
+        # linux-aresos's read of step 3 (2026-11-30): adoption counts a home as healthy, but a SIGTERM, a SIGKILL or a
+        # pidfd release that fails is no healthy run, so a second failure waits 10 s instead of 2 s again.
+        for case in ('sigterm', 'sigkill', 'release'):
+            with self.subTest(case=case):
+                sup = self.start(FakeRunner())
+                delays = []
+                for attempt in range(2):
+                    if attempt:
+                        self.advance(delays[-1])
+                        sup.tick()
+                        self.assertEqual(sup.home_step, 'query')
+                    self.active_scope(sup)
+                    self.runner.home_token = None
+                    if case == 'sigterm':
+                        with mock.patch.object(self.runner, 'signal_home', side_effect=PermissionError):
+                            self.answer(sup)
+                    else:
+                        self.answer(sup)
+                        self.assertTrue(sup.home_rotating)
+                        if case == 'sigkill':
+                            self.advance(desktop.HOME_KILL_WAIT)
+                            with mock.patch.object(self.runner, 'signal_home', side_effect=PermissionError):
+                                sup.tick()
+                        else:
+                            with mock.patch.object(self.runner, 'unwatch_home', side_effect=OSError):
+                                sup.on_home_pidfd(self.HOME_PID)
+                    self.assertIsNone(sup.home_pidfd)
+                    self.assertFalse(sup.home_rotating)
+                    delays.append(sup.home_due - self.now[0])
+                self.assertEqual(delays, [2, 10])
+                self.assertEqual(sup.home_ends, 2)
+                self.assert_logs_clean(sup)
+
     def test_a_gone_home_is_counted_without_a_signal_or_scope_kill(self):
         for vanished in ('home_pids', 'open_home_pidfd', 'home_process_matches', 'home_ticks',
                          'home_initial_token', 'pidfd', 'signal_home'):

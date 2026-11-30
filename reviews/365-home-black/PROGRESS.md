@@ -36,12 +36,19 @@ Step 3 pulled at `bb164e80` and merged `origin/main` at `3bf739c9`. The step 3 b
 - `33dd1962` covers all six initial and retry command holds in the private guardian loop, plus restart
   timing, file descriptors, adoption, token rotation, and supervisor teardown.
 - `1aef7221` keeps credential values out of the home tests' command and log diagnostics.
+- linux-aresos read `89a0776c..33dd1962` on 2026-11-30: clean once two fixes landed, both made by the lead in
+  the commit after `d074c67b`.
+  - `test_aresos_guardian.py`'s count of `pidfd_send_signal(` is now 3 (Java's, labwc's and the native home's
+    watched pidfds). It also checks that the third call sits in `Runner.signal_home`. linux-aresos owns the
+    test and approved the change.
+  - A failed SIGTERM, a failed SIGKILL or a failed pidfd release clears `home_started` before the home's end is
+    handled, so adoption's healthy start no longer resets the wait to 2 s. The new test
+    `test_failed_rotation_signals_and_releases_keep_backing_off` fails without the fix and passes with it.
+  - Known limit, no change (linux-aresos): an unreadable environ rotates where its wording said "not
+    adoptable". Either way the home is replaced; the brief's rule stands.
 
 ## Left in order
 
-- Have linux-aresos read `89a0776c..33dd1962` for
-  `os/config/usr/libexec/aresos-desktop` and `os/config/usr/libexec/aresos-shell`. The two supervisor
-  diffs are `543950a4..00237e81` and `00237e81..35bbe9e2`.
 
 4. Add the image and VM checks, real-helper headless check and the two entry docstring updates.
    Run the named shell and image test modules.
@@ -95,6 +102,10 @@ Step 3 pulled at `bb164e80` and merged `origin/main` at `3bf739c9`. The step 3 b
 | Step 3 `test_aresos_desktop.py` | 219 passed, one legacy live-systemd test excluded |
 | Step 3 `test_aresos_desktop.py -k NativeHomeTest` after `1aef7221` | 16 passed |
 | Step 3 `test_aresos_guardian_loop.py` | 46 passed, including all six held-command cases |
+| After linux-aresos's fixes, `test_aresos_guardian.py` | 110 passed |
+| After linux-aresos's fixes, `test_guardian_vm.py` | 20 passed |
+| After linux-aresos's fixes, `test_aresos_guardian_loop.py` | 46 passed |
+| After linux-aresos's fixes, `test_aresos_desktop.py` | 220 passed, the live-systemd WrapperTest excluded |
 
 Commands and results are in [step-1-tests.txt](evidence/step-1-tests.txt) and
 [step-2-tests.txt](evidence/step-2-tests.txt), with the step 3 runs in

@@ -2836,6 +2836,8 @@ class Supervisor:
             self.on_home_pidfd(self.home_pidfd)
             return
         except HOME_ERRORS as error:
+            # A failed signal is no healthy run, though adoption counts the home as one: keep backing off.
+            self.home_started = None
             self.on_home_pidfd(self.home_pidfd, f'SIGTERM failed ({type(error).__name__})')
             return
         self.home_rotating = True
@@ -2851,6 +2853,7 @@ class Supervisor:
             self.on_home_pidfd(self.home_pidfd)
         except HOME_ERRORS as error:
             self.home_rotating = False
+            self.home_started = None
             self.on_home_pidfd(self.home_pidfd, f'SIGKILL failed ({type(error).__name__})')
 
     def on_home_pidfd(self, fd, reason='ended (status unknown)'):
@@ -2861,6 +2864,7 @@ class Supervisor:
             self.runner.unwatch_home(fd)
         except HOME_ERRORS as error:
             self.home_rotating = False
+            self.home_started = None
             self.home_ended(f'could not release its pidfd ({type(error).__name__})')
             return
         if self.home_rotating:
