@@ -209,3 +209,46 @@ restore. Provide both:
 - **R29 (only if decided Tue 1 Dec 08:00 CET):** port the package onto R29's cut base, with checks, a baseline rerun
   (`install-tools.sh`, `toolchain.json` and the workflow are bound baseline inputs), a caps commit and the dry run.
   This is the documented recut path.
+
+## Decided by the lead (2026-11-30, after DESIGN.md and BRIEF-REVIEW-1)
+
+`reviews/367-tool-cache/DESIGN.md` is part of this brief. Where it and the sections above differ, the design wins,
+except where this section says otherwise. BRIEF-REVIEW-1 said READY with one must-fix. All of the following apply:
+
+1. **The storage: option A, a workflow artifact.** No job restores an Actions cache (design, top section). Fetch and
+   unpack as in design §5.
+2. **M1, as the reviewer wrote it.** A consumer first runs the mirror route's download-only proof in its own apt state
+   with an empty archives directory: update, both installs download-only, the dpkg-dev/python3-yaml call, source. It
+   falls back to the network route only if that proof fails. Once the first real install from the mirror has begun,
+   any failure fails the job. The route line is `route=mirror` or `route=network reason=…`, never a mix.
+3. **S1–S6, all of them:**
+   - S1: `--error-on=any` on every `apt-get update`. The fill sets its own long timeouts and many retries, because the
+     runner image sets 1 retry and 15 s.
+   - S2: an empty, separate archives directory per route and per proof.
+   - S3: falls away with item 4.
+   - S4: pin the fetch step in tests.
+   - S5: keep `toolchain-cache` out of the check-build job, and update `test_release28`'s token assertion in the same
+     commit.
+   - S6: laptop unit tests for the tar reader, the zip read, the pin check (including a lists dir with only
+     `Release`) and the artifact selection.
+4. **No stage 2 (closure) in this package.** Ship the learned set. Drift is a known limit, and the network fallback
+   covers it while the server works. Add the closure later if drift bites.
+5. **Choosing among artifacts:**
+   - Only candidates whose producing run is this repository's (not a fork's), from `.github/workflows/os-image.yml` or
+     the renewal workflow, with event `workflow_dispatch` or `schedule`, not expired.
+   - Try the newest first, then up to three in all. The first that passes the strict reader, the manifest and the pins
+     wins.
+   - A decoy then costs nothing, not even the mirror route.
+6. **Retention, while the owner decides (board T669).** May a standing copy of Ubuntu's packages be downloadable from
+   the public repo? Until he answers, every upload keeps `retention-days: 3`. That's the class the resolve mode's
+   evidence already uploads, Fedora RPMs included.
+   - Make the retention one constant in `os/ci/toolchain_mirror.py`.
+   - The renewal workflow runs daily and re-uploads when less than half the retention remains.
+   - If the owner says yes, the lead raises the constant to 90 in a follow-up commit.
+7. **No job gains a permission.** Only the fetch step holds `GH_TOKEN`; the install step holds no token.
+8. **Keep the baseline's evidence.** Before 2026-12-03, copy run 46340818078's toolchain evidence (the text files
+   §6 compares against) into `reviews/367-tool-cache/evidence/`.
+9. **Rebind:** `os-image.yml` and `os/tests/test_ci_api_permissions.py` are both bound. Run `rebind.py pending` once,
+   after the last change to either.
+10. **Builder:** a fresh Fable 5.2 agent, given this brief, the design and the review. It keeps `PROGRESS.md`
+    current. If its context passes about 250k tokens, it stops at a clean commit with "left in order".
