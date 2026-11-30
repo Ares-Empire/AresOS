@@ -1638,7 +1638,9 @@ class GuardianLoopTest(base.Base):
         self.assertIn(f'moved the world folder {old} to AresHub', self.log())
         self.assertEqual(self.status()['leftovers'], [])
         self.assertEqual(self.command('retry')[0], 0)  # the home it became opens
-        self.wait(lambda: self.status()['state'] == 'IN_WORLD')
+        # The stand-in helper reports the world ready as soon as a launch exists, so IN_WORLD alone can come before the
+        # new stand-in game has recorded itself (seen on a hosted runner, B365); its lifecycle hello comes after that.
+        self.wait(self.game_ready)
         self.assertEqual(self.games(), 2)
         fd = desktop.take_desktop_lock(self.paths)  # the new game's wrapper holds the lock the move had taken
         self.assertIsNone(fd)
