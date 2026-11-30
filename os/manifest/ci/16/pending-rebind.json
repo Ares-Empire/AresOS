@@ -19,7 +19,8 @@
     "18c-b Chrome start diagnostics: failed Chrome actions return their start log and launch result",
     "334a adds the hosted bench dispatch and release exclusions in os-image.yml and check-build.sh. Keep these in the next source rebind.",
     "334a review round 1 tightens bench mode exclusions and checks the dispatched release ledger before image work.",
-    "334a review round 2 makes the four release isolation checks fail closed on every CI and bench path."
+    "334a review round 2 makes the four release isolation checks fail closed on every CI and bench path.",
+    "361 (the helper for the session) changes aresos-desktop; its new checkout bytes wait here for the next rehearsal (R30)."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -40,7 +41,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "d44e4d93daf623bd90b480b9a7a46b1bda9e3779a931a430afb6cb4cb3bee213",
+      "sha256": "59a1a74ac3754cb0b89faa6b7bf5969b4e7112819f26bb2b63e41e08c45e428a",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {

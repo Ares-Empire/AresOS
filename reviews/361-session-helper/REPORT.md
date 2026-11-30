@@ -66,6 +66,13 @@ The client suite's own checks passed in both passes, among them the hotbar, gate
   2. `keep_foreground` is worked out per packet, so it can turn true mid-launch when a leftover startup cover goes. A known limit (below).
   3. The runtime file's mode check was outside a try, so a file gone in between would have crashed the supervisor. **Fixed by the lead:** a missing file counts as needing the rewrite, which keeps the token. `test_a_runtime_file_gone_before_its_mode_check_is_rewritten_with_its_token` shows it.
 
+## After merge
+
+- **The full OS regressions were not dispatched before merge.** The PR's checks run no `os/tests` module, and the named modules above did not include `test_checkout_sources.py` or `test_aresos_shell_followups.py`. `linux-desktop` found the gap on 2026-11-30 through B365's run 46337842636 (`checks_only`, 4 failures of 2,789) and reproduced it on main at `3bf739c9`:
+  1. `test_checkout_sources`: aresos-desktop's waiting row in `os/manifest/ci/16/pending-rebind.json` still held `6b1b82f6`'s bytes. `rebind.py pending` now records main's bytes for the next rehearsal (R30).
+  2. Three `HomeCursorTest` tests in `test_aresos_shell_followups.py` still expected the publisher's revision. The helper owns the view revision (above, step 1), so they now expect `'1'` and `'2'`, as the views tests already did.
+- Both are fixed on `fix/361-regressions`. Before merging a package that changes `os/`, dispatch `gh workflow run "OS image" --ref <branch> -f checks_only=true` and wait for it, as B362's brief did.
+
 ## Supervisor transitions and bounds
 
 | Condition | Transition |
