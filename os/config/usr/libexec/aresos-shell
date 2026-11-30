@@ -211,9 +211,9 @@ STARTUP_TIMEOUT = 20.0
 MAX_STATUS_PACKET = 4096
 # One read of the status socket takes everything queued on it (package 366): far more packets than its buffer holds,
 # as the supervisor's own drain of the helper's packets (aresos-desktop's HELPER_DRAIN_PACKETS). The drain reads
-# without select saying the socket is readable (Server.step after the Super flag, and on later loops). That is safe
-# only because startup() builds StatusPipe on this same SEQPACKET fd before Server, and StatusPipe sets O_NONBLOCK
-# on the open file: never split the read and write fds, and never read the status fd before StatusPipe exists.
+# without select saying the socket is readable (Server.step after the Super flag, and on later loops) and stops at
+# BlockingIOError. Server sets O_NONBLOCK on the status fd itself where it registers it, so no read there can block,
+# whoever made the socket; StatusPipe sets it on the same open file for its writes.
 STATUS_DRAIN_PACKETS = 1024
 # The supervisor's notice for the views (package 366): its text's length, and how long the newest one waits for the
 # view connections that gain notices after it: longer than HOME_RESTART's longest wait (60 s) plus a start, so a home
@@ -5728,6 +5728,9 @@ class Server:
         if search is not None and search.reader is not None:
             self.selector.register(search.reader, selectors.EVENT_READ, 'search')
         if status_fd is not None and is_packet_socket(status_fd):
+            # The drain reads until BlockingIOError (STATUS_DRAIN_PACKETS): never a blocking read, also when a caller
+            # passes a blocking socket and no StatusPipe (the hub lead's decision on 366 step 3's finding).
+            os.set_blocking(status_fd, False)
             self.selector.register(status_fd, selectors.EVENT_READ, 'status')
             self.status_fd = status_fd
 

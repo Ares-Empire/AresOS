@@ -139,6 +139,31 @@ class StatusOrderTest(SearchBase):
                 self.assertEqual(acks, [dict(event='ack', seq=2)])
 
 
+    def test_the_server_never_blocks_on_a_blocking_status_socket(self):
+        # The drain reads until BlockingIOError: Server makes the status fd non-blocking itself, so an empty queue
+        # ends the read at once even without a StatusPipe on the same fd (366 step 3's finding).
+        helper, _conn = self.ready()
+        acks = []
+        helper.status = lambda **fields: acks.append(fields)
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        for sock in (parent, child):
+            self.addCleanup(sock.close)
+        self.assertTrue(os.get_blocking(child.fileno()))
+        server = shell.Server(os.path.join(self.folder.name, 'run-blocking', 'shell.sock'), helper,
+                              status_fd=child.fileno(), managed=True, initial_seq=0)
+        self.addCleanup(server.close)
+        self.assertFalse(os.get_blocking(child.fileno()))
+        outcome = []
+        worker = threading.Thread(target=lambda: outcome.append(server.handle_status(child.fileno())), daemon=True)
+        worker.start()
+        worker.join(5)
+        self.assertFalse(worker.is_alive(), 'the drain blocked on an empty status queue')
+        self.assertEqual((outcome, server.seq, server.status_fd, acks), ([None], 0, child.fileno(), []))
+        parent.send(self.packet(1, 'world'))
+        server.handle_status(child.fileno())
+        self.assertEqual((server.seq, acks), (1, [dict(event='ack', seq=1)]))
+
+
 class SignalTest(SearchBase):
     def keep_signal_state(self):
         self.addCleanup(signal.signal, signal.SIGUSR1, signal.getsignal(signal.SIGUSR1))
