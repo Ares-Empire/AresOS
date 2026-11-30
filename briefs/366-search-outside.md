@@ -1,0 +1,569 @@
+# 366: search outside (HOME-OUTSIDE package 6)
+
+Board brief 366. Package 6 of `docs/design/HOME-OUTSIDE.md` (section 10, `:1178`): "The finder as `aresos-search`.
+Super's one route. The alive beat. The recovery key's third action. `notice`, and a first `aresos-toast` in look A."
+Its must-still-work row is `:1205`. The design is section 8, "Search" and "Super's one route" (`:1047-1075`), the
+`aresos-shell/1.3` rows for package 6 (`:407-411`), "Other interfaces" (`:435-436`), and section 12's hung search
+(`:1403`). Where this brief and a note disagree, the brief wins; "Where this brief differs from the notes" lists each
+case.
+
+**Status:** drafted Monday 2026-11-30 by a fresh Claude Opus agent for `linux-hub`, which leads it. `linux-aresos`'s
+answer on 23c's Super step (2026-11-30) is folded in: this package carries that step as its first step.
+**Leads.** `linux-hub` leads the brief and owns the helper's and the view's parts. `linux-desktop` builds the surfaces
+(part F, step 4). `linux-aresos` owns `aresos-desktop` and `rc.xml` and reads every diff that touches them before merge.
+**Builder:** one fresh builder per step. Codex `gpt-6.2-sol` at `high`, the workhorse, for rules, a small protocol and
+tests on well-mapped code: Codex is scarce until Saturday 5 December (about 70% of the week used on 29 November).
+Step 2 runs at `xhigh`: it changes the helper's focus handling, where 53d needed three review rounds. Step 4 is
+`linux-desktop`'s to launch, with the builder it picks.
+**Reviews:** one fresh Claude Opus review of this brief, then the build. After the build, a fresh read-only Claude Opus
+agent reviews the package against this brief.
+
+**Branch `pkg/366-search-outside`, worktree `~/AresOS-366-search-outside`,** from `main` at `1459c9ad`. Line numbers are
+from that commit. If a file has moved since, follow the names.
+
+## What the owner gets
+
+He presses Super and lets go. A search bar opens on his home screen, over whatever is there: the world, a full-screen
+app, Prism's sign-in, a recovery window. He types a few letters; Enter opens the app, or brings its window back if it
+is open. Nothing is minimized and the world is not touched. Escape gives the keyboard back to the window that had it.
+If the native home is gone or stuck, Super still reaches the world's own search, a stuck search ends by itself within
+seconds, and Super+Ctrl+Escape always ends it. A short line at the bottom of the screen (a toast) says when the search
+had to be restarted or an app could not open. Today Super does nothing at all: no binding exists.
+
+## Scope
+
+**Keeps:**
+- **23c's Super step** (part A): labwc's lone-Super binding, `aresos-desktop search`, and the supervisor's SIGUSR1 to
+  its live helper in every state, also when only a view is connected (section 8, "For 23c", `:1074-1075`).
+- **Super's one route** in the helper (part B): the native search first, then the mod's search, then a log line.
+- **The alive beat** (part C) and **the recovery key's third action** (part A).
+- **`notice`** from the supervisor to views (part D), and **a first `aresos-toast`** in look A (part F).
+- **The search itself:** the typing line's finder (LAPTOP-HOME 2.2) over the helper's catalogue (part E), drawn as
+  `aresos-search` in look A (part F).
+
+**Leaves out:**
+- The search's style rows: "Start the Minecraft world", "Start anyway", "Home style: Minecraft world" and the home
+  styles by name (section 8, `:1056-1058`). They need the setting and OFF: packages 7 and G2.
+- Route 3's real outcomes: a sleeping world's wake (package 9) and OFF's message window (G2, 7). In 6, route 3 logs one
+  line and does nothing (part B).
+- Monitor placement, the pointer warp and moving windows: 23c keeps them. `"screen": "world"` is only recorded.
+- `view_ping`, `set_setting`, `wake_world` and every other 1.3 row of later packages.
+- Icons in the search's rows, the bar, more than one output, the mod (no Java changes).
+- The old laptop home (`aresos-laptop-home`) keeps its typing line unchanged; nothing starts it (B365's Known limits).
+
+## What it needs from earlier packages
+
+- **B361, the helper for the session** (merged): the managed helper, the state packet with its one-second beat and the
+  ack (`aresos-shell:78-90`, `aresos-desktop:2095-2169`), the view token.
+- **B365, the native home with a black picture** (merged, `649200d8`): `/usr/libexec/aresos-home` in
+  `aresos-home.scope`, the view `home` (`aresos_home/helper.py:333-392`), `screens` (`aresos-shell:3995-4029`), and the
+  supervisor's home path: `home_ended` (`aresos-desktop:2703-2716`), its ends through `on_home_child` (`:2718-2729`) and
+  `on_home_pidfd` (`:2868-2885`), the waits `HOME_RESTART` (`:255`).
+- **Package 2, open apps and bring back:** the helper's `apps_state` and `activate_app` on minor 3 (`aresos-shell:47-51`,
+  `:4084-4085`, `:3893-3903`) are on main, and so is the mod's side (PR150: `ShellClient.java:50-52` offers both).
+  B366 relies only on the helper's `activate_app`, with `open_app` to a helper that did not offer it. It changes
+  nothing in the mod; the mod's search stays the fallback as it is.
+- **53d's helper half of Super** (on main): `SearchSignal` records SIGUSR1 and wakes the loop (`aresos-shell:5370-5409`),
+  `main()` installs it first (`:5656-5658`), the serving loop acts (`Server.step`, `:5483-5497`), and `Helper.search`
+  activates the world and sends `shell_search` only for a ready minor-2 desktop that offered it (`:5157-5240`).
+- **23c's Super step is not on main:** `rc.xml` binds no lone Super (`rc.xml:17-30`) and `aresos-desktop` has no
+  `search` command (`:5392-5394`). Step 1 builds it (`linux-aresos`, 2026-11-30).
+
+## Who owns which file
+
+| File | Change | Owner |
+|---|---|---|
+| `os/config/usr/share/aresos/labwc/rc.xml` | Super's binding; the recovery key's first action | aresos |
+| `os/config/usr/libexec/aresos-desktop` | `search`; SIGUSR1; the state packet's `search`; the beat's end; notices | aresos reads; built here |
+| `os/config/usr/libexec/aresos-shell` | the routes, the beat's judgment, notices, the focus return | hub |
+| `os/config/usr/lib/aresos-home/aresos_home/helper.py` | `HomeView` grows | hub |
+| `os/config/usr/lib/aresos-home/aresos_home/search.py` | new: the search's model, standard library only | hub |
+| `os/config/usr/lib/aresos-home/aresos_home/finder.py` | unchanged, or private (`_`) names only | hub |
+| `os/config/usr/libexec/aresos-home` | wiring: the view, the search, the toast, the beat timer | desktop |
+| `os/config/usr/lib/aresos-home/aresos_home/surfaces.py`, `look.py` | `aresos-search`, `aresos-toast`, look A | desktop |
+| `os/ci/image-checks.sh`, `os/ci/overlay/checks.py`, `os/ci/vm.py` | part G | aresos |
+| `mod/src/test/resources/shell-1.3/`, `mod/src/test/resources/search-cases.json` | examples, the ranking cases | hub |
+| `os/tests/` | the tests below | as the code they test |
+
+`town.py`, `paint.py`, `pictures.py`, `process.py` and `aresos-laptop-home` do not change.
+
+## What to build
+
+### A. Super's route to the helper (23c's step; `linux-aresos`, with one helper check) — step 1
+
+Its own commits at the start of the branch, `os/` only, so `linux-aresos` can read them alone. Rules from
+`briefs/53-laptop-home-build.md:179-188` (item 9 of "Agreements carried from STATE"); where section 8 differs, section 8
+wins, as below.
+
+- **The binding.** One new keybind in `rc.xml`'s `<keyboard>`:
+  `<keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/libexec/aresos-desktop search" /></keybind>`.
+  labwc runs an `onRelease` binding only when no other key came between press and release, so a chord never opens the
+  search and Super+Ctrl+Escape still runs only the recovery actions. **Before building,** the builder confirms that the
+  pinned labwc (`labwc-0.9.6-1.fc44.aresos1`, `os/labwc/labwc.lock.json:153-162`: Fedora's source RPM plus one patch)
+  handles `onRelease` for a lone modifier: the code is in `src/input/keyboard.c` (`linux-aresos` found it at `:638`;
+  look for `on_release`). Get the source from the lock's pinned source RPM into `.work/366/`. If it does not, stop and
+  report to the lead.
+- **`aresos-desktop search`.** A new command beside `hide-cover` (`aresos-desktop:5390-5436`): one request
+  `{"op": "search"}` to the running supervisor through `request()` (`:5139`) with a timeout of 1 s, not `REQUEST_WAIT`'s
+  10 s (`:300`). It always exits 0 and prints nothing, also with no supervisor, no runtime folder, a refused or slow
+  socket, or a malformed reply. It never starts, wakes or waits for the world.
+- **The supervisor's side.** The socket op `search` (beside `hide_cover`, `:4958-4959`) calls one method that signals and
+  returns `{"ok": true}` at once. It signals SIGUSR1:
+  - to its own live, unreaped helper child only (`Runner.helper`, `:4247-4265`), through its `Popen.send_signal` (which
+    never signals a reaped child) or a pidfd. Never a PID from a file or `pgrep`, never `helper_ending` (`:4294`);
+  - only once that helper has shown its handler is in place: after its first ack (`helper_first_ack`, `:2162-2169`).
+    `main()` installs `SearchSignal` before anything else (`aresos-shell:5656-5658`), so an ack proves it. This replaces
+    item 9's "after `desktop_connected`": section 8 needs every state and a session with only a view;
+  - in every state, SETUP, STARTING, IN_WORLD, AUTH_REQUIRED, RECOVERY and STOPPING alike. With no helper, or none that
+    has acked, it does nothing. One log line per request, saying whether it signalled.
+- **SIGUSR1 ignored at the helper's start.** The supervisor starts the helper with SIGUSR1 set to `SIG_IGN` in the child
+  before `exec` (in `start_helper`'s `preexec_fn`, beside `die_with_parent`, `:4176-4181`). An ignored signal stays
+  ignored across `exec` until `main()` installs its handler, so an early Super cannot end the helper. Only the helper's
+  child: the supervisor's own disposition and every other child (Prism, the game, the covers, the home) stay as they
+  are.
+- **Where Super may go: the state packet's `search` field.** The helper decides the route, but only the supervisor knows
+  its state. B361's state packet (`aresos-shell:78-90`; built in `helper_state`, `aresos-desktop:2095-2105`) gains one
+  key, part of the snapshot, so a change sends a fresh `seq` (`sync_helper`, `:2124-2135`):
+  - `"search": "world"` in IN_WORLD: routes 1 and 2;
+  - `"search": "none"` in STOPPING: no route (a planned stop keeps the screens black while saving: the owner,
+    2026-11-19, `STATE.md:70`);
+  - `"search": "view"` in every other state: route 1 only. In STARTING, RECOVERY, SETUP and AUTH_REQUIRED the helper
+    never activates the world's window (`linux-aresos`, 2026-11-30).
+- **The helper's check** (`linux-hub` reads it in step 1's diff): `parse_status` (`aresos-shell:416-443`) reads `search`
+  as one of the three values; a packet with another value is malformed, a packet without it means `"world"`, so a
+  standalone helper and 53d's tests behave as today. `search_blocked` (`:5157-5169`) refuses route 2 unless the last
+  applied value is `"world"`. With `"none"`, `Helper.search` logs `Super ignored: AresOS is stopping` and does nothing.
+  `apply_session_state` (`:3666-3683`) keeps the value.
+- **The recovery key's third action.** First in `W-C-Escape`'s action list (`rc.xml:19`), with that absolute path and
+  that exact unit only: `<action name="Execute" command="/usr/bin/systemctl --user kill --signal=SIGKILL
+  aresos-home.scope" />`, then the terminal and `hide-cover` in today's order. It needs no supervisor and no helper.
+  - Why first and why a kill: labwc keeps the keyboard with an exclusive layer surface (labwc 0.9.6 `src/seat.c`,
+    `seat_focus`), so the recovery terminal can get the keyboard only once the search's surface is gone
+    (`docs/design/COMPONENTS.md:1204-1208`). labwc starts each `Execute` without waiting, so the terminal opens at once
+    either way, and gets the keyboard when the kill lands: labwc then focuses the topmost window
+    (`seat_set_focus_layer`, `src/desktop.c` `desktop_focus_topmost_view`), which is the new terminal once it maps.
+  - Failure modes, each low harm: no such unit (systemctl prints an error and exits non-zero; the terminal and
+    `hide-cover` run as before); the user manager slow or hung (systemctl waits up to its D-Bus timeout; the terminal
+    opens but gets the keyboard only when the kill lands, or never if the user manager is gone); the native home
+    without a search open (it is killed anyway and restarted after the usual wait: one counted end).
+  - **Checks that read "the first action"** must now read the list. Package 23b put the terminal first so that they
+    still found it (`os/tests/test_aresos_desktop.py:4467-4468`). Change these deliberately, with `linux-aresos`'s read,
+    to assert the whole three-action list (or to find the terminal by its command), and change no other assertion:
+    `os/ci/image-checks.sh:686` and `:1090-1094`, `os/tests/test_everyday_account.py:114-116`,
+    `os/tests/test_aresos_desktop.py:4457-4460` and `:4466-4478`.
+- **Rebind:** `aresos-desktop` is bound (`os/manifest/ci/16/pending-rebind.json:46`). The step that changes it runs
+  `python3 reviews/27-first-update-release/rebind.py pending "366 step 1: Super's route and the recovery key's kill"`.
+  `rc.xml` is not bound today; `test_checkout_sources` says if that changes.
+
+### B. Super's one route in the helper (`linux-hub`)
+
+**Capabilities, within `aresos-shell/1.3`** (named capabilities, no minor bump, as B365 did for `screens`):
+- `search_view`: granted only to a 1.3 view named `home` that also asks for `view_alive`. No other view name gets it,
+  so a search that holds the keyboard always has a beat the supervisor can act on (part C).
+- `view_alive`: granted to a 1.3 view that asks for it. `view_alive` joins `VIEW_OPERATIONS` (`aresos-shell:219`) for a
+  view that holds the grant; from any other client it is `unknown_operation`.
+- `notices`: granted to a 1.3 view that asks for it (part D).
+- `search_requested` and `notice` join `VIEW_EVENTS` (`:220`), and `emit_to` (`:3941-3960`) sends each only to a
+  connection holding its grant. 1.2 views and the mod get nothing new.
+
+**Super's routes.** `Helper.search` (`:5171`) keeps its coalescing (`SEARCH_COALESCE`, `:255`) and takes the
+first route that holds:
+1. **The native search.** The view `home` is connected and holds `search_view`, and the state allows it (`search` is
+   `world` or `view`). It gets `{"event": "search_requested"}`. Nothing is activated, minimized or woken. The helper
+   keeps one pending request with a deadline 1 s ahead. If the view reports `view_focus` true for `search` before the
+   deadline, the request is done. At the deadline (checked in `tick`, `:4803`, at least every 0.5 s) or when the view
+   disconnects first, the helper logs `Super: the native search did not answer within 1 s` and goes on to route 2 now,
+   with `search_blocked` read again.
+2. **The mod's search,** today's code unchanged (`:5171-5240`), now also behind `search == "world"`.
+3. **Otherwise** one line, `Super ignored: <why>`, and nothing else. A sleeping world's wake (9) and OFF's message
+   window (G2, 7) come later. "Tells the supervisor that the view did not answer" (section 8, `:1066-1067`) also waits
+   for package 7, where the supervisor has a use for it: in 6 it is the helper's log line only.
+
+**While a search is open or asked for:**
+- **A second Super closes it.** While the view holds the keyboard for `search`, Super sends `search_requested` again,
+  with no deadline and no fallback; the view treats it as "close" (part F). Super+Tab toggles the overview the same way
+  (COMPONENTS.md 4.5). While a request waits for its answer, Super does nothing more.
+- **A late answer still counts.** A `view_focus` true for `search` after the helper went on to route 2 means the view
+  holds the keyboard: the beat applies from then on. The mod's search may be open behind it (Known limits).
+
+**`view_focus` names its surface.** The request (`:4181-4187`) takes an optional `"surface"`: `"search"` (only from a
+view holding `search_view`) or `"icons"` (recorded, no behaviour until 3I; icons that hold the keyboard never count as
+an open search). Without `surface` it is exactly today's request, as the laptop home sends it
+(`aresos_home/helper.py:265`, `:306`). A `view_focus` false for `search` may carry `"handoff": true`: an `activate_app`
+or `open_app` from this view follows, so the helper must not give the keyboard back (below). Anything else in these
+fields is `malformed`.
+
+**The way back after the search** (COMPONENTS.md 4.5's rule for the overview: focus returns to the window that had it).
+- Facts from labwc 0.9.6's source: while a layer surface holds the keyboard, no toplevel's activated state changes
+  (`src/seat.c`, `handle_focus_change`: "Prevent focus switch to non-view surface (e.g. layer-shell) from updating view
+  state"). When the exclusive surface goes, labwc focuses the topmost focusable window (`seat_set_focus_layer(NULL)` →
+  `desktop_focus_topmost_view`). With the world in front and a part-screen window above it, that is the other window.
+- So: on the search's `view_focus` true the helper records the active toplevel. On its `view_focus` false without
+  `handoff`, and when the view disconnects while it holds the keyboard for `search` (a killed search), the helper
+  activates the recorded toplevel again if it still exists, is not minimized and is not the active one. That return is
+  the helper's own, like Super's activation today: it never uncovers (`uncover`, `:4916`) and never starts a return
+  (`return_to_desktop`, `:5255`).
+- **The desktop hears only the net change.** From the search's `view_focus` true until the way back has settled (the
+  recorded toplevel is active again, or 1 s passed, or `handoff` came), activation changes update the helper's tracking
+  but send no `shell_focus`. At the end the helper sends the usual `shell_focus` only if what the desktop last heard is
+  no longer true. With `handoff`, the chosen app's activation reports as any activation does. Escape over the world
+  therefore sends the mod nothing at all.
+- **No `shell_focus` reasons `view` and `view_closed` in 6** (decision, see "Differs"). The mod's handling of any
+  `shell_focus` frees or grabs its pointer and ends a gate visit (`ShellFocusClient.java:58-71`,
+  `AresOsClient.java:151-153`). GLFW itself releases held keys and its disabled cursor when the game's window loses the
+  keyboard (the laptop check confirms it with the real game). Sending them would change what the mod does for no gain.
+- `return_to_desktop` already skips a return while any view holds the keyboard (`:5259`); that stays.
+
+**`"screen": "world"` from a view.** `open_or_activate` (`:4288-4304`) accepts the hint from a view holding
+`search_view`, as from a minor-2 desktop today. It is recorded with the launch and places nothing until 23c.
+
+**Examples** in `mod/src/test/resources/shell-1.3/`: `search-requested-event.json`, `view-focus-search-request.json`
+(with `surface` and `handoff`), `view-alive-request.json`, `notice-event.json`, and a README line each. The helper's tests
+read them by name, as `test_aresos_shell_open_apps.py:23` does. No mod code changes.
+
+### C. The alive beat (`linux-hub` with `linux-aresos`)
+
+The path: the native home's drawing loop → the helper (`view_alive`) → a field on the helper's ack → the supervisor ends
+the home through B365's end path.
+
+- **The view** sends `{"op": "view_alive"}` once a second while its search surface holds the keyboard, from a GLib
+  timeout on the GTK main thread, never from the socket's worker thread (part F). So a hung GTK loop and a hung worker
+  both go silent. `view_focus` true counts as a beat. The helper replies `{}`; the view does not wait for the reply.
+- **The helper judges** only the connection `view:home` holding `view_alive` whose last `view_focus` was true for
+  `search`. The old laptop home reports `view_focus` true without any beat, and the view token lets a holder claim any
+  view name, so no other view is ever judged. In `tick`: more than 3 s since that connection's last beat means silent.
+  Once per connection: one log line, a counter `home_silent` goes up by one, and the helper sends an extra ack for its
+  current `seq` at once (B361 allows a repeated ack, `aresos-shell:87-90`).
+- **The report is a field on the ack**, not a new channel (`linux-aresos`'s preference): `{"event": "ack", "seq": n,
+  "home_silent": k}`, on every ack once `k` is at least 1, and absent while it is 0. A helper with no state yet (`seq`
+  0) sends it with its first ack. A counter rather than a flag: a repeated ack never ends a second home.
+- **The supervisor** reads it in `on_helper_status` (`aresos-desktop:2220-2233`) for the current helper only. On a value
+  above the last it acted on (reset to 0 at each `start_helper`, `:2107`), it ends the home it watches, through what it
+  already holds and never through a second kill path:
+  - a launched home: SIGKILL through its `Popen` (`home_child`), which is the home itself after `systemd-run --scope`
+    execs it (B365 D);
+  - an adopted home: SIGKILL through its pidfd (`Runner.signal_home`, `:4393`);
+  - while a query, a kill or a rotation runs, or no home is watched: nothing but a log line.
+
+  The end then arrives where every end arrives (`on_home_child`, `on_home_pidfd`) and lands in `home_ended`: counted,
+  with the waits 2, 10, 30 and 60 s and the reset after 60 s of running. No `systemctl`, no wait, no sleep in the loop.
+  It applies in every state; in STOPPING the restart waits, as B365's gate says.
+- **Only the keyboard beat ends the home.** A missed `search_requested` (route 1's deadline) never does, and neither will
+  package 7's missed `view_ping` (section 12, `:1495-1499`).
+- **If the helper is dead or hung,** nobody judges the beat. The recovery key is the way out (Known limits).
+
+### D. Notices (`linux-aresos` and `linux-hub`)
+
+- **The packet,** supervisor to helper on the status socket, separate from the state packet, at most 4096 bytes like
+  every packet there: `{"op": "notice", "text": "..."}`. No `seq`, no ack: a notice is best effort. The text is 1 to 200
+  characters with no control character. The supervisor sends only fixed texts of its own.
+- **The helper** parses it in `parse_status` beside the state and the legacy `windows` request. A notice that arrives
+  before the first state (`wait_first_state`, `:458-484`) is kept for the loop, never taken for a `windows` request.
+  A malformed one is logged and dropped. Each view holding `notices` gets `{"event": "notice", "text": "..."}` at once.
+  The helper also keeps the newest notice for 10 s and sends it to each view connection that gains `notices` in that
+  time and has not had it, so a home that restarts after its end still shows why.
+- **The notices in 6.** One, from the supervisor right after it ends the home for a silent beat: "The search stopped
+  responding, so it was restarted." Package 7 adds its own (section 10, `:1253-1255`).
+- **Not on the wire:** a failed launch from the search. Its reply already comes to the view, which shows the helper's
+  words in the toast itself (part F), as the laptop home's typing line did (LAPTOP-HOME 2.2).
+
+### E. The view and the search's model (`linux-hub`: `helper.py`, `search.py`)
+
+- **`HomeView`'s hello** (`aresos_home/helper.py:369-373`) asks for `views`, `screens`, `search_view`, `view_alive`,
+  `notices`, `list_apps`, `list_paging`, `app_details`, `apps_changed`, `home_state`, `open_app`, `app_state` and
+  `activate_app`, and requires `views` only. Each grant is read from the reply; a missing one turns off only what needs it.
+  The first-`screens` rule of B365 B stays.
+- **It reads** the catalogue (`list_apps` pages with details: `name`, `generic_name`, `keywords`) and the home
+  (`get_home` pages: short names and "My apps"), again on `apps_changed` and `home_changed`, with `HelperView`'s rules for
+  pages that move (`helper.py:259-292`). Each complete pair goes to the GTK thread. `search_requested` and `notice` go to
+  callbacks on the GTK thread, as `screens` does.
+- **It sends** `view_focus` with `surface` and `handoff`, `view_alive`, and `activate_app` (or `open_app` to a helper that
+  did not grant it) with `"screen": "world"`. Every call from the GTK thread hops to the worker by
+  `call_soon_threadsafe`, so the order the GTK thread calls in is the order on the socket. A request made while the view
+  is not connected answers "Opening is back in a moment" (`UNAVAILABLE`, `helper.py:38`), and a beat is dropped.
+- **No new import in `helper.py`**, and no new public name there or in `finder.py` that the old entry already defines or
+  imports from `process`, `pictures` or `look`: it star-imports both (`aresos-laptop-home:37-43`).
+- **The model, new `aresos_home/search.py`,** standard library only, no GTK, imported by `aresos-home` and never by the old
+  entry. It ranks with `finder.search` and `finder.catalogue_index` (`finder.py:86-103`), so it finds exactly as the
+  typing line does: the seven kinds of hits, My apps first within a kind, then by name (LAPTOP-HOME 2.2,
+  `:118-140`). It holds the query (at most 128 characters, a leading slash ignored, as `town.py:626-632`), the ranked
+  ids, up to eight rows, the framed row (the best hit until an arrow key moves it) and the hint ("Enter opens Notepad",
+  "Nothing with that name", "Type a name to find an app", or "Opening is back in a moment" while no catalogue is
+  there). Keys: text appends, Backspace deletes, Up and Down move the frame, Enter gives the framed app's id, Escape
+  gives "close". The painter draws what it hands over and decides nothing.
+- **The ranking cases,** new `mod/src/test/resources/search-cases.json`: queries with their expected order over a small
+  catalogue. The model's test reads it. The mod's `AppsScreen` test joins it in the next package that builds the mod
+  (section 5, `:331-332`).
+
+### F. The surfaces (`linux-desktop`: `aresos-home`, `surfaces.py`, `look.py`) — step 4
+
+- **Which output.** The home output: the `screens` entry with `home` true when its name is a GDK monitor's connector,
+  else the first `eDP`, else the first monitor. Unlike the picture's rule (`surfaces.py:8-15`) the search and the toast
+  show also while the world is awake there.
+- **`aresos-search`:** a layer surface on the overlay layer, namespace `aresos-search` (never `aresos-input-barrier`),
+  keyboard mode exclusive while open, anchored on all four edges of the home output, exclusive zone -1 (section 12,
+  `:1672`). It is see-through outside its box, and its input region is the whole output, so a click outside the box
+  reaches it and closes it; that click goes nowhere else. Made on open and destroyed on close, so it costs nothing at
+  rest.
+- **Open:** on `search_requested` with no search open. When GTK reports the keyboard on it (the window's `is-active`;
+  the builder confirms the signal in the rig), it sends `view_focus` true for `search` and starts the beat. If it has
+  not got the keyboard within 1 s, it closes itself and sends nothing, as the helper's deadline expects.
+- **Close,** in COMPONENTS 4.5's order (section 5, `:425-426`): stop the beat, destroy the surface, one Wayland round trip
+  (`Gdk.Display.sync`), then `view_focus` false for `search`, with `handoff` only when an app request follows, then that
+  request. Escape, a click outside and a second `search_requested` close without `handoff`. Enter closes with it and
+  sends the framed app's id. Enter with no hit does nothing.
+- **A failed open** (the reply's state `failed`, through `launch_result`, `helper.py:103-112`) shows the helper's words as
+  a toast.
+- **`aresos-toast`:** a layer surface on the top layer, namespace `aresos-toast`, keyboard mode none, an empty input
+  region so clicks pass through (section 12, `:1673`), anchored at the bottom centre of the home output with a margin.
+  One line, ellipsized, for 5 s; a newer line replaces the one shown. Destroyed when it ends.
+- **Look A,** from `look.py`'s kit: the search drawn as a bar, the Bar look the owner chose for the search (board #382,
+  `STATE.md:61`), and the toast as one plate, both in the frame package's A colours and cells. Names only in the rows, no
+  icons (Known limits). Nothing of Mojang's. A screenshot of each goes to the evidence folder for `linux-desktop`'s read.
+- **`load_gui`** may add Pango, PangoCairo and pycairo for text, loaded at start so the first Super is not slowed. Still
+  Cairo only, no GPU driver. The memory check of part G covers the cost.
+- **Logs:** one stderr line per open and close naming the connector, never a query, a token or a path.
+
+### G. Checks and the whole path (`linux-aresos` for `os/ci`) — step 5
+
+- `os/ci/image-checks.sh`: `home_files` (`:915`) gains `search.py`; the native home's import block (`:984`) allows
+  `aresos_home.finder` and `aresos_home.search` and still refuses `town` and `paint`; the laptop home's `expected` set
+  (`:938-939`) stays as it is; the recovery key's checks as in part A.
+- `os/ci/vm.py:123` already presses Super+Ctrl+Escape before `shortcut`: from now on that also ends `aresos-home.scope`.
+  `desktop_session`'s home wait (B365 E, up to 60 s) covers the restart; the check also finds the home's end and its
+  restart in the journal, which proves the real `systemctl` action ran.
+- **A VM check of Super** in the booted VM (fresh, in SETUP): QMP sends `meta_l` alone; the journal then has the
+  supervisor's line, the helper's `Super: the native search` line and the home's open line. If the guardian rig's
+  stand-in game can be made a ready desktop cheaply (a hello with the runtime file's nonce, `world_ready`,
+  `shell_search`, a stand-in `aresos-desktop` window), also run `aresos-desktop search` in IN_WORLD with the native home
+  stopped and find `Super: the search over the world` (`linux-aresos`'s ask). If that does not fit the step, record why
+  under PLAN-GAP.
+- Header docstrings: `aresos-shell` (the three capabilities, the state packet's `search`, the ack's `home_silent`, the
+  notice packet) and `aresos-desktop` (`search`, SIGUSR1, the beat's end, notices).
+
+## Where this brief differs from the notes
+
+1. **23c's Super step is carried here** (section 10 lists it as a need, `:1178`; `:1258-1259`). `linux-aresos` chose it.
+2. **The signal goes after the helper's first ack, in every state** (item 9 said after `desktop_connected` and nothing
+   outside IN_WORLD). Section 8 needs every state and a view-only session.
+3. **The state packet gains `search`** (`world`, `view`, `none`): the helper needs the supervisor's state to keep route
+   2 to IN_WORLD. Not in section 5.
+4. **In STOPPING Super does nothing,** route 1 included: the search would show over the black screen while saving.
+5. **Route 3 is one log line.** Its wake and its message window wait for 9, G2 and 7. "Tells the supervisor that the view
+   did not answer" waits for package 7.
+6. **No `shell_focus` reasons `view` and `view_closed`** (section 5, `:409`). The mod gains nothing from them (GLFW
+   handles the focus loss), and its default handling of a new reason would change what it does today.
+7. **`view_focus` gains `handoff`, and the helper gives the keyboard back** after Escape, as COMPONENTS 4.5 plans for the
+   overview. labwc alone would give it to the topmost window. Not in section 5.
+8. **`search_view` only for the view `home`, and only with `view_alive`;** the beat is judged only for `home`.
+9. **The beat's report is `home_silent` on the ack;** the supervisor ends the home by signalling the process it watches,
+   so the end counts in `home_ended` (section 12 says "ends the native home's scope", `:1403`).
+10. **The notice packet's form, the 10 s hold, and the first notice** (the beat's end) are new.
+11. **A second Super closes the search.** The notes do not say.
+12. **Escape always closes** (the typing line's Escape cleared the query, LAPTOP-HOME 2.2).
+13. **The old laptop home keeps its typing line.** Section 4 (`:284-285`) has it leave with the search; nothing starts the
+    old program, and changing it would only risk its tests. It retires with the old entry.
+14. **Size: five steps,** not M: the package now carries 23c's step and two supervisor diffs.
+15. **The checks that read the recovery key's first action change,** because the kill now comes first.
+
+## Steps
+
+One fresh builder per step, about 80 tool calls at most. Each step merges `main` in first; commits small logical commits
+with the trailer `Codex-Model: <model and effort>` (a Claude builder uses its own attribution lines); pushes
+`pkg/366-search-outside`; keeps `reviews/366-search-outside/PROGRESS.md` true (done, left in order, what the code doesn't
+show, the base commit); and stops. Evidence goes in `reviews/366-search-outside/evidence/` (gitignored: `git add -f`).
+Scripts stay in `.work/366/`.
+
+1. **Super's route** (part A), `os/` only, its own commits first on the branch. Confirm labwc's `onRelease` first.
+   `linux-aresos` reads this step's commits before step 2 starts. Codex `gpt-6.2-sol` `high`.
+2. **The helper's protocol and the supervisor's half of it** (parts B, C, D; the supervisor's commits separate, with
+   `rebind.py pending`). `linux-hub` reads the helper diff, `linux-aresos` the supervisor's. Codex `gpt-6.2-sol` `xhigh`.
+3. **The view and the model** (part E). Codex `gpt-6.2-sol` `high`.
+4. **The surfaces** (part F), launched by `linux-desktop` once step 3 is pushed. It may start on a stand-in view.
+5. **Checks, the whole path, memory, hosted runs, the report** (part G and the end-to-end check). Write
+   `reviews/366-search-outside/REPORT.md` in `AGENTS.md`'s format, with a section each for `linux-aresos` (both
+   supervisor diffs, `rc.xml`, the changed first-action checks), `linux-hub` (routes, beat, focus return) and
+   `linux-desktop` (surfaces, look, memory). Delete PROGRESS.md and list what is left in `.work/366/`. A Claude builder
+   leaves the report's text in PROGRESS.md for the lead. Codex `gpt-6.2-sol` `high`.
+
+## Tests and proof
+
+Run each module alone: `python3 -m unittest discover -s os/tests -p '<module>'`, with `env -i` and temporary HOME and
+XDG folders.
+
+**Step 1.**
+- `test_aresos_desktop.py` (`FakeRunner`): the `search` op signals SIGUSR1 to the helper after its first ack in each of
+  the six states; never before the first ack, with no helper, to `helper_ending`, or after the helper's exit; the reply
+  is always ok and nothing waits. The helper's start sets SIGUSR1 ignored, Prism's and the home's do not. The state
+  packet's `search` per state, with a fresh `seq` when it changes. The rewritten first-action tests.
+- `test_aresos_guardian_loop.py` (the real loop): `aresos-desktop search` exits 0 within 1 s and prints nothing, with a
+  supervisor, with none, and with a supervisor whose socket never answers; a stand-in helper records the signal and,
+  read from `/proc/<pid>/status` before it installs a handler, has SIGUSR1 in `SigIgn`.
+- `test_aresos_shell_search.py`: `search` parsed (three values; another value malformed; absent means `world`); route 2
+  refused with `view` and `none`; 53d's tests unchanged and green.
+- **The key rig,** new `os/tests/check_super_key.py` (explicit, never imported by discovery): a private labwc on a config
+  folder holding a copy of the image's `rc.xml` in which every `Execute` command is replaced, in place, by a marker
+  command; a private runtime folder; `WAYLAND_DISPLAY`, `DISPLAY` and `LABWC_PID` scrubbed; keys from labwc's virtual
+  keyboard (`laptop_home_headless.py:274`). Never the real autostart, supervisor or `systemctl`. Cases: a lone tap runs
+  the search marker once; Super held from before the rig's first key, then released; an unbound chord (Super+X); the
+  bound chord Super+Ctrl+Escape runs the three recovery markers in order and no search; Super held through a pointer
+  drag, then released; Super+Tab, then Super released (COMPONENTS `:1713`). Anything but the lone tap that runs the
+  search marker is a failure; record each outcome.
+
+**Step 2.** In the helper's closest modules (`test_aresos_shell_search.py`, `test_aresos_shell_views.py`,
+`test_aresos_shell_protocol.py`, `test_aresos_shell_open_apps.py` for the examples) and `test_aresos_desktop.py`:
+- grants: `search_view` only to `home` with `view_alive`; 1.2 views and the mod get nothing new;
+- route 1: `search_requested` and nothing activated; `view_focus` true in time ends it; no answer for 1 s, and a
+  disconnect, each fall to route 2 (world ready) or route 3 (not), with one log line; a late answer counts; a second Super
+  while open sends `search_requested` with no deadline; Super while a request waits does nothing;
+- the way back, against the window stand-ins: world in front with a part-screen app above; Escape (no `handoff`): the
+  world is active again, nothing minimized, no `shell_focus` sent. A full-screen app in front: it keeps the keyboard.
+  `handoff` then `activate_app`: the app is active, one `shell_focus` background. A killed view while it holds the
+  keyboard: the same as Escape;
+- the beat: silent after 3 s, once per connection, `home_silent` on the extra ack and on later ones; a beat every second
+  keeps it quiet; a laptop-home view focused for minutes is never judged; a view named otherwise is never judged;
+- the supervisor: `home_silent` above the last ends a launched home through its `Popen` and an adopted one through its
+  pidfd, once; a repeated value does nothing; during a query, kill or rotation only a log line; the end goes through
+  `home_ended` with the next wait; the counter resets with a new helper; the notice packet goes out;
+- notices: parsed, before and after the first state; malformed ones dropped; sent to views holding `notices`; held 10 s
+  for a view that connects later, once per connection.
+
+**Step 3.** New cases in `test_aresos_home.py`: the hello; each grant missing in turn; pages that move; the order of
+`view_focus`, `handoff` and `activate_app` on the socket; `open_app` to a helper without `activate_app`; beats dropped
+while offline; `UNAVAILABLE` while offline. `search.py`: every case in `search-cases.json`, the hint texts, the keys.
+`HomeView` against the real helper in process: `search_requested`, `notice`, an open.
+
+**Step 4.** Headless, in `home_headless.py`'s private labwc with the layer library: the overlay's layer, namespace,
+keyboard mode and output; typing reaches it while a `foot` window had the keyboard; Escape gives `foot` the keyboard back;
+Enter on a stand-in app; a click outside closes it and does not reach `foot`; it closes itself without the keyboard
+within 1 s; the toast's layer, empty input region (a click passes to `foot`) and 5 s; screenshots of both in look A.
+`test_aresos_laptop_home.py` and `test_aresos_laptop_home_native.py` stay green unchanged.
+
+**Step 5.**
+- **The end-to-end check:** extend `os/tests/check_aresos_home.py` (or a new `check_aresos_search.py` beside it): its own
+  labwc on a copy of the image's `rc.xml` with the recovery key's first action replaced by a stand-in that SIGKILLs the
+  check's home, the real helper under a stand-in supervisor end that does what part C's supervisor does, the real
+  `aresos-home`, a stand-in world (`foot --app-id aresos-desktop`, maximized) and a stand-in desktop client. Rows, which
+  are the must-still-work row (`:1205`) and more:
+  - Super opens the native search over the world, over a maximized `foot` and over the world with a part-screen `foot`
+    above it; nothing is minimized; Escape returns the keyboard to where it was;
+  - the home killed: Super reaches the stand-in desktop's `shell_search`;
+  - the home stopped (SIGSTOP) while the search holds the keyboard: within 6 s the keyboard is back and the home is gone;
+    the next Super reaches `shell_search`; the restarted home shows the notice;
+  - the home stopped while the search holds the keyboard and the stand-in supervisor stopped too: the recovery key gives
+    the stand-in recovery terminal (`foot --app-id recovery`) the keyboard;
+  - the GTK thread alone hung (a test hook in the check's copy only) while the search is open: the beat stops, the same
+    outcome;
+  - the game's pointer lock: a stand-in client with a locked pointer, then Super: the search gets keys, and record whether
+    clicks reach it.
+- **Memory:** 365's sampler (`os/tests/home_memory.py`) at rest after the search was opened and closed once: B365's
+  relative bound (median `Pss_Anon` of five runs at most the laptop home's) still holds. Report the search open as well.
+  No GPU driver mapped.
+- **Hosted runs,** as B365's step 5: push everything; dispatch `gh workflow run "OS image" --ref pkg/366-search-outside -f
+  checks_only=true` and `-f check_build=build` (a throwaway image with the VM checks, never published); both runs' head
+  equal the pushed head; write the run ids and head into the report as pending; push; stop. At most two dispatches of
+  each kind.
+
+**Left for the laptop,** listed in the report: Super over the real world and over full-screen Chrome; the real game's
+pointer lock; the recovery key with the real supervisor stopped (section 12's release check, `:1629-1631`).
+
+## Known limits
+
+Low harm under the bar. Copy each into the report with its reason.
+- **A late answer can leave two searches open:** the native one, which has the keyboard, and the world's behind it. He
+  presses Escape twice. Only after the native search took over a second to show.
+- **A hung helper ends the beat's judgment.** With the helper stopped and the search hung, only the recovery key or a
+  helper recycle (10 s, then the hung home holds the keyboard until the recovery key) helps.
+- **Every press of the recovery key restarts the native home,** search open or not: one counted end, the picture gone
+  for about 2 s.
+- **With the user manager hung,** the recovery terminal opens but gets the keyboard only when the kill lands.
+- **Only `Super_L`** is bound. A keyboard with only a right Super gets no search.
+- **During the start-up cover,** an app opened from the search maps under the cover until it ends (the hub ready, or 25 s).
+- **A search left open when a stop begins** stays over the black screen until he closes it or the session ends.
+- **A launch that fails after it started** shows no toast; only a failed reply does. The helper logs the rest.
+- **The rows show names only, no icons.** The icon decoder is pure Python and slow (section 4, `:292-296`).
+- **Two rankers,** the mod's and the finder; the cases file is read by one side until the mod joins.
+- **A toast on the top layer** is hidden by a true full-screen window (section 12, `:1523`).
+- **The fallback still minimizes:** when route 1 does not hold, the mod's search uncovers the world as today.
+- **Until 23c places windows,** the chosen app opens where labwc puts it with two screens (section 12, `:1531`).
+- **Each Super starts one short Python process** (`aresos-desktop search`), so the search opens a little later than a
+  key in a running program would.
+
+## Rules for this package
+
+- `AGENTS.md` in full. Never merge, never push to `main`, never `--no-verify`, never force-push, no amend after a push
+  (a follow-up commit instead).
+- The owner's real session runs on this laptop. Never touch it, `~/.local/state/aresos`, the running `aresos-desktop`,
+  `aresos-shell` or `aresos-home`, `~/AresOS-try` or `hub-try`. Never set `WAYLAND_DISPLAY=wayland-0` or `DISPLAY=:0`.
+  Every labwc is private. One headless run at a time.
+- **No unit in the laptop's user manager.** `systemd-run` and `systemctl` are stand-ins in every test and check. No test
+  ever runs the real `systemctl --user kill ... aresos-home.scope`: on this laptop it would end the owner's home. The
+  real command runs only in the VM.
+- Only the named `os/tests` modules, one at a time, with `env -i` and temporary HOME and XDG folders. Never `discover -s
+  os/tests` without a pattern, never `test_owner_update.py`. Take the memory runs while no Gradle build or client test
+  runs (`~/.cache/aresos-dev/client-test.lock` free).
+- `mod/` gets only the examples, their README lines and `search-cases.json`: no mod build and no client test. If `mod/`
+  code changes after all, use `mod/dev/build.sh` and `mod/dev/client-test.sh`, one client test at a time, never `--force`.
+- Any program that imports `aresos_home.helper` sets `sys.modules.setdefault('ssl', None)` before anything imports
+  `asyncio` (`aresos-home:6-7`). `finder.py` and `search.py` stay standard library only.
+- **Bound files:** every change to `aresos-desktop`, or to any file in `os/manifest/ci/16/pending-rebind.json` or the
+  active source bindings, runs `python3 reviews/27-first-update-release/rebind.py pending "<note>"` in the same step.
+- **Codex builders push and stop:** a builder never watches hosted CI inside its turn. It dispatches, writes the run ids
+  and the head SHA into PROGRESS.md, and stops; the lead watches from a shell.
+- In anything committed, write `the owner`, never his name. Repo-relative paths; home paths with `owner`.
+- No token or nonce in a log, report, test output or assertion message. No query text in a log.
+- **If unsure:** keep the mod, the old laptop home and every 1.2 view exactly as they are; let Super fall to the mod's
+  search rather than do nothing; record the call under PLAN-GAP. Change no existing assertion except part A's named ones.
+- **Merge conditions** (the lead merges, nobody else):
+  - `linux-aresos` has read step 1's commits, step 2's supervisor commits and step 5's `os/ci` changes;
+  - a green `checks_only` run on the final head before any `os/` merge: `gh workflow run "OS image" --ref
+    pkg/366-search-outside -f checks_only=true`. The PR's own checks run no `os/tests` module; B361 merged with four
+    regressions because of that;
+  - `rebind.py pending` recorded for `aresos-desktop` in each step that changed it;
+  - a hosted build and VM run (`-f check_build=build`) on the final head;
+  - a fresh Opus review says SAFE.
+
+## The bar for review
+
+Decision 24 (`docs/design/CONTROL.md:348`, "The bar"): fix real harm. Low-harm edge cases go under Known limits with the
+reason. For this package, real harm is:
+- Super taking the keyboard and never giving it back: a search that cannot be closed, or one the beat and the recovery
+  key cannot end;
+- the supervisor's loop waiting on the home, the helper, `systemctl` or the CLI; a signal to anything but its own live
+  helper child; a second kill path that skips `home_ended`;
+- Super doing nothing over an awake world when the native search is absent, silent or hung;
+- the search minimizing, activating or waking anything on open; Escape leaving the keyboard somewhere it was not;
+- the helper ending, or the native home being killed, for anything but a silent keyboard beat or the recovery key;
+- a chord, Super+Ctrl+Escape included, opening the search; the recovery key no longer opening the terminal;
+- any change to what the mod's search, the old laptop home or a 1.2 or 1.3 view does today;
+- a test that touches the laptop's user manager or the owner's session.
+
+## Questions for the lead
+
+1. **The state packet's `search` field, and Super off in STOPPING** (part A; differs 3 and 4). `linux-aresos` asked for no
+   world activation in STARTING, RECOVERY and STOPPING but did not say how the helper learns the state. *Recommended:*
+   the field as written, and no route at all in STOPPING. `linux-aresos` confirms both in its read of step 1.
+2. **No `shell_focus` reasons `view` and `view_closed` in 6** (differs 6). *Recommended:* leave them out. They come back
+   with a package that changes the mod and tests its reaction.
+3. **The way back after Escape** (part B). It holds focus reports back for up to a second in the helper's focus code.
+   *Recommended:* build it, at `xhigh`. Without it, Escape over the world hands the keyboard to any window above the world.
+4. **The first notice** (part D): the beat's end. *Recommended:* keep it; it is the pipe's one real use in 6 and tells him
+   why the search vanished. Dropping it leaves the packet unused until package 7.
+5. **The look of the search and the toast.** No COMPONENTS.md piece exists for either. *Recommended:* `linux-desktop`
+   draws both from the frame package's A kit in step 4, with screenshots, and writes the COMPONENTS rows with package 4's
+   bar piece.
+6. **The VM check in IN_WORLD** (part G). *Recommended:* try it in step 5 within the step's budget; the SETUP check with a
+   real Super key is the one that must pass.
+
+## After the merge
+
+The lead, not the builder, updates the notes:
+- HOME-OUTSIDE section 5: the 1.3 rows (`search_view` only for `home` with `view_alive`; `view_focus`'s `handoff`; no
+  `view` reasons yet), the state packet's `search`, the ack's `home_silent`, the notice packet; section 8: route 3 in 6,
+  a second Super closes, "tells the supervisor" moves to 7; section 10: package 6's size and that it carried 23c's step;
+  section 4: the typing line stays in the old entry until it retires.
+- Stale references found while writing this brief: HOME-OUTSIDE cites `STATE.md:143` and `STATE.md:207` (`:1059`,
+  `:1075`), which moved to `STATE.md:61` and `briefs/53-laptop-home-build.md:187` after PR169; section 3's
+  `WorldSearchScreen.java:125-127` is now `:320-325`.
+- `briefs/53-laptop-home-build.md` item 9: superseded by part A for the signal's timing and states.
+- LAPTOP-HOME section 6: Super opens the native search first; the world's search is the fallback.
