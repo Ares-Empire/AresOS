@@ -201,6 +201,22 @@ class OpenAppsTest(ViewBase):
         for name in ('search-requested-event', 'view-focus-search-request', 'view-alive-request'):
             self.assertIn(f'`{name}.json`', readme)
 
+    def test_notice_example_is_what_a_view_holding_notices_gets(self):
+        # Package 366, step 2b: the supervisor's notice, at once and held for a view that connects after it.
+        expected = example('notice-event')
+        for held in (False, True):
+            with self.subTest(held=held):
+                helper = self.start()
+                if held:
+                    helper.notice(expected['text'])
+                home, reply = self.hello13(helper, view='home', capabilities=['notices'])
+                self.assertIn('notices', reply['capabilities'])
+                if not held:
+                    helper.notice(expected['text'])
+                self.assertEqual(home.events('notice'), [expected])
+        readme = (ROOT / 'mod/src/test/resources/shell-1.3/README.md').read_text()
+        self.assertIn('`notice-event.json`', readme)
+
     def test_screens_matches_wire_example_and_sends_changes_since_hello(self):
         helper = self.start(tracked=True)
         windows = helper.windows

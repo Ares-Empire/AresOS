@@ -21,3 +21,5 @@ Package 366 adds three named capabilities for views. `view_alive` and `notices` 
   keyboard. `surface` is `search` (only from a `search_view` holder) or `icons`. Without it, the request is the 1.2 one.
 - `view-alive-request.json` is the search's keyboard beat, once a second while it holds the keyboard. The helper
   replies `{}`. A client without the `view_alive` grant gets `invalid_state`.
+- `notice-event.json` is a line from the supervisor for the views, such as why the search was restarted. It goes only
+  to a view that holds `notices`: at once, and to a view connection that gains `notices` within 90 s of it, once.
