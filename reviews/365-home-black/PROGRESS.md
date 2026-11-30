@@ -1,7 +1,8 @@
 # Package 365 progress
 
-Step 1 is complete. The branch was pulled at `89d971b7` and updated with `origin/main` at `6b1b82f6`.
-The step 1 base is the resulting merge commit `5d925181`.
+Steps 1 and 2 are complete. The step 1 base was `5d925181` after merging `origin/main` at `6b1b82f6`.
+Step 2 pulled at `94ff544e` and merged `origin/main` at `053d5ddc` (B361, including the token step).
+The step 2 base is the resulting merge commit `e95f7a87`.
 
 ## Done
 
@@ -15,15 +16,20 @@ The step 1 base is the resulting merge commit `5d925181`.
 - Both entries share the original `take_token` and `Allocator` definitions. The new fixture reuses the
   laptop fixture's private labwc, D-Bus and bubblewrap setup. Its protocol trace, Foot input and screenshot
   check exercise the actual layer and confirm that hiding the picture unmaps the `gdk-wayland` buffers.
+- `9d977269` adds `screens` to `aresos-shell/1.3` for desktops and views that request it when window
+  tracking is live, including when there is no seat. The helper sends the snapshot immediately after
+  hello and on change, at most once per serving pass. It chooses the world's first named output in
+  announcement order, then falls back to the first eDP output or first named output. The wire example
+  is in `mod/src/test/resources/shell-1.3/`.
+- `0744b7ef` excludes only `view:home` from the two-screen focus return. The regression checks both
+  reviewed and discovered apps with no view, `home` alone, and each of `laptop-home` and
+  `bench-health` with and without `home`.
 
 ## Left in order
 
-2. Once B361 lands on main, implement part A in the helper. Publish and test the 1.3 `screens` event,
-   add its wire example, and exclude only `view:home` from the two-screen return rule. Test the real
-   helper against `HomeView` and have linux-hub read the diff before step 3. Check B361's
-   `wl_output` version result before starting.
-3. Once B361's token step is on main, implement and test the supervisor's bounded, asynchronous
-   home start, adoption, token rotation and restart paths. Have linux-aresos read both diffs.
+3. After linux-hub reads `aresos_home/helper.py` and the step 2 diffs, implement and test the
+   supervisor's bounded, asynchronous home start, adoption, token rotation and restart paths. Have
+   linux-aresos read both diffs.
 4. Add the image and VM checks, real-helper headless check and the two entry docstring updates.
    Run the named shell and image test modules.
 5. Run the five-pair memory comparison and both hosted checks, record the real-session checks still
@@ -41,9 +47,12 @@ The step 1 base is the resulting merge commit `5d925181`.
   preloads in the fixture.
 - The CSS and drawing-area implementations tied in the local comparison. CSS keeps the flat fill
   declarative and avoids a Python Cairo callback. The comparison script remains in `.work/365/`.
-- The checks used private labwc 0.9.6 and a stand-in helper. The live helper and supervisor, picture
-  stacking under the image's window rules, and the package memory gate are still due. No CI job was
-  dispatched in step 1.
+- B361's [step 3 result](../361-session-helper/REPORT.md) confirmed that labwc 0.9.6 offers
+  `wl_output` version 4 and sends each output's name. The step 2 test ran the real helper's serving
+  loop against the same private labwc fixture and verified that `HomeView` received the named
+  `HEADLESS-1` snapshot at hello and again after a managed `starting` state packet.
+- The supervisor lifecycle, the real helper and graphical home together, stacking under the image
+  window rules, and the package memory gate are still due. No CI job was dispatched in steps 1 or 2.
 
 ## Numbers
 
@@ -55,6 +64,11 @@ The step 1 base is the resulting merge commit `5d925181`.
 | `test_aresos_shell_guardian.py -k test_the_names_the_three_programs_share` | 1 passed |
 | `grim` screenshot | 1920 × 1080, every pixel RGB (13, 13, 16) |
 | `Pss_Anon`, three alternating runs per fill | CSS 25,404 KiB median, drawing area 25,404 KiB median |
+| Step 2 `test_aresos_shell_open_apps.py` | 32 passed |
+| Step 2 `test_aresos_shell_views.py` | 44 passed |
+| Step 2 `test_aresos_shell_windows.py` | 33 passed |
+| Step 2 `test_aresos_home.py` with headless required | 21 passed, including the real helper with `HomeView` |
 
-Commands and results are in [step-1-tests.txt](evidence/step-1-tests.txt), with the
-[black picture](evidence/step-1-black.png) captured inside the fixture.
+Commands and results are in [step-1-tests.txt](evidence/step-1-tests.txt) and
+[step-2-tests.txt](evidence/step-2-tests.txt). The fixture produced the step 1
+[black picture](evidence/step-1-black.png).
