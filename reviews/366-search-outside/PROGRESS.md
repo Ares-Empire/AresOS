@@ -1,6 +1,6 @@
 # Package 366 progress
 
-Base `8bd593b229915a44710fafc166c081c9222ebb94` (main at the step 1 pull; main had not moved at step 2a).
+Base `8bd593b229915a44710fafc166c081c9222ebb94` (main at the step 1 pull; main had not moved at steps 2a and 2b).
 
 ## Done
 
@@ -32,6 +32,113 @@ Commits on top of step 1:
 - `6fcfe22f` **Part B, the routes** (`aresos-shell` and its tests).
 - `83835e7c` **The examples** in `mod/src/test/resources/shell-1.3/` with a README line each, read by name in
   `test_aresos_shell_open_apps.py`. No mod code changes.
+
+### Step 2b (Claude Opus; the helper's commits for `linux-hub`'s read, the supervisor's for `linux-aresos`'s)
+
+Commits on top of step 2a:
+- `7a438c0a` **The helper's half** (`aresos-shell` and its tests): the beat's judgment, `home_silent` on the ack, the
+  notice packet and the `notice` event with its 90 s hold, the header docstring lines, and the comment at
+  `STATUS_DRAIN_PACKETS` the OS lead asked for (the drain is safe only because `StatusPipe` set `O_NONBLOCK` on the same
+  fd before `Server`). Two step 2a route tests give the open search a beat before their tick (their assertions are
+  unchanged: with no beat for 5 and 10 s the beat now speaks in that tick).
+- `011472ab` **The example** `notice-event.json` with its README line, read by name in `test_aresos_shell_open_apps.py`.
+  No mod code.
+- `2ee3bd43` **The supervisor's half** (`aresos-desktop`, `linux-aresos` reads it): `home_silent` read from the
+  current helper's acks, each higher value used once, the home ended by SIGKILL through its `Popen` or its pidfd,
+  the notice packet, the header docstring lines, the `rebind.py pending` row, and the unit and real-loop tests.
+
+## Verification (step 2b)
+
+Each module ran alone through `.work/366/run-modules.sh` (bwrap, no network, a tmpfs `/run`, `env -i`, temporary HOME
+and XDG folders, `/usr/bin/false` in place of `systemctl` and `systemd-run`), with `python3 -m unittest discover -s
+os/tests -p '<module>'`, on the final code of each half:
+
+| Module | Result |
+| --- | --- |
+| `test_aresos_shell_search.py` | `Ran 72 tests` · `OK` |
+| `test_aresos_shell_guardian.py` | `Ran 30 tests` · `OK` |
+| `test_aresos_shell_open_apps.py` | `Ran 34 tests` · `OK` |
+| `test_aresos_shell_views.py` | `Ran 45 tests` · `OK` |
+| `test_aresos_shell_protocol.py` | `Ran 22 tests` · `OK` |
+| `test_aresos_shell.py` | `Ran 80 tests` · `OK` |
+| `test_aresos_shell_home.py` | `Ran 17 tests` · `OK` |
+| `test_checkout_sources.py` | `Ran 10 tests` · `OK` |
+| `test_aresos_guardian.py` | `Ran 110 tests` · `OK` |
+| `test_aresos_desktop.py` | `Ran 232 tests in 259.481s` · `OK (skipped=1)` (the existing user-manager probe) |
+| `test_aresos_guardian_loop.py` | `Ran 50 tests in 144.416s` · `OK` |
+
+- Mutations of the helper each failed a module: judging at the tick's clock instead of the round's (2 failures),
+  no extra ack (2), no `notices` gate in `emit_to` (1), the first-state wait taking a notice for a windows request
+  (1 failure, 1 error), no beat from `view_focus` true for search (5), no `focus_surface` check (2), no once-per-
+  connection flag (3).
+- Mutations of the supervisor each failed `SilentHomeTest`: no reset at `start_helper` (1), a repeated value used
+  again (6), a value seen while busy left unused (4), no rotation check (1), no query check (1), the ack's `seq` left
+  uncounted (7). The repeated-value mutation also failed the real-loop case.
+- `python3 reviews/27-first-update-release/rebind.py pending "366 step 2b: the beat's end and notices"` printed
+  `pending: 8 bound files differ from the active bindings, 0 removed`; the recorded hash is the committed file's.
+- `git diff --check` passed. No test output, log line or failure message carries a token or a nonce (the real-loop
+  case runs under `log()`'s credential check).
+
+## What the code doesn’t show (step 2b as built)
+
+**The beat's states** (`Helper.judge_beat`, called from `tick`). Judged: only `views['view:home']`, not closing, holding
+`view_alive`, `focused` with `focus_surface == 'search'`, not judged before (`conn.silent`). Its last beat
+(`conn.alive_at`) is the helper's clock when it read a `view_alive` or a `view_focus` true for `search`. Not judged:
+the old laptop home (1.2, no grants), any other view name, a home focused for `icons` or with no surface, a search that
+closed (`focused` false, with or without `"surface": "search"`). More than `VIEW_SILENT` (3 s) means silent: `conn.silent`
+set, `Helper.home_silent` up by one, one WARNING line `the native search held the keyboard with no beat for 3 s; the
+supervisor is told (<k>)`. The connection is never judged again; a new connection of the home is judged on its own.
+
+**When it is judged.** `Server.step` reads the clock right after its `select` returns, before the round's reads, and
+`tick(read_at)` judges at that time (JUDGMENT-CALL 1 below). A unit test's `helper.tick()` with no argument judges at
+the clock.
+
+**The acks.** `Server.ack` puts `home_silent` on every ack once it is at least 1 and records what it sent
+(`silent_acked`). After `tick`, a higher count sends an extra ack for the current `seq` at once, only when `seq` is
+not 0; with no state yet the first ack (on the first state) carries it.
+
+**The counter's rules as built** (`Supervisor.helper_home_silent`, `end_silent_home`). Read on any ack from the current
+helper (the loop reads only `runner.helper_pipe`, and the value is ignored without a line while `helper_running()` is
+false, as `helper_ack` does); the ack's `seq` is counted first, whatever `home_silent` is. Not `type(x) is int and
+x >= 0`: WARNING `ignored a malformed home_silent from the app helper`, once per such ack. `helper_silent` is the
+highest value seen, reset with `helper_acked` in `start_helper`. A value at or below it does nothing. A higher value
+is recorded first and then used once:
+- `home_step` `query` or `kill`, `home_rotating`, or neither `home_child` nor `home_pidfd`: WARNING `the native search
+  went silent; the home is not ended (a scope query runs | a scope kill runs | a rotation runs | no home is watched)`;
+- else `home_child.kill()` (the launched home, also during the 10 s `launch` step) or `runner.signal_home(home_pidfd,
+  SIGKILL)` (adopted). WARNING `the native search went silent; sent the native home SIGKILL`, or `...; the native home
+  had ended already` on `ProcessLookupError`; both then send the notice. Any other error: WARNING `...; SIGKILL to the
+  home failed (<type>)`, no notice, the home stays watched.
+The end then comes through the loop's `on_home_child` (`the native home ended (signal 9); retry in 2 s`) or
+`on_home_pidfd` (`ended (status unknown)`) into `home_ended`. No `systemctl`, no wait, no state check.
+
+**The notice's path and hold.** The supervisor sends `{"op": "notice", "text": HOME_SILENT_NOTICE}` through
+`runner.send_helper` (best effort; a failed send is not retried). The helper's `parse_status` returns a `Notice` for
+`op` `notice` (other keys are ignored, as in the state packet; text 1 to 200 characters, no Unicode `Cc` or `Cs`;
+else `ValueError('invalid notice text')`, logged as a malformed status packet). In the drain it goes to
+`Helper.notice` in order, never to the state or the windows request. `wait_first_state(..., notices=list)` keeps
+notices as `(Notice, read time)`; `startup` hands the newest to `Helper.notice(text, at)`. `Helper.notice` emits
+`notice` at once to each view whose `granted` holds `notices` and keeps `held_notice = (text, at)`, replacing an older
+one. After each accepted view hello (after the reply, beside `screens` and `apps_running`), `report_notice` sends the
+held text once if the connection holds `notices` and at most `NOTICE_HOLD` (90 s) has passed since `at`; past that it
+drops it. The helper logs `a notice from the supervisor went to <n> view(s)`, never the text.
+
+**JUDGMENT-CALL** (the brief does not settle these):
+1. The beat is judged at the time the round's `select` returned, not at `tick`'s own clock. The brief's rule (a stall
+   of the helper never counts against the view) then also holds for a stall after the round's reads, in the catalogue
+   refresh, the Super route or Wayland work, when beats queued meanwhile are still unread.
+2. A notice packet's keys other than `text` are ignored, as the state packet's are; "control character" is Unicode
+   `Cc` (C0, DEL, C1), and a lone surrogate (`Cs`) is refused too because it could not be sent on to a view.
+3. The supervisor sends the notice also when its SIGKILL finds the home already gone: the search was silent and the
+   home did end. A signal that fails otherwise sends no notice and keeps the home watched (no second path).
+4. Only the newest notice kept by the first-state wait reaches the helper; its 90 s start when it was read.
+5. Exactly 90 s after a notice a new connection still gets it; after that it is dropped.
+
+**Known limits added by step 2b** (low harm under decision 24):
+- A helper that stops (SIGSTOP, swap) between judging the beat and sending its ack, for longer than the home's restart
+  wait but under the supervisor's 10 s recycle, while the silent home ends by other means (the recovery key): its late
+  ack ends the next home once. One restart with the notice; it needs a stall at that exact point.
+- A failed notice send (helper pipe full) is not repeated: the restarted home shows no notice, the log still says why.
 
 ## Verification (step 2a)
 
@@ -197,16 +304,14 @@ final rig uses a single private compositor and the explicit fixture window.
 
 ## Left in order
 
-1. **2b** The beat's judgment and `home_silent` on the ack, the notice packet and `notice` event (`notices` holders,
-   the 90 s hold, `notice-event.json`), the supervisor's half with `rebind.py pending` for `aresos-desktop`, the
-   header docstrings for `home_silent` and the notice packet. Step 2a leaves `conn.alive_at` and `conn.focus_surface`
-   for the judgment: only `view:home` holding `view_alive` with its last focus true for `search`.
-2. **3** Native home view and finder model; runs `test_aresos_home.py` too.
-3. **4** Search and toast surfaces and their private headless proof.
-4. **5** End-to-end and VM checks, memory proof, final-head hosted runs, and report. Laptop proof
+1. **3** Native home view and finder model (part E); runs `test_aresos_home.py` too. The view beats with `view_alive`
+   once a second while its search holds the keyboard (from a GLib timeout on the GTK thread), asks for `notices`, and
+   passes `search_requested` and `notice` to the GTK thread; the helper side of both is in place.
+2. **4** Search and toast surfaces and their private headless proof.
+3. **5** End-to-end and VM checks, memory proof, final-head hosted runs, and report. Laptop proof
    still includes the real world, full-screen Chrome, pointer lock and recovery with a stopped supervisor.
 
 Merge requires the reads in the brief's merge conditions (`linux-aresos`: step 1, 2b's supervisor, step 5's `os/ci`
 and 2a's `0d303aa0`; `linux-hub`: 2a, 2b's helper, 3; `linux-desktop`: 4), a green `checks_only` run and a hosted
 build and VM run on the final head, and a fresh Opus review that says SAFE. No hosted workflow was dispatched in
-steps 1 or 2a. No file in `.work/` exceeds 500 MB.
+steps 1, 2a or 2b. No file in `.work/` exceeds 500 MB.
