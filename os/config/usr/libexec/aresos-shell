@@ -13,7 +13,7 @@ Wire format: one UTF-8 JSON object per line, at most 64 KiB per line.
            {"protocol": ..., "id": <request id or null>, "ok": false, "error": <code>, "message": <text>}
   event    {"protocol": ..., "id": <event id>, "event": "app_state" | "shell_focus" | "apps_changed"
                                                  | "shell_covered" | "home_changed" | "apps_running"
-                                                 | "shell_search" | "apps_state", ...}
+                                                 | "shell_search" | "apps_state" | "screens", ...}
 
 Minor 1 adds app_details, list_paging and apps_changed. list_apps returns an
 ID-ordered page with revision and optional next; cursor requests the next page.
@@ -45,9 +45,12 @@ SIGUSR1, and the serving loop gives the world's window the keyboard first. A
 minor-2 desktop's open_app may carry "screen": "world" (the app opens on the
 screen that shows the world); the hint stays with the launch's journal entry.
 
-Minor 3 adds apps_state and activate_app for desktops and views that ask for
-them, when the compositor can activate windows. See HOME-OUTSIDE.md section 5
-and mod/src/test/resources/shell-1.3/.
+Minor 3 offers apps_state and activate_app to desktops and views that ask for
+them when the compositor can activate windows. The screens capability needs
+only window tracking. It sends the supervisor's world state and the chosen
+output's home, world and coverage flags after hello and on change. The native
+home reads these updates to decide when to show its background. See
+HOME-OUTSIDE.md section 5 and mod/src/test/resources/shell-1.3/.
 
 Desktop operations (B1): hello, list_apps, open_app, world_ready, heartbeat,
 and publish_home in 1.2. Other desktop operations return unknown_operation.
@@ -208,11 +211,13 @@ MESSAGE_WINDOW_APP_ID = 'aresos.desktop'
 WINDOW_NAMES = 8
 WINDOW_NAME_CHARS = 40
 LAPTOP_HOME_APP_ID = 'aresos.laptop-home'
+# The background-only home counts for focus return once it can show beside the world (3b2).
+RETURN_IGNORED_VIEWS = frozenset({'view:home'})
 BASE_CAPABILITIES = frozenset({'list_apps', 'open_app', 'app_state', 'world_ready', 'heartbeat'})
 DETAIL_CAPABILITIES = frozenset({'app_details', 'apps_changed', 'list_paging'})
 VIEW_CAPABILITIES = frozenset({'views', 'home_state', 'apps_running'})
 VIEW_OPERATIONS = frozenset({'hello', 'list_apps', 'open_app', 'get_home', 'view_focus'})
-VIEW_EVENTS = frozenset({'app_state', 'apps_changed', 'home_changed', 'apps_running'})
+VIEW_EVENTS = frozenset({'app_state', 'apps_changed', 'home_changed', 'apps_running', 'screens'})
 APP_WINDOW_CAPABILITIES = frozenset({'apps_state', 'activate_app'})
 APP_ACTIVATION_TIMEOUT = 1.0
 MAX_HOME_PARTS = 16
@@ -3048,7 +3053,7 @@ class Windows:
     def desktop_outputs(self):
         return frozenset().union(*(t.outputs for t in self.of(self.SHELL)))
 
-    def covering(self, known_screen=False):
+    def covering(self, known_screen=False, *, output=None):
         """The windows that hide the desktop's window: maximized or fullscreen, not minimized, on its screen.
 
         The desktop is always below every window (rc.xml), so any such window on one of its outputs hides it. A
@@ -3057,12 +3062,15 @@ class Windows:
         pause that errs toward pausing. With known_screen only windows on a screen known to be the desktop's count:
         the ones uncovering minimizes, because hiding a window that may be on the other screen is not harmless
         (package 40, review 1, finding 4). The start-up cover, package 25's black screen and the laptop home never
-        count.
+        count. With an explicit output, the same rules apply there even if there is no desktop window.
         """
-        desktop = self.of(self.SHELL)
-        if not desktop:
-            return []
-        screens = self.desktop_outputs()
+        if output is None:
+            desktop = self.of(self.SHELL)
+            if not desktop:
+                return []
+            screens = self.desktop_outputs()
+        else:
+            screens = {output}
 
         def on_its_screen(toplevel):
             if known_screen:
@@ -3813,6 +3821,7 @@ class Helper:
         conn.event_number = 0
         conn.running_apps = None
         conn.app_windows = None
+        conn.screens = None
         conn.focused = False
         # What this connection was last told about covering; both sides start a connection uncovered.
         conn.covered = False
@@ -3908,6 +3917,7 @@ class Helper:
         if result is not None:
             self.reply(conn, request_id, result)
             if operation == 'hello':
+                self.report_screens((conn,))
                 if conn.client != DESKTOP:
                     self.report_running(conn)
                 self.report_app_windows((conn,))
@@ -3936,6 +3946,8 @@ class Helper:
         if conn is None or conn.closing:
             return
         if event in APP_WINDOW_CAPABILITIES and not self.app_window_capable(conn, event):
+            return
+        if event == 'screens' and not self.screens_capable(conn):
             return
         if conn.client == DESKTOP:
             if (event not in conn.capabilities or (event in LATER_CAPABILITIES and conn.minor < 1)
@@ -3983,6 +3995,40 @@ class Helper:
             if conn.app_windows != snapshot:
                 conn.app_windows = snapshot
                 self.emit_to(conn, 'apps_state', apps=snapshot)
+
+    def screens_capable(self, conn):
+        return (conn.authenticated and conn.minor >= 3 and 'screens' in conn.capabilities
+                and self.windows is not None)
+
+    def screens_snapshot(self):
+        world = self.supervisor_world
+        windows = self.windows
+        names = windows.output_names
+        # The compositor can send name events out of order. Object IDs were allocated in announcement order.
+        outputs = sorted(output for output, name in names.items() if name is not None)
+        if not outputs:
+            return dict(world=world, screens=[])
+        world_windows = windows.of(Windows.SHELL)
+        output = next((output for output in outputs if any(output in t.outputs for t in world_windows)), None)
+        if output is None:
+            output = next((output for output in outputs if names[output].startswith('eDP')), outputs[0])
+        name = names[output]
+        if not 1 <= len(name) <= 64 or re.search(r'[\x00-\x1f\x7f-\x9f]', name):
+            return dict(world=world, screens=[])
+        world_here = world == 'awake' and any(not t.minimized and output in t.outputs for t in world_windows)
+        return dict(world=world, screens=[dict(name=name, home=True, world=world_here,
+                                              covered=bool(windows.covering(output=output)),
+                                              bar='none', reserve=False)])
+
+    def report_screens(self, connections):
+        listeners = [conn for conn in connections if self.screens_capable(conn)]
+        if not listeners:
+            return
+        snapshot = self.screens_snapshot()
+        for conn in listeners:
+            if conn.screens != snapshot:
+                conn.screens = snapshot
+                self.emit_to(conn, 'screens', **snapshot)
 
     def desktop_identity(self, message):
         instance, nonce = message.get('instance'), message.get('nonce')
@@ -4041,6 +4087,8 @@ class Helper:
                 raise Failure('busy', 'all view connections are in use', close=True)
         if minor >= 3 and self.catalogue_windows is not None and self.activate_window is not None:
             offered |= APP_WINDOW_CAPABILITIES & capabilities
+        if minor >= 3 and self.windows is not None and 'screens' in capabilities:
+            offered |= {'screens'}
         missing = sorted(required - offered)
         if missing:
             raise Failure('incompatible_version', 'missing capabilities: ' + ', '.join(missing), close=True,
@@ -4811,8 +4859,9 @@ class Helper:
             self.save_launches()
         self.activations_answered(now)
         self.report_running()
-        self.report_app_windows((self.desktop, *self.views.values()) if self.desktop is not None
-                                else self.views.values())
+        connections = (self.desktop, *self.views.values()) if self.desktop is not None else self.views.values()
+        self.report_app_windows(connections)
+        self.report_screens(connections)
         self.report_windows()  # again here, for a line the full pipe dropped
 
     def windows_changed(self):
@@ -5084,7 +5133,9 @@ class Helper:
                     self.set_state(launch, 'closed')
 
     def closed_on_other_screen(self, closed):
-        desktop_outputs = self.windows.desktop_outputs() if self.views else frozenset()
+        if not self.views.keys() - RETURN_IGNORED_VIEWS:
+            return set()
+        desktop_outputs = self.windows.desktop_outputs()
         if not desktop_outputs:
             return set()
         # The last closed window for each app decides, including ordinary (unmaximized) windows.

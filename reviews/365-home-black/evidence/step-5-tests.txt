@@ -1,0 +1,22 @@
+Package 365, step 5
+
+Verified the 37,357-byte gtk4-layer-shell RPM against the recorded SHA-256 and extracted it into a temporary
+folder under .work/365/layer/. LAPTOP_HOME_TEST_LAYER_DIR pointed to the extracted usr/lib64.
+The extraction was removed after the run. Before sampling, the Gradle build/client process check reported
+no matches, the client-test lock admitted a shared lock, and all os/config __pycache__ directories were removed.
+The shares in the following samples are in KiB. Buffer and mapping counts are counts.
+
+python3 -B os/tests/home_memory.py
+{"pair": 1, "frame_commit_trace_lines": [217, 251, 281], "shown": {"Pss": 47077, "Pss_Anon": 21740, "Pss_File": 17237, "Pss_Shmem": 8100, "buffers": 1, "buffers_kib": 8100}, "hidden": {"Pss": 38979, "Pss_Anon": 21740, "Pss_File": 17239, "Pss_Shmem": 0, "buffers": 0, "buffers_kib": 0}, "hidden_gdk_wayland_mappings": 0, "laptop": {"Pss": 66272, "Pss_Anon": 30876, "Pss_File": 19196, "buffers": 2, "buffers_kib": 16200}}
+{"pair": 2, "frame_commit_trace_lines": [217, 251, 281], "shown": {"Pss": 47171, "Pss_Anon": 21740, "Pss_File": 17331, "Pss_Shmem": 8100, "buffers": 1, "buffers_kib": 8100}, "hidden": {"Pss": 39074, "Pss_Anon": 21740, "Pss_File": 17334, "Pss_Shmem": 0, "buffers": 0, "buffers_kib": 0}, "hidden_gdk_wayland_mappings": 0, "laptop": {"Pss": 66158, "Pss_Anon": 30784, "Pss_File": 19174, "buffers": 2, "buffers_kib": 16200}}
+{"pair": 3, "frame_commit_trace_lines": [217, 251, 281], "shown": {"Pss": 46873, "Pss_Anon": 21740, "Pss_File": 17033, "Pss_Shmem": 8100, "buffers": 1, "buffers_kib": 8100}, "hidden": {"Pss": 38775, "Pss_Anon": 21740, "Pss_File": 17035, "Pss_Shmem": 0, "buffers": 0, "buffers_kib": 0}, "hidden_gdk_wayland_mappings": 0, "laptop": {"Pss": 65766, "Pss_Anon": 30788, "Pss_File": 18778, "buffers": 2, "buffers_kib": 16200}}
+{"pair": 4, "frame_commit_trace_lines": [217, 251, 281], "shown": {"Pss": 46913, "Pss_Anon": 21740, "Pss_File": 17073, "Pss_Shmem": 8100, "buffers": 1, "buffers_kib": 8100}, "hidden": {"Pss": 38815, "Pss_Anon": 21740, "Pss_File": 17075, "Pss_Shmem": 0, "buffers": 0, "buffers_kib": 0}, "hidden_gdk_wayland_mappings": 0, "laptop": {"Pss": 66080, "Pss_Anon": 30788, "Pss_File": 19092, "buffers": 2, "buffers_kib": 16200}}
+{"pair": 5, "frame_commit_trace_lines": [217, 251, 281], "shown": {"Pss": 47163, "Pss_Anon": 21740, "Pss_File": 17323, "Pss_Shmem": 8100, "buffers": 1, "buffers_kib": 8100}, "hidden": {"Pss": 39065, "Pss_Anon": 21740, "Pss_File": 17325, "Pss_Shmem": 0, "buffers": 0, "buffers_kib": 0}, "hidden_gdk_wayland_mappings": 0, "laptop": {"Pss": 66314, "Pss_Anon": 30868, "Pss_File": 19246, "buffers": 2, "buffers_kib": 16200}}
+{"anon_median_kib": 21740, "bound_kib": 30788, "passed": true}
+
+LAPTOP_HOME_REQUIRE_HEADLESS=1 python3 -B -m unittest discover -s os/tests -p test_aresos_home.py
+.....................
+----------------------------------------------------------------------
+Ran 21 tests in 7.987s
+
+OK

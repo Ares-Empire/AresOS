@@ -34,6 +34,7 @@ MODULES = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(sys._get
 # Always first, even when PYTHONPATH already lists it behind another folder.
 sys.path[:] = [MODULES, *(p for p in sys.path if p != MODULES)]
 
+from aresos_home.process import *  # noqa: F401,F403
 from aresos_home.pictures import *  # noqa: F401,F403
 from aresos_home.look import *  # noqa: F401,F403
 from aresos_home.helper import *  # noqa: F401,F403
@@ -43,15 +44,6 @@ from aresos_home.paint import *  # noqa: F401,F403
 
 APP_ID = 'aresos.laptop-home'
 NO_BATTERY = {'battery': None}
-
-
-def take_token():
-    token = os.environ.get('ARESOS_VIEW_TOKEN', '')
-    # os.unsetenv also clears entries inherited by libc that Python may never have recorded.
-    for name in ('ARESOS_VIEW_TOKEN', 'LD_PRELOAD'):
-        os.environ.pop(name, None)
-        os.unsetenv(name)
-    return token
 
 
 def battery(percentage, charging):
@@ -126,29 +118,6 @@ ICONS_KEPT = 20
 SETTLE_MS = 2000
 # The redraws of a home at rest: the clock's minute and, at night, a star's twinkle every four seconds.
 IDLE_REDRAWS = frozenset({'clock', 'star'})
-
-
-class Allocator:
-    """glibc's allocator, set for a program that draws a full-screen picture now and then and rests in between."""
-
-    def __init__(self):
-        import ctypes
-
-        try:
-            self.libc = ctypes.CDLL('libc.so.6')
-            # GSK's Cairo renderer replays the drawing into a full-window temporary picture (about 8 MiB) every
-            # frame. glibc serves the first with mmap and, when it is freed, raises its mmap threshold to that size,
-            # so from the second frame on the temporary lands in the heap, which keeps the freed space for good. A
-            # fixed threshold (the default 128 KiB) turns that adjustment off: large temporaries come and go.
-            self.libc.mallopt(-3, 128 * 1024)   # M_MMAP_THRESHOLD
-        except (OSError, AttributeError):
-            self.libc = None   # not glibc: nothing to adjust
-
-    def trim(self):
-        """Give the heap's free pages back. Typing and the finder's rows leave free space in the heap that glibc
-        keeps; trimmed once the screen has settled, the resting number stays where it was (REVIEW-1 finding 4)."""
-        if self.libc is not None:
-            self.libc.malloc_trim(0)
 
 
 def load_gui():

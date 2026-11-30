@@ -38,9 +38,9 @@ on:
         type: string
         default: ''
       check_build:
-        description: 'Throwaway image (package 21): resolve inputs or build and check this ref; never pushes, signs or publishes'
+        description: 'Throwaway image (package 21): resolve inputs or build and check this ref; toolchain-cache proves, renews or fills the signed tool mirror (package 367); never pushes, signs or publishes'
         type: choice
-        options: ['', resolve, resolve-deskflow-stable, build, control, bench, deskflow]
+        options: ['', resolve, resolve-deskflow-stable, build, control, bench, deskflow, toolchain-cache]
         default: ''
       bench_script:
         description: 'Hosted bench script from this ref (reviews/<package>/bench/<name>.json)'
@@ -58,14 +58,16 @@ env:
   REHEARSAL_PACKAGE: ${{ github.ref_name == 'pkg/42-release-28' && '42' || github.ref_name == 'pkg/22d-tools-without-stick' && '22d' || github.ref_name == 'pkg/22c-ways-back-after-update' && '22c' || github.ref_name == 'pkg/27-first-update-release' && '27' || github.ref_name == 'pkg/16-staged-release' && '16' || github.ref_name == 'pkg/14-owner-tools' && '14' || github.ref_name == 'pkg/13-keyboard-layout' && '13' || '11c' }}
 
 concurrency:
-  # Bench jobs build on disposable runners. Keep each commit's batch independent.
-  group: ${{ inputs.check_build == 'bench' && format('os-bench-{0}-{1}', github.ref, github.sha) || format('os-image-{0}', github.ref) }}
+  # Bench jobs build on disposable runners. Keep each commit's batch independent. A fill of the tool
+  # mirror (package 367) may run for hours and shares nothing with the other jobs: it has a queue of its
+  # own per ref, so it neither holds the ref's other runs back nor is cancelled as their pending run.
+  group: ${{ inputs.check_build == 'bench' && format('os-bench-{0}-{1}', github.ref, github.sha) || inputs.check_build == 'toolchain-cache' && format('os-toolchain-{0}', github.ref) || format('os-image-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
   regressions:
     name: Regression checks only (no image build or VM)
-    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && !inputs.rehearsal && github.ref_name != 'pkg/16-staged-release'
+    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && !inputs.rehearsal && github.ref_name != 'pkg/16-staged-release'
     runs-on: ubuntu-24.04
     # The suite explores a bounded slice of 22c's ways-back model; the full model
     # runs in the model job below (22c stage 1b, addition 1). Main's suite needs
@@ -157,7 +159,7 @@ jobs:
           retention-days: 3
   model:
     name: Full ways-back model when its sources changed (no image build or VM)
-    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && !inputs.rehearsal && github.ref_name != 'pkg/16-staged-release'
+    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && !inputs.rehearsal && github.ref_name != 'pkg/16-staged-release'
     runs-on: ubuntu-24.04
     # 22c's exhaustive model took 12 to 21 minutes on hosted runners (1275 s in run
     # 43547375701); it runs beside the regressions job, not inside it.
@@ -186,7 +188,7 @@ jobs:
         run: env -u REHEARSAL_PACKAGE python3 -m unittest discover -s os/tests -p test_ways_back_model.py -k test_reachable_state_space -v
   check-build:
     name: Throwaway image build and checks (never pushed, signed or published)
-    if: github.event_name == 'workflow_dispatch' && inputs.check_build != '' && !inputs.rehearsal && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && (github.ref_name != 'pkg/16-staged-release' || inputs.check_build == 'bench') && (inputs.check_build != 'bench' || (!inputs.probe_run && !inputs.full_model))
+    if: github.event_name == 'workflow_dispatch' && inputs.check_build != '' && inputs.check_build != 'toolchain-cache' && !inputs.rehearsal && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && (github.ref_name != 'pkg/16-staged-release' || inputs.check_build == 'bench') && (inputs.check_build != 'bench' || (!inputs.probe_run && !inputs.full_model))
     runs-on: ubuntu-24.04
     # check_build=control adds its own VM steps (below) after the build step:
     # tools 20 + build 80 + Control VM pass 16 + Control Chrome VM pass 25 + 15.
@@ -194,8 +196,9 @@ jobs:
     # Read-only on purpose: no write permission, no id-token and no other secret
     # than the job token, so this job cannot push, sign or publish the image it
     # builds. actions: read and packages: read are what package 42's guard step
-    # may reach (test_ci_api_permissions); only that step gets the token: the
-    # checkout keeps no credentials.
+    # may reach (test_ci_api_permissions). Only that step and package 367's
+    # fetch step, which only lists and downloads the tool mirror's artifacts,
+    # get the token: the checkout keeps no credentials.
     permissions:
       contents: read
       packages: read
@@ -223,6 +226,16 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      # Package 367: the signed tool mirror. Only this step holds the job token for it. It lists the
+      # mirror's artifacts by exact name and downloads at most three zips (GET calls, actions: read) and
+      # opens none. The install step holds no token: it unpacks and checks them. A miss or a failure
+      # here never fails the job: the install then uses the snapshot server and its route line says why.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         timeout-minutes: 20
         run: |
@@ -294,6 +307,67 @@ jobs:
           path: evidence/
           retention-days: 3
           if-no-files-found: error
+  toolchain-cache:
+    name: Prove, renew or fill the signed tool mirror (never builds, pushes, signs or publishes)
+    # Package 367. Only this job and the daily tool-mirror workflow upload a mirror artifact, and only
+    # after its proofs passed. Read-only on purpose, like the check build: no write permission, no
+    # id-token, and only the fetch step gets the job token (actions: read lists and downloads artifacts).
+    # 300 minutes: a first fill needs every file once from a snapshot server that may answer slowly or
+    # with 503s (the design note expects 45 to 90 minutes). A fill that runs out of time starts over.
+    if: github.event_name == 'workflow_dispatch' && inputs.check_build == 'toolchain-cache' && !inputs.rehearsal && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && github.ref_name != 'pkg/16-staged-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # Package 367: see the check build's fetch step. The install step holds no token.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
+      # The consumers' own cleanup step, so that this runner's packages are theirs.
+      - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+        with:
+          extra-squeeze: 'true'
+      - name: Prove the newest mirror, or fill a new one from the snapshot server
+        id: mirror
+        # 270 of the job's 300 minutes: a fill cut at its step limit still leaves the fetch, the cleanup
+        # and the always() evidence upload below time to run (review 1, N4).
+        timeout-minutes: 270
+        env:
+          # The runner image gives apt one retry and 15 seconds. A fill needs far more, and tries a
+          # failed fetch again for up to four hours.
+          ARESOS_APT_RETRIES: '30'
+          ARESOS_APT_TIMEOUT: '120'
+          ARESOS_APT_PATIENCE: '240'
+        run: bash os/ci/toolchain-fill.sh fill
+      # The one upload of a mirror in this workflow. Its name and its retention come from
+      # os/ci/toolchain_mirror.py (90 days: the owner's yes to a standing copy, board T669).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.mirror.outputs.upload == 'true'
+        with:
+          name: ${{ steps.mirror.outputs.name }}
+          path: toolchain-upload/toolchain-mirror.tar
+          retention-days: ${{ steps.mirror.outputs.retention_days }}
+          if-no-files-found: error
+      - name: Bound evidence
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" evidence
+          test "$(du -sb evidence | cut -f1)" -lt 180000000
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: toolchain-cache-evidence
+          path: evidence/
+          retention-days: 3
+          if-no-files-found: error
   image:
     if: github.event_name == 'workflow_dispatch' && inputs.release_13 && github.ref_name == 'pkg/13-keyboard-layout' && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.rehearsal && inputs.check_build == ''
     runs-on: ubuntu-24.04
@@ -328,6 +402,13 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare -Urm true
+      # Package 367: see the check build's fetch step. The install step holds no token.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install tools on disposable runner
         env:
           ARESOS_MODEL_SCOPE: slice
@@ -478,6 +559,13 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      # Package 367: see the check build's fetch step. The install step holds no token.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
         # 500/504 answers; this job retries longer than the shared default.
@@ -595,6 +683,13 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      # Package 367: see the check build's fetch step. The install step holds no token.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
         # 500/504 answers; this job retries longer than the shared default.
@@ -713,6 +808,13 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      # Package 367: see the check build's fetch step. The install step holds no token.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned tools on disposable runner
         # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
         # 500/504 answers; this job retries longer than the shared default.
@@ -803,7 +905,7 @@ jobs:
   switch:
     name: Published-image switch and rollback
     needs: image
-    if: always() && !cancelled() && inputs.check_build != 'bench' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.rehearsal && (needs.image.result == 'success' || inputs.switch_from_run != '')
+    if: always() && !cancelled() && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.rehearsal && (needs.image.result == 'success' || inputs.switch_from_run != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
@@ -835,6 +937,13 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      # Package 367: see the check build's fetch step. The install step holds no token.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install tools and construct stock upstream disk
         timeout-minutes: 45
         run: |
@@ -870,7 +979,7 @@ jobs:
           if-no-files-found: error
   rehearsal:
     name: Pinned live ISO inspection and two-disk rehearsal
-    if: github.event_name == 'workflow_dispatch' && inputs.check_build != 'bench' && inputs.rehearsal != '' && (github.ref_name != 'pkg/16-staged-release' || (inputs.rehearsal == 'probe' && !inputs.release_13 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run)) && (inputs.rehearsal == 'update') == (github.ref_name == 'pkg/27-first-update-release') && (github.ref_name == 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run || github.ref_name != 'pkg/27-first-update-release') && (inputs.rehearsal == 'reorder-probe' || inputs.rehearsal == 'ways-back') == (github.ref_name == 'pkg/22c-ways-back-after-update') && (inputs.rehearsal == 'tools-local') == (github.ref_name == 'pkg/22d-tools-without-stick') && (inputs.rehearsal == 'release-28') == (github.ref_name == 'pkg/42-release-28') && (github.ref_name != 'pkg/42-release-28' || !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && (github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' || !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '')
+    if: github.event_name == 'workflow_dispatch' && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.rehearsal != '' && (github.ref_name != 'pkg/16-staged-release' || (inputs.rehearsal == 'probe' && !inputs.release_13 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run)) && (inputs.rehearsal == 'update') == (github.ref_name == 'pkg/27-first-update-release') && (github.ref_name == 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run || github.ref_name != 'pkg/27-first-update-release') && (inputs.rehearsal == 'reorder-probe' || inputs.rehearsal == 'ways-back') == (github.ref_name == 'pkg/22c-ways-back-after-update') && (inputs.rehearsal == 'tools-local') == (github.ref_name == 'pkg/22d-tools-without-stick') && (inputs.rehearsal == 'release-28') == (github.ref_name == 'pkg/42-release-28') && (github.ref_name != 'pkg/42-release-28' || !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && (github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' || !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28') && 345 || inputs.rehearsal == 'update' && 300 || inputs.rehearsal == 'owner-tools' && 240 || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && inputs.rehearsal == 'probe' && 70 || (inputs.rehearsal == 'part-b' || inputs.rehearsal == 'keyboard') && 130 || 40 }}
     permissions:
@@ -890,6 +999,13 @@ jobs:
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
+      # Package 367: see the check build's fetch step. The install step holds no token.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned rehearsal tools on disposable runner
         # Package 27's update rehearsal (run 42933781975 took 16 of 20 minutes
         # here) gets the release job's patience with the snapshot mirror; every

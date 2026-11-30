@@ -1,0 +1,64 @@
+Package 365, step 2
+labwc 0.9.6 (+xwayland +nls +rsvg +libsfdo)
+
+The tests ran one module at a time with PYTHONDONTWRITEBYTECODE=1 and TMPDIR="$PWD/.work".
+B361 step 3 recorded wl_output version 4 with output names in reviews/361-session-helper/REPORT.md.
+
+python3 -m unittest discover -s os/tests -p test_aresos_shell_open_apps.py
+................................
+----------------------------------------------------------------------
+Ran 32 tests in 3.258s
+
+OK
+
+python3 -m unittest discover -s os/tests -p test_aresos_shell_views.py
+............................................
+----------------------------------------------------------------------
+Ran 44 tests in 1.531s
+
+OK
+
+python3 -m unittest discover -s os/tests -p test_aresos_shell_windows.py
+...................window identity claimed by ['one', 'two']; those entries are unavailable
+..............
+----------------------------------------------------------------------
+Ran 33 tests in 9.060s
+
+OK
+
+Reused the step 1 RPM. Verified its SHA-256 against the recorded digest, piped rpm2cpio
+into cpio -idm --quiet in a temporary folder under .work/365/layer/, and set
+LAPTOP_HOME_TEST_LAYER_DIR to the extracted usr/lib64. The temporary folder was removed.
+The first HomeView integration run exposed a fixture TypeError at socket bind. The fixture
+now supplies a string path. The full rerun follows.
+
+.work/365/layer/gtk4-layer-shell-1.3.0-1.fc44.x86_64.rpm: SHA-256 verified
+LAPTOP_HOME_REQUIRE_HEADLESS=1 python3 -m unittest discover -s os/tests -p test_aresos_home.py -v
+test_missing_runtime (test_aresos_home.EntryTest.test_missing_runtime) ... ok
+test_click_on_picture_leaves_foot_the_keyboard (test_aresos_home.HeadlessTest.test_click_on_picture_leaves_foot_the_keyboard) ... ok
+test_display_ends_with_labwc (test_aresos_home.HeadlessTest.test_display_ends_with_labwc) ... ok
+test_home_view_receives_screens_from_the_real_helper (test_aresos_home.HeadlessTest.test_home_view_receives_screens_from_the_real_helper) ... ok
+test_lost_helper_restores_fallback (test_aresos_home.HeadlessTest.test_lost_helper_restores_fallback) ... ok
+test_no_helper_uses_fallback (test_aresos_home.HeadlessTest.test_no_helper_uses_fallback) ... ok
+test_no_wayland_display_exits_without_fallback (test_aresos_home.HeadlessTest.test_no_wayland_display_exits_without_fallback) ... ok
+test_sigterm_exits_zero (test_aresos_home.HeadlessTest.test_sigterm_exits_zero) ... ok
+test_surface_and_release_of_wayland_buffers (test_aresos_home.HeadlessTest.test_surface_and_release_of_wayland_buffers) ... ok
+test_two_outputs_move_the_single_surface (test_aresos_home.HeadlessTest.test_two_outputs_move_the_single_surface) ... ok
+test_ungranted_screens_keep_fallback (test_aresos_home.HeadlessTest.test_ungranted_screens_keep_fallback) ... ok
+test_wrong_or_missing_preload_creates_no_window (test_aresos_home.HeadlessTest.test_wrong_or_missing_preload_creates_no_window) ... ok
+test_picture_monitor (test_aresos_home.MonitorTest.test_picture_monitor) ... ok
+test_peer_defaults_keep_the_laptop_view_protocol_and_events (test_aresos_home.PeerTest.test_peer_defaults_keep_the_laptop_view_protocol_and_events) ... ok
+test_drop_publishes_no_screens_then_reconnects (test_aresos_home.ViewTest.test_drop_publishes_no_screens_then_reconnects) ... ok
+test_each_screens_check (test_aresos_home.ViewTest.test_each_screens_check) ... ok
+test_exact_hello_and_only_write_over_whole_connection (test_aresos_home.ViewTest.test_exact_hello_and_only_write_over_whole_connection) ... ok
+test_first_screens_in_same_write_as_hello_reply (test_aresos_home.ViewTest.test_first_screens_in_same_write_as_hello_reply) ... ok
+test_invalid_event_ends_connection (test_aresos_home.ViewTest.test_invalid_event_ends_connection) ... ok
+test_refusal_publishes_no_screens_then_reconnects (test_aresos_home.ViewTest.test_refusal_publishes_no_screens_then_reconnects) ... ok
+test_ungranted_event_is_dropped_without_reconnecting (test_aresos_home.ViewTest.test_ungranted_event_is_dropped_without_reconnecting) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 8.222s
+
+OK
+
+find .work -type f -size +500M -print returned no files.

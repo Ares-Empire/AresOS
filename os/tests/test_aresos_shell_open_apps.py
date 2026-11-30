@@ -144,6 +144,140 @@ class OpenAppsTest(ViewBase):
         self.assertEqual(view.events('apps_state'), [])
         self.assertEqual(self.popen.call_count, 0)
 
+    def test_screens_grant_requires_minor_three_request_and_tracking_but_no_seat(self):
+        for tracked in (True, False):
+            for view in (None, 'home'):
+                with self.subTest(tracked=tracked, role='view' if view else 'desktop'):
+                    helper = self.start(tracked=tracked)
+                    helper.activate_window = None
+                    conn, reply = self.hello13(helper, view=view, capabilities=[*NEW, 'screens'])
+                    self.assertEqual('screens' in reply['capabilities'], tracked)
+                    self.assertNotIn('apps_state', reply['capabilities'])
+                    helper.tick()
+                    self.assertEqual(len(conn.events('screens')), int(tracked))
+                    if tracked:
+                        self.assertEqual(conn.sent[1], dict(protocol=WIRE, id='e-1', event='screens',
+                                                           world='off', screens=[]))
+
+    def test_only_granted_connections_receive_screens(self):
+        helper = self.start(tracked=True)
+        mod, mod_reply = self.hello13(helper)
+        view, view_reply = self.hello13(helper, view='other')
+        legacy = Conn()
+        helper.connected(legacy)
+        legacy_reply = self.call(helper, legacy, 'hello', major=1, minor=2, instance=INSTANCE,
+                                 role='view', view='laptop-home', token=TOKEN, capabilities=['views', 'screens'])
+        helper.windows.output_names[1] = 'eDP-1'
+        helper.tick()
+        for conn, reply in ((mod, mod_reply), (view, view_reply), (legacy, legacy_reply)):
+            self.assertTrue(reply['ok'])
+            self.assertNotIn('screens', reply['capabilities'])
+            helper.emit_to(conn, 'screens', world='off', screens=[])
+            self.assertEqual(conn.events('screens'), [])
+        legacy_desktop = Conn()
+        helper.connected(legacy_desktop)
+        reply = self.call(helper, legacy_desktop, 'hello', major=1, minor=2, instance=INSTANCE,
+                          nonce=NONCE, capabilities=['screens'])
+        self.assertTrue(reply['ok'])
+        self.assertNotIn('screens', reply['capabilities'])
+        helper.tick()
+        for conn in (mod, view, legacy, legacy_desktop):
+            self.assertEqual(conn.events('screens'), [])
+
+    def test_screens_matches_wire_example_and_sends_changes_since_hello(self):
+        helper = self.start(tracked=True)
+        windows = helper.windows
+        windows.output_names[1] = 'HDMI-A-1'
+        self.show(windows, 10, GAME, outputs=(1,))
+        helper.apply_session_state(shell.SessionState(1, NONCE, False, 'awake'))
+        desktop, _ = self.hello13(helper, capabilities=['screens'])
+        self.assertEqual(desktop.sent[1], example('screens-event'))
+        helper.tick()
+        self.assertEqual(desktop.events('screens'), [example('screens-event')])
+
+        view, _ = self.hello13(helper, view='home', capabilities=['screens'])
+        self.assertEqual(view.sent[1], example('screens-event'))
+        helper.apply_session_state(shell.SessionState(2, NONCE, False, 'starting'))
+        windows.output_names[2] = 'eDP-1'
+        windows.output_gone(1)
+        helper.tick()
+        helper.tick()
+        for conn in (desktop, view):
+            events = conn.events('screens')
+            self.assertEqual(len(events), 2)
+            self.assertEqual(events[-1]['world'], 'starting')
+            self.assertEqual(events[-1]['screens'], [
+                dict(name='eDP-1', home=True, world=False, covered=False, bar='none', reserve=False)])
+
+    def test_screens_chooses_a_named_output_in_announcement_order_and_filters_its_name(self):
+        helper = self.start(tracked=True)
+        windows = helper.windows
+        # Name events came in reverse order of the registry announcements.
+        windows.output_names.update({3: 'eDP-1', 2: 'DP-1', 1: 'HDMI-A-1'})
+        helper.apply_session_state(shell.SessionState(1, NONCE, False, 'awake'))
+        snapshot = helper.screens_snapshot
+        self.show(windows, 10, GAME, outputs=(1, 3))
+        self.assertEqual(snapshot()['screens'][0]['name'], 'HDMI-A-1')
+        self.assertTrue(snapshot()['screens'][0]['world'])
+
+        for invalid in ('x' * 65, 'bad\x1fname', 'bad\x7fname', 'bad\x85name', ''):
+            with self.subTest(invalid=repr(invalid)):
+                windows.output_names[1] = invalid
+                self.assertEqual(snapshot(), dict(world='awake', screens=[]))
+        windows.output_names[1] = 'x' * 64
+        self.assertEqual(snapshot()['screens'][0]['name'], 'x' * 64)
+
+        windows.output(10, 1, False)
+        windows.output(10, 3, False)
+        windows.output(10, 99, True)  # Assigned but unnamed, e.g. on an older protocol.
+        windows.done(10)
+        self.assertEqual(snapshot()['screens'][0]['name'], 'eDP-1')
+        self.assertFalse(snapshot()['screens'][0]['world'])
+        windows.output_gone(3)
+        self.assertEqual(snapshot()['screens'][0]['name'], 'x' * 64)
+        for output in (1, 2):
+            windows.output_gone(output)
+        self.assertEqual(snapshot(), dict(world='awake', screens=[]))
+
+    def test_screens_counts_coverage_on_its_output_even_without_a_world_window(self):
+        helper = self.start(tracked=True)
+        windows = helper.windows
+        windows.output_names.update({1: 'eDP-1', 2: 'HDMI-A-1'})
+        helper.apply_session_state(shell.SessionState(1, NONCE, False, 'awake'))
+        self.show(windows, 10, GAME, outputs=(2,), maximized=True)
+        for handle, app_id in enumerate((*sorted(shell.COVER_APP_IDS), shell.LAPTOP_HOME_APP_ID), start=11):
+            self.show(windows, handle, app_id, outputs=(2,), maximized=True)
+        self.show(windows, 20, NOTEPAD, outputs=(1,), maximized=True)
+        self.show(windows, 21, BROWSER, outputs=(2,))
+        self.assertEqual(helper.screens_snapshot()['screens'], example('screens-event')['screens'])
+        for seq, state in ((2, 'starting'), (3, 'off')):
+            helper.apply_session_state(shell.SessionState(seq, NONCE, False, state))
+            self.assertEqual(helper.screens_snapshot(), dict(world=state, screens=[
+                dict(example('screens-event')['screens'][0], world=False)]))
+        helper.apply_session_state(shell.SessionState(4, NONCE, False, 'awake'))
+
+        windows.state(10, False, maximized=True, minimized=True)
+        windows.done(10)
+        self.assertEqual(helper.screens_snapshot()['screens'], [
+            dict(name='HDMI-A-1', home=True, world=False, covered=False, bar='none', reserve=False)])
+        for maximized, fullscreen in ((True, False), (False, True)):
+            windows.state(21, False, maximized=maximized, fullscreen=fullscreen)
+            windows.done(21)
+            self.assertTrue(helper.screens_snapshot()['screens'][0]['covered'])
+        windows.state(21, False, maximized=True, minimized=True)
+        windows.done(21)
+        self.assertFalse(helper.screens_snapshot()['screens'][0]['covered'])
+        windows.state(21, False, maximized=True)
+        windows.output(21, 2, False)
+        windows.done(21)
+        self.assertTrue(helper.screens_snapshot()['screens'][0]['covered'])
+        self.assertEqual(windows.covering(known_screen=True), [])
+
+        windows.gone(10)
+        windows.gone(21)
+        self.assertEqual(helper.screens_snapshot()['screens'], [
+            dict(name='eDP-1', home=True, world=False, covered=True, bar='none', reserve=False)])
+
     def test_restore_history_modal_confirmation_and_reconnect_after_window_disappears(self):
         helper = self.start(tracked=True)
         windows = helper.windows
