@@ -4,7 +4,6 @@ import json
 import os
 import pathlib
 import pwd
-import secrets
 import signal
 import socket
 import stat
@@ -18,7 +17,6 @@ from evidence import TOKEN
 
 PORT = pathlib.Path('/dev/virtio-ports/org.aresos.bench')
 OUTPUT_LIMIT = 256 * 1024
-VIEW_TOKEN_FILE = 'aresos-bench-view-token'
 
 
 def captured(argv, timeout=10, *, export=True):
@@ -118,13 +116,10 @@ def status():
                 no_nic=os.listdir('/sys/class/net') == ['lo'])
 
 
-def start_desktop(runtime):
-    token = secrets.token_urlsafe(32)
-    with tempfile.NamedTemporaryFile(dir=runtime, prefix='.aresos-bench-', delete=False, mode='w') as private:
-        private.write(token)
-    os.replace(private.name, runtime / VIEW_TOKEN_FILE)
+def start_desktop():
     desktop = '/usr/libexec/aresos-desktop'
-    os.execve(desktop, [desktop, 'session'], dict(os.environ, ARESOS_VIEW_TOKEN=token))
+    env = {key: value for key, value in os.environ.items() if key != 'ARESOS_VIEW_TOKEN'}
+    os.execve(desktop, [desktop, 'session'], env)
 
 
 def runtime_identity(runtime):
@@ -132,8 +127,7 @@ def runtime_identity(runtime):
 
 
 def probe_helper(runtime):
-    instance = runtime_identity(runtime)['instance']
-    token = (runtime / VIEW_TOKEN_FILE).read_text()
+    identity = runtime_identity(runtime)
     with socket.socket(socket.AF_UNIX) as helper:
         helper.settimeout(3)
         helper.connect(str(runtime / 'aresos/shell.sock'))
@@ -150,7 +144,7 @@ def probe_helper(runtime):
             raise ValueError('No matching helper reply')
 
         request('hello', major=1, minor=2, requires=['list_apps'], role='view', view='bench-health',
-                instance=instance, token=token)
+                instance=identity['instance'], token=identity['view_token'])
         reply = request('list_apps')
         return (isinstance(reply.get('revision'), str)
                 and isinstance(reply.get('apps'), list) and bool(reply['apps']))
@@ -158,16 +152,13 @@ def probe_helper(runtime):
 
 def journal_output(runtime, output):
     # Check before sending over virtio, including a live credential joined to other text.
-    nonce = token = None
     try:
-        nonce = runtime_identity(runtime)['nonce']
+        identity = runtime_identity(runtime)
     except FileNotFoundError:
-        pass
-    try:
-        token = (runtime / VIEW_TOKEN_FILE).read_text()
-    except FileNotFoundError:
-        pass
-    if TOKEN.search(output.encode()) or any(secret and secret in output for secret in (nonce, token)):
+        identity = {}
+    credentials = (identity.get('nonce'), identity.get('view_token'))
+    if TOKEN.search(output.encode()) or any(isinstance(value, str) and value and value in output
+                                           for value in credentials):
         raise ValueError('Credential-shaped guest journal output')
     return output
 
@@ -226,7 +217,7 @@ def serve():
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--start-desktop']:
-        start_desktop(pathlib.Path(os.environ['XDG_RUNTIME_DIR']))
+        start_desktop()
     if sys.argv[1:] == ['--probe-helper']:
         try:
             healthy = probe_helper(pathlib.Path(os.environ['XDG_RUNTIME_DIR']))

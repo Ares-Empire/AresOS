@@ -466,7 +466,10 @@ public final class ShellClient implements AutoCloseable {
             var reply = timedCall(current, hello);
             if (!bool(reply, "ok")) {
                 String code = text(reply, "error");
-                throw new ShellException(code, "the app helper refused this desktop (" + clip(String.valueOf(code)) + ")");
+                String detail = "the app helper refused this desktop (" + clip(String.valueOf(code)) + ")";
+                // The supervisor can hand over the launch after the first hello.
+                if ("not_ready".equals(code)) throw new IOException(detail);
+                throw new ShellException(code, detail);
             }
             var offered = new HashSet<String>();
             if (reply.get("capabilities") instanceof JsonArray array)

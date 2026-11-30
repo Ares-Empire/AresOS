@@ -1,0 +1,7 @@
+{
+  "protocol": "aresos-shell/1.2",
+  "id": "h-not-ready",
+  "ok": false,
+  "error": "not_ready",
+  "message": "no desktop launch is ready to authenticate"
+}

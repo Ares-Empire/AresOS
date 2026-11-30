@@ -15,8 +15,28 @@ supervisor
   - learns about the real Java process from the instance's wrapper command
     (/usr/libexec/aresos-desktop-java), which asks it for the launch's
     environment, reports the JVM's PID and later its exit status,
-  - learns readiness from the helper's status pipe (world_ready/heartbeat),
+  - learns readiness from the helper's status socket (world_ready/heartbeat),
   - and applies B2's restart policy.
+
+The managed helper starts once per supervisor, after adoption and before
+Prism, and is replaced on failure. It takes the instance, session view token,
+home file path and a two-way SOCK_SEQPACKET status FD from its environment.
+Only a standalone helper takes its nonce and keep-foreground flag from its
+environment. A managed helper exits on status EOF or failure.
+The managed status socket carries one UTF-8 JSON state object per packet.
+  {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}
+Packets are limited to 4096 bytes. The sequence is an integer from 1 to below
+2^53, the launch can be null, and world is starting, awake or off. A change
+sends a fresh sequence and the one-second beat repeats the current packet.
+An ack means the helper applied the state and is serving. Readiness requires
+an ack for the current nonce or a later state. Prism and the JVM gate proceed
+immediately. A well-formed desktop hello without a current nonce gets
+not_ready and retries at the mod's normal pace. A first ack is due in 30 seconds
+and later acks within 10 seconds of the first unanswered send attempt.
+
+The legacy windows request shares the status socket. The supervisor passes its
+state directory's home.json to the helper, which loads and saves the home and
+owns the view revision reported by get_home and home_changed.
 
 The startup cover (package 23b, /usr/libexec/aresos-cover) hides Minecraft's own
 start (Prism's launch dialog, Mojang's loading screen, joining the world) for
@@ -178,10 +198,12 @@ COVER_FIRST, COVER_AGAIN = 'first', 'again'
 COVER_PRISM_WAIT = 25.0
 # The session's PATH (package 21, JUDGMENT-CALL 9): his ~/.local/bin is never on it.
 SYSTEM_PATH = '/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin'
-# Never handed to Prism, the helper's apps or the views; only the game gets them, from the wrapper.
+# Private values are passed explicitly to the child that needs them.
 PRIVATE_ENVIRONMENT = ('ARESOS_LAUNCH_NONCE', 'ARESOS_DESKTOP_INSTANCE', 'ARESOS_SHELL_STATUS_FD',
                        'ARESOS_SHELL_SOCKET', 'NOTIFY_SOCKET', 'LISTEN_FDS', 'LISTEN_PID', 'LISTEN_FDNAMES',
-                       'WATCHDOG_PID', 'WATCHDOG_USEC', 'ARESOS_DESKTOP_LIFECYCLE')
+                       'WATCHDOG_PID', 'WATCHDOG_USEC', 'ARESOS_DESKTOP_LIFECYCLE', 'ARESOS_VIEW_TOKEN',
+                       'ARESOS_SHELL_HOME_FILE', 'ARESOS_SHELL_KEEP_FOREGROUND')
+VIEW_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}\Z')  # The helper's VIEW_TOKEN shape.
 # switcheroo-control's set for NVIDIA: render this one process on NVIDIA (OS-BASE section 2).
 NVIDIA_OFFLOAD = {'__NV_PRIME_RENDER_OFFLOAD': '1', '__GLX_VENDOR_LIBRARY_NAME': 'nvidia',
                   '__VK_LAYER_NV_optimus': 'NVIDIA_only'}
@@ -209,6 +231,16 @@ EARLY_PRISM_FAILURE = 3.0
 HANDOFF_TIMEOUT = 30.0
 HELPER_RESTART = 2.0
 HELPER_BUDGET = (5, 60.0)
+HELPER_SLOW_RESTART = 30.0
+HELPER_HEALTHY = 60.0
+HELPER_FIRST_ACK = 30.0
+HELPER_BEAT = 1.0
+HELPER_SILENT = 10.0
+HELPER_KILL_WAIT = 1.0
+# The most status packets one wake reads. The helper's send buffer (net.core.wmem_default, about 208 KiB, with each
+# queued packet charged well over 200 bytes) holds a few hundred at most, so one call still drains every backlog
+# before a recycle is judged, and a helper that writes without end cannot hold the loop (the selector wakes again).
+HELPER_DRAIN_PACKETS = 1024
 # The game's memory, from package 41's measurements (reviews/41-home-memory/REPORT.md; brief 23d). The live heap
 # after GC was about 250 to 410 MiB, so a 1024 MiB ceiling leaves about 2.5 times it. MEMORY_HIGH is the game scope's
 # soft target. Its worst case is about 1.85 GiB of anonymous memory: a full 1 GiB heap (no run reached it) plus the
@@ -1498,8 +1530,8 @@ def message(state, reason, detail, lock, persisted, homes=None):
                     'Minecraft keeps running and nothing is changed; apps may not open from the hub.\n'
                     'This window closes by itself when the hub reports again.\n\nLogs:\n' + instance_logs(lock)),
         'helper': ('The AresOS app helper keeps failing, so apps cannot open from the hub and AresOS cannot\n'
-                   'see whether the hub is ready. Minecraft keeps running.\n\n'
-                   'Type  restart  and press Enter to save your home and start both again.'),
+                   'see whether the hub is ready. Minecraft keeps running. AresOS tries the helper again every\n'
+                   '30 seconds, and this window closes by itself when it is back.'),
         'inputs': ('This AresOS image\'s Minecraft files do not match their pins, so the desktop is not\n'
                    f'started:\n{detail}\n\nThe next AresOS update or a rollback (at previous) brings them back.'),
         'instance': ('The desktop instance does not match this AresOS version:\n'
@@ -1557,9 +1589,15 @@ class Supervisor:
         self.retry_at = None
         self.healthy_since = None
         self.last_heartbeat = None
-        self.helper_nonce = None
-        self.helper_starts = []
+        self.view_token = None
+        self.helper_snapshot = None
+        self.helper_seq = self.nonce_seq = self.helper_acked = 0
+        self.helper_sent = set()
+        self.helper_started = self.helper_first_ack = self.helper_waiting = self.helper_beat_at = None
+        self.helper_failures = []
+        self.helper_slow = False
         self.helper_restart_at = None
+        self.helper_kill_at = None
         self.view = None
         # The startup cover (package 23b): whether one is up, and when stopped covers get SIGKILL.
         self.cover = False
@@ -1602,11 +1640,14 @@ class Supervisor:
 
     def save_runtime(self):
         launch = self.launch
-        data = dict(instance=self.instance, nonce=launch.nonce if launch else None,
+        data = dict(instance=self.instance, view_token=self.view_token, nonce=launch.nonce if launch else None,
                     launch=launch.id if launch else None, mode=launch.mode if launch else None,
                     accepted=bool(launch and launch.accepted), reported=bool(launch and launch.reported),
-                    failed=bool(launch and launch.failed),
+                    failed=bool(launch and launch.failed), automatic=bool(launch and launch.automatic),
                     jvm_pid=launch.jvm_pid if launch else None, jvm_ticks=launch.jvm_ticks if launch else None)
+        self.write_runtime(data)
+
+    def write_runtime(self, data):
         write_atomic(self.paths.runtime_file, json.dumps(data) + '\n', 0o600)
 
     # -- state and views
@@ -1815,13 +1856,33 @@ class Supervisor:
 
     def start(self):
         runtime = self.read_runtime()
-        # The session's first supervisor: its runtime file (in XDG_RUNTIME_DIR) does not exist yet. Only its first
-        # hub launch gets the cover; a supervisor restarted in the middle of a session never covers his screen.
+        # Only the session's first supervisor gives its first hub launch the cover.
         first = not runtime.get('instance')
         self.instance = runtime.get('instance') or 'aresdesktop-' + secrets.token_hex(6)
+        token = runtime.get('view_token')
+        new_view_token = first or not isinstance(token, str) or not VIEW_TOKEN.fullmatch(token)
+        self.view_token = secrets.token_urlsafe(32) if new_view_token else token
+        try:
+            private = stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode) == 0o600
+        except FileNotFoundError:
+            private = False
+        if new_view_token or not private:
+            # Keep the adoption record intact even if this supervisor dies before it watches the game.
+            runtime.update(instance=self.instance, view_token=self.view_token)
+            self.write_runtime(runtime)
+        adopted = self.adopt(runtime)
+        self.start_helper()
+        if adopted:
+            self.save_runtime()
         self.log_leftovers()
         self.watch_session()
-        if self.adopt(runtime):
+        if adopted:
+            if self.persisted.latched:
+                self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
+            else:
+                # Readiness is checked again within START_TIMEOUT (the mod reconnects to the new helper).
+                setup = self.launch.mode == 'setup'
+                self.enter(SETUP if setup else STARTING, 'setup' if setup else None)
             self.resume_stop()  # a stop the previous supervisor began on this game is called off or goes on (2.8)
             return
         # A game that ended while no supervisor ran is accounted for exactly once before anything starts again.
@@ -1861,19 +1922,13 @@ class Supervisor:
             return False
         launch = Launch(id=runtime.get('launch') or secrets.token_hex(6), nonce=nonce,
                         mode=runtime.get('mode') or 'hub', started=self.clock(), accepted=True, jvm_pid=pid,
-                        jvm_ticks=ticks, jvm_started=self.clock(), adopted=True, reported=True)
+                        jvm_ticks=ticks, jvm_started=self.clock(), adopted=True, reported=True,
+                        automatic=runtime.get('automatic') is True)
         self.launch = launch
         if not self.runner.watch_jvm(pid, ticks):
             self.launch = None
             return False
         LOG.info('adopted the running game (pid %d) from the previous supervisor', pid)
-        self.ensure_helper()
-        self.save_runtime()
-        if self.persisted.latched:
-            self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
-        else:
-            # Readiness is checked again within START_TIMEOUT (the mod reconnects to the new helper).
-            self.enter(SETUP if launch.mode == 'setup' else STARTING, 'setup' if launch.mode == 'setup' else None)
         return True
 
     def account_for(self, runtime):
@@ -1985,11 +2040,11 @@ class Supervisor:
         self.launch = Launch(id=secrets.token_hex(6), nonce=new_token(), mode=mode, started=self.clock(),
                              automatic=automatic)
         self.save_runtime()
-        self.ensure_helper(restart=True)
         world = self.lock['world'] if mode == 'hub' else None
         self.enter(SETUP if mode == 'setup' else STARTING, 'setup' if mode == 'setup' else None)
         if cover in (COVER_FIRST, COVER_AGAIN) and mode == 'hub' and not automatic:
             self.show_cover(again=cover == COVER_AGAIN)  # before Prism, so its first window is already covered
+        self.sync_helper()
         try:
             self.launch.prism = self.runner.start_prism(prism_command(self.lock, self.launch.id, world),
                                                         session_environment(self.environ))
@@ -2002,51 +2057,130 @@ class Supervisor:
 
     # -- the helper
 
-    def ensure_helper(self, restart=False):
+    def helper_state(self):
         launch = self.launch
-        nonce = launch.nonce if launch else None
-        if nonce is None:
-            return
-        if self.runner.helper_running() and self.helper_nonce == nonce and not restart:
-            return
-        if self.runner.helper_running():
-            if self.helper_nonce == nonce:
-                return
-            self.runner.stop_helper()
-        self.helper_nonce = nonce
+        if launch is None or launch.failed or (not launch.accepted and launch.prism_exit is not None):
+            return None, 'off'
+        if launch.jvm_pid is not None and launch.ready:
+            world = 'awake'
+        elif launch.accepted or self.state == STARTING:
+            world = 'starting'
+        else:
+            world = 'off'
+        return dict(nonce=launch.nonce, keep_foreground=launch.automatic and not self.cover), world
+
+    def start_helper(self):
         self.helper_restart_at = None
-        self.helper_starts = [t for t in self.helper_starts if self.clock() - t < HELPER_BUDGET[1]] + [self.clock()]
         env = session_environment(self.environ)
-        if launch.automatic and not self.cover:
-            # B2: after a crash the restored hub waits below the app in front (the helper keeps it in front). Under
-            # the startup cover (a crash before the hub was ready) nothing of his is in front, only the cover:
-            # keeping the focus there would leave the restarted game without it, and Minecraft pauses itself. So
-            # the hub takes the focus as at a covered start (package 23b, review 1, finding 3).
-            env['ARESOS_SHELL_KEEP_FOREGROUND'] = '1'
-        self.windows = None  # a new helper has not said yet
+        env['ARESOS_SHELL_HOME_FILE'] = os.path.join(self.paths.state_dir, 'home.json')
+        if self.view_token is not None:
+            env['ARESOS_VIEW_TOKEN'] = self.view_token
+        started = self.clock()
         try:
-            self.runner.start_helper(self.instance, nonce, env)
-        except OSError as error:
-            LOG.error('could not start the app helper: %s', error)
+            self.runner.start_helper(self.instance, env)
+        except (OSError, subprocess.SubprocessError) as error:
+            self.helper_failed(f'could not start ({type(error).__name__})')
+            return
+        self.helper_started = started
+        self.helper_acked = 0
+        self.helper_sent.clear()
+        self.sync_helper(first=True)
+
+    def sync_helper(self, first=False):
+        snapshot = self.helper_state()
+        if not first and snapshot == self.helper_snapshot:
+            return
+        launch, _ = snapshot
+        old_launch = self.helper_snapshot[0] if self.helper_snapshot is not None else None
+        self.helper_seq += 1
+        if self.helper_snapshot is None or (launch and launch['nonce']) != (old_launch and old_launch['nonce']):
+            self.nonce_seq = self.helper_seq
+        self.helper_snapshot = snapshot
+        if self.runner.helper_running():
+            self.send_helper_state()
+
+    def send_helper_state(self):
+        now = self.clock()
+        self.helper_beat_at = now + HELPER_BEAT
+        if self.helper_waiting is None:
+            self.helper_waiting = now
+        launch, world = self.helper_snapshot
+        seq = self.helper_seq
+        packet = json.dumps(dict(op='state', seq=seq, launch=launch, world=world)).encode('utf-8')
+        # In the unit rig the recipient answers inline. In the loop ack handling is a separate socket event.
+        already_sent = seq in self.helper_sent
+        self.helper_sent.add(seq)
+        if not self.runner.send_helper(packet) and not already_sent:
+            self.helper_sent.discard(seq)
+
+    def beat_helper(self):
+        if not self.runner.helper_running():
+            self.helper_beat_at = None
+        elif self.helper_state() == self.helper_snapshot:
+            self.send_helper_state()
+        else:
+            self.sync_helper()
+
+    def helper_has_nonce(self):
+        return self.runner.helper_running() and self.nonce_seq > 0 and self.helper_acked >= self.nonce_seq
+
+    def helper_ack(self, seq):
+        if type(seq) is not int or seq not in self.helper_sent or not self.runner.helper_running():
+            return
+        self.helper_acked = max(self.helper_acked, seq)
+        self.helper_waiting = None
+        if self.helper_first_ack is None:
+            self.helper_first_ack = self.clock()
+
+    def helper_deadline(self):
+        if self.helper_started is None:
+            return None
+        if self.helper_first_ack is None:
+            return self.helper_started + HELPER_FIRST_ACK
+        if self.helper_waiting is not None:
+            return self.helper_waiting + HELPER_SILENT
+        return None
+
+    def check_helper(self):
+        self.runner.drain_helper()
+        deadline = self.helper_deadline()
+        now = self.clock()
+        if deadline is None or now < deadline:
+            return
+        reason = 'no first ack' if self.helper_first_ack is None else 'no ack to the state beat'
+        self.helper_kill_at = now + HELPER_KILL_WAIT
+        self.runner.end_helper(self.helper_kill_at)
+        self.helper_failed(f'recycled ({reason})')
+
+    def kill_helper(self):
+        self.runner.kill_helper(self.clock())
+        self.helper_kill_at = None
+
+    def clear_helper_failures(self):
+        self.helper_failures.clear()
+        self.helper_slow = False
 
     def on_helper_exit(self, code):
-        LOG.warning('the app helper exited (%s)', code)
-        self.windows = None  # nobody tracks the app windows now: unknown counts as open
+        self.helper_failed(f'exited ({code})')
+
+    def helper_failed(self, reason):
+        now = self.clock()
+        self.helper_started = self.helper_first_ack = self.helper_waiting = self.helper_beat_at = None
+        self.windows = None
         self.hide_black('the app helper ended, so nobody can tell whether an app is open')
-        recent = [t for t in self.helper_starts if self.clock() - t < HELPER_BUDGET[1]]
-        if len(recent) >= HELPER_BUDGET[0]:
-            LOG.error('the app helper failed %d times within %d s; not restarting it until the next launch',
-                      len(recent), HELPER_BUDGET[1])
-            self.helper_restart_at = None
-            launch = self.launch
-            if launch is not None and launch.jvm_pid is not None:
-                # Readiness can no longer be known: say so, without touching the game.
-                launch.ready = False
-                self.healthy_since = None
-                if not self.persisted.latched and not self.held():
-                    self.enter(RECOVERY, 'helper')
-            return
-        self.helper_restart_at = self.clock() + HELPER_RESTART
+        count, window = HELPER_BUDGET
+        self.helper_failures = [at for at in self.helper_failures if now - at < window] + [now]
+        slower = not self.helper_slow and len(self.helper_failures) >= count
+        self.helper_slow |= slower
+        delay = HELPER_SLOW_RESTART if self.helper_slow else HELPER_RESTART
+        self.helper_restart_at = now + delay
+        LOG.warning('the app helper %s; retry in %g s', reason, delay)
+        launch = self.launch
+        if slower and launch is not None and launch.jvm_pid is not None:
+            launch.ready = False
+            self.healthy_since = None
+            if not self.persisted.latched and not self.held():
+                self.enter(RECOVERY, 'helper')
 
     def on_helper_status(self, status):
         if not isinstance(status, dict):
@@ -2055,8 +2189,11 @@ class Supervisor:
         if event == 'windows':
             self.on_windows(status)  # read whether or not a game runs: a logout with none needs it too
             return
+        if event == 'ack':
+            self.helper_ack(status.get('seq'))
+            return
         launch = self.launch
-        if launch is None or launch.jvm_pid is None:
+        if launch is None or launch.jvm_pid is None or not self.helper_has_nonce():
             return
         self.note_first_home()  # 4.1: looked for at each heartbeat
         now = self.clock()
@@ -2212,7 +2349,6 @@ class Supervisor:
         if launch is None or launch.accepted:
             # Started from Prism by hand (not by this supervisor): a launch of its own, with a fresh nonce.
             self.launch = launch = Launch(id=secrets.token_hex(6), nonce=new_token(), mode=mode, started=self.clock())
-            self.ensure_helper(restart=True)
         else:
             launch.mode = mode
         now = self.clock()
@@ -2227,6 +2363,7 @@ class Supervisor:
                 self.enter(SETUP, 'setup')
         else:
             self.enter(STARTING)
+        self.sync_helper()
         LOG.info('launch %s: the game is starting%s', launch.id, ' on NVIDIA' if self.nvidia else
                  ' on the default GPU (no NVIDIA driver found)')
         scope = game_scope(launch.id)
@@ -2460,8 +2597,17 @@ class Supervisor:
         """(due time, action) for everything timed; each action ends its own condition, so nothing fires twice."""
         launch = self.launch
         items = []
+        if self.helper_kill_at is not None:
+            items.append((self.helper_kill_at, self.kill_helper))
         if self.helper_restart_at is not None:
-            items.append((self.helper_restart_at, self.restart_helper))
+            items.append((self.helper_restart_at, self.start_helper))
+        helper_by = self.helper_deadline()
+        if helper_by is not None:
+            items.append((helper_by, self.check_helper))
+        if self.helper_beat_at is not None:
+            items.append((self.helper_beat_at, self.beat_helper))
+        if self.helper_first_ack is not None and self.helper_failures:
+            items.append((self.helper_first_ack + HELPER_HEALTHY, self.clear_helper_failures))
         if self.cover_kill_at is not None:
             items.append((self.cover_kill_at, self.kill_covers))
         if self.black_end_at is not None:
@@ -2512,8 +2658,9 @@ class Supervisor:
             now = self.clock()
             due = [item for item in self.pending() if item[0] <= now]
             if not due:
-                return
+                break
             min(due, key=lambda item: item[0])[1]()
+        self.sync_helper()
 
     def deadline(self):
         """Seconds until tick() has something to do, for the event loop's timeout."""
@@ -2521,12 +2668,6 @@ class Supervisor:
         if not items:
             return 30.0
         return max(0.0, min(at for at, _ in items) - self.clock())
-
-    def restart_helper(self):
-        self.helper_restart_at = None
-        if self.launch is not None and not self.runner.helper_running():
-            self.helper_nonce = None
-            self.ensure_helper()
 
     def restart_launch(self):
         self.retry_at = None
@@ -3780,6 +3921,7 @@ class Runner:
         self.loop = loop
         self.helper = None
         self.helper_pipe = None
+        self.helper_ending = None
         self.view_process = None
         self.jvm_fd = None
         self.cover = None
@@ -3793,42 +3935,69 @@ class Runner:
     def helper_running(self):
         return self.helper is not None and self.helper.poll() is None
 
-    def start_helper(self, instance, nonce, env):
-        # Keep the private status FD and its line format. A packet socket also carries a logout's request back
-        # to the helper and preserves whole reports on non-blocking writes.
-        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        with parent, child:
-            fd = child.fileno()
-            env = dict(env, ARESOS_DESKTOP_INSTANCE=instance, ARESOS_LAUNCH_NONCE=nonce,
-                       ARESOS_SHELL_STATUS_FD=str(fd))
-            self.helper = subprocess.Popen([HELPER], env=env, pass_fds=(fd,), stdin=subprocess.DEVNULL,
-                                           preexec_fn=lambda: set_parent_death_signal(signal.SIGTERM))
-            self.helper_pipe = parent.detach()
-        self.loop.watch_helper(self.helper, self.helper_pipe)
+    def start_helper(self, instance, env):
+        supervisor_pid = os.getpid()
 
-    def request_windows(self, request):
+        def die_with_supervisor():
+            set_parent_death_signal(signal.SIGKILL)
+            if os.getppid() != supervisor_pid:
+                os._exit(1)
+
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        process = None
+        try:
+            with child:
+                fd = child.fileno()
+                env = dict(env, ARESOS_DESKTOP_INSTANCE=instance, ARESOS_SHELL_STATUS_FD=str(fd))
+                process = subprocess.Popen([HELPER], env=env, pass_fds=(fd,), stdin=subprocess.DEVNULL,
+                                           preexec_fn=die_with_supervisor)
+            self.loop.watch_helper(process, parent)
+        except OSError:
+            if process is not None:
+                process.kill()
+            parent.close()
+            raise
+        except subprocess.SubprocessError:
+            parent.close()
+            raise
+        self.helper, self.helper_pipe = process, parent
+
+    def send_helper(self, packet):
         if self.helper_pipe is None or not self.helper_running():
             return False
         try:
-            os.write(self.helper_pipe, f'windows {request}'.encode('ascii'))
+            return self.helper_pipe.send(packet) == len(packet)
         except OSError:
             return False
-        return True
 
-    def stop_helper(self):
-        helper, self.helper = self.helper, None
-        if helper is None:
-            return
-        self.loop.forget(helper)
+    def request_windows(self, request):
+        return self.send_helper(f'windows {request}'.encode('ascii'))
+
+    def drain_helper(self):
         if self.helper_pipe is not None:
-            self.loop.forget_fd(self.helper_pipe)
+            self.loop.drain_helper(self.helper_pipe)
+
+    def close_helper_pipe(self, pipe):
+        self.loop.forget_fd(pipe)
+        pipe.close()
+        if pipe is self.helper_pipe:
             self.helper_pipe = None
-        if helper.poll() is None:
+
+    def end_helper(self, kill_at):
+        helper, self.helper = self.helper, None
+        if self.helper_pipe is not None:
+            self.close_helper_pipe(self.helper_pipe)
+        if helper is not None and helper.poll() is None:
             helper.terminate()
-            try:
-                helper.wait(5)
-            except subprocess.TimeoutExpired:
-                kill_and_leave(helper, 'the app helper')
+            self.helper_ending = (helper, kill_at)
+
+    def kill_helper(self, now):
+        if self.helper_ending is not None:
+            process, kill_at = self.helper_ending
+            if now >= kill_at:
+                self.helper_ending = None
+                if process.poll() is None:
+                    process.kill()
 
     # Prism
     def start_prism(self, command, env):
@@ -3850,13 +4019,14 @@ class Runner:
 
     def scope_result(self, unit):
         """How systemd says the game's scope ended (for example 'oom-kill'), or None. Clears a failed scope."""
+        env = session_environment(os.environ)
         try:
             shown = subprocess.run([SYSTEMCTL, '--user', 'show', unit, '--property=Result', '--property=LoadState'],
-                                   capture_output=True, text=True, timeout=5)
+                                   env=env, capture_output=True, text=True, timeout=5)
             values = dict(line.split('=', 1) for line in shown.stdout.splitlines() if '=' in line)
             if values.get('LoadState') != 'loaded':
                 return None
-            subprocess.run([SYSTEMCTL, '--user', 'reset-failed', unit], capture_output=True, timeout=5)
+            subprocess.run([SYSTEMCTL, '--user', 'reset-failed', unit], env=env, capture_output=True, timeout=5)
             return values.get('Result') or None
         except (OSError, subprocess.SubprocessError, ValueError):
             return None
@@ -3938,7 +4108,8 @@ class Runner:
         clear answer within SYSTEM_STATE_WAIT."""
         try:
             done = subprocess.run([SYSTEMCTL, 'is-system-running'], capture_output=True, text=True,
-                                  stdin=subprocess.DEVNULL, timeout=SYSTEM_STATE_WAIT)
+                                  env=session_environment(os.environ), stdin=subprocess.DEVNULL,
+                                  timeout=SYSTEM_STATE_WAIT)
         except (OSError, subprocess.SubprocessError):
             return None
         state = done.stdout.strip()
@@ -3951,9 +4122,10 @@ class Runner:
         Only `active` counts: an error or no answer is not active. A guard that is just starting (`activating`: a
         login in the first moment after boot) is asked again inside the same wait."""
         deadline = time.monotonic() + GUARD_STATE_WAIT
+        env = session_environment(os.environ)
         while True:
             try:
-                done = subprocess.run([SYSTEMCTL, 'is-active', GUARD_UNIT], capture_output=True, text=True,
+                done = subprocess.run([SYSTEMCTL, 'is-active', GUARD_UNIT], env=env, capture_output=True, text=True,
                                       stdin=subprocess.DEVNULL, timeout=max(0.1, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 return False, f'systemd did not answer within {GUARD_STATE_WAIT:.0f} s'
@@ -4065,12 +4237,16 @@ class Runner:
         that (2.1)."""
         children = []
         helper, self.helper = self.helper, None
+        if self.helper_pipe is not None:
+            self.close_helper_pipe(self.helper_pipe)
         if helper is not None:
             self.loop.forget(helper)
-            if self.helper_pipe is not None:
-                self.loop.forget_fd(self.helper_pipe)
-                self.helper_pipe = None
             children.append((helper, 'the app helper'))
+        if self.helper_ending is not None:
+            ending, _ = self.helper_ending
+            self.helper_ending = None
+            self.loop.forget(ending)
+            children.append((ending, 'the app helper that was ending'))
         view, self.view_process = self.view_process, None
         if view is not None:
             children.append((view, 'the message window'))
@@ -4185,13 +4361,21 @@ class Loop:
     # registrations
     def watch_child(self, kind, process):
         fd = os.pidfd_open(process.pid)
+        try:
+            self.selector.register(fd, selectors.EVENT_READ, (kind, process))
+        except OSError:
+            os.close(fd)
+            raise
         self.children[fd] = process
-        self.selector.register(fd, selectors.EVENT_READ, (kind, process))
 
     def watch_helper(self, process, pipe):
-        os.set_blocking(pipe, False)
-        self.watch_child('helper', process)
+        pipe.setblocking(False)
         self.selector.register(pipe, selectors.EVENT_READ, ('helper-status', [b'']))
+        try:
+            self.watch_child('helper', process)
+        except OSError:
+            self.forget_fd(pipe)
+            raise
 
     def watch_prism(self, process):
         os.set_blocking(process.stdout.fileno(), False)
@@ -4230,8 +4414,8 @@ class Loop:
             self.selector.unregister(fd)
         except (KeyError, ValueError):
             pass
-        self.children.pop(fd, None)
         if isinstance(fd, int):
+            self.children.pop(fd, None)
             os.close(fd)
 
     # events
@@ -4425,29 +4609,43 @@ class Loop:
     def on_helper(self, key, process):
         code = self.reap(key, process)
         if process is self.runner.helper:
-            self.runner.helper = None
+            pipe, self.runner.helper, self.runner.helper_pipe = self.runner.helper_pipe, None, None
+            if pipe is not None:
+                self.drain_helper(pipe)
+                if pipe.fileno() != -1:
+                    self.runner.close_helper_pipe(pipe)
             self.supervisor.on_helper_exit(code)
+        elif self.runner.helper_ending is not None and process is self.runner.helper_ending[0]:
+            self.runner.helper_ending = None
+
+    def drain_helper(self, pipe):
+        key = self.selector.get_key(pipe)
+        self.on_helper_status(key, key.data[1])
 
     def on_helper_status(self, key, buffer):
-        try:
-            data = os.read(key.fd, 65536)
-        except BlockingIOError:
-            return
-        except ConnectionResetError:
-            data = b''  # the helper exited with a windows request still unread
-        if not data:
-            self.forget_fd(key.fd)
-            if self.runner.helper_pipe == key.fd:
-                self.runner.helper_pipe = None
-            return
-        buffer[0] += data
-        while b'\n' in buffer[0]:
-            line, buffer[0] = buffer[0].split(b'\n', 1)
+        pipe = key.fileobj
+        for _ in range(HELPER_DRAIN_PACKETS):
+            if pipe.fileno() == -1:
+                return
             try:
-                self.supervisor.on_helper_status(json.loads(line.decode('utf-8')))
-            except (ValueError, UnicodeError):
-                LOG.warning('ignored a malformed status line from the app helper')
-        buffer[0] = buffer[0][-MAX_LINE:]
+                data = pipe.recv(65536)
+            except BlockingIOError:
+                return
+            except OSError:
+                data = b''
+            if not data:
+                self.runner.close_helper_pipe(pipe)
+                return
+            if pipe is not self.runner.helper_pipe:
+                continue
+            buffer[0] += data
+            while b'\n' in buffer[0]:
+                line, buffer[0] = buffer[0].split(b'\n', 1)
+                try:
+                    self.supervisor.on_helper_status(json.loads(line.decode('utf-8')))
+                except (ValueError, UnicodeError):
+                    LOG.warning('ignored a malformed status line from the app helper')
+            buffer[0] = buffer[0][-MAX_LINE:]
 
     def on_prism(self, key, process):
         code = self.reap(key, process)
@@ -4513,7 +4711,9 @@ class Loop:
         # only this process's ends of its pipes close.
         for key in list(self.selector.get_map().values()):
             kind, data = key.data
-            if kind == 'peer':
+            if kind == 'helper':
+                self.forget_fd(key.fd)  # a recycled helper may still be exiting after SIGKILL
+            elif kind == 'peer':
                 data.sock.close()
             elif kind == 'prism-output':
                 data.stdout.close()
