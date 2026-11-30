@@ -1562,7 +1562,14 @@ class SessionTest(SessionBase):
         self.assertIn('restart() { /usr/libexec/aresos-desktop restart; }', rc)
         self.assertNotIn('logout', rc)  # bash's own word; the message window offers retry and restart only
         source = (base.CONFIG / 'usr/libexec/aresos-desktop').read_text(encoding='utf-8')
-        self.assertEqual(source.count('pidfd_send_signal('), 2)  # Java's and labwc's watched pidfds, nothing else
+        # Java's, labwc's and the native home's watched pidfds, nothing else (the home's: B365 part D's rotation,
+        # approved by linux-aresos on 2026-11-30).
+        self.assertEqual(source.count('pidfd_send_signal('), 3)
+        runner = next(node for node in ast.parse(source).body
+                      if isinstance(node, ast.ClassDef) and node.name == 'Runner')
+        signal_home = next(node for node in runner.body
+                           if isinstance(node, ast.FunctionDef) and node.name == 'signal_home')
+        self.assertIn('pidfd_send_signal(', ast.get_source_segment(source, signal_home))
         self.assertNotIn("'--exit'", source)  # never `labwc --exit`
 
 

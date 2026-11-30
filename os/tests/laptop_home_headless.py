@@ -182,6 +182,7 @@ class Headless:
         # The fixture's own paths, bound back after the host's /run is hidden (in case one lies under it).
         self.fixture_paths = [path, *([lib_dir] if layer_dir and self.expect_layer else [])]
         preload = f'LD_PRELOAD={lib if self.expect_layer else "libm.so.6"}'
+        self.layer_env = dict(setting.split('=', 1) for setting in (*overrides, preload))
         if prototype:
             # 53e's bare GTK 4 and Cairo block town, the control for memory measurements.
             runner = Path(__file__).with_name('laptop_home_native.py').resolve()
@@ -192,6 +193,9 @@ class Headless:
         self.config = config
 
     def __enter__(self):
+        return self.start_session('/usr/bin/labwc', '-C', str(self.config), '-S', shlex.join(self.command))
+
+    def start_session(self, *command):
         self.log = (self.path / 'log').open('w+')
         # Mesa can inspect a DRM device even in software mode. Hide the host's devices before labwc starts, and
         # keep abstract sockets (labwc's Xwayland, D-Bus) in a network namespace of their own.
@@ -203,8 +207,7 @@ class Headless:
             isolation += ['--bind' if folder == self.path else '--ro-bind', str(folder), str(folder)]
         isolation.append('--')
         self.process = subprocess.Popen(
-            [*isolation, '/usr/bin/dbus-run-session', f'--config-file={self.bus}', '--',
-             '/usr/bin/labwc', '-C', str(self.config), '-S', shlex.join(self.command)],
+            [*isolation, '/usr/bin/dbus-run-session', f'--config-file={self.bus}', '--', *command],
             env=self.env, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, start_new_session=True)
         return self
 

@@ -1,0 +1,35 @@
+Package 365, step 3
+
+The passing runs used the worktree for temporary files and ran one named module at a time.
+
+mkdir -p .work/365/step3-tmp
+export TMPDIR="$PWD/.work/365/step3-tmp" PYTHONDONTWRITEBYTECODE=1
+
+python3 -m unittest discover -s os/tests -p 'test_aresos_guardian_loop.py' -v
+Ran 46 tests in 134.921s
+OK
+
+The guardian loop passed held query, kill and launch on both startup and retry.
+Each held command was still alive when status and the admitted JVM reported readiness.
+The fixture also checked the two-second restart, standard file descriptors, adoption,
+token rotation, and the home surviving an orderly supervisor exit.
+
+python3 .work/365/step3-desktop-safe.py
+Excluded for laptop isolation: test_aresos_desktop.WrapperTest.test_the_real_jvm_runs_in_its_own_scope_with_the_memory_target
+Ran 219 tests in 260.643s
+OK
+
+That script discovers only test_aresos_desktop.py and removes just the named legacy live-systemd test.
+The first desktop run reached that test's probe. The probe failed and unittest skipped the JVM test.
+
+python3 -m unittest discover -s os/tests -p 'test_aresos_shell_open_apps.py'
+Ran 32 tests in 3.312s
+OK
+
+python3 -m unittest discover -s os/tests -p 'test_aresos_desktop.py' -k NativeHomeTest
+Ran 16 tests in 0.373s
+OK
+
+The focused desktop run includes the diagnostic changes in 1aef7221.
+git diff --check produced no output.
+find .work -type f -size +500M -print returned no files.

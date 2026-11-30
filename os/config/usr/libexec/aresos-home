@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""The desktop's native home, with a black background and a read-only helper view."""
+
+import sys
+
+# asyncio only needs ssl for TLS, which the home does not use on its Unix socket.
+sys.modules.setdefault('ssl', None)
+
+from collections import namedtuple
+import os
+import signal
+
+# The entry is also loaded into a bare module by the image check and the headless fixture.
+MODULES = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(sys._getframe().f_code.co_filename))),
+                       'lib', 'aresos-home')
+sys.path[:] = [MODULES, *(p for p in sys.path if p != MODULES)]
+
+from aresos_home.process import Allocator, take_token
+from aresos_home.helper import HomeView
+from aresos_home.surfaces import Picture
+
+
+Gui = namedtuple('Gui', 'Gdk Gio GLib Gtk layer')
+
+
+def load_gui():
+    with open('/proc/self/maps') as mappings:
+        if not any('libgtk4-layer-shell.so' in line for line in mappings):
+            raise ValueError('gtk4-layer-shell preload unavailable')
+
+    os.environ.setdefault('GDK_DISABLE', 'gl,vulkan')
+    os.environ.setdefault('GSK_RENDERER', 'cairo')
+    os.environ.setdefault('GIO_USE_VFS', 'local')
+    import gi
+
+    for name, version in (('Gtk', '4.0'), ('Gdk', '4.0'), ('Gtk4LayerShell', '1.0')):
+        gi.require_version(name, version)
+    from gi.repository import Gdk, Gio, GLib, Gtk4LayerShell
+    Gdk.set_allowed_backends('wayland')
+    from gi.repository import Gtk
+
+    return Gui(Gdk, Gio, GLib, Gtk, Gtk4LayerShell)
+
+
+def run(token):
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    if not os.path.isabs(runtime):
+        print('aresos-home: runtime directory unavailable', file=sys.stderr)
+        return 1
+    socket_path = os.environ.pop('ARESOS_SHELL_SOCKET', '') or os.path.join(runtime, 'aresos/shell.sock')
+    instance = os.environ.pop('ARESOS_DESKTOP_INSTANCE', '')
+    os.environ.pop('ARESOS_LAUNCH_NONCE', None)
+    allocator = Allocator()
+    try:
+        gui = load_gui()
+    except (ImportError, OSError, ValueError):
+        print('aresos-home: GTK or gtk4-layer-shell unavailable', file=sys.stderr)
+        return 1
+    display = gui.Gdk.Display.get_default() if gui.Gtk.init_check() else None
+    if display is None or not gui.layer.is_supported():
+        print('aresos-home: Wayland layer-shell unavailable', file=sys.stderr)
+        return 1
+
+    app = gui.Gtk.Application(application_id='aresos.home', flags=gui.Gio.ApplicationFlags.NON_UNIQUE)
+    helper = None
+
+    def activate(app):
+        nonlocal helper
+        app.hold()
+        picture = Picture(app, gui, display, allocator.trim)
+        helper = HomeView(socket_path, instance, token, picture.publish, gui.GLib.idle_add)
+        helper.start()
+
+    def quit_on_signal():
+        app.quit()
+        return gui.GLib.SOURCE_CONTINUE
+
+    app.connect('activate', activate)
+    term = gui.GLib.unix_signal_add(gui.GLib.PRIORITY_DEFAULT, signal.SIGTERM, quit_on_signal)
+    try:
+        return app.run([])
+    finally:
+        gui.GLib.source_remove(term)
+        if helper is not None:
+            helper.stop()
+
+
+if __name__ == '__main__':
+    sys.exit(run(take_token()))
