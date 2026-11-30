@@ -578,6 +578,119 @@ def shortcut_reached_the_supervisor():
     return dict(state=after['state'], reason=after['reason'], answer=result['stdout'].strip())
 
 
+NATIVE_HOME = ['/usr/bin/python3', '/usr/libexec/aresos-home']
+HOME_END = ('the native home ', '; retry in ')
+# Package 366: the lines Super leaves, where each lands. The supervisor's in desktop.log (also the journal), the
+# helper's in shell.log; the native home's stderr is not readable here.
+SUPER_LINES = {'signalled': ('desktop.log', 'search (Super): signalled the helper'),
+               'not signalled': ('desktop.log', 'search (Super): no live, acknowledged helper could be signalled'),
+               'asked': ('shell.log', 'Super: asked the native search'),
+               'keyboard': ('shell.log', 'Super: the native search has the keyboard'),
+               'closed': ('shell.log', 'Super: the native search closed'),
+               'ignored': ('shell.log', 'Super ignored: ')}
+SUPER_WAIT = 30.0
+# The supervisor logs the home's end once the recovery key's kill lands (B365 E waits up to 60 s for a home).
+HOME_END_WAIT = 60.0
+
+
+def super_lines():
+    """How many of each Super line the logs hold. A line counts once, for the message it ends with (`asked` is not
+    `asked ... again`) or, for `ignored`, the reason it starts."""
+    counts = {}
+    for key, (name, message) in SUPER_LINES.items():
+        try:
+            lines = (ARES_STATE / name).read_text(errors='replace').splitlines()
+        except FileNotFoundError:
+            lines = []
+        counts[key] = sum((message in line) if message.endswith(': ') else line.endswith(message) for line in lines)
+    return counts
+
+
+def logs_excerpt():
+    credentials = desktop_credentials()
+    return {name: checked_excerpt(name, (ARES_STATE / name).read_text(errors='replace')[-2000:], credentials)
+            for name in ('desktop.log', 'shell.log') if (ARES_STATE / name).exists()}
+
+
+def native_home_up():
+    """Package 366: one native home, as ares in aresos-home.scope, that stayed the same process for HOME_STEADY with
+    no end logged. The host waits for it before any key: the recovery key's first action ends that scope, and Super
+    needs the home's view connected (a home seen just after its start may not have said hello yet)."""
+    deadline = time.monotonic() + 120
+    while True:
+        home = [r for r in processes() if r['cmdline'] == NATIVE_HOME and r['uid'] == 1001
+                and r['cgroup'].endswith('/aresos.slice/aresos-home.scope')]
+        if len(home) == 1 and (identity := process_identity(home[0]['pid'])) is not None:
+            ends = logged('desktop.log', *HOME_END)
+            time.sleep(HOME_STEADY)
+            if process_identity(home[0]['pid']) == identity and logged('desktop.log', *HOME_END) == ends:
+                return dict(returncode=0, pid=home[0]['pid'], started=identity[1], home_ends=ends,
+                            lines=super_lines(), stdout=f'the native home is up and steady (pid {home[0]["pid"]})')
+        if time.monotonic() >= deadline:
+            raise AssertionError(('no steady native home as ares in aresos-home.scope', len(home), logs_excerpt()))
+        time.sleep(1)
+
+
+def wait_lines(before, done):
+    """The Super lines once done(counts, before) gives a result other than None; an AssertionError after SUPER_WAIT."""
+    deadline = time.monotonic() + SUPER_WAIT
+    while True:
+        counts = super_lines()
+        if (result := done(counts, before)) is not None:
+            return result, counts
+        if time.monotonic() >= deadline:
+            raise AssertionError(('no Super line came', before, counts, logs_excerpt()))
+        time.sleep(0.25)
+
+
+def super_opened(request):
+    """Package 366, the VM check of Super (fresh, SETUP): the host has sent a lone meta_l. The supervisor signals its
+    helper, the helper asks the native search, and the search reports that it has the keyboard. `opened` is False,
+    for the host to press Super again, only while the helper or the home's view was not ready yet: the supervisor had
+    no acknowledged helper to signal, or the helper had no native search to ask (route 3's `Super ignored`)."""
+    before = request['lines']
+
+    def grew(key):
+        return lambda counts, old: True if counts[key] > old[key] else None
+
+    signalled, counts = wait_lines(before, lambda counts, old: (
+        True if counts['signalled'] > old['signalled'] else False if counts['not signalled'] > old['not signalled']
+        else None))
+    if not signalled:
+        return dict(returncode=0, opened=False, lines=counts, stdout='Super: no acknowledged helper yet')
+    asked, counts = wait_lines(before, lambda counts, old: (
+        True if counts['asked'] > old['asked'] else False if counts['ignored'] > old['ignored'] else None))
+    if not asked:
+        return dict(returncode=0, opened=False, lines=counts, stdout='Super: no native search to ask yet')
+    # A late answer still counts (the helper logs it whenever it comes).
+    _, counts = wait_lines(before, grew('keyboard'))
+    return dict(returncode=0, opened=True, lines=counts,
+                stdout='Super reached the supervisor, the helper and the native search, which has the keyboard')
+
+
+def super_closed(request):
+    """Escape (sent by the host) closed the native search, and the home that showed it is still the same process: the
+    search's beat ended nothing. Returns the home's end count for the recovery key's wait."""
+    _, counts = wait_lines(request['lines'], lambda counts, old: True if counts['closed'] > old['closed'] else None)
+    assert process_identity(request['pid']) is not None, 'the native home ended while its search was open'
+    assert process_identity(request['pid'])[1] == request['started'], 'the native home was replaced'
+    return dict(returncode=0, lines=counts, home_ends=logged('desktop.log', *HOME_END),
+                stdout='Escape closed the native search; the same home still runs')
+
+
+def recovery_key_ended_the_home(home_ends):
+    """Package 366: Super+Ctrl+Escape's first action, the real `systemctl --user kill --signal=SIGKILL
+    aresos-home.scope`, ended the home: the supervisor logs its end. labwc starts the kill without waiting, so this
+    comes before desktop_session's home wait, which could otherwise see the old home just before the kill lands."""
+    assert isinstance(home_ends, int), home_ends
+    deadline = time.monotonic() + HOME_END_WAIT
+    while (ends := logged('desktop.log', *HOME_END)) <= home_ends:
+        if time.monotonic() >= deadline:
+            raise AssertionError(('the recovery key did not end the native home', logs_excerpt()))
+        time.sleep(0.25)
+    return dict(home_ends_before=home_ends, home_ends=ends)
+
+
 def check(action, request):
     if action == 'console-keymap':
         return console_keymap.check()
@@ -607,9 +720,16 @@ def check(action, request):
         return result
     if action == 'power-events':
         return run('python3', str(HERE / 'power-events.py'))
+    if action == 'native-home':
+        return native_home_up()
+    if action == 'super-open':
+        return super_opened(request)
+    if action == 'super-closed':
+        return super_closed(request)
     if action == 'shortcut':
         result = wait_session(extra_terminal=True)
         result['hide_cover'] = shortcut_reached_the_supervisor()
+        result['home_end'] = recovery_key_ended_the_home(request.get('home_ends'))
         # Package 21 review 5: the session, its terminal and the recovery
         # terminal started although broken copies of every startup command
         # head the daily account's ~/.local/bin; none of them may have run.
