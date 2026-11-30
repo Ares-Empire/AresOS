@@ -2983,7 +2983,10 @@ class NativeHomeTest(Base):
         self.assertNotIn(sup.home_attempt, [action for _, action in sup.pending()])
 
     def assert_logs_clean(self, sup):
-        self.assertFalse(sup.view_token in str(self.log.mock_calls), 'native home logged a credential')
+        logs = str(self.log.mock_calls)
+        nonce = sup.launch.nonce if sup.launch is not None else None
+        self.assertFalse(any(value and value in logs for value in (sup.view_token, nonce)),
+                         'native home logged a credential')
 
     def test_start_orders_the_query_and_only_its_result_launches_a_home(self):
         order = []
@@ -2997,8 +3000,9 @@ class NativeHomeTest(Base):
         self.assertEqual(order, ['helper', 'labwc', 'home', 'Prism'])
         self.assertEqual(self.steps(), ['query'])
         _, command, env, _ = self.runner.home_steps[0]
-        self.assertEqual(command, [desktop.SYSTEMCTL, '--user', 'show', desktop.HOME_UNIT,
-                                   '--property=ActiveState', '--property=ControlGroup'])
+        self.assertTrue(command == [desktop.SYSTEMCTL, '--user', 'show', desktop.HOME_UNIT,
+                                    '--property=ActiveState', '--property=ControlGroup'],
+                        'unexpected home scope query command')
         self.assertFalse(any(key in env for key in (*desktop.PRIVATE_ENVIRONMENT, 'LD_PRELOAD')))
         sup.start_helper()
         sup.tick()
@@ -3007,10 +3011,11 @@ class NativeHomeTest(Base):
         with mock.patch.object(desktop.os.path, 'isfile', return_value=True):
             self.answer(sup)
         _, command, env, _ = self.runner.home_steps[-1]
-        self.assertEqual(command, [
+        self.assertTrue(command == [
             desktop.SYSTEMD_RUN, '--user', '--scope', '--quiet', '--collect', '--slice=aresos.slice',
             '--unit=aresos-home.scope', '--property=MemoryHigh=640M', '--', '/usr/bin/env',
-            'LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0', '/usr/libexec/aresos-home'])
+            'LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0', '/usr/libexec/aresos-home'],
+            'unexpected home scope launch command')
         self.assertTrue(env['ARESOS_VIEW_TOKEN'] == sup.view_token)
         self.assertTrue(env['ARESOS_DESKTOP_INSTANCE'] == sup.instance)
         self.assertFalse(any(key in env for key in ('ARESOS_LAUNCH_NONCE', 'ARESOS_SHELL_STATUS_FD',
@@ -3184,7 +3189,7 @@ class NativeHomeTest(Base):
         self.assertEqual(self.runner.home_signals, [])
         sup.on_home_pidfd(self.HOME_PID)
         self.assertEqual(sup.home_due, self.now[0] + 2)
-        self.assertIn('status unknown', str(self.log.warning.call_args))
+        self.assertTrue('status unknown' in str(self.log.warning.call_args), 'adopted home had no exit status')
         self.assert_logs_clean(sup)
         self.advance(2)
         sup.tick()
@@ -3254,7 +3259,8 @@ class NativeHomeTest(Base):
                 self.answer(sup)
                 self.assertEqual(self.steps(), ['query', 'kill'])
                 _, command, env, _ = self.runner.home_steps[-1]
-                self.assertEqual(command, [desktop.SYSTEMCTL, '--user', 'kill', '--signal=SIGKILL', desktop.HOME_UNIT])
+                self.assertTrue(command == [desktop.SYSTEMCTL, '--user', 'kill', '--signal=SIGKILL', desktop.HOME_UNIT],
+                                'unexpected home scope kill command')
                 self.assertFalse(any(key in env for key in (*desktop.PRIVATE_ENVIRONMENT, 'LD_PRELOAD')))
                 self.assert_no_due(sup)
                 self.answer(sup, 1)
@@ -3354,7 +3360,8 @@ class NativeHomeTest(Base):
                     self.assertIsNone(sup.home_kill_at)
                 self.assertEqual(sup.home_ends, int(next_step not in ('rotate', 'launch')))
                 self.assertTrue(self.runner.prisms)
-                self.assertNotIn('private fixture data', str(self.log.mock_calls))
+                self.assertFalse('private fixture data' in str(self.log.mock_calls),
+                                 'native home logged an exception message')
                 self.assert_logs_clean(sup)
 
 
