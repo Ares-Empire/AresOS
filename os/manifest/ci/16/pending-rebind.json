@@ -24,12 +24,13 @@
     "361 (the helper for the session) changes aresos-desktop; its new checkout bytes wait here for the next rehearsal (R30).",
     "365 (the native home with a black picture) changes aresos-desktop again on top of 361; its checkout bytes wait here for the next rehearsal (R30).",
     "367: the signed tool cache",
-    "367: review 1 fixes"
+    "367: review 1 fixes",
+    "B321 merges main after 367 (the signed tool cache): both sides' check_build options kept (resolve-deskflow-stable, deskflow, toolchain-cache); os-image.yml's waiting bytes recomputed from the merged checkout."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "4a776738913734a8198560baff19fe026a5d5fa1c0b5f29398056d31483ff08e",
+      "sha256": "86eca70d283d13bfac7593daf041d8a4ed531463dbbad31af798dc12c7a26ca6",
       "path": ".github/workflows/os-image.yml"
     },
     {
