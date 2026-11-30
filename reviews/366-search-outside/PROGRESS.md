@@ -1,6 +1,6 @@
 # Package 366 progress
 
-Base `8bd593b229915a44710fafc166c081c9222ebb94` (main at the step 1 pull; main had not moved at steps 2a, 2b and 3).
+Base `8bd593b229915a44710fafc166c081c9222ebb94` (main at the step 1 pull; main had not moved at steps 2a, 2b, 3 and 4: step 4's merge of `origin/main` was already up to date).
 
 ## Done
 
@@ -58,6 +58,127 @@ Commits on top of step 2b:
   in `helper.py` (a test pins the public names); `finder.py` and `look.py` unchanged.
 - `c8052f32` **Three existing headless cases** in `test_aresos_home.py` made deterministic (below). No assertion
   changed.
+
+### Step 4 (Claude Opus; for `linux-desktop`'s read)
+
+Commits on top of step 3:
+- `104b855d` **The surfaces and look A's kit**: `aresos_home/surfaces.py` gains `home_monitor`, `SearchControl` and
+  `ToastControl` (the rules, GTK-free), `Kit` (look A's cells, colours and font), `SearchWindow` (`aresos-search`) and
+  `ToastWindow` (`aresos-toast`) with their painters. `look.py` gets `_A_COLOURS`, `_A_PIXELS`, `_A_CELLS` and
+  `_A_FONT`, private names only.
+- `f7e83243` **The wiring** in `os/config/usr/libexec/aresos-home`: `HomeView` with `apps`, `search_requested` and
+  `notice`; `load_gui` adds Pango, PangoCairo and pycairo; `Kit` lays out one line at start.
+- `6e8ee2ed` **The tests**: `SurfaceLogicTest` (11, no compositor) and `SearchSurfaceTest` (10, private labwc) in
+  `os/tests/test_aresos_home.py`; `os/tests/home_headless.py` gains `surfaces(namespace)`, `log_lines()`, `rig_rc()`
+  (the image's `rc.xml` with every `Execute` made a marker file), the `window` and `barrier` ops, and the `barrier`
+  program (a second exclusive overlay surface).
+- This commit: PROGRESS.md and the evidence pictures.
+
+## Verification (step 4)
+
+Every rig labwc is `HomeHeadless`'s, so it runs inside `laptop_home_headless.start_session`'s isolation (bwrap, a
+tmpfs `/run`, its own network namespace, a private `dbus-run-session`). The cases that need the image's window rules
+use `rig_rc()`: every `Execute` becomes `/usr/bin/touch <fixture>/executed-N`, and the world case asserts no marker was
+written. Each run went through `.work/366/run-modules-layer*.sh` (step 3's) or `.work/366/run-step4.sh` (one test id at
+a time, the same isolation; `HOME_TEST_EVIDENCE` copies the grim pictures, `HOME_TEST_TRACE` keeps the home's protocol
+trace), one headless run at a time, `/usr/bin/false` for `systemctl` and `systemd-run`.
+
+| Module | Result |
+| --- | --- |
+| `test_aresos_home.py` (layer, required) | `Ran 58 tests in 31.371s` · `OK` (37 before + 11 unit + 10 headless) |
+| `test_aresos_home_search.py` | `Ran 10 tests` · `OK` |
+| `test_aresos_laptop_home.py` (layer, required) | `Ran 16 tests` · `OK` (module unchanged) |
+| `test_aresos_laptop_home_native.py` (layer, required, `/run` folder) | `Ran 38 tests` · `OK (skipped=2)` (unchanged) |
+
+`SearchSurfaceTest` alone twice more in a row on the final code: `Ran 10 tests` · `OK` both times (18.8 s, 19.0 s).
+
+**The brief's step 4 cases** (`SearchSurfaceTest`, against `SearchHelper`, the 1.3 stand-in, with the world awake on
+the output so the picture is gone):
+1. **The search surface: passed.** From the trace: namespace `aresos-search`, layer 3 (overlay), keyboard
+   interactivity 1 (exclusive), output `HEADLESS-1`, input region the whole surface. Typing reached it while `foot`
+   held the keyboard (foot got none of it), and no window's activation changed while it was open. At least two
+   `view_alive` between `view_focus` true and false, none after. Escape: `foot` typed the next line. Enter on `web`:
+   `view_focus` false for `search` before `activate_app` (`test-web-…`, `"screen": "world"`) on the stand-in's socket,
+   then `foot` typed the next line; no log line holds the query. A click outside the box (on a part-screen window,
+   proven afterwards: the same point then focuses it) closed the search and focused nothing. Without a keyboard (the
+   rig's seat has none until the virtual keyboard binds) the surface was destroyed 950 to 1500 ms after it was made,
+   and nothing was sent after the request.
+2. **The world at the bottom: passed.** The image's rules, a stand-in world with app id `aresos-desktop` (maximized,
+   always on bottom), a part-screen `home-test-part` above it, the world clicked to hold the keyboard. Super, then
+   Escape: the world holds the keyboard again (its foreign toplevel is activated, and the next line typed lands in
+   it). labwc gave the keyboard nowhere else; no way back was added.
+3. **A window that maps while the search is open: passed.** It maps without closing the search, and gets the keyboard
+   (and the next line) when Escape closes it.
+4. **A second exclusive overlay surface: passed.** The search closed and sent `view_focus` false for `search`, no beat
+   after it; the second surface reported the keyboard; the home was still running 1.5 s later.
+5. **A composed character: passed with `Gtk.IMContextSimple`** (PLAN-GAP 1): the virtual keyboard's xkb `de` keymap,
+   `f`, `dead_circumflex`, `e`, Return opened `test-fete` ("Fête"). With `Gtk.IMMulticontext`, as the brief says, it
+   failed: GTK took labwc's `zwp_text_input_v3`, no input method program runs, so nothing composed and Enter found no
+   hit. `XKB_DEFAULT_LAYOUT` was not needed: the rig's virtual keyboard carries its own keymap, as a real one does
+   through labwc; labwc's own default layout was not tried.
+6. **The toast: passed, and recorded over a full-screen window.** Namespace `aresos-toast`, layer 2 (top), keyboard
+   interactivity 0, an empty input region, on `HEADLESS-1`. A click on its middle reached the maximized `foot` under
+   it (that window became active). Destroyed 4950 to 5600 ms after it was made. **Over a true full-screen window it is
+   hidden** (`test_toast_over_a_full_screen_window` asserts it: under 100 plate-face pixels in the bottom band): labwc
+   hides the top layer under a full-screen window. It stays the brief's Known limit.
+7. **Pictures** (gitignored, added with `-f`): `reviews/366-search-outside/evidence/search-open.png` (the search over
+   the black output with `test` typed, eight rows, the frame moved down once, Jersey 10 from the repo's font file),
+   `toast.png` (the restart notice over the image's maximized `foot` and a part-screen window),
+   `toast-over-full-screen.png` (a full-screen `foot`; no toast).
+8. **Unit cases** (`SurfaceLogicTest`, 11): the output choice (also over an awake world, unlike the picture), Enter's
+   close order with stand-ins, Enter with no hit, the 1 s deadline sending nothing, the beat only while open with the
+   keyboard, each way to close (second Super, keyboard taken, click outside, Escape) in the same order, a second Super
+   before the keyboard, `activated` and the other successes never toasting, toast replacement and end, look A's cells
+   and colours equal to the look pack's PNGs and `look.json`, and no new public name in `look.py`.
+9. The two laptop-home modules stay green unchanged (above).
+
+**Mutations**, each failing `SurfaceLogicTest`: the round trip before the destroy (8 failures), the beat left running
+on close (6), no deadline (8 and 1 error), a beat before the keyboard (4), `view_focus` false sent when never held
+(2), `activated` toasting (1), a toast not replaced (1), the picture's awake-world rule for the search (1).
+
+`git diff --check` passed. No log line, test output or assertion message carries a token, a nonce, a path or a query.
+
+## What the code doesn't show (step 4 as built)
+
+**`is-active` is the right signal** (the brief asked to confirm it). In the trace `wl_keyboard.enter` on the search's
+surface came 0.3 ms after its `get_layer_surface`, and `view_focus` true followed it; `wl_keyboard.leave` came after
+its `destroy`. On a seat with no keyboard the window never became active and the deadline closed it; with a second
+exclusive surface it went false and the search closed. So `notify::is-active` follows the keyboard on a layer surface,
+as the old entry already relied on.
+
+**PLAN-GAP 1, the input method.** The brief names `Gtk.IMMulticontext`. On labwc it picks the Wayland text-input
+method, which composes nothing while no input method program runs (case 5). The search uses `Gtk.IMContextSimple`, as
+the old laptop home does (`aresos-laptop-home:247-250`): dead keys, compose and the keyboard's layout type right, which
+is what the brief asks the input method for. Its cost is a Known limit below. No `HomeView` addition was needed: no
+PLAN-GAP for step 3's interface.
+
+**What the wiring adds beyond the brief's words.** `schedule` runs callbacks at `GLib.PRIORITY_DEFAULT`, not idle (step
+3's suggestion), so Super's request is not kept behind a paint. The home output is read at each open and each toast.
+
+**JUDGMENT-CALL** (the brief does not settle these; `linux-desktop` reads them):
+1. The search closes on a click's release outside the box, any button, so the press and the release both go to the
+   search and nothing below sees either. A click inside the box does nothing (no click on a row: the brief has none).
+2. Sizes (in GUI units, COMPONENTS section 3): one unit is `height // 360` pixels, 1 to 4 (3 on 1080 lines). The bar
+   is 260 wide, a fifth of the way down, centred: a plate (padding 4), the field as a slot (20 high) with a one-unit
+   `gold-300` edge while it has the keyboard, then a `stone-500` rule and up to eight 20-unit rows, the framed one on
+   `stone-600` with a `gold-300` edge and gold text, then the model's hint in `ink-quiet`. Text is Jersey 10 at 14 pt
+   per unit, `ink` with a one-unit `outline` shadow, antialias off; Pango falls back where a letter is missing. A long
+   query shows its end.
+3. The toast is a plate up to 480 units wide (the restart notice fits on one line; 300 cut it), 28 high, 12 units above
+   the bottom, ellipsized at the end. Its exclusive zone is left at 0, so it keeps out of other surfaces' zones (a
+   later bar). A newer line replaces the surface rather than redrawing it.
+4. A second Super, or the deadline, before the search ever had the keyboard closes it with no `view_focus` false: it
+   never sent true.
+
+**Known limits added by step 4** (low harm under decision 24):
+- An input method program (ibus, fcitx; Chinese or Japanese input) would not reach the search: it uses GTK's simple
+  context. AresOS runs none; the old laptop home has the same limit.
+- The toast does not show over a true full-screen window (confirmed; the brief's Known limit).
+- A `screens` change while the search is open does not move it; the next open uses the new home output. An output
+  unplugged under an open search ends its layer surface, and the search closes through `is-active` (not rig-tested).
+- `os/ci/image-checks.sh` now fails on this branch as step 3 foretold: the native home's import check (`:985`) refuses
+  `aresos_home.finder`, which `search.py` loads through `surfaces.py` and the entry; the file list (`:916`) lacks
+  `search.py`. Both are step 5's (part G).
 
 ## Verification (step 3)
 
@@ -441,14 +562,13 @@ final rig uses a single private compositor and the explicit fixture window.
 
 ## Left in order
 
-1. **4** (`linux-desktop`) Search and toast surfaces in `aresos-home`, `surfaces.py` (or a new module) and look A, on
-   the interface above, with their private headless proof (`.work/366/run-modules-layer*.sh` and `.work/366/layer/`
-   are ready for its rigs).
-2. **5** End-to-end and VM checks, `os/ci` (`home_files` gains `search.py`; the native home's import check allows
-   `finder` and `search`), memory proof, final-head hosted runs, and the report. Laptop proof still includes the real
-   world, full-screen Chrome, pointer lock and recovery with a stopped supervisor.
+1. **5** End-to-end and VM checks, `os/ci` (`home_files` gains `search.py`; the native home's import check allows
+   `finder` and `search`, and its `NATIVE_HOME_IMPORTS` line gains them), memory proof (it now covers Pango,
+   PangoCairo, pycairo and the start-up text layout), final-head hosted runs, and the report. Laptop proof still
+   includes the real world, full-screen Chrome, pointer lock and recovery with a stopped supervisor; and whether a
+   labwc keybind (the second Super) reaches labwc while the search holds the keyboard.
 
 Merge requires the reads in the brief's merge conditions (`linux-aresos`: step 1, 2b's supervisor, step 5's `os/ci`
 and 2a's `0d303aa0`; `linux-hub`: 2a, 2b's helper, 3; `linux-desktop`: 4), a green `checks_only` run and a hosted
 build and VM run on the final head, the Mod workflow green, and a fresh Opus review that says SAFE. No hosted workflow
-was dispatched in steps 1, 2a, 2b or 3. No file in `.work/` exceeds 500 MB.
+was dispatched in steps 1, 2a, 2b, 3 or 4. No file in `.work/` exceeds 500 MB.
