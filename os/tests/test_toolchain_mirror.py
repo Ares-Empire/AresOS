@@ -132,7 +132,10 @@ class NameAndSourcesTest(unittest.TestCase):
                 kind, options, uri, listed_suite, components = re.fullmatch(r'(deb|deb-src) \[([^\]]*)\] (\S+) (\S+) (.*)', line).groups()
                 components = components.split()
                 wanted = {'deb': ('Packages', config['components']), 'deb-src': ('Sources', ['main'])}[kind]
-                expected = [f'signed-by={tm.KEYRING}', 'check-valid-until=no', f'target={wanted[0]}'] + (['by-hash=no'] if mirror else [])
+                # arch=amd64 on both routes and both kinds: a foreign architecture of a later runner image asks
+                # for no index the mirror lacks (review 1, N8).
+                expected = ([f'signed-by={tm.KEYRING}', 'check-valid-until=no', f'target={wanted[0]}', 'arch=amd64']
+                            + (['by-hash=no'] if mirror else []))
                 self.assertEqual((options.split(), listed_suite, components), (expected, suite, wanted[1]))
                 self.assertEqual(uri, f'file:{mirror}/' if mirror else config['repository'])
         for unsafe in ('relative/mirror', '/with space/mirror', '/a/../b', '/a/[x]'):

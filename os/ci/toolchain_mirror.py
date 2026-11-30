@@ -47,6 +47,9 @@ FORMAT = 1
 RETENTION_DAYS = 90
 CONFIG = pathlib.Path('os/ci/toolchain.json')
 KEYRING = '/usr/share/keyrings/ubuntu-archive-keyring.gpg'
+# The runners' one architecture. Every source line names it, so a foreign architecture a later runner image
+# adds asks for no index the mirror lacks (review 1, N8); the fill lays out this architecture's Packages.
+ARCH = 'amd64'
 TAR_MEMBER = 'toolchain-mirror.tar'
 # Only runs of these workflows, started by these events, may have made a candidate (the lead's decision 5).
 WORKFLOWS = ('.github/workflows/os-image.yml', '.github/workflows/tool-mirror.yml')
@@ -100,7 +103,8 @@ def sources_list(config, mirror=None):
     """A route's sources.list. Only Packages and Sources are fetched, on both routes (design 6).
 
     Translation-en, command-not-found, DEP-11 and whatever a later runner image enables are never asked for:
-    `target=` is an allow-list. The mirror holds no by-hash tree, so that route asks for the plain paths.
+    `target=` is an allow-list, and `arch=` keeps out a foreign architecture's indexes. The mirror holds no
+    by-hash tree, so that route asks for the plain paths.
     """
     if mirror is None:
         uri, extra = config['repository'], ''
@@ -110,9 +114,9 @@ def sources_list(config, mirror=None):
         uri, extra = 'file:' + str(mirror).rstrip('/') + '/', ' by-hash=no'
     lines = []
     for suite in config['suites']:
-        lines.append(f'deb [signed-by={KEYRING} check-valid-until=no target=Packages{extra}] {uri} {suite} '
+        lines.append(f'deb [signed-by={KEYRING} check-valid-until=no target=Packages arch={ARCH}{extra}] {uri} {suite} '
                      + ' '.join(config['components']))
-        lines.append(f'deb-src [signed-by={KEYRING} check-valid-until=no target=Sources{extra}] {uri} {suite} '
+        lines.append(f'deb-src [signed-by={KEYRING} check-valid-until=no target=Sources arch={ARCH}{extra}] {uri} {suite} '
                      + ' '.join(config['source_components']))
     return '\n'.join(lines) + '\n'
 
@@ -606,7 +610,7 @@ def build(lists, archives, source, dest, config, config_sha, built):
         (dest / 'dists' / suite).mkdir(parents=True)
         (dest / 'dists' / suite / 'InRelease').write_bytes(raw)
         hashes = inrelease_hashes(raw.decode('utf-8', errors='replace'))
-        for kind, components, leaf, scan in (('deb', config['components'], 'binary-amd64/Packages', scan_packages),
+        for kind, components, leaf, scan in (('deb', config['components'], f'binary-{ARCH}/Packages', scan_packages),
                                              ('source', config['source_components'], 'source/Sources', scan_sources)):
             for component in components:
                 listed = find_list(lists, f"_dists_{suite}_{component}_{leaf.replace('/', '_')}")
