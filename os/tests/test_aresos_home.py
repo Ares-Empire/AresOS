@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import socket
 import subprocess
 import unittest
 from unittest import mock
@@ -201,6 +202,40 @@ class HeadlessTest(unittest.TestCase):
         layer, (output, level) = next(iter(layers.items()))
         wait_for(lambda: f'zwlr_layer_surface_v1{layer}.ack_configure(' in gui.log_text())
         return layer, output, level
+
+    def test_home_view_receives_screens_from_the_real_helper(self):
+        from test_aresos_shell import REGISTRY, shell
+
+        gui = self.fixture()
+        windows = shell.Windows()
+        wayland = shell.ForeignToplevels.connect(windows, {'WAYLAND_DISPLAY': gui.parent()['display']})
+        self.enterContext(wayland.sock)
+        launcher = shell.ScopeLauncher(environ=gui.env)
+        service = shell.Helper(REGISTRY, INSTANCE, None, self.work / 'journal.json',
+                               windows=windows, launcher=launcher, view_token=TOKEN)
+        self.addCleanup(service.watcher.stop)
+        supervisor, status = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        self.enterContext(supervisor)
+        self.enterContext(status)
+        server = shell.Server(str(self.socket_path), service, wayland=wayland, status_fd=status.fileno(), managed=True)
+        self.addCleanup(server.close)
+        updates = queue.Queue()
+        view = helper.HomeView(self.socket_path, INSTANCE, TOKEN, updates.put, lambda send, value: send(value))
+        view.start()
+        self.addCleanup(view.stop)
+
+        def next_update():
+            def get():
+                server.step(timeout=0.025)
+                return (updates.get_nowait(),) if not updates.empty() else None
+
+            message, = wait_for(get, duration=5)
+            self.assertIsNotNone(message)
+            return {key: value for key, value in message.items() if key != 'id'}
+
+        self.assertEqual(next_update(), screens())
+        supervisor.sendall(json.dumps(dict(op='state', seq=1, world='starting', launch=None)).encode())
+        self.assertEqual(next_update(), screens(world='starting'))
 
     def test_surface_and_release_of_wayland_buffers(self):
         from PIL import Image
