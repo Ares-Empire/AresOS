@@ -157,6 +157,7 @@ import math
 import os
 import re
 import secrets
+import select
 import selectors
 import shutil
 import signal
@@ -248,7 +249,10 @@ HOME_VENDORS = {'__EGL_VENDOR_LIBRARY_FILENAMES': '/usr/share/glvnd/egl_vendor.d
                 'VK_DRIVER_FILES': '/usr/share/vulkan/icd.d/intel_icd.x86_64.json'}
 HOME_RESTART = (2.0, 10.0, 30.0, 60.0)
 HOME_HEALTHY = 60.0
+HOME_CONTROL_WAIT = 2.0
 HOME_SCOPE_WAIT = 10.0
+HOME_KILL_WAIT = 1.0
+HOME_QUERY_LIMIT = 4096
 HOME_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
 # The game's memory, from package 41's measurements (reviews/41-home-memory/REPORT.md; brief 23d). The live heap
 # after GC was about 250 to 410 MiB, so a 1024 MiB ceiling leaves about 2.5 times it. MEMORY_HIGH is the game scope's
@@ -1615,9 +1619,13 @@ class Supervisor:
         self.helper_slow = False
         self.helper_restart_at = None
         self.helper_kill_at = None
+        # A retry, a scope command, or a watched home (our child or an adopted pidfd).
         self.home_due = self.home_step_by = None
         self.home_step = self.home_child = self.home_started = None
         self.home_ends = 0
+        self.home_pidfd = self.home_kill_at = None
+        self.home_rotating = False
+        self.home_kill_reason = None
         self.view = None
         # The startup cover (package 23b): whether one is up, and when stopped covers get SIGKILL.
         self.cover = False
@@ -1896,6 +1904,8 @@ class Supervisor:
             self.save_runtime()
         self.log_leftovers()
         self.watch_session()
+        self.home_due = self.clock()
+        self.home_attempt()
         if adopted:
             if self.persisted.latched:
                 self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
@@ -2626,6 +2636,48 @@ class Supervisor:
         self.home_step, self.home_child = step, child
         self.home_step_by = self.clock() + timeout
 
+    def home_attempt(self):
+        if self.home_due is None or not self.home_wanted():
+            return
+        self.home_due = None
+        try:
+            self.start_home_step('query', [SYSTEMCTL, '--user', 'show', HOME_UNIT,
+                                          '--property=ActiveState', '--property=ControlGroup'],
+                                 self.home_environment(), HOME_CONTROL_WAIT)
+        except HOME_ERRORS as error:
+            LOG.warning('native home scope query could not start (%s)', type(error).__name__)
+            # Even a failed spawn continues through tick(), after start() settles a previous stop.
+            self.home_step, self.home_step_by = 'query', self.clock()
+
+    def on_home_query(self, child, code):
+        if not self.home_wanted():
+            self.home_due = self.clock()
+            return
+        if code != 0:
+            LOG.warning('native home scope query failed (%s)', describe_status(code))
+        else:
+            try:
+                group = self.runner.home_query_group(child)
+            except HOME_ERRORS as error:
+                LOG.warning('native home scope query failed (%s)', type(error).__name__)
+            else:
+                if group is not None:
+                    self.adopt_home(group)
+                    return
+        self.launch_home()
+
+    def kill_home_scope(self, reason):
+        self.home_kill_reason = reason
+        try:
+            self.start_home_step('kill', [SYSTEMCTL, '--user', 'kill', '--signal=SIGKILL', HOME_UNIT],
+                                 self.home_environment(), HOME_CONTROL_WAIT)
+        except HOME_ERRORS as error:
+            self.home_scope_killed(f'could not start scope kill ({type(error).__name__})')
+
+    def home_scope_killed(self, result):
+        reason, self.home_kill_reason = self.home_kill_reason, None
+        self.home_ended(f'scope was not adoptable ({reason}); {result}')
+
     def launch_home(self):
         if not self.home_wanted():
             self.home_due = self.clock()
@@ -2655,23 +2707,55 @@ class Supervisor:
         LOG.warning('the native home %s; retry in %g s', reason, delay)
 
     def on_home_child(self, child, code):
-        if child is self.home_child:
+        if child is not self.home_child:
+            return  # A timed-out command has finally been reaped.
+        step = self.home_step
+        self.clear_home_step()
+        self.home_child = None
+        if step == 'query':
+            self.on_home_query(child, code)
+        elif step == 'kill':
+            self.home_scope_killed(f'scope kill ended ({describe_status(code)})')
+        else:
             self.home_ended(f'ended ({describe_status(code)})')
 
     def home_step_timeout(self):
-        child = self.home_child
+        step, child = self.home_step, self.home_child
+        if child is None:  # The query could not be spawned.
+            self.clear_home_step()
+            self.launch_home()
+            return
         # The pidfd may have become ready since the selector last polled.
-        code = child.poll()
+        error_at_bound = None
+        try:
+            code = child.poll()
+        except HOME_ERRORS as error:
+            code = None
+            error_at_bound = type(error).__name__
         if code is not None:
             self.on_home_child(child, code)
             return
         self.clear_home_step()
+        if step in ('query', 'kill'):
+            self.home_child = None
+            reason = f'scope {step} timed out'
+            if error_at_bound is not None:
+                reason += f' ({error_at_bound})'
+            reason = self.kill_home_step(child, reason)
+            if step == 'query':
+                LOG.warning('native home %s', reason)
+                self.launch_home()
+            else:
+                self.home_scope_killed(reason)
+            return
         reason = 'scope start timed out'
         try:
-            if self.runner.home_process_matches(child.pid):
+            if error_at_bound is None and self.runner.home_process_matches(child.pid):
                 return
         except HOME_ERRORS as error:
-            reason += f' ({type(error).__name__})'
+            error_at_bound = type(error).__name__
+        if error_at_bound is not None:
+            reason += f' ({error_at_bound})'
         self.home_ended(self.kill_home_step(child, reason))
 
     def kill_home_step(self, child, reason):
@@ -2682,6 +2766,110 @@ class Supervisor:
         except HOME_ERRORS as error:
             reason += f'; SIGKILL failed ({type(error).__name__})'
         return reason
+
+    def home_in_session(self, pid):
+        try:
+            labwc = int(self.environ.get('LABWC_PID', ''))
+        except ValueError:
+            return True
+        if labwc <= 0:
+            return True
+        ticks = self.runner.home_ticks(pid)
+        try:
+            return ticks > self.runner.home_ticks(labwc)
+        except (FileNotFoundError, ProcessLookupError):
+            return True
+
+    def adopt_home(self, group):
+        fd = None
+        try:
+            problem = token_error = token = None
+            try:
+                pids = self.runner.home_pids(group)
+                if len(pids) != 1:
+                    problem = 'expected one process'
+                else:
+                    pid = pids[0]
+                    fd = self.runner.open_home_pidfd(pid)
+                    if not self.runner.home_process_matches(pid, group):
+                        problem = 'wrong process'
+                    elif not self.home_in_session(pid):
+                        problem = 'process predates this session'
+            except (FileNotFoundError, ProcessLookupError):
+                raise
+            except HOME_ERRORS as error:
+                problem = type(error).__name__
+            if problem is None:
+                try:
+                    token = self.runner.home_initial_token(pid)
+                except (FileNotFoundError, ProcessLookupError):
+                    raise
+                except HOME_ERRORS as error:
+                    token_error = type(error).__name__
+            if fd is not None and not self.runner.home_pidfd_alive(fd):
+                raise ProcessLookupError
+            if problem is not None:
+                self.kill_home_scope(problem)
+                return
+            self.runner.watch_home(fd)
+            self.home_pidfd, fd = fd, None
+            self.home_started = self.clock() - HOME_HEALTHY
+            if token is not None and hmac.compare_digest(token, self.view_token.encode('ascii')):
+                LOG.info('adopted the native home scope')
+            else:
+                self.rotate_home(token_error)
+        except (FileNotFoundError, ProcessLookupError):
+            self.home_ended('ended during adoption (status unknown)')
+        except HOME_ERRORS as error:
+            self.home_ended(f'could not adopt ({type(error).__name__})')
+        finally:
+            if fd is not None:
+                try:
+                    self.runner.close_home_pidfd(fd)
+                except HOME_ERRORS as error:
+                    LOG.warning('could not close the native home pidfd (%s)', type(error).__name__)
+
+    def rotate_home(self, token_error):
+        try:
+            self.runner.signal_home(self.home_pidfd, signal.SIGTERM)
+        except ProcessLookupError:
+            self.on_home_pidfd(self.home_pidfd)
+            return
+        except HOME_ERRORS as error:
+            self.on_home_pidfd(self.home_pidfd, f'SIGTERM failed ({type(error).__name__})')
+            return
+        self.home_rotating = True
+        self.home_kill_at = self.clock() + HOME_KILL_WAIT
+        suffix = f' (environment unreadable: {token_error})' if token_error else ''
+        LOG.info('rotating the native home scope%s', suffix)
+
+    def kill_rotating_home(self):
+        self.home_kill_at = None
+        try:
+            self.runner.signal_home(self.home_pidfd, signal.SIGKILL)
+        except ProcessLookupError:
+            self.on_home_pidfd(self.home_pidfd)
+        except HOME_ERRORS as error:
+            self.home_rotating = False
+            self.on_home_pidfd(self.home_pidfd, f'SIGKILL failed ({type(error).__name__})')
+
+    def on_home_pidfd(self, fd, reason='ended (status unknown)'):
+        if fd != self.home_pidfd:
+            return
+        self.home_pidfd = self.home_kill_at = None
+        try:
+            self.runner.unwatch_home(fd)
+        except HOME_ERRORS as error:
+            self.home_rotating = False
+            self.home_ended(f'could not release its pidfd ({type(error).__name__})')
+            return
+        if self.home_rotating:
+            self.home_rotating = False
+            self.home_started = None
+            self.home_due = self.clock()
+            LOG.info('the native home ended for rotation; retry now')
+        else:
+            self.home_ended(reason)
 
     # -- time
 
@@ -2702,6 +2890,10 @@ class Supervisor:
             items.append((self.helper_first_ack + HELPER_HEALTHY, self.clear_helper_failures))
         if self.home_step_by is not None:
             items.append((self.home_step_by, self.home_step_timeout))
+        if self.home_kill_at is not None:
+            items.append((self.home_kill_at, self.kill_rotating_home))
+        if self.home_due is not None and self.home_wanted():
+            items.append((self.home_due, self.home_attempt))
         if self.cover_kill_at is not None:
             items.append((self.cover_kill_at, self.kill_covers))
         if self.black_end_at is not None:
@@ -4018,6 +4210,7 @@ class Runner:
     """Real processes. Each child gets a pidfd in the loop's selector; the helper's status pipe too."""
     real = True
     home_cmdline = (b'/usr/bin/python3', os.fsencode(HOME_PROGRAM))
+    home_cgroup_root = '/sys/fs/cgroup'
 
     def __init__(self, paths, loop):
         self.paths = paths
@@ -4132,6 +4325,61 @@ class Runner:
             raise ValueError('oversized home process record')
         return data
 
+    def home_query_group(self, child):
+        data = os.read(child.stdout.fileno(), HOME_QUERY_LIMIT)
+        if len(data) == HOME_QUERY_LIMIT:
+            raise ValueError('oversized home scope reply')
+        fields = dict(line.split('=', 1) for line in data.decode('utf-8').splitlines())
+        state = fields.get('ActiveState')
+        if not state:
+            raise ValueError('missing home scope state')
+        if state != 'active':
+            return None
+        group = fields.get('ControlGroup', '')
+        if (not group.startswith('/') or not group.endswith(f'/aresos.slice/{HOME_UNIT}')
+                or '..' in group.split('/') or '\0' in group):
+            raise ValueError('invalid home scope path')
+        return group
+
+    def home_pids(self, group):
+        with open(os.path.join(self.home_cgroup_root, group.lstrip('/'), 'cgroup.procs'), 'rb') as source:
+            # One PID and its newline fit. Two lines already disqualify a scope of any size.
+            pids = [int(line) for line in source.read(64).splitlines()[:2]]
+        if any(not 0 < pid <= 2**31 - 1 for pid in pids):
+            raise ValueError('invalid home scope PID')
+        return pids
+
+    def open_home_pidfd(self, pid):
+        return os.pidfd_open(pid)
+
+    def home_ticks(self, pid):
+        try:
+            return process_ticks(pid)
+        except IndexError as error:
+            raise ValueError('invalid home process start time') from error
+
+    def home_initial_token(self, pid):
+        prefix = b'ARESOS_VIEW_TOKEN='
+        return next((field[len(prefix):] for field in self.home_proc(pid, 'environ', 128 * 1024).split(b'\0')
+                     if field.startswith(prefix)), None)
+
+    def home_pidfd_alive(self, fd):
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        return not poll.poll(0)
+
+    def close_home_pidfd(self, fd):
+        os.close(fd)
+
+    def watch_home(self, fd):
+        self.loop.selector.register(fd, selectors.EVENT_READ, ('home-pidfd', None))
+
+    def unwatch_home(self, fd):
+        self.loop.forget_fd(fd)
+
+    def signal_home(self, fd, signum):
+        signal.pidfd_send_signal(fd, signum)
+
     # Prism
     def start_prism(self, command, env):
         os.makedirs(self.paths.state_dir, exist_ok=True)
@@ -4206,7 +4454,6 @@ class Runner:
         """Watch the session's labwc by pidfd. `watched`; `gone` (there is no such process: this session's labwc has
         ended); or why it is not watched. The pidfd is opened first and is still alive after the checks, so what
         /proc said is about the process the pidfd names."""
-        import select
         try:
             fd = os.pidfd_open(pid)
         except ProcessLookupError:
@@ -4496,7 +4743,7 @@ class Loop:
         fd = os.pidfd_open(process.pid)
         try:
             self.selector.register(fd, selectors.EVENT_READ, (kind, process))
-        except OSError:
+        except (OSError, ValueError):
             os.close(fd)
             raise
         self.children[fd] = process
@@ -4762,6 +5009,9 @@ class Loop:
             if process.stdout is not None:
                 process.stdout.close()
 
+    def on_home_pidfd(self, key, data):
+        self.supervisor.on_home_pidfd(key.fd)
+
     def drain_helper(self, pipe):
         key = self.selector.get_key(pipe)
         self.on_helper_status(key, key.data[1])
@@ -4855,7 +5105,7 @@ class Loop:
         # only this process's ends of its pipes close.
         for key in list(self.selector.get_map().values()):
             kind, data = key.data
-            if kind in ('helper', 'home-child'):
+            if kind in ('helper', 'home-child', 'home-pidfd'):
                 self.forget_fd(key.fd)
                 if kind == 'home-child' and data.stdout is not None:
                     data.stdout.close()
