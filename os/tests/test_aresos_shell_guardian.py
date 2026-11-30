@@ -405,6 +405,33 @@ class SessionStatusTest(SessionSocketBase):
         self.assertEqual((server.seq, server.helper.supervisor_world), (4, 'awake'))
         self.assertTrue(server.helper.nonce == nonce)
 
+    def test_one_read_takes_every_queued_packet_and_acks_only_the_newest_state(self):
+        # Package 366 (the OS lead's read of step 1): an older beat queued ahead of a change never decides a round.
+        parent, child = self.sockets()
+        server = self.server(parent, child)
+        nonce = secrets.token_urlsafe(24)
+        request = 'c' * 32
+        for packet in (state_packet(1, nonce, True, 'starting'), b'[]', f'windows {request}'.encode(),
+                       state_packet(3, nonce, True, 'awake', search='none'), state_packet(2, nonce, True, 'off')):
+            parent.send(packet)
+        with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'WARNING') as logs:
+            server.step(0)
+        self.assertEqual(logs.output, ['WARNING:aresos-shell:malformed status packet (expected a state object)'])
+        reports = self.read_reports(parent)
+        self.assertEqual([report for report in reports if report['event'] == 'ack'], [dict(event='ack', seq=3)])
+        self.assertEqual([report.get('request') for report in reports if report['event'] == 'windows'], [request])
+        helper = server.helper
+        self.assertEqual((server.seq, helper.supervisor_world, helper.supervisor_search), (3, 'awake', 'none'))
+        self.assertTrue(helper.nonce == nonce)
+        # Nothing was left behind for the next round.
+        server.step(0)
+        self.assertEqual(self.read_reports(parent), [])
+        # The same seq again is acknowledged once more, as before, and an older one is not.
+        parent.send(state_packet(2, nonce, True, 'off'))
+        parent.send(state_packet(3, nonce, True, 'awake', search='none'))
+        server.step(0)
+        self.assertEqual(self.read_reports(parent), [dict(event='ack', seq=3)])
+
     def test_a_full_status_socket_drops_the_ack_and_the_next_beat_retries_without_applying(self):
         parent, child = self.sockets()
         server = self.server(parent, child)

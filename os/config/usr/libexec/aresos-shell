@@ -166,6 +166,9 @@ WAYLAND_STARTUP_TIMEOUT = 5.0
 # the remaining local work. The supervisor's first-ack budget (step 2a) is 30 seconds.
 STARTUP_TIMEOUT = 20.0
 MAX_STATUS_PACKET = 4096
+# One read of the status socket takes everything queued on it (package 366): far more packets than its buffer holds,
+# as the supervisor's own drain of the helper's packets (aresos-desktop's HELPER_DRAIN_PACKETS).
+STATUS_DRAIN_PACKETS = 1024
 SEQUENCE_LIMIT = 1 << 53
 ADMISSION_SCOPE_TIMEOUT = 1.0
 JOURNAL_LIMIT = 256
@@ -5446,6 +5449,8 @@ class Server:
         self.saved_windows_request = windows_request
         self.managed = managed
         self.seq = initial_seq
+        # The supervisor's packet socket while it is read; None for a pipe, no FD, or once it has ended.
+        self.status_fd = None
         prepare_socket(path, self.uid)
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)
@@ -5465,6 +5470,7 @@ class Server:
             self.selector.register(search.reader, selectors.EVENT_READ, 'search')
         if status_fd is not None and is_packet_socket(status_fd):
             self.selector.register(status_fd, selectors.EVENT_READ, 'status')
+            self.status_fd = status_fd
 
     def watch(self, peer):
         events = selectors.EVENT_READ | (selectors.EVENT_WRITE if peer.outbuf else 0)
@@ -5507,6 +5513,13 @@ class Server:
         # After this round's compositor news, so the search sees the windows as they are now. The flag is read every
         # round: a signal that came before the wake-up pipe existed is not lost.
         if self.search is not None and self.search.take():
+            # The supervisor sends a changed state before it signals (package 366, step 1), so the flag is taken
+            # first and the status socket read after it: Super then acts on the state that came with it, never on an
+            # older beat read earlier in this round (the OS lead's read of step 1).
+            if self.status_fd is not None:
+                self.handle_status(self.status_fd)
+                if self.stopping:
+                    return
             self.helper.search()
         if self.windows_request is not None and (self.wayland is None
                                                 or self.windows_sync not in self.wayland.callbacks):
@@ -5574,27 +5587,39 @@ class Server:
         self.windows_sync = self.wayland.sync() if self.wayland is not None else None
 
     def handle_status(self, fd):
-        try:
-            message = read_status(fd)
-        except BlockingIOError:
-            return
-        except OSError as error:
-            LOG.warning('status socket read failed (%s, errno %s)', *exception_type(error))
-            message = None
-        except ValueError as error:
-            LOG.warning('malformed status packet (%s)', error)
-            return
-        if message is None:
+        """Read every packet queued on the status socket. The newest state is applied and acknowledged once, so an
+        older beat queued ahead of a change never decides what this round does (package 366: a beat with the old
+        state ahead of STOPPING's `none` let Super uncover the world during a stop's save)."""
+        state = None
+        ended = False
+        for _ in range(STATUS_DRAIN_PACKETS):
+            try:
+                message = read_status(fd)
+            except BlockingIOError:
+                break
+            except OSError as error:
+                LOG.warning('status socket read failed (%s, errno %s)', *exception_type(error))
+                message = None
+            except ValueError as error:
+                LOG.warning('malformed status packet (%s)', error)
+                continue
+            if message is None:
+                ended = True
+                break
+            if isinstance(message, str):
+                self.request_windows(message)
+            elif state is None or message.seq > state.seq:
+                state = message
+        if state is not None and state.seq >= self.seq:
+            if state.seq > self.seq:
+                self.helper.apply_session_state(state)
+                self.seq = state.seq
+            self.ack()
+        if ended:
             self.selector.unregister(fd)
+            self.status_fd = None
             if self.managed:
                 self.stopping = True
-        elif isinstance(message, str):
-            self.request_windows(message)
-        elif message.seq >= self.seq:
-            if message.seq > self.seq:
-                self.helper.apply_session_state(message)
-                self.seq = message.seq
-            self.ack()
 
     def check_status_write(self):
         if self.managed and isinstance(self.helper.status, StatusPipe) and self.helper.status.fd is None:

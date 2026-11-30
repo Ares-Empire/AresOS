@@ -94,6 +94,51 @@ class SessionSearchTest(SearchBase):
                 self.assertIsNone(helper.search_blocked())
 
 
+class StatusOrderTest(SearchBase):
+    """Package 366, the OS lead's read of step 1: Super acts on the state the supervisor sent before its signal, never
+    on an older beat that is read first in the same round."""
+
+    @staticmethod
+    def packet(seq, search):
+        return json.dumps(dict(op='state', seq=seq, launch=dict(nonce=NONCE, keep_foreground=False), world='awake',
+                               search=search)).encode()
+
+    def test_an_old_beat_queued_ahead_of_stopping_lets_super_do_nothing(self):
+        # raced: the round's select saw nothing ready; the packets and the signal came after it.
+        for raced in (False, True):
+            with self.subTest(raced=raced):
+                self.activations.clear()
+                helper, conn = self.ready()
+                helper.apply_session_state(shell.SessionState(1, NONCE, False, 'awake', 'world'))
+                parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                for sock in (parent, child):
+                    self.addCleanup(sock.close)
+                    sock.setblocking(False)
+                helper.status = shell.StatusPipe(child.fileno())
+                search = shell.SearchSignal()
+                server = shell.Server(os.path.join(self.folder.name, f'run-{raced}', 'shell.sock'), helper,
+                                      search=search, status_fd=child.fileno(), managed=True, initial_seq=1)
+                self.addCleanup(server.close)
+                parent.send(self.packet(1, 'world'))
+                parent.send(self.packet(2, 'none'))
+                search.record(signal.SIGUSR1, None)
+                with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'INFO') as logs:
+                    if raced:
+                        with mock.patch.object(server.selector, 'select', return_value=[]):
+                            server.step(timeout=0)
+                    else:
+                        server.step(timeout=0)
+                self.assertIn('INFO:aresos-shell:Super ignored: AresOS is stopping', logs.output)
+                self.assertEqual((self.activations, self.minimized, conn.events('shell_search')), ([], [], []))
+                self.assertEqual((server.seq, helper.supervisor_search), (2, 'none'))
+                acks = []
+                while select.select([parent], [], [], 0)[0]:
+                    report = json.loads(parent.recv(4096))
+                    if report['event'] == 'ack':
+                        acks.append(report)
+                self.assertEqual(acks, [dict(event='ack', seq=2)])
+
+
 class SignalTest(SearchBase):
     def keep_signal_state(self):
         self.addCleanup(signal.signal, signal.SIGUSR1, signal.getsignal(signal.SIGUSR1))
