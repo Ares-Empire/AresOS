@@ -211,3 +211,126 @@ The lead stopped the review before the fill finished. Its `toolchain-cache-evide
 
 The checks run 46490348614 was still running its regression job when the lead asked for the review. Its
 ways-back job had passed.
+
+## Fix check (commits a75e8d3c, e0a05481, bb3c862e, 70ccf361; `git diff 55813492 70ccf361`)
+
+### Verdict: SAFE
+
+Every finding is closed in code and pinned by a laptop test. Nothing new lets an unchecked byte through, changes a
+consumer install, or makes the evidence say more than happened. What is left is real apt's verdict on the closed
+base, which only the fill 46495645329 can give (below), and the known limits K1–K4.
+
+Rerun here on `70ccf361`, one module at a time: `test_toolchain_mirror` 59 tests OK, `test_release27` 41 OK,
+`test_release28` 94 OK, `test_ci_api_permissions` 4 OK. `bash -n` passes on both scripts. Neither `os-image.yml`,
+`tool-mirror.yml` nor `test_ci_api_permissions.py` changed, so no rebind is due.
+
+### M1, the closed base: fixed
+
+- **The closure** (`minimal_status`, `toolchain_mirror.py`): it starts from every `Essential: yes`, `Priority:
+  required` or `Priority: important` stanza. For each `Pre-Depends` and `Depends` group it keeps the first
+  alternative that an installed stanza satisfies, directly or through `Provides`, and follows that stanza in turn.
+  - Versions are checked with a Debian comparison. I probed epochs, tildes (`~~` < `~` < end), letters before
+    punctuation, numeric runs (`1.01` = `1.1`, `0.9` < `0.10`), missing revisions and noble-style
+    `ubuntu8.11` > `ubuntu8.4`; all agree with dpkg.
+  - An unversioned `Provides` never satisfies a versioned dependency, as in apt.
+  - Architecture: `:any` needs `Multi-Arch: allowed`; `:native` and explicit qualifiers match; an unqualified
+    dependency takes the same architecture (`all` counts as native) or `Multi-Arch: foreign`.
+  - Only stanzas whose status ends in `installed` (`install ok`, `hold ok`) can satisfy a dependency.
+- **The check before apt:** the reduced bytes are parsed again and every group of every kept stanza must hold inside
+  them. Otherwise it stops with `minimal dpkg status: <package> has unsatisfied <field> group: <group>`. This runs
+  as the fill's and the renewal's first step, before any apt call (pinned by
+  `test_a_broken_minimal_status_stops_the_fill_before_any_apt_call`).
+- **Byte for byte:** separators stay with the stanza they follow, kept stanzas are joined in their original order,
+  and only separators before the first stanza are lost. The tests keep CRLF and non-UTF-8 bytes.
+- **Why this answers M1:** apt counts an installed package as broken only for an unmet `Depends`/`Pre-Depends` or a
+  violated `Conflicts`/`Breaks`. A subset of a consistent system cannot violate the last two, and the check rules
+  out the first two. So noble's `BrokenFix` branch has nothing to stop on. Where the Python model and apt might still
+  differ, either the check refuses early or apt prints "Unmet dependencies" and, with N3, fails at once. Both are
+  loud, and neither touches trust.
+
+### S1: fixed
+
+- **Existing mirror:** `prove_pool` now always ends with `subset`. The fill's step 1, `renew` and so `tool-mirror.yml`
+  accept a mirror only when both proofs pass and each reads only manifest pool files.
+- **New mirror:** both proofs plus `subset`, then `complete MIRROR minimal-used runner-used`: the union of both
+  proofs' reads must equal the pool. `complete` refuses fewer than one list, and `subset` more than one.
+- **Tests:** an extra pool file is now accepted in both `fill` and `renew`. A file that only the runner proof reads
+  passes the union check.
+
+### S2: fixed
+
+- **Seeding:** the closure archives get a hard link to each of the real install's `.deb`s, or a copy when `ln`
+  fails. On a runner, `fs.protected_hardlinks` will refuse links to the root-owned debs, so expect copies; both are
+  tested.
+- **Why seeding adds no trust:** apt takes a seeded file by name and size, but the real install's apt already
+  checked those bytes. `build` re-hashes every file in both directories, places each only under a path where a
+  checked index lists its sha256, and still refuses one name with two hashes.
+- **Source:** the closure's edk2 source download is gone (the stand-in now refuses one); `build` takes
+  `.work/edk2-source`. The `prepare` comment now says only the fill's learn step seeds its archives.
+
+### N3: fixed
+
+- **The rule:** with no deadline (every consumer job; only the fill job sets `ARESOS_APT_PATIENCE`), `patient` runs
+  the call once, as before. In the fill it tees apt's output and retries only when there is no `E:` line other than
+  `Failed to fetch`, `Unable to fetch some archives`, `Some index files failed to download` or `Download Failed`, and
+  there is fetch evidence (one of those, or "connection timed out"). The 20-attempt bound and the deadline still apply.
+- **What fails at once:** "Unmet dependencies", "Unable to locate package", an expired or unsigned Release, and lock
+  errors. Lock errors cannot meet `patient` anyway: only download-only and update calls with private state go
+  through it.
+- **Checked:** `PIPESTATUS` survives into the `else` branch (tried in bash with `errexit` and `pipefail`). The attempt
+  log lives in `$state`, which every caller sets before its first `patient` call.
+
+### N4: fixed
+
+`bash "${BASH_SOURCE[0]}" prove` names `install-tools.sh` whether the file is run or sourced; for consumers it is
+the same path `$0` was. `test_sourced_installer_runs_its_own_mirror_proof` would have caught the old `$0`.
+
+### The evidence of the added archives: done
+
+- `toolchain-closure-added.txt` holds each closure `.deb` not in the real install's archives, with its size, and
+  `toolchain-fill.txt` holds `the minimal-status pass added K archives (B bytes) beyond the real install`. Seeded
+  files share names with the real install's, so only new downloads are listed.
+- N2: `dropped dpkg stanzas in the pinned dependency tree: …` intersects `apt-cache depends --important --recurse` of
+  the exact pins (runner status, providers included) with the dropped stanzas.
+- N1 and N5 are in REPORT-367c's known limits.
+
+### Known limits (new, low harm)
+
+- **K1. A base stanza that isn't plainly installed stops the fill and the renewal.**
+  - **Base:** the closure starts from every base stanza whatever its `Status`. A removed-but-not-purged (`rc`)
+    package with `Priority: important` whose dependencies are gone is refused (probed).
+  - **Dependencies:** one in `unpacked`, `half-configured` or `triggers-pending` doesn't count as installed, though
+    apt treats it as installed (probed with `triggers-pending`).
+  - **Harm:** loud only. The cleanup action uses no apt, and noble control files rarely say `important`.
+  - **Cheap fix if it bites:** start from installed stanzas only, and count every state except `not-installed` and
+    `config-files` as installed.
+- **K2. The refusal reason reaches the job log, not the evidence.** `minimal-status … | tee` captures stdout only, so
+  `toolchain-fill.txt` is then empty, and the run page has the reason.
+- **K3. The base follows the fill runner's first installed alternative.** A runner that satisfies a base `a | b`
+  differently can still lack a file the closure assumed present. Its proof fails and it takes the network: the same
+  class as the original drift, much narrower.
+- **K4. The dependency check is a model of apt, not apt.** Disagreements are loud either way (K1 is one); none can
+  admit a byte.
+
+### What fill 46495645329's evidence must show
+
+Fetch `toolchain-cache-evidence` into a new empty directory:
+
+- **The base:** `toolchain-fill.txt` begins with `minimal dpkg status: kept N stanzas, dropped M`, with no
+  `unsatisfied … group` refusal in the job log.
+- **apt accepted it:** in `toolchain-closure-download.txt`, none of the three closure calls prints `The following
+  packages have unmet dependencies` or `E: Unmet dependencies`. They list `The following NEW packages will be
+  installed:` and end in `Download complete and in download only mode`. That line is the direct answer to M1.
+- **The closure did its job:**
+  - `the minimal-status pass added K archives (B bytes) beyond the real install` has K > 0, with the names in
+    `toolchain-closure-added.txt`.
+  - `toolchain-mirror-used.txt` (the minimal proof's reads) holds the B321 nine whichever runner the fill got:
+    `libboost-iostreams1.83.0`, `libboost-thread1.83.0`, `libdaxctl1`, `libndctl6`, `libpmem1`, `libpmemobj1`,
+    `librados2`, `librbd1`, `librdmacm1t64`.
+  - The `dropped dpkg stanzas in the pinned dependency tree` line names the ones this runner had preinstalled.
+- **The proofs:** `PROOF STAGE passed` in `toolchain-mirror-proof.txt` (minimal) and
+  `toolchain-mirror-runner-proof.txt`; `the proofs together read exactly the pool files of the manifest`; `both routes
+  give the pinned packages the same candidates`; every negative row `as expected`; then the upload notice.
+- **Time:** the step's length against the 240-minute patience, and B against the report's 281.75 MB estimate.
+
+A refuted case would show `E: Unmet dependencies` once, not twenty times: N3 now stops at the first non-fetch error.

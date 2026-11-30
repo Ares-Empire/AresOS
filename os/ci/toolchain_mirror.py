@@ -700,11 +700,21 @@ def compare_versions(first, second):
     return 0
 
 
+# dpkg's states in which a package satisfies a dependency: configured, or configured with triggers still to run.
+INSTALLED_STATES = ('installed', 'triggers-pending', 'triggers-awaited')
+
+
+def status_installed(fields):
+    """Whether a status stanza is an installed package. A removed one that keeps its configuration files
+    ("deinstall ok config-files") or a half-installed one is not, though it keeps its Priority and Depends."""
+    return fields.get('status', '').split()[-1:] in [[state] for state in INSTALLED_STATES]
+
+
 def status_providers(stanzas, selected):
     direct, virtual = defaultdict(list), defaultdict(list)
     for index in selected:
         _, fields = stanzas[index]
-        if fields.get('status', '').split()[-1:] != ['installed']:
+        if not status_installed(fields):
             continue
         name = fields['package']
         direct[name].append((index, None, fields.get('version')))
@@ -758,8 +768,10 @@ def status_dependencies(fields):
 def minimal_status(status):
     """Close the base set under installed dependencies, then check the reduced status on its own."""
     stanzas = status_stanzas(status)
-    pending = [index for index, (_, fields) in enumerate(stanzas)
-               if fields.get('essential') == 'yes' or fields.get('priority') in ('required', 'important')]
+    # Only installed packages seed the base (B367c's fix check, K1; linux-desktop's read): a removed `important`
+    # package that keeps its configuration files has lost its dependencies, and apt ignores it.
+    pending = [index for index, (_, fields) in enumerate(stanzas) if status_installed(fields)
+               and (fields.get('essential') == 'yes' or fields.get('priority') in ('required', 'important'))]
     kept = set(pending)
     providers = status_providers(stanzas, range(len(stanzas)))
     for index in pending:

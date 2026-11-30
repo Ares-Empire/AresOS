@@ -579,9 +579,9 @@ class OpenTest(World):
 
 class MinimalStatusTest(unittest.TestCase):
     def test_only_the_base_stanzas_are_kept_byte_for_byte(self):
-        essential = b'Package: base\r\nPriority: optional\r\nEssential:\tyes  \r\nDescription: \xff\r\n continued\r\n'
-        required = b'Package: required\nEssential: no\nPriority: required\n'
-        important = b'Package: important\npRiOrItY: important'
+        essential = b'Package: base\r\nStatus: install ok installed\r\nPriority: optional\r\nEssential:\tyes  \r\nDescription: \xff\r\n continued\r\n'
+        required = b'Package: required\nStatus: install ok installed\nEssential: no\nPriority: required\n'
+        important = b'Package: important\nStatus: install ok triggers-pending\npRiOrItY: important'
         optional = b'Package: optional\nPriority: optional\nDescription: detail\n Essential: yes\n'
         extra = b'Package: extra\nPriority: extra\n'
         status = essential + b'\r\n' + optional + b'\n' + required + b'\n' + extra + b'\n' + important
@@ -589,10 +589,10 @@ class MinimalStatusTest(unittest.TestCase):
         self.assertEqual(tm.minimal_status(b''), (b'', 0, 0))
 
     def test_base_depends_on_optional_libraries_and_a_virtual_package(self):
-        e2fsprogs = b'Package: e2fsprogs\r\nPriority: required\r\nDepends: libext2fs2t64 (>= 1.47)\r\n\r\n'
+        e2fsprogs = b'Package: e2fsprogs\r\nStatus: install ok installed\r\nPriority: required\r\nDepends: libext2fs2t64 (>= 1.47)\r\n\r\n'
         libext2fs = (b'Package: libext2fs2t64\nStatus: install ok installed\nPriority: optional\n'
                     b'Version: 1.47.0-2ubuntu0.1\nPre-Depends: libcom-err2:amd64\n\n')
-        base = (b'Package: base\nEssential: yes\nDepends: missing | virtual-tool:any (>= 1:2.0) | fallback,\n'
+        base = (b'Package: base\nStatus: install ok installed\nEssential: yes\nDepends: missing | virtual-tool:any (>= 1:2.0) | fallback,\n'
                 b' explicit:native\n\n')
         provider = (b'Package: tool\nStatus: hold ok installed\nPriority: optional\nArchitecture: i386\n'
                     b'Multi-Arch: allowed\nProvides: virtual-tool (= 1:2.0-10)\n\n')
@@ -608,8 +608,18 @@ class MinimalStatusTest(unittest.TestCase):
                   + fallback + explicit + provider + unrelated)
         self.assertEqual(tm.minimal_status(status), (libcom_err + e2fsprogs + libext2fs + base + explicit + provider, 6, 5))
 
+    def test_only_installed_packages_seed_the_base(self):
+        # K1 (fix check) and linux-desktop's read: a removed `important` package that keeps its configuration files
+        # still has its Priority and Depends in dpkg's status, and its dependency may be gone. apt ignores it, so must
+        # the base. A package with triggers still to run counts as installed.
+        removed = b'Package: old-important\nStatus: deinstall ok config-files\nPriority: important\nDepends: gone\n\n'
+        half = b'Package: half\nStatus: install reinstreq half-installed\nEssential: yes\nDepends: gone\n\n'
+        pending = b'Package: base\nStatus: install ok triggers-awaited\nEssential: yes\nDepends: lib\n\n'
+        lib = b'Package: lib\nStatus: install ok triggers-pending\nPriority: optional\n'
+        self.assertEqual(tm.minimal_status(removed + half + pending + lib), (pending + lib, 2, 2))
+
     def test_unsatisfied_dependency_group_names_the_package_and_group(self):
-        status = (b'Package: base\nEssential: yes\nPre-Depends: virtual-tool:any (>= 2) | missing\n\n'
+        status = (b'Package: base\nStatus: install ok installed\nEssential: yes\nPre-Depends: virtual-tool:any (>= 2) | missing\n\n'
                   b'Package: tool\nStatus: install ok installed\nMulti-Arch: foreign\nProvides: virtual-tool (= 3)\n\n'
                   b'Package: unversioned\nStatus: install ok installed\nMulti-Arch: allowed\nProvides: virtual-tool\n')
         with self.assertRaisesRegex(tm.Refused, r'base has unsatisfied Pre-Depends group: virtual-tool:any \(>= 2\) \| missing'):
@@ -1148,7 +1158,7 @@ class FillScriptTest(StandIns):
         shutil.copy(ROOT / 'os/ci/toolchain-fill.sh', self.work / 'os/ci/toolchain-fill.sh')
         (self.root / 'live-InRelease').write_text(self.inrelease['noble-updates'])
         self.status = self.root / 'runner-status'
-        self.status.write_text('Package: base\nEssential: yes\nDepends: base-lib\n\n'
+        self.status.write_text('Package: base\nStatus: install ok installed\nEssential: yes\nDepends: base-lib\n\n'
                                'Package: base-lib\nStatus: install ok installed\nPriority: optional\n\n'
                                'Package: tool-helper\nStatus: install ok installed\nPriority: optional\n\n'
                                'Package: virtual-provider\nStatus: install ok installed\nArchitecture: i386\n'
@@ -1176,7 +1186,8 @@ class FillScriptTest(StandIns):
         return result, calls, dict(line.split('=', 1) for line in self.output.read_text().splitlines())
 
     def test_a_broken_minimal_status_stops_the_fill_before_any_apt_call(self):
-        self.status.write_text('Package: e2fsprogs\nPriority: required\nDepends: libext2fs2t64 (>= 1.47) | missing\n')
+        self.status.write_text('Package: e2fsprogs\nStatus: install ok installed\nPriority: required\n'
+                               'Depends: libext2fs2t64 (>= 1.47) | missing\n')
         result, calls, output = self.fill('fill', FAKE_LOG_CONFIG='1')
         self.assertEqual(result.returncode, 1)
         self.assertIn('e2fsprogs has unsatisfied Depends group: libext2fs2t64 (>= 1.47) | missing', result.stderr)
