@@ -15,7 +15,7 @@ Commands (install-tools.sh, toolchain-fill.sh and the workflows use them):
   open FETCHED DEST             without a token: unpack the first candidate that passes every check
   pins mirror|lists DIR         the three InRelease pins, on a mirror or on apt's lists
   indexes LISTS                 the fill: each compressed index a mirror serves, with its sha256 from the pinned InRelease
-  minimal-status STATUS DEST    the fill: keep the base dpkg stanzas and print the counts
+  minimal-status STATUS DEST    the fill: keep the base and its installed dependencies, then print the counts
   build LISTS INSTALLED CLOSURE SOURCE INDEXES DEST   the fill: lay the learned files out as a mirror
   used MIRROR URIS              the mirror files a proof's apt calls read
   complete MIRROR USED          the minimal-status proof read exactly the mirror's pool
@@ -25,11 +25,13 @@ Commands (install-tools.sh, toolchain-fill.sh and the workflows use them):
   due OPENED                    exit 0 when the opened mirror's artifact should be uploaded again
   pack MIRROR TAR               the tar an upload carries
 """
+from collections import defaultdict
 import datetime
 import difflib
 import hashlib
 import itertools
 import json
+import operator
 import os
 import pathlib
 import re
@@ -642,21 +644,137 @@ def compressed_indexes(lists, config):
     return rows
 
 
-def minimal_status(status):
-    """Keep the base dpkg stanzas without decoding or rewriting their bytes."""
-    reduced, kept, dropped = bytearray(), 0, 0
-    keep = False
+def status_stanzas(status):
+    """Read deb822 fields alongside the original bytes, including the paragraph separators."""
+    stanzas = []
     for separator, lines in itertools.groupby(status.splitlines(keepends=True),
                                                key=lambda line: line in (b'\n', b'\r\n')):
         raw = b''.join(lines)
-        if not separator:
-            keep = bool(re.search(rb'(?m)^(?:(?i:Essential):[ \t]*yes|(?i:Priority):[ \t]*(?:required|important))[ \t]*\r?$',
-                                  raw))
-            kept += keep
-            dropped += not keep
-        if keep:
-            reduced.extend(raw)
-    return bytes(reduced), kept, dropped
+        if separator:
+            if stanzas:
+                previous, fields = stanzas[-1]
+                stanzas[-1] = (previous + raw, fields)
+        else:
+            fields = {}
+            for match in re.finditer(rb'(?m)^([a-zA-Z0-9-]+):([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)', raw):
+                name = match[1].decode('ascii').lower()
+                fields[name] = ' '.join(match[2].decode('utf-8', errors='replace').split())
+            stanzas.append((raw, fields))
+    return stanzas
+
+
+RELATION = re.compile(r'([a-z0-9][a-z0-9+.-]*)(?::([a-z0-9-]+))?(?:\s*\(\s*(<<|<=|=|>=|>>)\s*([^\s()]+)\s*\))?')
+VERSION_OPERATORS = {'<<': operator.lt, '<=': operator.le, '=': operator.eq, '>=': operator.ge, '>>': operator.gt}
+
+
+def version_parts(version):
+    epoch, colon, rest = version.partition(':')
+    if not colon:
+        epoch, rest = '0', version
+    upstream, dash, revision = rest.rpartition('-')
+    if not dash:
+        upstream, revision = rest, '0'
+    return int(epoch), upstream, revision
+
+
+def version_runs(part):
+    for letters, digits in re.findall(r'([^0-9]*)([0-9]*)', part):
+        # End of a nondigit run sorts after '~' and before letters. Punctuation goes after letters.
+        order = tuple(-1 if char == '~' else ord(char) + (0 if char.isalpha() else 256) for char in letters)
+        yield order + (0,), int(digits or '0')
+
+
+def compare_versions(first, second):
+    """Compare epoch, upstream version and revision using Debian's version ordering."""
+    first_epoch, *first_parts = version_parts(first)
+    second_epoch, *second_parts = version_parts(second)
+    if first_epoch != second_epoch:
+        return first_epoch - second_epoch
+    for left, right in zip(first_parts, second_parts):
+        runs = itertools.zip_longest(version_runs(left), version_runs(right), fillvalue=((0,), 0))
+        for left_run, right_run in runs:
+            if left_run != right_run:
+                return -1 if left_run < right_run else 1
+    return 0
+
+
+def status_providers(stanzas, selected):
+    direct, virtual = defaultdict(list), defaultdict(list)
+    for index in selected:
+        _, fields = stanzas[index]
+        if fields.get('status', '').split()[-1:] != ['installed']:
+            continue
+        name = fields['package']
+        direct[name].append((index, None, fields.get('version')))
+        for provides in fields.get('provides', '').split(','):
+            match = RELATION.fullmatch(provides.strip())
+            if match and match[3] in (None, '='):
+                provided, qualifier, _, version = match.groups()
+                virtual[provided].append((index, qualifier, version))
+    return direct, virtual
+
+
+def architecture_matches(wanted, provided, dependent, provider):
+    if wanted == 'any':
+        return provided == 'any' or (provided is None and provider.get('multi-arch') == 'allowed')
+    arch = provider.get('architecture', ARCH)
+    if arch == 'all':
+        arch = ARCH
+    if wanted:
+        return (provided or arch) == (ARCH if wanted == 'native' else wanted)
+    dependent_arch = dependent.get('architecture', ARCH)
+    if dependent_arch == 'all':
+        dependent_arch = ARCH
+    if provided:
+        return provided == dependent_arch
+    return arch == dependent_arch or provider.get('multi-arch') == 'foreign'
+
+
+def status_dependency(stanzas, providers, fields, field, group):
+    direct, virtual = providers
+    for alternative in group.split('|'):
+        match = RELATION.fullmatch(alternative.strip())
+        if not match:
+            break
+        name, arch, relation, version = match.groups()
+        for index, provided_arch, installed_version in itertools.chain(direct.get(name, ()), virtual.get(name, ())):
+            if not architecture_matches(arch, provided_arch, fields, stanzas[index][1]):
+                continue
+            if relation is None or (installed_version and
+                                    VERSION_OPERATORS[relation](compare_versions(installed_version, version), 0)):
+                return index
+    raise Refused(f"minimal dpkg status: {fields['package']} has unsatisfied {field} group: {group}")
+
+
+def status_dependencies(fields):
+    for field in ('Pre-Depends', 'Depends'):
+        for group in fields.get(field.lower(), '').split(','):
+            if group.strip():
+                yield field, group.strip()
+
+
+def minimal_status(status):
+    """Close the base set under installed dependencies, then check the reduced status on its own."""
+    stanzas = status_stanzas(status)
+    pending = [index for index, (_, fields) in enumerate(stanzas)
+               if fields.get('essential') == 'yes' or fields.get('priority') in ('required', 'important')]
+    kept = set(pending)
+    providers = status_providers(stanzas, range(len(stanzas)))
+    for index in pending:
+        _, fields = stanzas[index]
+        for field, group in status_dependencies(fields):
+            dependency = status_dependency(stanzas, providers, fields, field, group)
+            if dependency not in kept:
+                kept.add(dependency)
+                pending.append(dependency)
+
+    reduced = b''.join(raw for index, (raw, _) in enumerate(stanzas) if index in kept)
+    reduced_stanzas = status_stanzas(reduced)
+    reduced_providers = status_providers(reduced_stanzas, range(len(reduced_stanzas)))
+    for _, fields in reduced_stanzas:
+        for field, group in status_dependencies(fields):
+            status_dependency(reduced_stanzas, reduced_providers, fields, field, group)
+    return reduced, len(kept), len(stanzas) - len(kept)
 
 
 def build(lists, archives, source, indexes, dest, config, config_sha, built):

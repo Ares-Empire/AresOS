@@ -584,6 +584,39 @@ class MinimalStatusTest(unittest.TestCase):
         self.assertEqual(tm.minimal_status(status), (essential + b'\r\n' + required + b'\n' + important, 3, 2))
         self.assertEqual(tm.minimal_status(b''), (b'', 0, 0))
 
+    def test_base_depends_on_optional_libraries_and_a_virtual_package(self):
+        e2fsprogs = b'Package: e2fsprogs\r\nPriority: required\r\nDepends: libext2fs2t64 (>= 1.47)\r\n\r\n'
+        libext2fs = (b'Package: libext2fs2t64\nStatus: install ok installed\nPriority: optional\n'
+                    b'Version: 1.47.0-2ubuntu0.1\nPre-Depends: libcom-err2:amd64\n\n')
+        base = (b'Package: base\nEssential: yes\nDepends: missing | virtual-tool:any (>= 1:2.0) | fallback,\n'
+                b' explicit:native\n\n')
+        provider = (b'Package: tool\nStatus: hold ok installed\nPriority: optional\nArchitecture: i386\n'
+                    b'Multi-Arch: allowed\nProvides: virtual-tool (= 1:2.0-10)\n\n')
+        old_provider = (b'Package: old-tool\nStatus: install ok installed\nMulti-Arch: allowed\n'
+                        b'Provides: virtual-tool (= 1:2.0~rc1)\n\n')
+        wrong_arch = b'Package: explicit\nStatus: install ok installed\nArchitecture: i386\nMulti-Arch: foreign\n\n'
+        explicit = b'Package: explicit\nStatus: install ok installed\nArchitecture: amd64\n\n'
+        libcom_err = b'Package: libcom-err2\nStatus: install ok installed\nArchitecture: amd64\n\n'
+        missing = b'Package: missing\nStatus: deinstall ok config-files\n\n'
+        fallback = b'Package: fallback\nStatus: install ok installed\n\n'
+        unrelated = b'Package: unrelated\nStatus: install ok installed\nPriority: optional\n'
+        status = (libcom_err + e2fsprogs + missing + libext2fs + base + old_provider + wrong_arch
+                  + fallback + explicit + provider + unrelated)
+        self.assertEqual(tm.minimal_status(status), (libcom_err + e2fsprogs + libext2fs + base + explicit + provider, 6, 5))
+
+    def test_unsatisfied_dependency_group_names_the_package_and_group(self):
+        status = (b'Package: base\nEssential: yes\nPre-Depends: virtual-tool:any (>= 2) | missing\n\n'
+                  b'Package: tool\nStatus: install ok installed\nMulti-Arch: foreign\nProvides: virtual-tool (= 3)\n\n'
+                  b'Package: unversioned\nStatus: install ok installed\nMulti-Arch: allowed\nProvides: virtual-tool\n')
+        with self.assertRaisesRegex(tm.Refused, r'base has unsatisfied Pre-Depends group: virtual-tool:any \(>= 2\) \| missing'):
+            tm.minimal_status(status)
+
+    def test_debian_versions_compare_epochs_tildes_and_numeric_revisions(self):
+        for first, second in [('1.0-0~rc1', '1.0'), ('1.0~rc1', '1.0'), ('1.0a', '1.0+'),
+                              ('1.0-2', '1.0-10'), ('9.0', '1:1.0')]:
+            self.assertLess(tm.compare_versions(first, second), 0)
+        self.assertEqual(tm.compare_versions('0:1.0-0', '1.0'), 0)
+
 
 class FillTest(World):
     def test_the_mirror_is_laid_out_from_checked_indexes_by_hash(self):
@@ -1066,7 +1099,8 @@ class FillScriptTest(StandIns):
         (self.closure / pathlib.Path(CLOSURE_DEB).name).write_bytes(CLOSURE_BYTES)
         stand_ins = {
             'cp': '#!/usr/bin/bash\nif [[ $1 == /var/lib/dpkg/status ]]; then set -- "$FAKE_STATUS" "$2"; fi\nexec /usr/bin/cp "$@"\n',
-            'apt-config': '#!/usr/bin/bash\necho \'Acquire::Retries "1";\'\n',
+            'apt-config': '#!/usr/bin/bash\nif [[ ${FAKE_LOG_CONFIG:-} ]]; then echo \'["config", "dump"]\' >> "$FAKE_LOG"; fi\n'
+                          'echo \'Acquire::Retries "1";\'\n',
             'gpgv': '#!/usr/bin/bash\nexit 0\n',
             'curl': '#!/usr/bin/bash\nwhile [[ $1 != -o ]]; do shift; done\n[[ -n ${FAKE_LIVE-} ]] && exec /usr/bin/cp "$FAKE_LIVE" "$2"\nexit 6\n'}
         for name, text in stand_ins.items():
@@ -1079,6 +1113,15 @@ class FillScriptTest(StandIns):
         result, calls, _ = self.install(*zips, script=('os/ci/toolchain-fill.sh', mode), GITHUB_OUTPUT=str(self.output),
                                         FAKE_STATUS=str(self.status), FAKE_CLOSURE_ARCHIVES=str(self.closure), **environment)
         return result, calls, dict(line.split('=', 1) for line in self.output.read_text().splitlines())
+
+    def test_a_broken_minimal_status_stops_the_fill_before_any_apt_call(self):
+        self.status.write_text('Package: e2fsprogs\nPriority: required\nDepends: libext2fs2t64 (>= 1.47) | missing\n')
+        result, calls, output = self.fill('fill', FAKE_LOG_CONFIG='1')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('e2fsprogs has unsatisfied Depends group: libext2fs2t64 (>= 1.47) | missing', result.stderr)
+        self.assertFalse((self.work / '.work/toolchain-fill/minimal-status').exists())
+        self.assertEqual(calls, [])
+        self.assertNotIn('upload', output)
 
     def test_a_fill_learns_builds_proves_and_only_then_asks_for_the_upload(self):
         result, calls, output = self.fill('fill', FAKE_LIVE=str(self.root / 'live-InRelease'), ARESOS_APT_PATIENCE='1')
