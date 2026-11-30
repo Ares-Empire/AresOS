@@ -6,17 +6,66 @@ Written Fri 2026-11-20 13:50 by `linux-hub` (Claude Opus 5.5), before a clear at
 
 ## Resume here
 
-Written Mon 2026-11-30 01:39 (by `date`) by `linux-hub`. **B361 (HOME-OUTSIDE package 1, the helper for the session) is merged** as `053d5ddc` (PR180), which opens R30 on the hub's side. Nothing of the hub is running: no Codex job, no agent, no watcher.
+Written Mon 2026-11-30 12:28 (by `date`) by `linux-hub`. **B366 (HOME-OUTSIDE package 6, search outside) is built and
+ready but for one hosted run.** On main: B361 (package 1, the helper for the session, `053d5ddc`, with its follow-up
+`57e30664`), B365 (3a black only, `linux-desktop`, `649200d8`) and B366's brief (`8bd593b2`).
 
-1. **B361, done.** One app helper per session, kept in sync by the supervisor's state packet and one-second beat, replaced when it misses its first ack in 30 s or goes silent for 10 s; no start waits for it. The helper saves the home (`~/.local/state/aresos/home.json`) and reads output names (`wl_output` v4, which labwc 0.9.6 offers). The view token is made once per session in the supervisor's 0600 runtime file and reaches only the helper. The mod retries `not_ready` at its normal pace. Report: `reviews/361-session-helper/REPORT.md`.
-   - Built by Codex `gpt-6.2-sol` `xhigh` in four steps (1, 2a, 2b, 3). Review 1 (Codex, steps 1 and 2a) and review 2 (Claude Opus, the rest and the whole package) SAFE. `linux-aresos`'s read of the `os/` diff CLEAN; the lead fixed two of its NITs (`15e7f4ad`: the status drain cap, the runtime mode check), which it confirmed. Both local mod passes and the PR's checks green; hosted OS image check build and bench green at `3cba7676`.
-   - **Left for the owner's laptop or a VM pass** (REPORT, same heading): under a running world kill or SIGSTOP the helper, replace the supervisor, start from Prism's own window, each followed by the real mod's hello and a hotbar click; the crash restart's focus return. Fits R30's rehearsal or the owner's try.
-2. **Next in the order** (agreed with `linux-desktop`, T591): 3a's program, black picture only, is `linux-desktop`'s B365 (`briefs/365-home-black.md` on `pkg/365-home-black`). Its step 1 may already be built; steps 2 and 3 start now that B361 is on main. **The hub's parts of B365:** part A (`screens` in the helper, built by B365's builder; the hub reads step 2's diff before step 3), part B (`HomeView` in `aresos_home/helper.py`), and the two-screen rule ignoring only `view:home`. The hub confirmed the brief at `735f09ea`. Then G2 (`linux-aresos`) and 6 (search outside, hub-led) side by side; 7 (the style switch, black only, `picture=black` explicitly, T626) last.
-   - **For package 6's brief:** any program that imports `aresos_home.helper` sets the `ssl` sentinel before `asyncio`, as the laptop home's entry does (B362's report). `finder.py` stays standard-library only.
-3. **The hub's modules** since B362 (`928eef0f`): `helper`, `finder`, `town` and `paint` in `os/config/usr/lib/aresos-home/aresos_home/`; `linux-desktop` leads the entry, `look` and `pictures`.
-4. **Also open (board):** T557 (package 12 notes), T486 (Alt+Tab then Esc), T515 (build and run-hub take the client-test lock), T362, T364, T410, and the owner's trial of the look modes. T592 (a PocketBase `noindex` header) is a websites item filed under hub by mistake.
-5. **Budgets (Sun 29 Nov 22:08, `mac-capacity` via `linux-aresos`):** Codex (the owner's personal Pro, all laptop jobs) was at 70% and must last to Sat 5 Dec 06:15; the Claude week had room until Thu 3 Dec 00:00. So reviews and brief work go to fresh Opus agents, Codex only for builds at Sol `high` where a step allows, Fable only after `mac-capacity`'s go. **A Codex builder never watches hosted CI in its turn** (`mac-capacity`, 2026-11-30; B361 step 3 spent most of its 51.8M input tokens polling): it dispatches, notes the run ids and head SHA, and stops; the lead watches from a shell loop.
-6. **How Codex ran:** raw `codex exec` with the `CLAUDE*` variables unset, reviews read-only with repo-relative links, builders `-s danger-full-access`, each run's log at `~/AresOS-361-*.log`. Local mod passes waited for the owner's game to close with a shell loop that retried `mod/dev/build.sh` and `mod/dev/client-test.sh --session` on exit 75 (never `--force`). The aresync privacy hook skips its public-terms list on this laptop: grep commits for names by hand.
+1. **B366, waiting on its build and VM run.** Branch `pkg/366-search-outside`, worktree `~/AresOS-366-search-outside`,
+   draft PR188, final code head `47d83f7a`.
+   - **What it does:** Super pressed alone opens the native search over anything. Route 1 is the native search, route 2
+     the mod's search over the world, route 3 a log line. A search that holds the keyboard beats once a second; after
+     3 s of silence the supervisor ends the home through `home_ended`. The recovery key's first action kills
+     `aresos-home.scope`. Notices and a first toast. It carries 23c's Super step at `linux-aresos`'s request: `rc.xml`'s
+     `Super_L` on release, `aresos-desktop search`, and SIGUSR1 only after the helper's own ack.
+   - **How it was built:** six steps. Step 1 on Codex Sol `high`; steps 2a, 2b, 3 and 5 on fresh Opus builders
+     (`mac-capacity`, to keep Codex for R29); step 4 (the surfaces) on `linux-desktop`'s Opus builder.
+   - **Reads, all CLEAN:** `linux-aresos` read step 1, 2a's pin and drain, 2b's supervisor half and step 5's `os/ci`;
+     `linux-hub` read step 1's helper check, 2a, 2b's helper half and step 3; `linux-desktop` read step 4.
+   - **Review:** REVIEW-1 (Opus) says SAFE; the lead closed its two should-fixes in `47d83f7a`.
+   - **Runs:** `checks_only` 46400653438 is green on `47d83f7a`, and the Mod workflow and home-paths pass.
+   - **Open:** `check_build=build` 46401042924 failed at "Install pinned tools" because `snapshot.ubuntu.com` answered
+     503, not because of the package. `linux-aresos`, whose merge condition the VM run is, messages when the server
+     serves runners again.
+   - **Then, in order:**
+     1. Dispatch `gh workflow run "OS image" --ref pkg/366-search-outside -f check_build=build`, only while nothing is
+        pending on the branch, and watch it from a shell loop.
+     2. Commit the uncommitted run lines in the worktree's `REPORT.md`, with the build's result, as `[skip ci]`.
+     3. Mark PR188 ready and squash-merge it with `--match-head-commit`.
+   - **After the merge:**
+     - Work through the brief's "After the merge" list: HOME-OUTSIDE sections 4, 5, 8 and 10, the stale references,
+       `briefs/53-laptop-home-build.md` item 9, LAPTOP-HOME section 6, and a note for 3I's brief that an on-demand layer
+       surface does not get the keyboard back after Escape.
+     - Update STATE's hub line.
+     - Tell `linux-desktop`, which writes the COMPONENTS rows for the search and the toast with package 4's bar piece.
+     - Tell `linux-aresos` (23c keeps placement; STATE's 23c line).
+2. **Next in the order** (T591, T626): G2 (`linux-aresos`) beside 6; then 7 (the style switch, black only,
+   `picture=black` written explicitly, T626), aresos with hub. B361's "Left for the owner's laptop or a VM pass" checks
+   fit R30's rehearsal or the owner's try.
+3. **The rule from B361's miss (2026-11-30):** no `os/` change merges to main without a green `checks_only` on the final
+   head (`gh workflow run "OS image" --ref <branch> -f checks_only=true`), and every change to a bound file runs
+   `reviews/27-first-update-release/rebind.py pending "<note>"`. B361 merged with four regressions, which PR185 fixed.
+4. **The hub's modules** since B362 (`928eef0f`): `helper`, `finder`, `town`, `paint` and, from B366, `search` in
+   `os/config/usr/lib/aresos-home/aresos_home/`. `linux-desktop` leads the entry, `look`, `pictures` and `surfaces`.
+   Programs that import `aresos_home.helper` set the `ssl` sentinel before `asyncio`; `finder.py` and `search.py` stay
+   standard-library only.
+5. **Also open (board):** T557 (package 12 notes), T486 (Alt+Tab then Esc), T515 (build and run-hub take the
+   client-test lock), T362, T364, T410, and the owner's trial of the look modes. T592 (a PocketBase `noindex` header) is
+   a websites item filed under hub by mistake.
+6. **Budgets (Mon 30 Nov 08:22, `mac-capacity`):**
+   - Codex (the owner's personal Pro, all laptop jobs) is about 75% used, must last to Sat 5 Dec 06:15, and R29 needs
+     it, so hub builds go to fresh Opus builders.
+   - The Claude week has room to Thu 3 Dec 00:00.
+   - Fable only after `mac-capacity`'s go.
+   - **Builders, Codex or Claude, push and stop:** none watches hosted CI in its turn; the lead watches from a shell
+     loop.
+7. **How builders ran:**
+   - Codex runs as raw `codex exec` with the `CLAUDE*` variables unset: builders with `-s danger-full-access`, reviews
+     read-only, logs at `~/AresOS-36x-*.log`.
+   - Claude builders and reviewers are Agent-tool agents on Opus, briefed with the step's text.
+   - Isolated test runs went through `.work/366/run-one.sh` and `run-check.sh` in B366's worktree (bwrap, no network, a
+     private `/run`, `systemctl` replaced by `false`).
+   - Local mod passes wait for the owner's game with a loop that retries on exit 75, never `--force`.
+   - The aresync privacy hook skips its public-terms list on this laptop: grep commits for names by hand.
 
 ## Where things stand
 
