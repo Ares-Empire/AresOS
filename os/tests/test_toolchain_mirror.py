@@ -7,6 +7,7 @@ stand-ins for apt, and the workflows' shape: who fetches, who uploads, who holds
 import datetime
 import hashlib
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -1051,6 +1052,13 @@ class WorkflowShapeTest(unittest.TestCase):
                 self.assertEqual(ran, name == 'toolchain-cache', (name, branch))
         fill = WORKFLOW['jobs']['toolchain-cache']
         self.assertEqual(fill['timeout-minutes'], '300')
+        # Review 1, N4: the patience (240) ends inside the fill step's limit (270), and the step limits leave the
+        # cleanup and the always() evidence steps time before the job's limit cuts them.
+        step, = [step for step in fill['steps'] if step.get('id') == 'mirror']
+        self.assertEqual((step['timeout-minutes'], step['env']['ARESOS_APT_PATIENCE']), ('270', '240'))
+        limits = [int(step['timeout-minutes']) for step in fill['steps'] if 'timeout-minutes' in step]
+        self.assertEqual(limits, [5, 270])
+        self.assertGreaterEqual(int(fill['timeout-minutes']) - sum(limits), 25)
         for other in ('inputs.release_28', 'inputs.release_27', 'inputs.dry_run_28', 'inputs.checks_only', 'inputs.release_13'):
             self.assertFalse(condition(fill['if'], mode='', **{'github.ref_name': 'main', 'inputs.check_build': 'toolchain-cache', other: True}))
         self.assertFalse(condition(fill['if'], mode='probe', **{'github.ref_name': 'main', 'inputs.check_build': 'toolchain-cache'}))
@@ -1063,6 +1071,32 @@ class WorkflowShapeTest(unittest.TestCase):
         self.assertEqual([queue(mode) for mode in ('', 'build', 'bench', 'toolchain-cache')],
                          ['os-image-R', 'os-image-R', 'os-bench-R-S', 'os-toolchain-R'])
         self.assertEqual(WORKFLOW['concurrency']['cancel-in-progress'], 'false')
+
+    def test_whatever_else_is_set_a_toolchain_cache_dispatch_starts_no_job_but_the_fill(self):
+        # Review 1, S2: such a run sits in the fill's queue (os-toolchain-<ref>), not the ref's own. These four jobs
+        # excluded bench but not the new mode; each setting below starts its job without the new mode.
+        sys.path.insert(0, str(ROOT / 'os/tests'))
+        from test_owner_staged_release import condition
+        starts = {'regressions': dict(mode='', **{'inputs.checks_only': True}),
+                  'model': dict(mode='', **{'inputs.checks_only': True}),
+                  'switch': dict(mode='', **{'inputs.switch_from_run': '123'}),
+                  'rehearsal': dict(mode='probe')}
+        for name, settings in starts.items():
+            settings = {**settings, 'github.ref_name': 'pkg/367-tool-cache'}
+            with self.subTest(job=name):
+                self.assertTrue(condition(WORKFLOW['jobs'][name]['if'], **settings))
+                self.assertFalse(condition(WORKFLOW['jobs'][name]['if'], **settings, **{'inputs.check_build': 'toolchain-cache'}))
+        # Every branch a gate names, every rehearsal mode, and each other input on its own.
+        gates = ' '.join(job['if'] for job in WORKFLOW['jobs'].values())
+        branches = {'main', 'pkg/367-tool-cache'} | set(re.findall(r"github\.ref_name [!=]= '([^']+)'", gates))
+        self.assertGreaterEqual(len(branches), 8)
+        modes = ('', 'probe', 'update', 'release-28', 'reorder-probe', 'ways-back', 'tools-local', 'owner-tools', 'part-b', 'keyboard')
+        others = [{}, {'inputs.switch_from_run': '123'}] + [{flag: True} for flag in (
+            'inputs.checks_only', 'inputs.release_13', 'inputs.release_27', 'inputs.release_28', 'inputs.dry_run_28')]
+        for branch, mode, other in itertools.product(sorted(branches), modes, others):
+            values = {'github.ref_name': branch, 'inputs.check_build': 'toolchain-cache', **other}
+            started = [name for name, job in WORKFLOW['jobs'].items() if name != 'toolchain-cache' and condition(job['if'], mode=mode, **values)]
+            self.assertEqual(started, [], (branch, mode, other))
 
 
 if __name__ == '__main__':

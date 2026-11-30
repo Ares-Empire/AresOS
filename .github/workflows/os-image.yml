@@ -67,7 +67,7 @@ concurrency:
 jobs:
   regressions:
     name: Regression checks only (no image build or VM)
-    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && !inputs.rehearsal && github.ref_name != 'pkg/16-staged-release'
+    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && !inputs.rehearsal && github.ref_name != 'pkg/16-staged-release'
     runs-on: ubuntu-24.04
     # The suite explores a bounded slice of 22c's ways-back model; the full model
     # runs in the model job below (22c stage 1b, addition 1). Main's suite needs
@@ -159,7 +159,7 @@ jobs:
           retention-days: 3
   model:
     name: Full ways-back model when its sources changed (no image build or VM)
-    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && !inputs.rehearsal && github.ref_name != 'pkg/16-staged-release'
+    if: github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && !inputs.rehearsal && github.ref_name != 'pkg/16-staged-release'
     runs-on: ubuntu-24.04
     # 22c's exhaustive model took 12 to 21 minutes on hosted runners (1275 s in run
     # 43547375701); it runs beside the regressions job, not inside it.
@@ -333,7 +333,9 @@ jobs:
           extra-squeeze: 'true'
       - name: Prove the newest mirror, or fill a new one from the snapshot server
         id: mirror
-        timeout-minutes: 285
+        # 270 of the job's 300 minutes: a fill cut at its step limit still leaves the fetch, the cleanup
+        # and the always() evidence upload below time to run (review 1, N4).
+        timeout-minutes: 270
         env:
           # The runner image gives apt one retry and 15 seconds. A fill needs far more, and tries a
           # failed fetch again for up to four hours.
@@ -342,7 +344,7 @@ jobs:
           ARESOS_APT_PATIENCE: '240'
         run: bash os/ci/toolchain-fill.sh fill
       # The one upload of a mirror in this workflow. Its name and its retention come from
-      # os/ci/toolchain_mirror.py (three days while the owner decides, board T669).
+      # os/ci/toolchain_mirror.py (90 days: the owner's yes to a standing copy, board T669).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.mirror.outputs.upload == 'true'
         with:
@@ -899,7 +901,7 @@ jobs:
   switch:
     name: Published-image switch and rollback
     needs: image
-    if: always() && !cancelled() && inputs.check_build != 'bench' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.rehearsal && (needs.image.result == 'success' || inputs.switch_from_run != '')
+    if: always() && !cancelled() && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.rehearsal && (needs.image.result == 'success' || inputs.switch_from_run != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
@@ -973,7 +975,7 @@ jobs:
           if-no-files-found: error
   rehearsal:
     name: Pinned live ISO inspection and two-disk rehearsal
-    if: github.event_name == 'workflow_dispatch' && inputs.check_build != 'bench' && inputs.rehearsal != '' && (github.ref_name != 'pkg/16-staged-release' || (inputs.rehearsal == 'probe' && !inputs.release_13 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run)) && (inputs.rehearsal == 'update') == (github.ref_name == 'pkg/27-first-update-release') && (github.ref_name == 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run || github.ref_name != 'pkg/27-first-update-release') && (inputs.rehearsal == 'reorder-probe' || inputs.rehearsal == 'ways-back') == (github.ref_name == 'pkg/22c-ways-back-after-update') && (inputs.rehearsal == 'tools-local') == (github.ref_name == 'pkg/22d-tools-without-stick') && (inputs.rehearsal == 'release-28') == (github.ref_name == 'pkg/42-release-28') && (github.ref_name != 'pkg/42-release-28' || !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && (github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' || !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '')
+    if: github.event_name == 'workflow_dispatch' && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.rehearsal != '' && (github.ref_name != 'pkg/16-staged-release' || (inputs.rehearsal == 'probe' && !inputs.release_13 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run)) && (inputs.rehearsal == 'update') == (github.ref_name == 'pkg/27-first-update-release') && (github.ref_name == 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run || github.ref_name != 'pkg/27-first-update-release') && (inputs.rehearsal == 'reorder-probe' || inputs.rehearsal == 'ways-back') == (github.ref_name == 'pkg/22c-ways-back-after-update') && (inputs.rehearsal == 'tools-local') == (github.ref_name == 'pkg/22d-tools-without-stick') && (inputs.rehearsal == 'release-28') == (github.ref_name == 'pkg/42-release-28') && (github.ref_name != 'pkg/42-release-28' || !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && (github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' || !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28') && 345 || inputs.rehearsal == 'update' && 300 || inputs.rehearsal == 'owner-tools' && 240 || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && inputs.rehearsal == 'probe' && 70 || (inputs.rehearsal == 'part-b' || inputs.rehearsal == 'keyboard') && 130 || 40 }}
     permissions:
