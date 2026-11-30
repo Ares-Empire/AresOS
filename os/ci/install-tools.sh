@@ -44,8 +44,8 @@ patient() {
 }
 
 # prepare ROUTE STATE [MIRROR]: apt's options for a route, with apt state and an archives directory of
-# its own. apt takes a .deb that already lies in its archives directory by name and size, unhashed, so
-# no route and no proof ever reuses one.
+# its own. apt takes a .deb already in its archives directory by name and size, unhashed, so routes
+# and proofs start with empty archives. Only the fill's closure learn step seeds its archives.
 prepare() {
     local route=$1
     state=$2
@@ -164,21 +164,23 @@ prove() {
     stage passed
 }
 
-# Fill only. Reuse the network install's pinned lists, with fresh archives and a reduced dpkg status.
+# Fill only. Learn against the reduced status using the network install's pinned lists and archives.
+# The mirror build checks every archive again against the signed indexes.
 learn_closure() {
-    local lists=$1 status_file=$2 closure_state=$3 edk2
+    local installed=$1 status_file=$2 closure_state=$3 runner_status=$4 deb
     prepare network "$closure_state"
+    local lists="$installed/lists" archives="$state/cache/archives"
+    for deb in "$installed"/cache/archives/*.deb; do
+        [[ -f $deb ]] || continue
+        ln -- "$deb" "$archives/" 2>/dev/null || cp -- "$deb" "$archives/"
+    done
     options+=(-o "Dir::State::lists=$lists")
     download_package_state "$status_file"
     after_update "$state/inrelease.txt" "$lists"
+    # The saved runner status lets the dependency listing include providers that the reduction dropped.
+    LC_ALL=C apt-cache "${options[@]}" -o "Dir::State::status=$runner_status" depends --important --recurse "${packages[@]}" \
+        | "${tool[@]}" dropped-deps "$runner_status" "$status_file" | tee -a evidence/toolchain-fill.txt
     download_installs patient sudo apt-get "${options[@]}" install --download-only -y
-    edk2="edk2=$(jq -r .packages.ovmf "$config")"
-    mkdir "$state/source"
-    (
-        cd "$state/source"
-        patient apt-get "${options[@]}" source --download-only "$edk2"
-    )
-    rm -r "$state/source"
 }
 
 # indexes LISTS DEST: the fill only. A mirror serves each index compressed, byte for byte as the snapshot

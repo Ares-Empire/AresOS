@@ -16,10 +16,12 @@ Commands (install-tools.sh, toolchain-fill.sh and the workflows use them):
   pins mirror|lists DIR         the three InRelease pins, on a mirror or on apt's lists
   indexes LISTS                 the fill: each compressed index a mirror serves, with its sha256 from the pinned InRelease
   minimal-status STATUS DEST    the fill: keep the base and its installed dependencies, then print the counts
+  dropped-deps RUNNER MINIMAL    the fill: show dropped stanzas in the apt-cache depends listing on stdin
+  closure-added REAL LEARNED OUT the fill: list the archives added by the closure and print the total
   build LISTS INSTALLED CLOSURE SOURCE INDEXES DEST   the fill: lay the learned files out as a mirror
   used MIRROR URIS              the mirror files a proof's apt calls read
-  complete MIRROR USED          the minimal-status proof read exactly the mirror's pool
-  subset MIRROR USED            the runner-status proof used only files from the mirror's pool
+  complete MIRROR USED...       the union of the proofs read exactly the mirror's pool
+  subset MIRROR USED            the proof used only files from the mirror's pool
   same-policy A B               the fill: both routes' policy for the pinned packages
   negative MIRROR WORK REPORT   the fill: damaged copies must be refused
   due OPENED                    exit 0 when the opened mirror's artifact should be uploaded again
@@ -777,6 +779,29 @@ def minimal_status(status):
     return reduced, len(kept), len(stanzas) - len(kept)
 
 
+def dropped_dependencies(runner, minimal, depends):
+    """Intersect the recursive dependency listing (including providers) with dropped stanzas."""
+    def package_names(status):
+        names = set()
+        for _, fields in status_stanzas(status):
+            name, arch = fields['package'], fields.get('architecture', ARCH)
+            names.add(name if arch in (ARCH, 'all') else f'{name}:{arch}')
+        return names
+
+    dependencies = set()
+    for line in depends.splitlines():
+        match = re.fullmatch(r' [ |](?:Pre-?)?Depends: <?([^\s<>]+)>?|    ([^\s]+)', line)
+        if match:
+            dependencies.add((match[1] or match[2]).removesuffix(f':{ARCH}'))
+    return sorted((package_names(runner) - package_names(minimal)) & dependencies)
+
+
+def closure_added(installed, closure):
+    original = {path.name for path in pathlib.Path(installed).glob('*.deb')}
+    return [(path.name, path.stat().st_size) for path in sorted(pathlib.Path(closure).glob('*.deb'))
+            if path.name not in original]
+
+
 def build(lists, archives, source, indexes, dest, config, config_sha, built):
     """The mirror tree from the real install and minimal-status downloads: apt's lists, both archives directories,
     the real install's source files, and the compressed indexes (INDEXES/dists/<suite>/...).
@@ -995,6 +1020,16 @@ def main(argv):
         reduced, kept, dropped = minimal_status(status.read_bytes())
         dest.write_bytes(reduced)
         print(f'minimal dpkg status: kept {kept} stanzas, dropped {dropped}')
+    elif command == 'dropped-deps':
+        runner, minimal = map(pathlib.Path, arguments)
+        dropped = dropped_dependencies(runner.read_bytes(), minimal.read_bytes(), sys.stdin.read())
+        print('dropped dpkg stanzas in the pinned dependency tree: ' + (', '.join(dropped) or 'none'))
+    elif command == 'closure-added':
+        installed, closure, report = arguments
+        added = closure_added(installed, closure)
+        pathlib.Path(report).write_text(''.join(f'{name}\t{size}\n' for name, size in added))
+        total = sum(size for _, size in added)
+        print(f'the minimal-status pass added {len(added)} archives ({total} bytes) beyond the real install')
     elif command == 'build':
         lists, installed, closure, source, indexes, dest = arguments
         manifest = build(lists, (installed, closure), source, indexes, dest, config, config_sha, built_by_run())
@@ -1003,20 +1038,23 @@ def main(argv):
         mirror, uris = arguments
         print('\n'.join(used_paths(mirror, pathlib.Path(uris).read_text(errors='replace'))))
     elif command in ('complete', 'subset'):
-        mirror, used = arguments
-        unread, unknown = pool_difference(mirror, pathlib.Path(used).read_text().split())
+        mirror, *proofs = arguments
+        if not proofs or (command == 'subset' and len(proofs) != 1):
+            raise SystemExit('usage: complete MIRROR USED... | subset MIRROR USED')
+        used = {path for proof in proofs for path in pathlib.Path(proof).read_text().split()}
+        unread, unknown = pool_difference(mirror, used)
         for path in unknown:
             print(f'read by the proof but not in the manifest: {path}')
         if command == 'subset':
             if unknown:
                 return 1
-            print(f'the runner-status proof read only manifest pool files ({len(unread)} unused)')
+            print(f'the proof read only manifest pool files ({len(unread)} unused)')
             return 0
         for path in unread:
             print(f'in the mirror but not read by the proof: {path}')
         if unread or unknown:
             return 1
-        print('the proof read exactly the pool files of the manifest')
+        print('the proofs together read exactly the pool files of the manifest')
     elif command == 'same-policy':
         first, second = (normal_policy(pathlib.Path(path).read_text()) for path in arguments)
         if first != second:

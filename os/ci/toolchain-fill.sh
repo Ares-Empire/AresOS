@@ -41,12 +41,12 @@ ask_for_upload() {
 }
 
 prove_pool() {
-    local label=$1 proof=$2 log=$3 check=$4
+    local label=$1 proof=$2 log=$3
     if ! ARESOS_TOOLCHAIN_STATUS="$work/$label" bash os/ci/install-tools.sh prove "$mirror" "$proof" > "$log" 2>&1; then
         echo "the $label proof failed at $(cat "$proof/stage" 2>/dev/null || echo start); see $log" | tee -a evidence/toolchain-fill.txt
         return 1
     fi
-    if ! "${tool[@]}" "$check" "$mirror" "$proof/used.txt" 2>&1 | tee -a evidence/toolchain-fill.txt; then
+    if ! "${tool[@]}" subset "$mirror" "$proof/used.txt" 2>&1 | tee -a evidence/toolchain-fill.txt; then
         echo "the $label proof failed at pool comparison" | tee -a evidence/toolchain-fill.txt
         return 1
     fi
@@ -54,8 +54,8 @@ prove_pool() {
 
 # 1. A mirror that passes both proofs is only uploaded again when due.
 if opened=$("${tool[@]}" open "$fetched" "$mirror"); then
-    if prove_pool runner-status "$work/existing" evidence/toolchain-existing-proof.txt subset &&
-            prove_pool minimal-status "$work/existing-minimal" evidence/toolchain-existing-minimal-proof.txt complete; then
+    if prove_pool runner-status "$work/existing" evidence/toolchain-existing-proof.txt &&
+            prove_pool minimal-status "$work/existing-minimal" evidence/toolchain-existing-minimal-proof.txt; then
         echo "the newest mirror passed both proofs: $opened" | tee -a evidence/toolchain-fill.txt
         cp "$work/existing/used.txt" evidence/toolchain-mirror-runner-used.txt
         cp "$work/existing-minimal/used.txt" evidence/toolchain-mirror-used.txt
@@ -76,13 +76,15 @@ if [[ $mode == renew ]]; then
     exit 1
 fi
 
-# 2. Learn from a real install, then download with the minimal status into empty archives.
+# 2. Learn from a real install, then download with the minimal status into seeded archives.
 #    Source the installer once so all network fetches share the fill's patience deadline.
 (
     source os/ci/install-tools.sh
     ARESOS_TOOLCHAIN_ROUTE=network install_tools
-    learn_closure "$PWD/.work/apt/network/lists" "$work/minimal-status" "$work/closure" \
+    learn_closure "$PWD/.work/apt/network" "$work/minimal-status" "$work/closure" "$work/runner-status" \
         2>&1 | tee evidence/toolchain-closure-download.txt
+    "${tool[@]}" closure-added .work/apt/network/cache/archives "$work/closure/cache/archives" \
+        evidence/toolchain-closure-added.txt | tee -a evidence/toolchain-fill.txt
     # 3. Fetch each compressed index as the snapshot publishes it, checked against the pinned InRelease.
     indexes .work/apt/network/lists "$work/indexes" 2>&1 | tee evidence/toolchain-indexes.txt
 )
@@ -92,12 +94,13 @@ fi
 "${tool[@]}" build .work/apt/network/lists .work/apt/network/cache/archives "$work/closure/cache/archives" \
     .work/edk2-source "$work/indexes" "$mirror" 2>&1 | tee -a evidence/toolchain-fill.txt
 
-# 4. The minimal status must account for the whole pool. The runner's status can read a subset and
-#    must give the same pinned policy as the real install.
-prove_pool minimal-status "$work/proof" evidence/toolchain-mirror-proof.txt complete
-prove_pool runner-status "$work/runner-proof" evidence/toolchain-mirror-runner-proof.txt subset
+# 4. Both proofs together must account for the whole new pool. The runner's status must give the
+#    same pinned policy as the real install.
+prove_pool minimal-status "$work/proof" evidence/toolchain-mirror-proof.txt
+prove_pool runner-status "$work/runner-proof" evidence/toolchain-mirror-runner-proof.txt
 cp "$work/proof/used.txt" evidence/toolchain-mirror-used.txt
 cp "$work/runner-proof/used.txt" evidence/toolchain-mirror-runner-used.txt
+"${tool[@]}" complete "$mirror" "$work/proof/used.txt" "$work/runner-proof/used.txt" 2>&1 | tee -a evidence/toolchain-fill.txt
 cp "$work/proof/inrelease.txt" evidence/toolchain-mirror-inrelease.txt
 cp "$work/runner-proof/pinned-policy.txt" evidence/toolchain-mirror-pinned-policy.txt
 "${tool[@]}" same-policy evidence/toolchain-pinned-policy.txt "$work/runner-proof/pinned-policy.txt" \
