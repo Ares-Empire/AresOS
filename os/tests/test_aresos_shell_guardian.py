@@ -11,6 +11,7 @@ import select
 import socket
 import struct
 import sys
+import time
 import types
 import unittest
 from unittest import mock
@@ -353,6 +354,44 @@ class SessionStatusTest(SessionSocketBase):
         self.assertEqual(shell.read_status(child.fileno()).seq, 4)
         self.assertEqual(self.read_reports(parent), [])
 
+    def test_a_notice_is_parsed_beside_the_state_and_a_malformed_one_is_refused(self):
+        # Package 366, part D: {"op": "notice", "text": ...}, 1 to 200 characters, no control character.
+        for text in ('x', 'The search stopped responding, so it was restarted.', 'é' * 200, 'tab\u00a0space'):
+            with self.subTest(text=text):
+                notice = shell.parse_status(json.dumps(dict(op='notice', text=text)).encode())
+                self.assertEqual(notice, shell.Notice(text))
+                self.assertNotIsInstance(notice, (str, shell.SessionState))
+        self.assertEqual(shell.parse_status(json.dumps(dict(op='notice', text='x', seq=3)).encode()), shell.Notice('x'))
+        for packet in (dict(op='notice'), dict(op='notice', text=''), dict(op='notice', text='x' * 201),
+                       dict(op='notice', text=None), dict(op='notice', text=['x']), dict(op='notice', text=7),
+                       dict(op='notice', text='line\nbreak'), dict(op='notice', text='tab\there'),
+                       dict(op='notice', text='del\x7f'), dict(op='notice', text='c1\x85'),
+                       dict(op='notice', text='\ud800')):
+            with self.subTest(packet=packet):
+                with self.assertRaisesRegex(ValueError, '^invalid notice text$'):
+                    shell.parse_status(json.dumps(packet).encode())
+        with self.assertRaisesRegex(ValueError, '^packet too long$'):
+            shell.parse_status(json.dumps(dict(op='notice', text='x')).encode().ljust(4097))
+
+    def test_first_wait_keeps_a_notice_for_the_loop_and_never_takes_it_for_windows(self):
+        parent, child = self.sockets()
+        request = 'b' * 32
+        parent.send(f'windows {request}'.encode())
+        parent.send(json.dumps(dict(op='notice', text='First.')).encode())
+        parent.send(json.dumps(dict(op='notice', text='\u0007')).encode())
+        parent.send(json.dumps(dict(op='notice', text='Second.')).encode())
+        parent.send(state_packet(3, None))
+        notices = []
+        with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'WARNING') as logs:
+            first, saved = shell.wait_first_state(child.fileno(), clock=self.clock, notices=notices)
+        self.assertEqual((first.seq, saved), (3, request))
+        self.assertEqual(notices, [(shell.Notice('First.'), self.clock()), (shell.Notice('Second.'), self.clock())])
+        self.assertEqual(logs.output, ['WARNING:aresos-shell:malformed status packet (invalid notice text)'])
+        # Without a list a notice is still never a windows request.
+        parent.send(json.dumps(dict(op='notice', text='Third.')).encode())
+        parent.send(state_packet(4, None))
+        self.assertEqual(shell.wait_first_state(child.fileno())[0].seq, 4)
+
     def test_first_wait_never_extends_the_cutoff_even_if_packets_keep_arriving(self):
         parent, child = self.sockets()
         for _ in range(5):
@@ -588,6 +627,23 @@ class SessionMainTest(SessionSocketBase):
         self.assertEqual(self.start_main(dict(ARESOS_SHELL_STATUS_FD=str(child.fileno()),
                                               ARESOS_SHELL_KEEP_FOREGROUND='0'), inspect), 0)
 
+    def test_a_notice_before_the_first_state_is_held_for_the_views(self):
+        # Package 366, part D: kept by the first-state wait, then held from when it was read.
+        parent, child = self.sockets()
+        nonce = secrets.token_urlsafe(24)
+        parent.send(json.dumps(dict(op='notice', text='Older.')).encode())
+        parent.send(json.dumps(dict(op='notice', text='Newest.')).encode())
+        parent.send(state_packet(4, nonce, False, 'awake'))
+        before = time.monotonic()
+
+        def inspect(server):
+            text, at = server.helper.held_notice
+            self.assertEqual(text, 'Newest.')
+            self.assertTrue(before <= at <= time.monotonic())
+            self.assertEqual(server.seq, 4)
+
+        self.assertEqual(self.start_main(dict(ARESOS_SHELL_STATUS_FD=str(child.fileno())), inspect), 0)
+
     def test_managed_start_without_a_state_listens_and_never_acks_seq_zero(self):
         parent, child = self.sockets()
         wait = shell.wait_first_state
@@ -597,7 +653,7 @@ class SessionMainTest(SessionSocketBase):
             self.assertFalse(server.helper.keep_foreground)
             self.assertEqual(self.read_reports(parent), [dict(event='windows', count=None, names=[])])
 
-        with mock.patch.object(shell, 'wait_first_state', side_effect=lambda fd: wait(fd, timeout=0)):
+        with mock.patch.object(shell, 'wait_first_state', side_effect=lambda fd, **kept: wait(fd, timeout=0, **kept)):
             self.assertEqual(self.start_main(dict(ARESOS_SHELL_STATUS_FD=str(child.fileno()),
                                                   ARESOS_SHELL_KEEP_FOREGROUND='1'), inspect), 0)
 

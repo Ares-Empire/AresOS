@@ -1036,6 +1036,7 @@ class NativeRouteTest(NativeBase):
         self.assertEqual(logs.output, ['INFO:aresos-shell:Super: the native search has the keyboard'])
         self.assertIsNone(helper.native_request)
         self.now[0] += 5
+        self.alive(helper, home)  # The open search beats meanwhile (step 2b), so only the routes speak here.
         self.assertEqual(self.tick(helper), [])
         self.assertEqual(self.world_search(desktop), ([], [], 0))
 
@@ -1165,6 +1166,7 @@ class NativeRouteTest(NativeBase):
         self.assertEqual(len(home.events('search_requested')), 2)
         self.assertIsNone(helper.native_request)
         self.now[0] += 10
+        self.alive(helper, home)  # The open search beats meanwhile (step 2b), so only the routes speak here.
         self.assertEqual(self.tick(helper), [])
         self.assertEqual(self.world_search(desktop), ([], [], 0))
         # Closed: the next Super opens it again, with a deadline.
@@ -1319,6 +1321,268 @@ class NativeScreenHintTest(NativeBase):
                 conn, _ = self.view13(helper, name, asks)
                 self.assertEqual(self.call(helper, conn, 'open_app', 'n-4', app_id='notepad', screen='world')['error'],
                                  'malformed')
+
+
+
+# Package 366, step 2b: the native search's keyboard beat and the supervisor's notices.
+NOTICE = 'The search stopped responding, so it was restarted.'
+
+
+def silent_line(count):
+    return f'the native search held the keyboard with no beat for 3 s; the supervisor is told ({count})'
+
+
+def state(seq, search='world'):
+    return json.dumps(dict(op='state', seq=seq, launch=dict(nonce=NONCE, keep_foreground=False), world='awake',
+                           search=search)).encode()
+
+
+class StatusServerBase(NativeBase):
+    def server(self, initial_seq=1):
+        """A real Server on a real status socket pair; the views are in-process connections."""
+        helper = self.start()
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        for sock in (parent, child):
+            self.addCleanup(sock.close)
+            sock.setblocking(False)
+        helper.status = shell.StatusPipe(child.fileno())
+        server = shell.Server(os.path.join(self.folder.name, f'run-{child.fileno()}', 'shell.sock'), helper,
+                              status_fd=child.fileno(), managed=True, initial_seq=initial_seq)
+        self.addCleanup(server.close)
+        return server, parent
+
+    @staticmethod
+    def reports(parent, event='ack'):
+        found = []
+        while select.select([parent], [], [], 0)[0]:
+            report = json.loads(parent.recv(8192))
+            if report['event'] == event:
+                found.append(report)
+        return found
+
+    def round(self, server):
+        """One Server.step: what it logged."""
+        with self.assertLogs(shell.LOG, 'DEBUG') as logs:
+            shell.LOG.debug('round')
+            server.step(0)
+        return [line.split(':', 2)[2] for line in logs.output[1:]]
+
+    def searching(self, helper, **options):
+        """The native home, its search holding the keyboard."""
+        home = self.home(helper, **options)
+        self.assertTrue(self.focus(helper, home, True, 'search')['ok'])
+        return home
+
+
+class BeatTest(StatusServerBase):
+    def test_more_than_3_s_without_a_beat_is_silent_once_per_connection(self):
+        helper = self.start()
+        home = self.searching(helper)
+        self.now[0] += shell.VIEW_SILENT
+        self.assertEqual(self.tick(helper), [])
+        self.now[0] += 0.01
+        self.assertEqual(self.tick(helper), [silent_line(1)])
+        self.assertEqual(helper.home_silent, 1)
+        # Once per connection: neither waiting longer nor a late beat and a new silence count it again.
+        for _ in range(3):
+            self.now[0] += 10
+            self.assertEqual(self.tick(helper), [])
+        self.alive(helper, home)
+        self.now[0] += 10
+        self.assertEqual(self.tick(helper), [])
+        self.assertEqual(helper.home_silent, 1)
+        # The next home's connection is judged on its own.
+        again = self.searching(helper)
+        self.assertTrue(home.closing)
+        self.now[0] += 3.01
+        self.assertEqual(self.tick(helper), [silent_line(2)])
+        self.assertEqual(helper.home_silent, 2)
+
+    def test_a_beat_every_second_keeps_it_quiet_and_view_focus_true_for_search_counts_as_one(self):
+        helper = self.start()
+        home = self.searching(helper)
+        for _ in range(20):
+            self.now[0] += 1
+            self.assertTrue(self.alive(helper, home)['ok'])
+            self.assertEqual(self.tick(helper), [])
+        for _ in range(5):
+            self.now[0] += 2.9
+            self.focus(helper, home, True, 'search')
+            self.assertEqual(self.tick(helper), [])
+        self.assertEqual(helper.home_silent, 0)
+
+    def test_a_helper_stalled_for_5_s_with_beats_queued_does_not_judge_the_view(self):
+        helper = self.start()
+        home = self.searching(helper)
+        # The helper stops for 5 s while the view goes on beating: Server.step reads the queued beats, then ticks.
+        self.now[0] += 5
+        for _ in range(5):
+            self.alive(helper, home)
+        self.assertEqual(self.tick(helper), [])
+        self.assertEqual(helper.home_silent, 0)
+
+    def test_a_stall_after_the_rounds_reads_never_counts_against_the_view(self):
+        for beat in (True, False):
+            with self.subTest(beat_in_the_next_round=beat):
+                server, parent = self.server()
+                helper = server.helper
+                home = self.searching(helper)
+                self.now[0] += 2.9
+                refresh = helper.refresh_catalogue
+
+                def stall():
+                    # The helper stops after this round's reads, before it judges the beat.
+                    self.now[0] += 5
+                    return refresh()
+
+                with mock.patch.object(helper, 'refresh_catalogue', side_effect=stall):
+                    server.step(0)
+                self.assertEqual(helper.home_silent, 0)
+                # The next round reads what came meanwhile before it judges.
+                if beat:
+                    self.alive(helper, home)
+                self.assertEqual(self.round(server), [] if beat else [silent_line(1)])
+                self.assertEqual(helper.home_silent, int(not beat))
+                self.assertEqual(self.reports(parent), [] if beat else [dict(event='ack', seq=1, home_silent=1)])
+
+    def test_only_the_home_holding_view_alive_with_its_search_open_is_ever_judged(self):
+        helper = self.start()
+        laptop = self.view(helper)
+        self.assertTrue(self.focus(helper, laptop, True)['ok'])
+        other, _ = self.view13(helper, 'other', HOME_ASKS)
+        self.assertTrue(self.focus(helper, other, True, 'icons')['ok'])
+        self.alive(helper, other)
+        homeless, _ = self.view13(helper, 'home', ('views', 'search_view'))
+        self.assertTrue(self.focus(helper, homeless, True)['ok'])
+        for _ in range(10):
+            self.now[0] += 60
+            self.assertEqual(self.tick(helper), [])
+        home = self.home(helper)
+        # Icons that hold the keyboard, or a focus that names no surface, are no open search, beat or not.
+        self.alive(helper, home)
+        for surface in (None, 'icons'):
+            with self.subTest(surface=surface):
+                self.assertTrue(self.focus(helper, home, True, surface)['ok'])
+                self.now[0] += 60
+                self.assertEqual(self.tick(helper), [])
+        # A search that closed is never judged, also when it closed by naming the search.
+        self.focus(helper, home, True, 'search')
+        self.focus(helper, home, False, 'search')
+        for _ in range(10):
+            self.now[0] += 60
+            self.assertEqual(self.tick(helper), [])
+        self.focus(helper, home, True, 'search')
+        self.focus(helper, home, False)
+        self.now[0] += 60
+        self.assertEqual(self.tick(helper), [])
+        self.assertEqual(helper.home_silent, 0)
+
+    def test_silent_sends_an_extra_ack_at_once_and_every_later_ack_carries_the_count(self):
+        server, parent = self.server()
+        helper = server.helper
+        parent.send(state(1))
+        server.step(0)
+        self.assertEqual(self.reports(parent), [dict(event='ack', seq=1)])
+        home = self.searching(helper)
+        self.now[0] += 3.01
+        with self.assertLogs(shell.LOG, 'WARNING') as logs:
+            server.step(0)
+        self.assertEqual(logs.output, ['WARNING:aresos-shell:' + silent_line(1)])
+        self.assertEqual(self.reports(parent), [dict(event='ack', seq=1, home_silent=1)])
+        server.step(0)
+        self.assertEqual(self.reports(parent), [])
+        for seq in (1, 2):
+            parent.send(state(seq))
+            server.step(0)
+            self.assertEqual(self.reports(parent), [dict(event='ack', seq=seq, home_silent=1)])
+        replaced = self.searching(helper)
+        self.assertTrue(home.closing)
+        self.now[0] += 3.01
+        self.assertEqual(self.round(server), [silent_line(2)])
+        self.assertEqual(self.reports(parent), [dict(event='ack', seq=2, home_silent=2)])
+        self.assertFalse(replaced.closing)
+
+    def test_a_helper_with_no_state_yet_sends_the_count_with_its_first_ack(self):
+        server, parent = self.server(initial_seq=0)
+        helper = server.helper
+        self.searching(helper)
+        self.now[0] += 3.01
+        self.assertEqual(self.round(server), [silent_line(1)])
+        self.assertEqual(helper.home_silent, 1)
+        self.assertEqual(self.reports(parent), [])
+        parent.send(state(1))
+        server.step(0)
+        self.assertEqual(self.reports(parent), [dict(event='ack', seq=1, home_silent=1)])
+
+
+class NoticeTest(StatusServerBase):
+    @staticmethod
+    def texts(conn):
+        return [event['text'] for event in conn.events('notice')]
+
+    def test_a_notice_goes_at_once_only_to_views_holding_notices(self):
+        helper = self.start()
+        home = self.home(helper)
+        other, _ = self.view13(helper, 'other', ('views', 'notices'))
+        plain, _ = self.view13(helper, 'plain', ('views', 'view_alive'))
+        laptop = self.view(helper)
+        desktop = self.desktop(helper, offers=DESKTOP_OFFERS + ['notices', 'notice'])
+        with self.assertLogs(shell.LOG, 'INFO') as logs:
+            helper.notice(NOTICE)
+        self.assertEqual(logs.output, ['INFO:aresos-shell:a notice from the supervisor went to 2 view(s)'])
+        for conn in (home, other):
+            self.assertEqual(conn.events('notice')[-1], dict(protocol='aresos-shell/1.3', id=f'e-{conn.event_number}',
+                                                             event='notice', text=NOTICE))
+            self.assertEqual(self.texts(conn), [NOTICE])
+        for conn in (plain, laptop, desktop):
+            helper.emit_to(conn, 'notice', text=NOTICE)
+            self.assertEqual(conn.events('notice'), [])
+
+    def test_the_newest_notice_waits_90_s_for_connections_that_gain_notices_after_it_once_each(self):
+        helper = self.start()
+        before = self.home(helper)
+        helper.notice('An older line.')
+        self.now[0] += 1
+        helper.notice(NOTICE)
+        at = self.clock()
+        self.assertEqual(self.texts(before), ['An older line.', NOTICE])
+        later = self.home(helper)
+        self.assertTrue(before.closing)
+        self.assertEqual(self.texts(later), [NOTICE])
+        plain, _ = self.view13(helper, 'plain', ('views',))
+        laptop = self.view(helper)
+        self.assertEqual((self.texts(plain), self.texts(laptop)), ([], []))
+        self.now[0] = at + shell.NOTICE_HOLD
+        last, _ = self.view13(helper, 'other', ('views', 'notices'))
+        self.assertEqual(self.texts(last), [NOTICE])
+        self.now[0] += 0.01
+        gone, _ = self.view13(helper, 'other', ('views', 'notices'))
+        self.assertEqual(self.texts(gone), [])
+        self.assertIsNone(helper.held_notice)
+        # Each connection had it once.
+        self.assertEqual((self.texts(later), self.texts(last)), ([NOTICE], [NOTICE]))
+
+    def test_notices_in_the_drain_are_taken_in_order_and_never_for_a_state_or_windows(self):
+        server, parent = self.server()
+        helper = server.helper
+        home = self.home(helper)
+        request = 'd' * 32
+        with self.assertLogs(shell.LOG, 'INFO') as logs:
+            for packet in (state(1), json.dumps(dict(op='notice', text='First.')).encode(),
+                           json.dumps(dict(op='notice', text='')).encode(), f'windows {request}'.encode(),
+                           json.dumps(dict(op='notice', text=NOTICE, seq=9)).encode(), state(2, 'view')):
+                parent.send(packet)
+            server.step(0)
+        self.assertEqual(self.texts(home), ['First.', NOTICE])
+        self.assertIn('WARNING:aresos-shell:malformed status packet (invalid notice text)', logs.output)
+        self.assertEqual(helper.held_notice, (NOTICE, self.clock()))
+        self.assertEqual((server.seq, helper.supervisor_search), (2, 'view'))
+        reports = []
+        while select.select([parent], [], [], 0)[0]:
+            reports.append(json.loads(parent.recv(8192)))
+        self.assertEqual([report for report in reports if report['event'] == 'ack'], [dict(event='ack', seq=2)])
+        self.assertEqual([report.get('request') for report in reports if report['event'] == 'windows'], [request])
+        self.assertFalse(any('First.' in line or NOTICE in line for line in logs.output))
 
 
 if __name__ == '__main__':
