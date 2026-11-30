@@ -288,3 +288,116 @@ None.
 - **Runner versions:** that the runner's gh is newer than mid-2023, which is near certain for a 2026 image.
 - **The job timeout:** that `always()` steps may not run after a job-level timeout (N4).
 - **The checks run:** that `test_toolchain_mirror` behaves on a runner as on the laptop. The checks run shows it.
+
+## Re-check of the fix round (`c5a7b1ff..18e6f133`)
+
+Same reviewer, same rules, 2026-11-30 at about 15:35 CET. I read every changed line in `os/ci`, both workflows,
+the tests and the rebind row.
+
+### Verdict: SAFE (the fixes), no must-fix
+
+**The final-head runs hadn't finished when I wrote this:** checks 46439115002 and fill 46439147359 were both in
+progress. The merge gate is unchanged: those two runs, then `check_build=build` taking the mirror route.
+
+**What earlier runs show:**
+- **Checks run 46426847124 (bffb51cb):** green, 2825 tests OK, `test_toolchain_mirror` included.
+- **First fill 46426930440:**
+  - Its network install passed on a real runner: the pins on apt's lists, the index-target check, the candidate check
+    and `--error-on=any`. That was before `arch=amd64`.
+  - Its mirror proof then failed at `update`, and the mirror upload step was skipped. It failed closed, as designed.
+
+### A correction to my check 5
+
+I called the uncompressed-only `file:` mirror "right by source". That was wrong.
+- apt asks for `Packages.xz`, and the `file` method answers with the uncompressed file as its alternative.
+- apt then compares that file with the `.xz` hash and reports "Hash Sum mismatch". The first fill's log shows exactly
+  this.
+- The compression fallback I relied on only runs when a file is missing, not when the alternative is served.
+
+### Each fix
+
+- **S1 (e51d4e27):**
+  - Any `Exception` from the readers, the manifest or the pins now refuses that candidate. It removes the attempt
+    and tries the next one. `KeyboardInterrupt` and `SystemExit` still stop the step.
+  - The reason names the error type. Both of my inputs are now tests (`LZMAError`, `RecursionError`), with a good
+    candidate behind them.
+  - Done, no new harm.
+- **N8 (2aa5a017), `arch=amd64` on every line, both routes:**
+  - In apt 2.7.14 the option yields `{amd64, implicit:all}` (`debmetaindex.cc` `parsePlusMinusArchOptions`).
+  - The Sources key has no architecture variable, so a `deb-src` line still makes exactly one Sources target
+    (`GetIndexTargetsFor`). The index-target check still sees `Packages Sources`.
+  - Done. The final-head fill is its first runner test.
+- **N6 (056074ff):**
+  - `install_tools` first removes `evidence/toolchain-mirror-*` and `toolchain-route.txt`.
+  - In the fill nothing of its own is lost: step 1 only copies mirror evidence on its exit path, and the fill writes
+    its mirror evidence after the network install.
+  - Done.
+- **N3 (5a9607b4):**
+  - A failed later download keeps the candidates already downloaded, stops there, and records `incomplete`. A failed
+    first download is still `status=error`.
+  - If every downloaded candidate is refused, the route line says the set was incomplete.
+  - Done, honest.
+- **S2, N4, N9 (fa17478c):**
+  - The four gates exclude `toolchain-cache`. A test runs every other input with `check_build=toolchain-cache` and
+    expects only the fill.
+  - The step limit is 270, and the comment says 90 days.
+  - Done.
+- **The rebind row (593d6caf):**
+  - Replaying `rebind.changed()` on a scratch copy of 18e6f133 gives exactly the 9 listed rows, and each sha256
+    equals the file at 18e6f133.
+  - 60efa6ad and 18e6f133 touch no bound file.
+
+### The compressed indexes (60efa6ad)
+
+**How a `.xz` enters the mirror (fill only):**
+1. `compressed_indexes` reads the network route's lists and checks the three pins. It takes each index's `.xz`
+   sha256 from the pinned InRelease, and refuses if one isn't named.
+2. `apt-helper download-file URI DEST SHA256:<that hash>` downloads it. In apt 2.7.14 (`cmdline/apt-helper.cc`
+   `DoDownloadFile`), the third argument becomes the expected hash of a checked `pkgAcqFile`. A mismatch keeps no file
+   and fails the call.
+3. `build` hashes each `.xz` again after copying it into the mirror, against the pinned InRelease. It refuses a
+   missing file or a symlink.
+4. The uncompressed lists that place the pool files are still checked against InRelease first.
+
+So every `.xz` is checked twice before it enters the mirror.
+
+**Consumers:**
+- **Mirror route:** apt checks the `.xz` against its own InRelease hash before decompressing it
+  (`pkgAcqIndex::GetMetaKey`, `acquire-item.cc:553-558`). The first fill's log shows that check. apt then checks the
+  uncompressed result as well, so nothing unchecked is decompressed or used. The strict reader, the manifest and the
+  pins come first, as before.
+- **Network route:** unchanged; it never uses the `.xz` path.
+
+**The negative proof:** `packages-byte` now flips a byte of the largest `Packages.xz`, which apt refuses at
+`update`.
+
+**`FORMAT` 2:** the new name; no format-1 artifact exists (I checked the API: 0 artifacts with the format-1 name).
+
+**The `indexes` mode can't be reached from a release job:**
+- Release jobs run `bash os/ci/install-tools.sh` with no arguments, and only `indexes/3` reaches the mode
+  (`install-tools.sh:271`). No environment variable selects it.
+- Its only caller is `toolchain-fill.sh:75`, after the `renew` exit, so only the fill job reaches it.
+- Even if it were reached, it only downloads hash-checked files into a new directory.
+
+### Notes on the fix round (low harm)
+
+- **R1. The patience restarts in each process.** `indexes` runs in a new `install-tools.sh` process, so its
+  240-minute `ARESOS_APT_PATIENCE` deadline starts again after the network install's.
+  - The step limit (270) remains the real bound, and the evidence upload still fits in the job's 300.
+  - "The patience ends inside the step limit" holds per process, not in total.
+  - If wanted: pass one absolute deadline down to both processes.
+- **R2. The fill now downloads the indexes twice.** It fetches about 15 more files, roughly 25 MB, after the install
+  (the lists keep only the uncompressed form). At 44 kB/s that is about 10 minutes.
+- **R3. Still open from review 1:** N1 (extra inert files ride along through a renewal) and N7 (don't dispatch the
+  fill on a release branch with a titled ledger).
+
+### Tests at 18e6f133
+
+All OK:
+- `test_toolchain_mirror`: 43 tests;
+- `test_release27`: 41;
+- `test_release28`: 94;
+- `test_ci_api_permissions`: 4.
+
+I ran each module on its own with `ARESOS_MODEL_SCOPE=slice` and without `REHEARSAL_PACKAGE`. The tree stayed clean
+apart from this file.
