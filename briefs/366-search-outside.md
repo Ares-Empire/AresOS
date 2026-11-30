@@ -8,7 +8,9 @@ Its must-still-work row is `:1205`. The design is section 8, "Search" and "Super
 case.
 
 **Status:** drafted Monday 2026-11-30 by a fresh Claude Opus agent for `linux-hub`, which leads it. `linux-aresos`'s
-answer on 23c's Super step (2026-11-30) is folded in: this package carries that step as its first step.
+answer on 23c's Super step (2026-11-30) is folded in: this package carries that step as its first step. The lead's
+answers to the draft's questions are under "Decided by the lead". Reads by `linux-aresos` (parts A, C, D and G) and
+`linux-desktop` (parts E and F), and one fresh Claude Opus review, come before the build.
 **Leads.** `linux-hub` leads the brief and owns the helper's and the view's parts. `linux-desktop` builds the surfaces
 (part F, step 4). `linux-aresos` owns `aresos-desktop` and `rc.xml` and reads every diff that touches them before merge.
 **Builder:** one fresh builder per step. Codex `gpt-6.2-sol` at `high`, the workhorse, for rules, a small protocol and
@@ -538,22 +540,31 @@ reason. For this package, real harm is:
 - any change to what the mod's search, the old laptop home or a 1.2 or 1.3 view does today;
 - a test that touches the laptop's user manager or the owner's session.
 
-## Questions for the lead
+## Decided by the lead (2026-11-30)
 
-1. **The state packet's `search` field, and Super off in STOPPING** (part A; differs 3 and 4). `linux-aresos` asked for no
-   world activation in STARTING, RECOVERY and STOPPING but did not say how the helper learns the state. *Recommended:*
-   the field as written, and no route at all in STOPPING. `linux-aresos` confirms both in its read of step 1.
-2. **No `shell_focus` reasons `view` and `view_closed` in 6** (differs 6). *Recommended:* leave them out. They come back
-   with a package that changes the mod and tests its reaction.
-3. **The way back after Escape** (part B). It holds focus reports back for up to a second in the helper's focus code.
-   *Recommended:* build it, at `xhigh`. Without it, Escape over the world hands the keyboard to any window above the world.
-4. **The first notice** (part D): the beat's end. *Recommended:* keep it; it is the pipe's one real use in 6 and tells him
-   why the search vanished. Dropping it leaves the packet unused until package 7.
-5. **The look of the search and the toast.** No COMPONENTS.md piece exists for either. *Recommended:* `linux-desktop`
-   draws both from the frame package's A kit in step 4, with screenshots, and writes the COMPONENTS rows with package 4's
-   bar piece.
-6. **The VM check in IN_WORLD** (part G). *Recommended:* try it in step 5 within the step's budget; the SETUP check with a
-   real Super key is the one that must pass.
+The draft's six questions, answered by `linux-hub` after checking the two claims they rest on.
+
+1. **The state packet's `search` field, and no route in STOPPING: yes, as written** (part A; differs 3 and 4). The
+   existing `world` field cannot carry it: `helper_state` reports `awake` while the game runs and is ready
+   (`aresos-desktop:2099-2100`), and that holds through a planned stop's save. `linux-aresos` confirms both in its read
+   of step 1.
+2. **No `shell_focus` reasons `view` and `view_closed` in 6: leave them out** (differs 6). They come back with a package
+   that changes the mod and tests its reaction.
+3. **The way back after Escape: build it, at `xhigh`** (part B). It is needed, not a nicety: the world maps with
+   `ToggleAlwaysOnBottom` (`rc.xml:53`, package 40), so an app window stays above the world even while the world holds
+   the keyboard, and labwc alone would hand the keyboard to that app when the search goes. Step 4's rig and step 5's
+   end-to-end check each include the world-at-the-bottom case: a stand-in world window with that rule, a part-screen
+   window above it, the world holding the keyboard, Super, Escape, and the world holds the keyboard again.
+4. **The first notice, the beat's end: keep it** (part D).
+5. **The look of the search and the toast:** `linux-desktop` draws both from the frame package's A kit in step 4, with
+   screenshots for its own read, and writes the COMPONENTS rows with package 4's bar piece. It picks step 4's builder
+   (CLAUDE.md puts design work on Fable agents; that call is `linux-desktop`'s, after `mac-capacity`'s go).
+6. **The VM check in IN_WORLD: try it in step 5** within the step's budget. The SETUP check with a real Super key is the
+   one that must pass; a missed IN_WORLD check goes under PLAN-GAP with the reason.
+
+**Codex's allowance.** Steps 1, 2, 3 and 5 are Codex's at the efforts above while the allowance lasts (it must reach
+Saturday 5 December). If the lead sees it run short, a step goes to a fresh Claude Opus builder with the same brief and
+step text instead; the step's PROGRESS.md and commits make the switch clean.
 
 ## After the merge
 
