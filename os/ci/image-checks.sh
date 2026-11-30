@@ -913,7 +913,7 @@ for directory in "$home_modules" "$home_package"; do
     test "$(LC_ALL=C stat -c '%F %U:%G %a' "$directory")" = 'directory root:root 755'
 done
 test "$(LC_ALL=C ls -A "$home_modules")" = aresos_home
-home_files=(__init__.py finder.py helper.py look.py paint.py pictures.py process.py surfaces.py town.py)
+home_files=(__init__.py finder.py helper.py look.py paint.py pictures.py process.py search.py surfaces.py town.py)
 test "$(LC_ALL=C ls -A "$home_package")" = "$(printf '%s\n' "${home_files[@]}")"
 for module in "${home_files[@]}"; do
     test "$(LC_ALL=C stat -c '%F %U:%G %a' "$home_package/$module")" = 'regular file root:root 644'
@@ -922,7 +922,7 @@ test ! -e /usr/libexec/__pycache__
 test ! -L /usr/libexec/__pycache__
 test "$(LC_ALL=C stat -c '%F %U:%G %a' "$home_entry")" = 'regular file root:root 755'
 test "$(LC_ALL=C stat -c '%F %U:%G %a' "$native_home_entry")" = 'regular file root:root 755'
-pass 'both home entries and the nine package files have the expected paths, ownership and modes, with no bytecode cache'
+pass 'both home entries and the ten package files have the expected paths, ownership and modes, with no bytecode cache'
 # Package 53f: the laptop home draws natively. Load the program's own load_gui() without a display, as the cover's
 # check does: GTK 4, Pango and Cairo as ares, with the Cairo renderer and no GPU device asked for.
 test -x /usr/libexec/aresos-laptop-home
@@ -982,14 +982,18 @@ assert gui.layer.get_major_version() >= 1
 package = Path('/usr/lib/aresos-home/aresos_home')
 loaded = {name: module for name, module in sys.modules.items()
           if name == 'aresos_home' or name.startswith('aresos_home.')}
-assert not ({'aresos_home.town', 'aresos_home.paint', 'aresos_home.finder'} & loaded.keys()), sorted(loaded)
+# Package 366: the search's model ranks with the finder; the town and its painter stay the laptop home's alone.
+expected = {'aresos_home', *(f'aresos_home.{name}'
+                            for name in ('finder', 'helper', 'look', 'pictures', 'process', 'search', 'surfaces'))}
+assert loaded.keys() == expected, sorted(loaded)
+assert not ({'aresos_home.town', 'aresos_home.paint'} & loaded.keys()), sorted(loaded)
 for name, module in loaded.items():
     assert Path(module.__file__).resolve().parent == package, (name, module.__file__)
 print('NATIVE_HOME_IMPORTS', *sorted(loaded))
 print('NATIVE_HOME_GTK', gui.Gtk.get_major_version(), gui.Gtk.get_minor_version(), 'cairo',
       'gtk4-layer-shell', gui.layer.get_major_version(), gui.layer.get_minor_version(), gui.layer.get_micro_version())
 NATIVE_HOME_IMPORTS
-pass 'the native home loads its own package, GTK 4 and Gtk4LayerShell as ares with the Cairo renderer'
+pass 'the native home loads its own package with the finder and the search but not the town, GTK 4 and Gtk4LayerShell as ares with the Cairo renderer'
 (
     cd /
     decoy=$(mktemp -d /tmp/laptop-home-decoy.XXXXXX)
