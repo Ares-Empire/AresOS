@@ -217,6 +217,11 @@ HELPER = textwrap.dedent('''\
         with (control / f'helper-state.{pid}').open('a') as output:
             print(json.dumps(dict(event, at=time.monotonic())), file=output)
 
+    def silent():
+        # Package 366: the count the control file `home-silent` names goes on every ack, as the real helper's does.
+        value = read(control / 'home-silent')
+        return {} if value is None else {'home_silent': int(value)}
+
     fd = int(os.environ['ARESOS_SHELL_STATUS_FD'])
     os.set_blocking(fd, False)
     def send(message):
@@ -270,6 +275,9 @@ HELPER = textwrap.dedent('''\
                     send(dict(report, request=packet.decode().split()[1]))
                 continue
             state = json.loads(packet)
+            if state.get('op') == 'notice':
+                record(notice=state['text'])
+                continue
             previous_nonce = launch['nonce'] if launch is not None else None
             launch = state['launch']
             if launch is not None:
@@ -291,7 +299,7 @@ HELPER = textwrap.dedent('''\
                 record(dropped_ack=state['seq'])
                 break
             elif start != 'never' and mode not in ('silent', 'ignore-term'):
-                if send(dict(event='ack', seq=state['seq'])):
+                if send(dict(event='ack', seq=state['seq'], **silent())):
                     record(ack=state['seq'])
         if not dropped.exists() and launch is not None and start != 'never' and mode not in ('silent', 'ignore-term'):
             send(dict(event='world_ready', world='AresHub'))
@@ -718,6 +726,36 @@ class GuardianLoopTest(base.Base):
         self.process.terminate()
         self.process.wait(5)
         self.assertTrue(self.mine(second), 'closing the supervisor must leave the home running')
+
+    def test_a_silent_native_search_ends_the_launched_home_once_through_home_ended(self):
+        # Package 366, step 2b, on the real path: the stand-in helper's acks carry home_silent 1 from now on.
+        (self.control / 'home-enabled').touch()
+        self.start(HOME_SCOPE_WAIT=0.25)
+        self.wait(self.native_homes)
+        first, _ = self.native_homes()[0]
+        self.assertTrue(self.mine(first))
+        helper = self.first_helper()
+        silent_at = time.monotonic()
+        (self.control / 'home-silent').write_text('1')
+        self.wait(lambda: len(self.native_homes()) == 2, timeout=10)
+        second, started = self.native_homes()[1]
+        self.assertFalse(self.mine(first))
+        self.assertGreaterEqual(started - silent_at, 2.0)
+        log = self.log()
+        self.assertEqual(log.count('the native search went silent; sent the native home SIGKILL'), 1)
+        self.assertEqual(log.count('the native home ended'), 1)
+        self.assertEqual(log.count('the native home ended (signal 9); retry in 2 s'), 1)
+        self.assertEqual([row['notice'] for row in self.helper_events(helper) if 'notice' in row],
+                         ['The search stopped responding, so it was restarted.'])
+        # A repeated value does nothing: two more acks carry the same 1, and the fresh home lives on.
+        self.wait(lambda: sum('ack' in row and row['at'] > started for row in self.helper_events(helper)) >= 2,
+                  timeout=5)
+        self.assertTrue(self.mine(second))
+        self.assertEqual(len(self.native_homes()), 2)
+        log = self.log()
+        self.assertEqual(log.count('the native search went silent'), 1)
+        self.assertEqual(log.count('the native home ended'), 1)
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
 
     def test_a_replacement_adopts_the_native_home_then_rotates_it_for_a_changed_token(self):
         (self.control / 'home-enabled').touch()

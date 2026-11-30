@@ -184,6 +184,8 @@ class FakeRunner:
         self.home_watched = set()
         self.home_closed = []
         self.home_signals = []
+        # The notice packets the supervisor sent the helper (package 366).
+        self.notices = []
 
     def start_home_step(self, step, command, env):
         child = FakeHomeChild(100 + len(self.home_steps))
@@ -259,6 +261,9 @@ class FakeRunner:
 
     def send_helper(self, packet):
         state = json.loads(packet)
+        if state.get('op') == 'notice':
+            self.notices.append(state)
+            return True
         self.helper_packets[-1].append(state)
         if self.ack_helper and self.on_status is not None:
             self.on_status(dict(event='ack', seq=state['seq']))
@@ -3038,7 +3043,7 @@ class HelperTest(Base):
         process.wait.assert_not_called()
 
 
-class NativeHomeTest(Base):
+class NativeHomeBase(Base):
     GROUP = '/fixture/aresos.slice/aresos-home.scope'
     HOME_PID, LABWC_PID = 403, 402
 
@@ -3087,6 +3092,8 @@ class NativeHomeTest(Base):
         self.assertFalse(any(value and value in logs for value in (sup.view_token, nonce)),
                          'native home logged a credential')
 
+
+class NativeHomeTest(NativeHomeBase):
     def test_start_orders_the_query_and_only_its_result_launches_a_home(self):
         order = []
         for method, label in ((self.runner.start_helper, 'helper'), (self.runner.watch_labwc, 'labwc'),
@@ -3501,6 +3508,185 @@ class NativeHomeTest(Base):
                 self.assertFalse('private fixture data' in str(self.log.mock_calls),
                                  'native home logged an exception message')
                 self.assert_logs_clean(sup)
+
+
+class SilentHomeTest(NativeHomeBase):
+    """Package 366, step 2b: the helper's home_silent ends the home the supervisor watches, once per higher value."""
+    NOTICE = dict(op='notice', text='The search stopped responding, so it was restarted.')
+
+    def silent(self, sup, value):
+        sup.on_helper_status(dict(event='ack', seq=sup.helper_seq, home_silent=value))
+
+    def launched(self, sup):
+        """Answer the query that runs now with no active scope: the launched home's child."""
+        self.runner.home_group = None
+        self.answer(sup)
+        self.assertEqual(sup.home_step, 'launch')
+        return sup.home_child
+
+    def not_ended(self, busy):
+        return mock.call('the native search went silent; the home is not ended (%s)', busy)
+
+    def test_a_higher_value_ends_a_launched_home_through_its_popen_once(self):
+        sup = self.start()
+        child = self.launched(sup)
+        self.log.reset_mock()
+        self.silent(sup, 1)
+        self.assertTrue(child.killed)
+        self.assertEqual(self.log.warning.call_args_list,
+                         [mock.call('the native search went silent; %s', 'sent the native home SIGKILL')])
+        self.assertEqual(self.runner.notices, [self.NOTICE])
+        # Through the Popen it holds: no scope command, no pidfd signal, and nothing counted before the end lands.
+        self.assertEqual((self.steps(), self.runner.home_signals, sup.home_ends), (['query', 'launch'], [], 0))
+        child.killed = False
+        for value in (1, 0):
+            self.silent(sup, value)
+        self.assertFalse(child.killed)
+        self.assertEqual(len(self.runner.notices), 1)
+        child.code = -KILL
+        self.log.reset_mock()
+        sup.on_home_child(child, -KILL)
+        self.assertEqual((sup.home_ends, sup.home_due), (1, self.now[0] + 2))
+        self.assertEqual(self.log.warning.call_args_list,
+                         [mock.call('the native home %s; retry in %g s', 'ended (signal 9)', 2.0)])
+        # The fresh home: the value already used does nothing; the next higher one ends it, with the next wait.
+        self.advance(2)
+        sup.tick()
+        second = self.launched(sup)
+        self.silent(sup, 1)
+        self.assertFalse(second.killed)
+        self.silent(sup, 2)
+        self.assertTrue(second.killed)
+        sup.on_home_child(second, -KILL)
+        self.assertEqual((sup.home_ends, sup.home_due), (2, self.now[0] + 10))
+        self.assertEqual(len(self.runner.notices), 2)
+        self.assert_logs_clean(sup)
+
+    def test_a_higher_value_ends_an_adopted_home_through_its_pidfd_once(self):
+        sup = self.start()
+        self.active_scope(sup)
+        self.answer(sup)
+        self.assertEqual(self.runner.home_watched, {self.HOME_PID})
+        self.silent(sup, 1)
+        self.assertEqual(self.runner.home_signals, [(self.HOME_PID, KILL)])
+        self.assertEqual(self.runner.notices, [self.NOTICE])
+        self.silent(sup, 1)
+        self.assertEqual(self.runner.home_signals, [(self.HOME_PID, KILL)])
+        self.assertEqual(self.steps(), ['query'])
+        sup.on_home_pidfd(self.HOME_PID)
+        self.assertEqual((sup.home_ends, sup.home_due), (1, self.now[0] + 2))
+        self.assertEqual(self.runner.home_watched, set())
+        self.assert_logs_clean(sup)
+
+    def test_a_home_already_gone_or_a_failed_signal_adds_no_second_end(self):
+        for fault in (ProcessLookupError, PermissionError):
+            with self.subTest(fault=fault.__name__):
+                sup = self.start(FakeRunner())
+                self.active_scope(sup)
+                self.answer(sup)
+                self.log.reset_mock()
+                with mock.patch.object(self.runner, 'signal_home', side_effect=fault):
+                    self.silent(sup, 1)
+                self.assertEqual(sup.home_pidfd, self.HOME_PID)
+                self.assertEqual(sup.home_ends, 0)
+                gone = fault is ProcessLookupError
+                self.assertEqual(self.runner.notices, [self.NOTICE] if gone else [])
+                self.assertEqual(self.log.warning.call_args_list, [mock.call(
+                    'the native search went silent; %s', 'the native home had ended already') if gone else mock.call(
+                    'the native search went silent; SIGKILL to the home failed (%s)', 'PermissionError')])
+
+    def test_a_value_seen_while_it_cannot_act_only_logs_and_never_ends_the_next_home(self):
+        for case in ('query', 'kill', 'rotation', 'none'):
+            with self.subTest(case=case):
+                sup = self.start(FakeRunner())
+                if case in ('kill', 'rotation'):
+                    self.active_scope(sup)
+                    if case == 'kill':
+                        self.runner.home_members.append(404)
+                    else:
+                        self.runner.home_token = None
+                    self.answer(sup)
+                elif case == 'none':
+                    self.answer(sup, 1)
+                    self.answer(sup, 1)
+                self.log.reset_mock()
+                signals = list(self.runner.home_signals)
+                self.silent(sup, 1)
+                busy = {'query': 'a scope query runs', 'kill': 'a scope kill runs', 'rotation': 'a rotation runs',
+                        'none': 'no home is watched'}[case]
+                self.assertEqual(self.log.warning.call_args_list, [self.not_ended(busy)])
+                self.assertEqual(self.runner.home_signals, signals)
+                self.assertFalse(any(child.killed for *_, child in self.runner.home_steps))
+                self.assertEqual(self.runner.notices, [])
+                # The step ends as it would have, and the home after it is never ended by that value.
+                if case == 'kill':
+                    self.answer(sup, 1)
+                elif case == 'rotation':
+                    self.advance(desktop.HOME_KILL_WAIT)
+                    sup.tick()
+                    sup.on_home_pidfd(self.HOME_PID)
+                if case != 'query':
+                    self.advance(sup.home_due - self.now[0])
+                    sup.tick()
+                child = self.launched(sup)
+                self.silent(sup, 1)
+                self.assertFalse(child.killed)
+                self.assertEqual(self.runner.notices, [])
+                self.silent(sup, 2)
+                self.assertTrue(child.killed)
+                self.assertEqual(self.runner.notices, [self.NOTICE])
+
+    def test_a_malformed_value_logs_once_and_the_acks_seq_still_counts(self):
+        sup = self.start()
+        child = self.launched(sup)
+        self.runner.ack_helper = False
+        for value in ('1', 1.0, True, -1, None, [1], {'k': 1}):
+            with self.subTest(value=value):
+                sup.sync_helper(first=True)
+                self.assertLess(sup.helper_acked, sup.helper_seq)
+                self.log.reset_mock()
+                self.silent(sup, value)
+                self.assertEqual(self.log.warning.call_args_list,
+                                 [mock.call('ignored a malformed home_silent from the app helper')])
+                self.assertEqual(sup.helper_acked, sup.helper_seq)
+                self.assertIsNone(sup.helper_waiting)
+        self.assertFalse(child.killed)
+        self.assertEqual((sup.helper_silent, self.runner.notices), (0, []))
+        # From a helper that is gone, nothing is read.
+        self.runner.helper_alive = False
+        self.silent(sup, 5)
+        self.assertEqual(sup.helper_silent, 0)
+        self.assertFalse(child.killed)
+
+    def test_the_count_starts_again_with_each_new_helper(self):
+        sup = self.start()
+        first = self.launched(sup)
+        self.silent(sup, 3)
+        self.assertTrue(first.killed)
+        sup.on_home_child(first, -KILL)
+        self.advance(2)
+        sup.tick()
+        second = self.launched(sup)
+        sup.start_helper()
+        self.assertEqual(sup.helper_silent, 0)
+        self.silent(sup, 1)
+        self.assertTrue(second.killed)
+        self.assertEqual(len(self.runner.notices), 2)
+
+    def test_it_applies_in_every_state_and_stopping_holds_the_restart(self):
+        for state in (desktop.SETUP, desktop.STARTING, desktop.IN_WORLD, desktop.AUTH_REQUIRED, desktop.RECOVERY,
+                      desktop.STOPPING):
+            with self.subTest(state=state):
+                sup = self.start(FakeRunner())
+                child = self.launched(sup)
+                sup.state = state
+                self.log.reset_mock()
+                self.silent(sup, 1)
+                self.assertTrue(child.killed)
+                self.assertEqual(self.runner.notices, [self.NOTICE])
+                sup.on_home_child(child, -KILL)
+                self.assertEqual(sup.home_ends, 1)
+                self.assertEqual(self.retries_logged(), (0, 1) if state == desktop.STOPPING else (1, 0))
 
 
 class CoverTest(Base):
