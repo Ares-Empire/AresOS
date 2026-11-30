@@ -134,6 +134,29 @@ class AuthenticationTest(ViewBase):
                 self.assertEqual(self.call(helper, view, 'view_focus', **fields)['error'], 'malformed')
         self.assertFalse(view.focused)
 
+    def test_a_1_2_view_gets_nothing_of_the_native_search(self):
+        # Package 366: search_view, view_alive and notices are 1.3 grants. A 1.2 view, also one named home that asks
+        # for all of them, gets the reply it gets today, no search_requested, and view_alive stays invalid_state.
+        for name in ('laptop-home', 'home'):
+            with self.subTest(view=name):
+                helper = self.start()
+                plain, asking = Conn(), Conn()
+                replies = []
+                for conn, more in ((plain, []), (asking, ['search_view', 'view_alive', 'notices'])):
+                    helper.connected(conn)
+                    hello = example('view-hello-request')
+                    replies.append(self.send(helper, conn, dict(hello, view=name,
+                                                                capabilities=hello['capabilities'] + more)))
+                self.assertEqual(replies[0], replies[1])
+                self.assertTrue({'search_view', 'view_alive', 'notices'}.isdisjoint(replies[1]['capabilities']))
+                self.assertEqual(self.call(helper, asking, 'view_alive')['error'], 'invalid_state')
+                helper.search()
+                helper.emit_to(asking, 'search_requested')
+                self.assertEqual(asking.events('search_requested'), [])
+                # Its view_focus is today's request, whatever else it carries.
+                self.assertTrue(self.call(helper, asking, 'view_focus', focused=True, surface='search')['ok'])
+                self.assertEqual((asking.focused, asking.focus_surface), (True, None))
+
     def test_only_desktop_launches_cancel_a_pending_return(self):
         helper = self.start(tracked=True)
         desktop, view = self.desktop(helper), self.view(helper)

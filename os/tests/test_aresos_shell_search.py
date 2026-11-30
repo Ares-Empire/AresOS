@@ -882,5 +882,444 @@ class ScreenHintTest(SearchBase):
         self.assertEqual(self.popen.call_count, 1)
 
 
+# Package 366, step 2a: the native search's grants and Super's routes.
+HOME_ASKS = ('views', 'search_view', 'view_alive', 'notices')
+NATIVE_LINES = ('Super: asked the native search', 'Super: the native search has the keyboard',
+                'Super: the native search did not answer within 1 s', 'Super: the native search closed')
+
+
+class NativeBase(SearchBase):
+    def setUp(self):
+        super().setUp()
+        # The module quiets the helper's log; these tests read what it says.
+        logging = mock.patch.object(shell.LOG, 'disabled', False)
+        logging.start()
+        self.addCleanup(logging.stop)
+
+    def view13(self, helper, name='home', capabilities=HOME_ASKS, minor=3, **fields):
+        conn = Conn()
+        helper.connected(conn)
+        reply = self.send(helper, conn, dict(example('view-hello-request'), protocol=f'aresos-shell/1.{minor}',
+                                             minor=minor, view=name, capabilities=list(capabilities), **fields))
+        return conn, reply
+
+    def home(self, helper, **options):
+        conn, reply = self.view13(helper, **options)
+        self.assertTrue(reply['ok'], reply)
+        self.assertIn('search_view', reply['capabilities'])
+        return conn
+
+    def focus(self, helper, conn, focused, surface=None, request_id='f-1'):
+        fields = {} if surface is None else {'surface': surface}
+        return self.send(helper, conn, dict(protocol=f'aresos-shell/1.{conn.minor}', id=request_id, op='view_focus',
+                                            focused=focused, **fields))
+
+    def alive(self, helper, conn, request_id='a-1'):
+        return self.send(helper, conn, dict(protocol=f'aresos-shell/1.{conn.minor}', id=request_id, op='view_alive'))
+
+    def native(self, **options):
+        """A ready world that holds the keyboard, its desktop, and the native home."""
+        helper, desktop = self.ready(**options)
+        return helper, desktop, self.home(helper)
+
+    def press(self, helper):
+        """One press of Super, past the coalescing of the last one."""
+        self.now[0] += shell.SEARCH_COALESCE + 0.01
+        with self.assertLogs(shell.LOG, 'DEBUG') as logs:
+            helper.search()
+        return [line.split(':', 2)[2] for line in logs.output]
+
+    def tick(self, helper):
+        with self.assertLogs(shell.LOG, 'DEBUG') as logs:
+            shell.LOG.debug('tick')
+            helper.tick()
+        return [line.split(':', 2)[2] for line in logs.output[1:]]
+
+    def world_search(self, desktop):
+        return self.activations, self.minimized, len(desktop.events('shell_search'))
+
+
+class NativeGrantTest(NativeBase):
+    def test_search_view_only_to_home_with_view_alive_and_the_others_only_to_13_views_that_ask(self):
+        cases = (
+            ('home', 3, HOME_ASKS, {'search_view', 'view_alive', 'notices'}),
+            ('home', 3, ('views', 'search_view', 'notices'), {'notices'}),
+            ('home', 3, ('views', 'search_view', 'view_alive'), {'search_view', 'view_alive'}),
+            ('home', 3, ('views', 'view_alive'), {'view_alive'}),
+            ('home', 3, ('views',), set()),
+            ('laptop-home', 3, HOME_ASKS, {'view_alive', 'notices'}),
+            ('home-2', 3, HOME_ASKS, {'view_alive', 'notices'}),
+            ('home', 2, HOME_ASKS, set()),
+        )
+        for tracked in (True, False):
+            for name, minor, asks, granted in cases:
+                with self.subTest(tracked=tracked, view=name, minor=minor, asks=asks):
+                    helper = self.start(tracked=tracked)
+                    conn, reply = self.view13(helper, name, asks, minor)
+                    self.assertTrue(reply['ok'], reply)
+                    self.assertEqual(set(reply['capabilities']) & {'search_view', 'view_alive', 'notices'}, granted)
+                    self.assertEqual(conn.granted, frozenset(reply['capabilities']))
+
+    def test_the_mod_gets_none_of_them_and_a_view_cannot_require_what_it_is_not_granted(self):
+        for minor in (1, 2, 3):
+            with self.subTest(minor=minor):
+                helper = self.start()
+                plain, extra = Conn(), Conn()
+                replies = []
+                for conn, more in ((plain, []), (extra, list(HOME_ASKS))):
+                    helper.connected(conn)
+                    replies.append(self.call(helper, conn, 'hello', major=1, minor=minor, instance=INSTANCE,
+                                             nonce=NONCE, capabilities=DESKTOP_OFFERS + more))
+                self.assertTrue(all(reply['ok'] for reply in replies), replies)
+                self.assertEqual(replies[0]['capabilities'], replies[1]['capabilities'])
+                self.assertTrue({'search_view', 'view_alive', 'notices'}.isdisjoint(replies[1]['capabilities']))
+        helper = self.start()
+        conn, reply = self.view13(helper, 'laptop-home', HOME_ASKS, requires=['views', 'search_view'])
+        self.assertEqual((reply['error'], reply['missing']), ('incompatible_version', ['search_view']))
+        self.assertTrue(conn.closing)
+
+    def test_view_alive_answers_only_its_holder_and_is_invalid_state_for_every_other_client(self):
+        helper = self.start()
+        holder = self.home(helper)
+        other13, _ = self.view13(helper, 'other', ('views',))
+        laptop = self.view(helper)
+        desktop = self.desktop(helper)
+        self.assertEqual(self.alive(helper, holder), dict(protocol='aresos-shell/1.3', id='a-1', ok=True))
+        self.assertEqual(holder.alive_at, self.clock())
+        for conn in (other13, laptop, desktop):
+            reply = self.alive(helper, conn)
+            self.assertEqual(reply['error'], 'invalid_state', reply)
+            self.assertFalse(conn.closing)
+        stranger = Conn()
+        helper.connected(stranger)
+        self.assertEqual(self.alive(helper, stranger)['error'], 'hello_required')
+        # A replaced holder is no longer the view: its beat is refused too.
+        replaced = holder
+        self.home(helper)
+        self.assertEqual(self.alive(helper, replaced)['error'], 'invalid_state')
+
+    def test_search_requested_reaches_only_the_holder(self):
+        helper, desktop = self.ready()
+        other, _ = self.view13(helper, 'other', HOME_ASKS)
+        laptop = self.view(helper)
+        homeless, _ = self.view13(helper, 'home', ('views', 'search_view'))
+        # homeless holds no search_view: Super takes route 2.
+        self.assertEqual(self.press(helper)[-1], 'Super: the search over the world')
+        self.assertEqual(len(desktop.events('shell_search')), 1)
+        holder = self.home(helper)
+        self.assertTrue(homeless.closing)
+        self.assertEqual(self.press(helper), ['Super: asked the native search'])
+        for conn in (desktop, other, laptop, homeless):
+            helper.emit_to(conn, 'search_requested')
+            self.assertEqual(conn.events('search_requested'), [])
+        self.assertEqual(holder.events('search_requested'), [dict(protocol='aresos-shell/1.3', id='e-2',
+                                                                  event='search_requested')])
+
+
+class NativeRouteTest(NativeBase):
+    def test_route_1_asks_the_native_search_and_touches_nothing(self):
+        helper, desktop, home = self.native()
+        focus = len(desktop.events('shell_focus'))
+        self.assertEqual(self.press(helper), ['Super: asked the native search'])
+        self.assertEqual(len(home.events('search_requested')), 1)
+        self.assertEqual(self.world_search(desktop), ([], [], 0))
+        self.assertEqual(len(desktop.events('shell_focus')), focus)
+        self.assertIsNone(helper.search_handoff)
+        self.assertEqual(helper.native_request.deadline, self.clock() + shell.NATIVE_SEARCH_WAIT)
+
+    def test_an_answer_in_time_ends_the_request(self):
+        helper, desktop, home = self.native()
+        self.press(helper)
+        self.now[0] += 0.9
+        with self.assertLogs(shell.LOG, 'INFO') as logs:
+            self.assertTrue(self.focus(helper, home, True, 'search')['ok'])
+        self.assertEqual(logs.output, ['INFO:aresos-shell:Super: the native search has the keyboard'])
+        self.assertIsNone(helper.native_request)
+        self.now[0] += 5
+        self.assertEqual(self.tick(helper), [])
+        self.assertEqual(self.world_search(desktop), ([], [], 0))
+
+    def test_an_answer_read_in_the_round_of_the_deadline_still_counts(self):
+        helper, desktop, home = self.native()
+        self.press(helper)
+        # The helper stalled past the deadline with the answer queued: Server.step reads before it ticks.
+        self.now[0] += 2
+        self.focus(helper, home, True, 'search')
+        self.assertEqual(self.tick(helper), [])
+        self.assertEqual(self.world_search(desktop), ([], [], 0))
+
+    def test_no_answer_within_a_second_goes_on_to_route_2(self):
+        helper, desktop, home = self.native()
+        self.press(helper)
+        deadline = helper.native_request.deadline
+        self.now[0] = deadline - 0.01
+        self.assertEqual(self.tick(helper), [])
+        self.now[0] = deadline
+        self.assertEqual(self.tick(helper), ['Super: the native search did not answer within 1 s',
+                                             'Super: the search over the world'])
+        self.assertEqual(self.world_search(desktop), ([1], [], 1))
+        self.assertIsNone(helper.native_request)
+        self.now[0] += 5
+        self.assertEqual(self.tick(helper), [])
+        self.assertEqual(self.world_search(desktop), ([1], [], 1))
+
+    def test_no_answer_goes_on_to_route_3_when_the_world_cannot_take_it(self):
+        cases = (('view', "the world's search is unavailable in this session state"),
+                 ('world', 'its world is not ready'))
+        for search, why in cases:
+            with self.subTest(search=search):
+                self.activations.clear()
+                helper = self.start()
+                desktop = self.desktop(helper, ready=search != 'world')
+                self.world(helper)
+                helper.apply_session_state(shell.SessionState(1, NONCE, False, 'awake', search))
+                home = self.home(helper)
+                self.assertEqual(self.press(helper), ['Super: asked the native search'])
+                self.now[0] += shell.NATIVE_SEARCH_WAIT
+                self.assertEqual(self.tick(helper), ['Super: the native search did not answer within 1 s',
+                                                     f'Super ignored: {why}'])
+                self.assertEqual(self.world_search(desktop), ([], [], 0))
+                self.assertEqual(len(home.events('search_requested')), 1)
+
+    def test_route_1_in_every_state_but_stopping_and_with_no_desktop_or_window_tracking(self):
+        for tracked in (True, False):
+            for search in ('view', 'world'):
+                with self.subTest(tracked=tracked, search=search):
+                    helper = self.start(tracked=tracked)
+                    helper.apply_session_state(shell.SessionState(1, None, False, 'starting', search))
+                    home = self.home(helper)
+                    self.assertEqual(self.press(helper), ['Super: asked the native search'])
+                    self.assertEqual(len(home.events('search_requested')), 1)
+
+    def test_stopping_asks_nothing_and_a_request_that_waits_into_a_stop_ends_with_nothing(self):
+        helper, desktop, home = self.native()
+        helper.apply_session_state(shell.SessionState(1, NONCE, False, 'awake', 'none'))
+        self.assertEqual(self.press(helper), ['Super ignored: AresOS is stopping'])
+        self.assertEqual(home.events('search_requested'), [])
+        helper.apply_session_state(shell.SessionState(2, NONCE, False, 'awake', 'world'))
+        self.press(helper)
+        helper.apply_session_state(shell.SessionState(3, NONCE, False, 'awake', 'none'))
+        self.now[0] += shell.NATIVE_SEARCH_WAIT
+        self.assertEqual(self.tick(helper), ['Super: the native search did not answer within 1 s',
+                                             'Super ignored: AresOS is stopping'])
+        self.assertEqual(self.world_search(desktop), ([], [], 0))
+
+    def test_a_view_that_leaves_or_is_replaced_goes_on_to_route_2_at_once(self):
+        for how in ('disconnected', 'replaced', 'closing'):
+            with self.subTest(how=how):
+                self.activations.clear()
+                helper, desktop, home = self.native()
+                self.press(helper)
+                if how == 'disconnected':
+                    helper.disconnected(home)
+                elif how == 'replaced':
+                    self.home(helper)
+                else:
+                    home.closing = True
+                self.assertEqual(self.tick(helper), ['Super: the native search did not answer within 1 s',
+                                                     'Super: the search over the world'])
+                self.assertEqual(self.world_search(desktop), ([1], [], 1))
+
+    def test_super_while_a_request_waits_does_nothing_more(self):
+        helper, desktop, home = self.native()
+        self.press(helper)
+        deadline = helper.native_request.deadline
+        self.assertEqual(self.press(helper),
+                         ['Super: the native search was asked already and has not answered yet'])
+        self.assertEqual(len(home.events('search_requested')), 1)
+        self.assertEqual(helper.native_request.deadline, deadline)
+        self.now[0] = deadline
+        self.assertEqual(len(self.tick(helper)), 2)
+        self.assertEqual(self.world_search(desktop), ([1], [], 1))
+
+    def test_super_after_the_view_left_runs_route_2_once(self):
+        helper, desktop, home = self.native()
+        self.press(helper)
+        helper.disconnected(home)
+        self.assertEqual(self.press(helper), ['Super: the native search was asked already and has not answered yet',
+                                              'Super: the native search did not answer within 1 s',
+                                              'Super: the search over the world'])
+        self.assertEqual(self.tick(helper), [])
+        self.assertEqual(self.world_search(desktop), ([1], [], 1))
+
+    def test_a_late_answer_counts(self):
+        helper, desktop, home = self.native()
+        self.press(helper)
+        self.now[0] += shell.NATIVE_SEARCH_WAIT
+        self.tick(helper)
+        self.assertEqual(self.world_search(desktop), ([1], [], 1))
+        with self.assertLogs(shell.LOG, 'INFO') as logs:
+            self.focus(helper, home, True, 'search')
+        self.assertEqual(logs.output, ['INFO:aresos-shell:Super: the native search has the keyboard'])
+        self.assertTrue(home.focused)
+        # The view holds the keyboard now: the next Super asks it again, to close.
+        self.assertEqual(self.press(helper), ['Super: asked the native search again, which has the keyboard'])
+        self.assertEqual(len(home.events('search_requested')), 2)
+        self.assertIsNone(helper.native_request)
+
+    def test_a_second_super_while_the_search_holds_the_keyboard_asks_again_with_no_deadline(self):
+        helper, desktop, home = self.native()
+        self.press(helper)
+        self.focus(helper, home, True, 'search')
+        self.assertEqual(self.press(helper), ['Super: asked the native search again, which has the keyboard'])
+        self.assertEqual(len(home.events('search_requested')), 2)
+        self.assertIsNone(helper.native_request)
+        self.now[0] += 10
+        self.assertEqual(self.tick(helper), [])
+        self.assertEqual(self.world_search(desktop), ([], [], 0))
+        # Closed: the next Super opens it again, with a deadline.
+        with self.assertLogs(shell.LOG, 'INFO') as logs:
+            self.focus(helper, home, False, 'search')
+        self.assertEqual(logs.output, ['INFO:aresos-shell:Super: the native search closed'])
+        self.assertEqual(self.press(helper), ['Super: asked the native search'])
+        self.assertIsNotNone(helper.native_request)
+
+    def test_icons_or_a_plain_focus_are_not_an_open_search(self):
+        for surface in ('icons', None):
+            with self.subTest(surface=surface):
+                helper, desktop, home = self.native()
+                with self.assertNoLogs(shell.LOG, 'INFO'):
+                    self.focus(helper, home, True, surface)
+                self.assertTrue(home.focused)
+                self.assertEqual(self.press(helper), ['Super: asked the native search'])
+                self.assertIsNotNone(helper.native_request)
+                # Neither ends the request.
+                self.focus(helper, home, True, surface, 'f-2')
+                self.assertIsNotNone(helper.native_request)
+
+    def test_signals_are_still_coalesced(self):
+        helper, desktop, home = self.native()
+        helper.search()
+        self.now[0] += shell.SEARCH_COALESCE - 0.01
+        helper.search()
+        self.assertEqual(len(home.events('search_requested')), 1)
+
+
+class ViewFocusSurfaceTest(NativeBase):
+    def test_view_focus_with_and_without_surface(self):
+        helper = self.start()
+        holder = self.home(helper)
+        other, _ = self.view13(helper, 'other', ('views',))
+        laptop = self.view(helper)
+        accepted = ((holder, None), (holder, 'search'), (holder, 'icons'), (other, None), (other, 'icons'))
+        for conn, surface in accepted:
+            for focused in (True, False):
+                with self.subTest(view=conn.client, surface=surface, focused=focused):
+                    reply = self.focus(helper, conn, focused, surface)
+                    self.assertEqual(reply, dict(protocol='aresos-shell/1.3', id='f-1', ok=True))
+                    self.assertEqual((conn.focused, conn.focus_surface), (focused, surface))
+        # Sent as given: None is an explicit null here.
+        refused = ((holder, 'Search'), (holder, ''), (holder, None), (holder, 5), (holder, ['search']),
+                   (other, 'search'))
+        for conn, surface in refused:
+            with self.subTest(view=conn.client, surface=surface):
+                self.focus(helper, conn, True, 'icons' if conn is holder else None)
+                reply = self.send(helper, conn, dict(protocol='aresos-shell/1.3', id='f-2', op='view_focus',
+                                                     focused=False, surface=surface))
+                self.assertEqual(reply['error'], 'malformed', reply)
+                self.assertFalse(conn.closing)
+                self.assertEqual((conn.focused, conn.focus_surface), (True, 'icons' if conn is holder else None))
+        # A 1.2 view's request is exactly today's: its surface is not read, whatever it says.
+        for surface in ('search', 'icons', 'anything', 5):
+            with self.subTest(view='1.2', surface=surface):
+                reply = self.send(helper, laptop, dict(protocol='aresos-shell/1.2', id='f-3', op='view_focus',
+                                                       focused=True, surface=surface))
+                self.assertEqual(reply, dict(protocol='aresos-shell/1.2', id='f-3', ok=True))
+                self.assertEqual((laptop.focused, laptop.focus_surface), (True, None))
+
+    def test_view_focus_activates_nothing_and_starts_no_return(self):
+        helper, desktop, home = self.native()
+        self.show(helper.windows, 2, NOTEPAD, active=True, outputs=(MONITOR,))
+        helper.windows.state(1, False)
+        helper.windows.done(1)
+        helper.windows_changed()
+        before = (list(desktop.sent), helper.shell, helper.returning_until, helper.handoff)
+        self.activations.clear()
+        self.press(helper)
+        self.focus(helper, home, True, 'search')
+        with self.assertLogs(shell.LOG, 'INFO') as logs:
+            self.focus(helper, home, False, 'search', 'f-2')
+        self.assertEqual(logs.output, ['INFO:aresos-shell:Super: the native search closed'])
+        helper.tick()
+        self.assertEqual((desktop.sent, helper.shell, helper.returning_until, helper.handoff), before)
+        self.assertEqual((self.activations, self.minimized), ([], []))
+
+    def test_closed_is_logged_only_for_a_search_that_held_the_keyboard(self):
+        helper = self.start()
+        home = self.home(helper)
+        with self.assertNoLogs(shell.LOG, 'INFO'):
+            self.focus(helper, home, False, 'search')
+            self.focus(helper, home, True, 'icons')
+            self.focus(helper, home, False, 'icons')
+        self.focus(helper, home, True, 'search')
+        # The keyboard moved from the search to the icons: the search closed.
+        with self.assertLogs(shell.LOG, 'INFO') as logs:
+            self.focus(helper, home, True, 'icons')
+        self.assertEqual(logs.output, ['INFO:aresos-shell:Super: the native search closed'])
+
+
+class RouteGuardTest(NativeBase):
+    def test_an_error_in_super_logs_one_line_and_the_helper_keeps_serving(self):
+        helper, desktop, home = self.native()
+        search = shell.SearchSignal()
+        server = shell.Server(os.path.join(self.folder.name, 'run', 'shell.sock'), helper, search=search)
+        self.addCleanup(server.close)
+        search.record(signal.SIGUSR1, None)
+        with mock.patch.object(helper, 'search_view', side_effect=RuntimeError('boom')), \
+                self.assertLogs(shell.LOG, 'ERROR') as logs:
+            server.step(timeout=0)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("unexpected error in Super's route; the helper keeps serving (RuntimeError at aresos-shell:",
+                      logs.output[0])
+        self.assertNotIn('boom', logs.output[0])
+        self.assertFalse(server.stopping)
+        # Still serving: the connections stay, the next press works.
+        self.assertFalse(home.closing or desktop.closing)
+        self.assertEqual(self.alive(helper, home)['ok'], True)
+        search.record(signal.SIGUSR1, None)
+        self.now[0] += 1
+        server.step(timeout=0)
+        self.assertEqual(len(home.events('search_requested')), 1)
+
+    def test_an_error_in_the_fallback_logs_one_line_and_the_tick_goes_on(self):
+        helper, desktop, home = self.native()
+        self.press(helper)
+        self.now[0] += shell.NATIVE_SEARCH_WAIT
+        with mock.patch.object(helper, 'search_world', side_effect=KeyError('x')), \
+                mock.patch.object(helper, 'report_windows', wraps=helper.report_windows) as later, \
+                self.assertLogs(shell.LOG, 'WARNING') as logs:
+            helper.tick()
+        self.assertEqual(len([line for line in logs.output if line.startswith('ERROR')]), 1)
+        self.assertTrue(later.called, 'the rest of the tick ran')
+        self.assertIsNone(helper.native_request)
+
+    def test_a_lost_compositor_still_ends_the_helper_as_from_a_request(self):
+        helper, desktop, home = self.native()
+        helper.disconnected(home)
+        with mock.patch.object(helper, 'activate_window', side_effect=shell.WaylandError('gone')):
+            with self.assertRaises(shell.WaylandError):
+                self.press(helper)
+
+
+class NativeScreenHintTest(NativeBase):
+    def test_world_is_recorded_from_the_search_view_holder_only(self):
+        helper = self.start()
+        home = self.home(helper)
+        reply = self.call(helper, home, 'open_app', 'n-1', app_id='notepad', screen='world')
+        self.assertTrue(reply['ok'], reply)
+        self.assertNotIn('screen', reply)
+        self.assertEqual(helper.journal.entries['view:home', 'n-1']['screen'], 'world')
+        self.assertEqual(self.call(helper, home, 'open_app', 'n-2', app_id='notepad', screen='laptop')['error'],
+                         'malformed')
+        plain = self.call(helper, home, 'open_app', 'n-3', app_id='notepad')
+        self.assertTrue(plain['ok'], plain)
+        self.assertNotIn('screen', helper.journal.entries['view:home', 'n-3'])
+        for name, asks in (('other', HOME_ASKS), ('home', ('views', 'search_view'))):
+            with self.subTest(view=name, asks=asks):
+                conn, _ = self.view13(helper, name, asks)
+                self.assertEqual(self.call(helper, conn, 'open_app', 'n-4', app_id='notepad', screen='world')['error'],
+                                 'malformed')
+
+
 if __name__ == '__main__':
     unittest.main()

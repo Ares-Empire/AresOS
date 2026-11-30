@@ -13,7 +13,8 @@ Wire format: one UTF-8 JSON object per line, at most 64 KiB per line.
            {"protocol": ..., "id": <request id or null>, "ok": false, "error": <code>, "message": <text>}
   event    {"protocol": ..., "id": <event id>, "event": "app_state" | "shell_focus" | "apps_changed"
                                                  | "shell_covered" | "home_changed" | "apps_running"
-                                                 | "shell_search" | "apps_state" | "screens", ...}
+                                                 | "shell_search" | "apps_state" | "screens"
+                                                 | "search_requested", ...}
 
 Minor 1 adds app_details, list_paging and apps_changed. list_apps returns an
 ID-ordered page with revision and optional next; cursor requests the next page.
@@ -39,7 +40,7 @@ completed home revisions and running apps. Readiness and desktop focus events
 belong to the desktop connection. Examples: mod/src/test/resources/shell-1.2/.
 
 shell_search (package 53d, minor 2, with window tracking, the desktop only) asks
-the mod for its search over the world: {"event": "shell_search"}. Super sends it:
+the mod for its search over the world: {"event": "shell_search"}. Super's route 2 sends it:
 the supervisor's `aresos-desktop search` (package 23c) signals this helper with
 SIGUSR1, and the serving loop gives the world's window the keyboard first. A
 minor-2 desktop's open_app may carry "screen": "world" (the app opens on the
@@ -51,6 +52,29 @@ only window tracking. It sends the supervisor's world state and the chosen
 output's home, world and coverage flags after hello and on change. The native
 home reads these updates to decide when to show its background. See
 HOME-OUTSIDE.md section 5 and mod/src/test/resources/shell-1.3/.
+
+Package 366 adds three named capabilities within 1.3, for views only; 1.2
+views and the mod get nothing new. view_alive goes to a 1.3 view that asks:
+it may send {"op": "view_alive"}, the native search's keyboard beat, and any
+other client gets invalid_state. notices goes to a 1.3 view that asks.
+search_view goes only to the view named home that also asks for view_alive.
+Its holder receives {"event": "search_requested"}, may name the surface in
+view_focus ("surface": "search" or "icons"; icons is only recorded), and may
+send "screen": "world" with open_app or activate_app, recorded with the
+launch. view_focus still only records the connection's focus.
+
+Super's routes (Helper.search), after SIGUSR1 and SEARCH_COALESCE. With the
+state's search field none (a stop is saving) Super does nothing. Route 1, the
+native search: the view home holding search_view gets search_requested
+("Super: asked the native search") and has 1 s to report view_focus true for
+search ("Super: the native search has the keyboard", also when late). At
+the deadline, checked in tick, or when the view leaves first ("Super: the
+native search did not answer within 1 s"), route 2 runs. While it holds the
+keyboard for search, Super sends search_requested again, which closes it,
+with no deadline; while a request waits, Super does nothing more. Its
+view_focus false for search logs "Super: the native search closed". Route 2,
+the mod's search over the world (shell_search above), only with the search
+field world. Route 3: one "Super ignored: <why>" line.
 
 Desktop operations (B1): hello, list_apps, open_app, world_ready, heartbeat,
 and publish_home in 1.2. Other desktop operations return unknown_operation.
@@ -222,7 +246,16 @@ BASE_CAPABILITIES = frozenset({'list_apps', 'open_app', 'app_state', 'world_read
 DETAIL_CAPABILITIES = frozenset({'app_details', 'apps_changed', 'list_paging'})
 VIEW_CAPABILITIES = frozenset({'views', 'home_state', 'apps_running'})
 VIEW_OPERATIONS = frozenset({'hello', 'list_apps', 'open_app', 'get_home', 'view_focus'})
-VIEW_EVENTS = frozenset({'app_state', 'apps_changed', 'home_changed', 'apps_running', 'screens'})
+VIEW_EVENTS = frozenset({'app_state', 'apps_changed', 'home_changed', 'apps_running', 'screens', 'search_requested'})
+# Package 366's named capabilities within 1.3, for views only. view_alive and notices go to a 1.3 view that asks;
+# search_view only to the view SEARCH_VIEW that also asks for view_alive, so a search that holds the keyboard always
+# has a beat the supervisor can act on.
+VIEW_GRANTS = frozenset({'view_alive', 'notices'})
+SEARCH_VIEW = 'view:home'
+# view_focus's optional surface (1.3): "search" only from a search_view holder; "icons" is recorded only.
+VIEW_SURFACES = frozenset({'search', 'icons'})
+# Super's route 1: how long the native search has to report that it holds the keyboard before route 2 runs.
+NATIVE_SEARCH_WAIT = 1.0
 APP_WINDOW_CAPABILITIES = frozenset({'apps_state', 'activate_app'})
 APP_ACTIVATION_TIMEOUT = 1.0
 MAX_HOME_PARTS = 16
@@ -3112,6 +3145,16 @@ class SearchHandoff:
     off: str = None
 
 
+@dataclasses.dataclass
+class NativeSearchRequest:
+    """Super's route 1 (package 366): search_requested went to the native search, which has not said it holds the
+    keyboard yet."""
+    # The view home's connection it went to: once it leaves or is replaced, route 2 runs at once.
+    conn: object
+    # Route 2 runs once this has passed (NATIVE_SEARCH_WAIT after the request).
+    deadline: float
+
+
 class WaylandError(Exception):
     pass
 
@@ -3666,6 +3709,8 @@ class Helper:
         self.search_at = None
         # Super's request to activate the world that the compositor has not answered yet (SearchHandoff), or None.
         self.search_handoff = None
+        # Super's request to the native search that waits for its answer (route 1, package 366), or None.
+        self.native_request = None
         self.reconcile(restart_entries)
         if windows is not None:
             # The compositor has listed its windows by now: tie restarted launches to them, then take stock.
@@ -3830,6 +3875,12 @@ class Helper:
         conn.app_windows = None
         conn.screens = None
         conn.focused = False
+        # The surface the last view_focus named (package 366): None, 'search' or 'icons'.
+        conn.focus_surface = None
+        # What the hello reply offered: package 366's view grants are read from here.
+        conn.granted = frozenset()
+        # When the helper last read this view's view_alive (package 366); step 2b judges it.
+        conn.alive_at = None
         # What this connection was last told about covering; both sides start a connection uncovered.
         conn.covered = False
         conn.focus_reported = False
@@ -3902,14 +3953,17 @@ class Helper:
             if not isinstance(operation, str):
                 raise Failure('malformed', 'op must be a string')
             activation = operation == 'activate_app' and self.app_window_capable(conn, operation)
-            if conn.authenticated and conn.client != DESKTOP and operation not in VIEW_OPERATIONS and not activation:
+            # view_alive is a view operation only for a view that holds its grant (package 366).
+            alive = operation == 'view_alive' and 'view_alive' in conn.granted
+            if (conn.authenticated and conn.client != DESKTOP and operation not in VIEW_OPERATIONS and not activation
+                    and not alive):
                 raise Failure('invalid_state', 'operation is not available to a view')
             if operation in ('publish_home', 'get_home') and conn.authenticated and conn.minor < 2:
                 raise Failure('unknown_operation', f'unknown operation {operation!r}')
             handler = {'hello': self.hello, 'list_apps': self.list_apps, 'open_app': self.open_app,
                        'world_ready': self.world_ready, 'heartbeat': self.heartbeat,
                        'publish_home': self.publish_home, 'get_home': self.get_home,
-                       'view_focus': self.view_focus}.get(operation)
+                       'view_focus': self.view_focus, 'view_alive': self.view_alive}.get(operation)
             if activation:
                 handler = self.activate_app
             if handler is None:
@@ -3955,6 +4009,8 @@ class Helper:
         if event in APP_WINDOW_CAPABILITIES and not self.app_window_capable(conn, event):
             return
         if event == 'screens' and not self.screens_capable(conn):
+            return
+        if event == 'search_requested' and 'search_view' not in conn.granted:
             return
         if conn.client == DESKTOP:
             if (event not in conn.capabilities or (event in LATER_CAPABILITIES and conn.minor < 1)
@@ -4096,6 +4152,10 @@ class Helper:
             offered |= APP_WINDOW_CAPABILITIES & capabilities
         if minor >= 3 and self.windows is not None and 'screens' in capabilities:
             offered |= {'screens'}
+        if minor >= 3 and client != DESKTOP:
+            offered |= VIEW_GRANTS & capabilities
+            if client == SEARCH_VIEW and {'search_view', 'view_alive'} <= capabilities:
+                offered |= {'search_view'}
         missing = sorted(required - offered)
         if missing:
             raise Failure('incompatible_version', 'missing capabilities: ' + ', '.join(missing), close=True,
@@ -4112,6 +4172,7 @@ class Helper:
         conn.client = client
         conn.minor = min(minor, MINOR)
         conn.capabilities = capabilities
+        conn.granted = frozenset(offered)
         result = {'major': MAJOR, 'minor': conn.minor, 'capabilities': sorted(offered)}
         if client != DESKTOP:
             previous = self.views.get(client)
@@ -4195,7 +4256,31 @@ class Helper:
         focused = message.get('focused')
         if type(focused) is not bool:
             raise Failure('malformed', 'focused must be a boolean')
+        # Package 366: a 1.3 view may name the surface that holds (or held) the keyboard. A 1.2 view's request is
+        # exactly what it was: its fields beyond focused are not read.
+        surface = None
+        if conn.minor >= 3 and 'surface' in message:
+            surface = message['surface']
+            if not isinstance(surface, str) or surface not in VIEW_SURFACES:
+                raise Failure('malformed', 'surface must be "search" or "icons"')
+            if surface == 'search' and 'search_view' not in conn.granted:
+                raise Failure('malformed', 'surface "search" needs the search_view capability')
+        searching = conn.focused and conn.focus_surface == 'search'
+        # Only recorded, as ever: nothing is activated and no return starts here.
         conn.focused = focused
+        conn.focus_surface = surface
+        if focused and surface == 'search':
+            if not searching:
+                self.native_search_answered(conn)
+        elif searching:
+            LOG.info('Super: the native search closed')
+        return {}
+
+    def view_alive(self, conn, request_id, message):
+        """The native search's keyboard beat (package 366). Step 2b judges it; here it is only recorded."""
+        if self.views.get(conn.client) is not conn or 'view_alive' not in conn.granted:
+            raise Failure('invalid_state', 'only a view that holds view_alive can send it')
+        conn.alive_at = self.clock()
         return {}
 
     def publish_home(self, conn, request_id, message):
@@ -4303,8 +4388,9 @@ class Helper:
             raise Failure('malformed', 'app_id must be a string')
         screen = message.get('screen')
         if 'screen' in message:
-            # Package 53d: only the search over the world names a screen, and only a 1.2 desktop has that search.
-            if conn.client != DESKTOP or conn.minor < 2:
+            # Package 53d: only a search names a screen: the world's, which only a 1.2 desktop has, and the native
+            # one, from the view that holds search_view (package 366). Recorded with the launch; nothing places it yet.
+            if (conn.client != DESKTOP or conn.minor < 2) and 'search_view' not in conn.granted:
                 version = protocol(max(2, conn.minor))
                 raise Failure('malformed', f'screen is a hint of an {version} desktop')
             if not isinstance(screen, str) or screen not in SCREENS:
@@ -4816,6 +4902,7 @@ class Helper:
         self.checks_answered()
         now = self.clock()
         self.search_expired(now)
+        self.native_search_due(now)
         for conn in list(self.connections):
             if not conn.authenticated and now - conn.opened > HELLO_TIMEOUT:
                 conn.finish()
@@ -5184,17 +5271,32 @@ class Helper:
         return None
 
     def search(self):
-        """Super (package 53d): the world gets the keyboard, then the mod opens its search over the world.
+        """Super (packages 53d and 366): the first of three routes that holds.
 
-        Runs in the serving loop after SIGUSR1, never in the signal handler (SearchSignal). It acts only for a ready
-        minor-2 desktop that offered shell_search, with window tracking and the world's window known; otherwise Super
-        does nothing. Not return_to_desktop: that tells the mod an app closed and marks the world in front before the
-        compositor does.
-
-        The compositor is always asked to activate the world, also when the world looks active already: what the
-        helper last read can be half of a change of focus (review 2, finding 1). shell_search and the uncovering
-        follow only once the world is the one active window (search_landed), at once if it is that now.
+        Runs in the serving loop after SIGUSR1, never in the signal handler (SearchSignal), and outside the guard
+        each request has, so it has one of its own (guard_super). With the supervisor's search field `none` (a stop
+        is saving) Super does nothing. Signals within SEARCH_COALESCE are one press.
+        1. The native search: the view home holding search_view gets search_requested and has NATIVE_SEARCH_WAIT to
+           report view_focus true for search (native_search_answered). Nothing is activated, minimized or woken. At
+           the deadline, or when the view leaves first, route 2 runs (native_search_due). While the view holds the
+           keyboard for search, Super asks it again, which closes it, with no deadline; while a request waits for its
+           answer, Super does nothing more.
+        2. The mod's search over the world (search_world), only with the search field `world`.
+        3. Otherwise one `Super ignored: <why>` line.
         """
+        self.guard_super(self.route_super)
+
+    def guard_super(self, route, *arguments):
+        """Super's route code runs from Server.step, outside the per-connection guard: guarded as a request is, an
+        error logs one line and the helper keeps serving. A lost compositor still ends it, as from a request."""
+        try:
+            route(*arguments)
+        except WaylandError:
+            raise
+        except Exception:
+            log_unexpected("unexpected error in Super's route; the helper keeps serving")
+
+    def route_super(self):
         if self.supervisor_search == 'none':
             LOG.info('Super ignored: AresOS is stopping')
             return
@@ -5202,6 +5304,60 @@ class Helper:
         if self.search_at is not None and now - self.search_at < SEARCH_COALESCE:
             return
         self.search_at = now
+        home = self.search_view()
+        if self.native_request is not None:
+            # One press is in flight. It ends with the view's answer or with route 2, once: a request whose view
+            # left meanwhile goes on to route 2 here and now rather than at this round's tick.
+            LOG.info('Super: the native search was asked already and has not answered yet')
+            self.native_search_due(now)
+        elif home is None:
+            self.search_world(now)
+        elif home.focused and home.focus_surface == 'search':
+            # A second Super closes it (the view's side): no deadline, no fallback.
+            LOG.info('Super: asked the native search again, which has the keyboard')
+            self.emit_to(home, 'search_requested')
+        else:
+            # Kept before the event goes out: a send that fails ends the connection, which native_search_due reads.
+            self.native_request = NativeSearchRequest(home, now + NATIVE_SEARCH_WAIT)
+            LOG.info('Super: asked the native search')
+            self.emit_to(home, 'search_requested')
+
+    def search_view(self):
+        """The native search (package 366): the connected view home that holds search_view, or None."""
+        conn = self.views.get(SEARCH_VIEW)
+        if conn is None or conn.closing or 'search_view' not in conn.granted:
+            return None
+        return conn
+
+    def native_search_answered(self, conn):
+        """The native search reports that it holds the keyboard: Super's request is done, also when this answer comes
+        after route 2 already ran (a late answer; the world's search may then be open behind it, a Known limit)."""
+        self.native_request = None
+        LOG.info('Super: the native search has the keyboard')
+
+    def native_search_due(self, now):
+        """Route 1's deadline, read in tick after the round's reads: a view_focus that came in this round counts."""
+        request = self.native_request
+        if request is None:
+            return
+        conn = request.conn
+        if now < request.deadline and not conn.closing and self.views.get(SEARCH_VIEW) is conn:
+            return
+        self.native_request = None
+        LOG.warning('Super: the native search did not answer within %.0f s', NATIVE_SEARCH_WAIT)
+        self.guard_super(self.search_world, now)
+
+    def search_world(self, now):
+        """Route 2, the mod's search over the world (package 53d), or route 3's line when it does not hold.
+
+        It acts only for a ready minor-2 desktop that offered shell_search, with window tracking, the world's window
+        known and the supervisor's search field `world`. Not return_to_desktop: that tells the mod an app closed and
+        marks the world in front before the compositor does.
+
+        The compositor is always asked to activate the world, also when the world looks active already: what the
+        helper last read can be half of a change of focus (review 2, finding 1). shell_search and the uncovering
+        follow only once the world is the one active window (search_landed), at once if it is that now.
+        """
         why = self.search_blocked()
         if why is not None:
             LOG.info('Super ignored: %s', why)
