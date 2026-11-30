@@ -23,6 +23,7 @@ import os
 import pathlib
 import posixpath
 import re
+import shlex
 import shutil
 import stat
 import struct
@@ -1882,7 +1883,11 @@ MOD_RECORD = MANIFEST + 'aresos-mod.json'
 MOD_JAR = MINECRAFT + '/mods/aresos.jar'
 DESKTOP_LOCK = MINECRAFT + '/desktop.lock.json'
 GUARDIAN_UNIT = 'usr/lib/systemd/system/aresos-guardian.service'
-GUARDIAN_DROPIN = 'usr/lib/systemd/system/session-.scope.d/50-aresos-guardian.conf'
+SESSION_DROPIN_DIRECTORY = 'usr/lib/systemd/system/session-.scope.d'
+GUARDIAN_DROPIN = SESSION_DROPIN_DIRECTORY + '/50-aresos-guardian.conf'
+CONTROL_SYSUSERS = 'usr/lib/sysusers.d/aresos-tools.conf'
+CONTROL_DECLARATION = re.compile(
+    r'u[ \t]+aresos-tools[ \t]+250[ \t]+"AresOS tool service"[ \t]+/var/lib/aresos-tools[ \t]+/usr/sbin/nologin')
 GUARDIAN_LINK = ('etc/systemd/system/graphical.target.wants/aresos-guardian.service', '/' + GUARDIAN_UNIT)
 GUARDIAN_AUDIT = dict(scope='system', name='aresos-guardian.service', state='enabled', suspicious=False,
                       commands=['ExecStart=/usr/bin/true', 'ExecStop=/usr/libexec/aresos-desktop stop --reason shutdown'],
@@ -1958,7 +1963,6 @@ CONFIG_REASONS_29 = {
 CONFIG_DIRECTORIES_29 = {
     'usr/share/aresos/look': 'B320 (#131): parent directory of the indicator look pack',
     'usr/share/aresos/look/sprites': 'B320 (#131): directory of indicator sprites',
-    'usr/lib/systemd/system/session-.scope.d': '25 (#125): parent directory for the login-scope ordering drop-in',
     'usr/share/themes/AresOS': 'B329 (#143): AresOS theme directory selected by labwc rc.xml',
     FRAME_THEME_29: 'B329 (#143): AresOS labwc theme directory with themerc and window buttons',
     FRAME_SPRITES_29: 'B329 (#143): Look A native frame cells referenced by look.json',
@@ -2088,6 +2092,56 @@ def plain_file(value, mode):
 
 def plain_directory(value):
     return value is not None and value['kind'] == stat.S_IFDIR and root_owned(value, 0o755) and not value['xattrs']
+
+
+def sysusers_lines(raw):
+    if raw is None:
+        raise ValueError('missing or not a regular file')
+    if b'\0' in raw:
+        raise ValueError('NUL in sysusers file')
+    for number, line in enumerate(raw.decode().split('\n'), 1):
+        line = line.strip(' \t\r')
+        if line and not line.startswith('#'):
+            yield number, line
+
+
+def sysusers_claims_control(line):
+    # Check the literal identities in the image. Escapes, specifiers and path-based
+    # IDs that we cannot resolve safely must stop the release.
+    if '\\' in line:
+        raise ValueError('unsupported sysusers syntax')
+    fields = shlex.split(line)
+    if not 2 <= len(fields) <= 6:
+        raise ValueError('expected two to six sysusers fields')
+    action, name, identity, description, home, shell = fields + ['-'] * (6 - len(fields))
+    name_pattern = r'[A-Za-z_][A-Za-z0-9_-]{0,30}'
+    if action not in ('u', 'u!', 'g', 'm') or not re.fullmatch(name_pattern, name):
+        raise ValueError('invalid sysusers action or name')
+    if action in ('g', 'm'):
+        if any(value not in ('', '-') for value in (description, home, shell)):
+            raise ValueError('unexpected fields on sysusers group or membership')
+    elif ':' in description or any(value not in ('', '-') and not value.startswith('/') for value in (home, shell)):
+        raise ValueError('invalid sysusers description, home or shell')
+    if action == 'm':
+        if not re.fullmatch(name_pattern, identity):
+            raise ValueError('invalid sysusers membership group')
+        return 'aresos-tools' in (name, identity)
+
+    uid, separator, gid = identity.partition(':')
+    if separator and (action == 'g' or not uid or gid in ('', '-')):
+        raise ValueError('invalid sysusers UID:GID pair')
+    numbers = []
+    numeric_fields = (uid,) if re.fullmatch(name_pattern, gid) else (uid, gid)
+    for value in numeric_fields:
+        if value in ('', '-'):
+            continue
+        if not re.fullmatch(r'0|[1-9][0-9]{0,9}', value):
+            raise ValueError('unsupported sysusers UID/GID')
+        number = int(value)
+        if number == 65535 or number >= 2**32 - 1:
+            raise ValueError('invalid sysusers UID/GID')
+        numbers.append(number)
+    return 'aresos-tools' in (name, gid) or 250 in numbers
 
 
 def exact_link(value, target):
@@ -2514,6 +2568,68 @@ class Classifier29(Classifier28):
             return 'generated', GENERATED_29[rel]
         return None
 
+    def control_identity_problems(self, side, inventory):
+        # R28 and R29 ship the declaration. systemd-sysusers normally creates the
+        # account at boot, so the image databases can legitimately omit its rows.
+        try:
+            declaration = list(sysusers_lines(self.read(side, CONTROL_SYSUSERS))) \
+                if plain_file(inventory.get(CONTROL_SYSUSERS), 0o644) else []
+        except (OSError, ValueError):
+            declaration = []
+        if len(declaration) != 1 or not CONTROL_DECLARATION.fullmatch(declaration[0][1]):
+            yield (f'Control sysusers rule in {side}: {CONTROL_SYSUSERS} must be a plain root:root 0644 file '
+                   'with exactly the reviewed aresos-tools UID/GID 250 declaration')
+
+        directories = ('usr/lib/sysusers.d', 'etc/sysusers.d')
+        for directory in directories:
+            if directory in inventory and inventory[directory]['kind'] != stat.S_IFDIR:
+                yield f'Control sysusers rule in {side}: {directory} is not a directory'
+        prefixes = tuple(directory + '/' for directory in directories)
+        # Only .conf files are declarations. An /etc file of the same name can
+        # mask the vendor declaration even if it is empty.
+        configs = sorted(path for path in inventory if path.startswith(prefixes) and path.endswith('.conf'))
+        for rel in configs:
+            if rel == CONTROL_SYSUSERS:
+                continue
+            if rel == 'etc/sysusers.d/aresos-tools.conf':
+                yield f'Control sysusers rule in {side}: {rel} overrides {CONTROL_SYSUSERS}'
+                continue
+            try:
+                raw = self.read(side, rel) if inventory[rel]['kind'] == stat.S_IFREG else None
+                for number, line in sysusers_lines(raw):
+                    try:
+                        if sysusers_claims_control(line):
+                            yield f'Control sysusers rule in {side}: {rel}:{number} also claims aresos-tools or UID/GID 250'
+                    except ValueError as error:
+                        yield f'Control sysusers rule in {side}: {rel}:{number}: {error}'
+            except (OSError, ValueError):
+                yield f'Control sysusers rule in {side}: {rel} is not a readable regular UTF-8 file'
+
+        for rel in CONTROL_ACCOUNTS:
+            kind = rel.removeprefix('etc/').rstrip('-')
+            id_end = {'passwd': 4, 'group': 3}.get(kind, 2)
+            try:
+                raw = self.read(side, rel) if inventory.get(rel, {}).get('kind') == stat.S_IFREG else None
+                if raw is None or b'\0' in raw:
+                    raise ValueError
+                rows = account_rows(raw)
+            except (OSError, ValueError):
+                yield f'Control account rule in {side}: {rel} is missing, unreadable or malformed'
+                continue
+            for row in rows:
+                if row[0] == 'aresos-tools':
+                    continue
+                ids = row[2:id_end]
+                if ((id_end > 2 and len(row) < id_end) or not row[0] or row[0] != row[0].strip()
+                        or any(not re.fullmatch(r'[0-9]{1,10}', value) or int(value) >= 2**32 for value in ids)):
+                    yield f'Control account rule in {side}: {rel} contains a malformed account row'
+                    break
+                if any(int(value) == 250 for value in ids):
+                    yield f'Control account rule in {side}: {rel} has another account claiming UID/GID 250'
+                    break
+            if any(row[0] == 'aresos-tools' for row in rows) and not control_account_row(rel, raw):
+                yield f'Control account rule in {side}: {rel} has a different or duplicate aresos-tools row'
+
     def extra(self):
         old, new = self.policy['old_inventory'], self.policy['inventory']
         # Even an identical or missing path can violate an independently required install.
@@ -2526,6 +2642,11 @@ class Classifier29(Classifier28):
         for rel in CONFIG_DIRECTORIES_29:
             if rel in old or not plain_directory(new.get(rel)):
                 problems.append('new config directory missing or different: ' + rel)
+        for side, inventory in (('old', old), ('new', new)):
+            # R28 already uses this parent for the recovery drop-in.
+            if not plain_directory(inventory.get(SESSION_DROPIN_DIRECTORY)):
+                problems.append(f'existing session drop-in directory in {side}: {SESSION_DROPIN_DIRECTORY} '
+                                'must be a plain root:root 0755 directory')
         for rel in self.MANIFEST_REASONS:
             if not all(self.manifest_matches(side, rel, inv.get(rel)) for side, inv in (('old', old), ('new', new))):
                 problems.append('pinned input or image record missing or different: ' + rel)
@@ -2572,15 +2693,8 @@ class Classifier29(Classifier28):
         if not self.control_entries():
             problems.append('Control install differs from R28 or its validated install record: ' + str(self.control_error))
         problems.extend(self.gh_problems(new))
-        for rel in (path for path in CONTROL_ACCOUNTS if not path.endswith('-')):
-            for side in ('old', 'new'):
-                try:
-                    raw = self.read(side, rel)
-                    if raw is not None and control_account_row(rel, raw) and control_accounts(rel, raw, raw):
-                        continue
-                except (UnicodeDecodeError, IndexError):
-                    pass
-                problems.append(f'Control UID/GID 250 account record missing or different in {side}: {rel}')
+        for side, inventory in (('old', old), ('new', new)):
+            problems.extend(self.control_identity_problems(side, inventory))
         old_rc, new_rc = self.read('old', RC_XML), self.read('new', RC_XML)
         rc = rc_xml_changes(old_rc, new_rc) if all(self.matching_config(side, RC_XML, inv.get(RC_XML))
             for side, inv in (('old', old), ('new', new))) else None

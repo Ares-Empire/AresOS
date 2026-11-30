@@ -237,6 +237,12 @@ class CurrentMainTest(unittest.TestCase):
 
 class ImageDiffTest(unittest.TestCase):
     maxDiff = None
+    ACCOUNT_FILES = {
+        'passwd': ('root:x:0:0:root:/root:/bin/bash\n', 0o644),
+        'group': ('root:x:0:\n', 0o644),
+        'shadow': ('root:!*:20111::::::\n', 0o600),
+        'gshadow': ('root:!::\n', 0o600),
+    }
 
     @classmethod
     def setUpClass(cls):
@@ -301,12 +307,15 @@ class ImageDiffTest(unittest.TestCase):
                 self.link(side, link)
             self.install_alternatives(side, java)
             shutil.copytree(self.control_fixtures[side], self.roots[side], dirs_exist_ok=True, symlinks=True)
-            for name, raw in {
-                'passwd': 'aresos-tools:x:250:250:AresOS tool service:/var/lib/aresos-tools:/usr/sbin/nologin\n',
-                'group': 'aresos-tools:x:250:\n', 'gshadow': 'aresos-tools:!::\n',
-                'shadow': f'aresos-tools:!*:{20111 if side == "old" else 20112}::::::\n',
-            }.items():
-                self.write(side, 'etc/' + name, raw, 0o600 if name == 'shadow' else 0o644)
+            for name, (raw, mode) in self.ACCOUNT_FILES.items():
+                for suffix in ('', '-'):
+                    self.write(side, 'etc/' + name + suffix, raw, mode)
+            self.write(side, 'usr/lib/sysusers.d/README', 'Documentation, outside the declaration set.')
+            self.write(side, 'usr/lib/sysusers.d/example.conf',
+                       '# u ignored 250\ng seat 251 - - -\nu! greeter -:251 "Greeter" /var/empty\nm greeter seat\n')
+            recovery = rd.SESSION_DROPIN_DIRECTORY + '/50-aresos-recovery.conf'
+            recovery_file = self.write(side, recovery, rd.git_bytes(version, 'os/config/' + recovery))
+            recovery_file.parent.chmod(0o755)
             self.write(side, rd.CONSOLE_KEYMAP_UNIT, rd.git_bytes(version, 'os/config/' + rd.CONSOLE_KEYMAP_UNIT))
             self.write(side, rd.RPM_DATABASE, side)
             (self.roots[side] / pathlib.PurePosixPath(TYPELIB).parent).mkdir(parents=True)
@@ -326,11 +335,13 @@ class ImageDiffTest(unittest.TestCase):
         self.verify_labwc = {'old': '', 'new': ''}
         self.rebuilt = True
         self.xattrs = {}
+        self.owners = {}
         old_inventory, old_entry = image_diff.inventory, rd.entry
         def typed(side, rel, value):
             if value is None:
                 return None
-            row = dict(value, uid=0, gid=0, xattrs=self.xattrs.get((side, rel), {}))
+            uid, gid = self.owners.get((side, rel), (0, 0))
+            row = dict(value, uid=uid, gid=gid, xattrs=self.xattrs.get((side, rel), {}))
             if rel == rd.MOD_JAR:
                 row['sha256'] = self.jar[side]
             if rel == rd.GH_BINARY_29 and side == 'new' and row.get('sha256') == hashlib.sha256(b'fixture gh binary').hexdigest():
@@ -533,8 +544,8 @@ class ImageDiffTest(unittest.TestCase):
         for path, mode in rd.LABWC_INPUT_MODES_29.items():
             self.assertEqual(inputs[path], dict(mode=mode, blob=r28.git('rev-parse', f'{MAIN}:{path}').strip()))
         self.assertEqual(result['packages'][0]['nevra'], rd.GTK_LAYER_29)
-        self.assertEqual(set(result['units']), {rd.GUARDIAN_UNIT, rd.GUARDIAN_LINK[0], rd.GUARDIAN_DROPIN,
-                                              str(pathlib.PurePosixPath(rd.GUARDIAN_DROPIN).parent)})
+        self.assertEqual(set(result['units']), {rd.GUARDIAN_UNIT, rd.GUARDIAN_LINK[0], rd.GUARDIAN_DROPIN})
+        self.assertEqual(result['units'][rd.GUARDIAN_DROPIN]['rule'], 'config')
         self.assertEqual(result['updaters'][0]['unit'], 'aresos-guardian.service')
         self.assertEqual(len(result['rc_xml']['added']), 13)
         self.assertTrue(result['theme']['frame']['equal'])
@@ -563,6 +574,78 @@ class ImageDiffTest(unittest.TestCase):
                 for rel in (link, str(pathlib.PurePosixPath(link).parent)):
                     self.assertEqual(files[rel]['rule'], 'package')
         self.assertEqual(files[LABWC]['rule'], files[LABNAG]['rule'])
+
+    def test_control_accepts_exact_baked_accounts_and_shadow_date_changes(self):
+        for side, day in (('old', 20111), ('new', 20112)):
+            for name, row in {
+                'passwd': 'aresos-tools:x:250:250:AresOS tool service:/var/lib/aresos-tools:/usr/sbin/nologin\n',
+                'group': 'aresos-tools:x:250:\n',
+                'shadow': f'aresos-tools:!*:{day}::::::\n',
+                'gshadow': 'aresos-tools:!::\n',
+            }.items():
+                raw, mode = self.ACCOUNT_FILES[name]
+                for suffix in ('', '-'):
+                    self.write(side, 'etc/' + name + suffix, raw + row, mode)
+        _, result = self.diff(status='passed')
+        self.assertEqual(result['problems'], [])
+
+    def test_control_requires_the_reviewed_sysusers_declaration_on_both_sides(self):
+        for side, before, after in (('old', b'250', b'249'), ('new', b'aresos-tools', b'other-tools')):
+            with self.subTest(side=side):
+                path = self.roots[side] / rd.CONTROL_SYSUSERS
+                raw = path.read_bytes()
+                path.write_bytes(raw.replace(before, after))
+                _, result = self.diff('declaration-' + side)
+                self.assertTrue(any(problem.startswith(f'Control sysusers rule in {side}: {rd.CONTROL_SYSUSERS} ')
+                                    for problem in result['problems']), result['problems'])
+                path.write_bytes(raw)
+
+    def test_control_rejects_other_sysusers_claims_and_unparseable_lines(self):
+        cases = (
+            ('old', 'usr/lib/sysusers.d/other.conf', 'g other 250\n', 'also claims'),
+            ('new', 'etc/sysusers.d/other.conf', 'u! other -:250 "Other user"\n', 'also claims'),
+            ('new', 'etc/sysusers.d/other.conf', 'm other aresos-tools\n', 'also claims'),
+            ('old', 'usr/lib/sysusers.d/other.conf', 'u other 251 "unclosed\n', 'No closing quotation'),
+            ('new', 'etc/sysusers.d/aresos-tools.conf', '# override\n', 'overrides'),
+        )
+        for number, (side, rel, raw, reason) in enumerate(cases):
+            with self.subTest(side=side, raw=raw):
+                path = self.write(side, rel, raw)
+                _, result = self.diff(f'sysusers-{number}')
+                self.assertTrue(any(problem.startswith(f'Control sysusers rule in {side}: {rel}') and reason in problem
+                                    for problem in result['problems']), result['problems'])
+                path.unlink()
+                if rel.startswith('etc/'):
+                    path.parent.rmdir()
+
+    def test_control_rejects_colliding_or_wrong_rows_in_accounts_and_backups(self):
+        cases = (
+            ('old', 'passwd', '', 'other:x:250:251:Other user:/var/empty:/usr/sbin/nologin\n', 'another account'),
+            ('new', 'group', '-', 'other:x:250:\n', 'another account'),
+            ('new', 'passwd', '-', 'other:x:251:0250:Other user:/var/empty:/usr/sbin/nologin\n', 'another account'),
+            ('new', 'passwd', '', 'aresos-tools:x:249:250:AresOS tool service:/var/lib/aresos-tools:/usr/sbin/nologin\n',
+             'different or duplicate'),
+            ('old', 'gshadow', '-', 'aresos-tools:!::\naresos-tools:!::\n', 'different or duplicate'),
+        )
+        for number, (side, name, suffix, row, reason) in enumerate(cases):
+            with self.subTest(side=side, name=name + suffix, row=row):
+                rel = 'etc/' + name + suffix
+                raw, mode = self.ACCOUNT_FILES[name]
+                self.write(side, rel, raw + row, mode)
+                _, result = self.diff(f'account-{number}')
+                self.assertTrue(any(problem.startswith(f'Control account rule in {side}: {rel} ') and reason in problem
+                                    for problem in result['problems']), result['problems'])
+                self.write(side, rel, raw, mode)
+
+    def test_session_dropin_directory_requires_0755_and_root_ownership(self):
+        rel = rd.SESSION_DROPIN_DIRECTORY
+        path = self.roots['old'] / rel
+        path.chmod(0o700)
+        self.owners['new', rel] = (1000, 0)
+        _, result = self.diff()
+        for side in ('old', 'new'):
+            self.assertIn(f'existing session drop-in directory in {side}: {rel} must be a plain root:root 0755 directory',
+                          result['problems'])
 
     def test_shell_helper_rejects_build_near_misses(self):
         # B343 changes the helper again after B333. Only the cut's exact file qualifies.
