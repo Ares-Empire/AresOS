@@ -1085,6 +1085,7 @@ pass 'the Mesa EGL and Intel Vulkan manifests are package-owned and name librari
 
 # Super+Ctrl+Escape kills the native home, opens the recovery terminal, then ends the cover through the supervisor. The
 # supervisor takes the command as ares; with no supervisor running here it says so and exits 1.
+# A lone left Super, on its release, asks the supervisor for the search (package 366); a lone right Super is unbound.
 python3 - <<'PY'
 import xml.etree.ElementTree as ET
 root = ET.parse('/usr/share/aresos/labwc/rc.xml').getroot()
@@ -1094,6 +1095,12 @@ actions = [(action.get('name'), action.get('command')) for action in binds[0]]
 assert actions == [('Execute', '/usr/bin/systemctl --user kill --signal=SIGKILL aresos-home.scope'),
                    ('Execute', '/usr/bin/aresos-terminal --recovery'),
                    ('Execute', '/usr/libexec/aresos-desktop hide-cover')], actions
+supers = [bind for bind in root.iter('keybind') if bind.get('key') == 'Super_L']
+assert len(supers) == 1, supers
+assert supers[0].get('onRelease') == 'yes', supers[0].attrib
+actions = [(action.get('name'), action.get('command')) for action in supers[0]]
+assert actions == [('Execute', '/usr/libexec/aresos-desktop search')], actions
+assert not [bind for bind in root.iter('keybind') if bind.get('key') == 'Super_R']
 PY
 install -d -o ares -g ares -m 0700 /tmp/pkg23b-run
 hide_code=0
@@ -1102,7 +1109,7 @@ hide_answer=$(runuser -u ares -- env -i HOME=/tmp XDG_RUNTIME_DIR=/tmp/pkg23b-ru
 test "$hide_code" = 1
 grep -q 'supervisor is not running' <<<"$hide_answer"
 rm -rf /tmp/pkg23b-run
-pass 'Super+Ctrl+Escape opens the recovery terminal and then runs aresos-desktop hide-cover, which ares can run'
+pass 'Super+Ctrl+Escape opens the recovery terminal and then runs aresos-desktop hide-cover, which ares can run; a lone left Super runs aresos-desktop search on release'
 # Provisioning as ares from the image's real inputs: creates the instance,
 # changes nothing on a second run, and reports a changed instance.
 install -d -o ares -g ares -m 0700 /tmp/pkg23-home /tmp/pkg23-run

@@ -124,6 +124,16 @@ class TerminalShellTest(unittest.TestCase):
         exec_line, = [line for line in wrapper.splitlines() if line.startswith('exec ')]
         self.assertTrue(exec_line.startswith('exec /usr/bin/foot --title=AresOS /usr/bin/bash '), exec_line)
 
+    def test_a_lone_left_super_asks_for_the_search_on_release(self):
+        # Package 366: exactly one binding on Super_L, on release, with the one action; a lone Super_R stays unbound.
+        rc = ET.parse(CONFIG / 'usr/share/aresos/labwc/rc.xml').getroot()
+        supers = [bind for bind in rc.iter('keybind') if bind.get('key') == 'Super_L']
+        self.assertEqual(len(supers), 1, supers)
+        self.assertEqual(supers[0].get('onRelease'), 'yes')
+        self.assertEqual([(action.get('name'), action.get('command')) for action in supers[0]],
+                         [('Execute', '/usr/libexec/aresos-desktop search')])
+        self.assertEqual([bind for bind in rc.iter('keybind') if bind.get('key') == 'Super_R'], [])
+
     def test_a_broken_foot_first_on_path_is_never_run(self):
         # Review 1: ~/.local/bin heads his PATH, so a broken `foot` there must
         # not take away either terminal. The real wrapper runs; whatever
