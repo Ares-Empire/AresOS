@@ -70,8 +70,36 @@ At 20 kB/s that leaves about five minutes in the 240-minute retry window and 35 
 
 - **N1.** Main must wait for a passing v3 fill before merging B367c. A fill that runs out of time uploads no mirror.
 - **N5.** With B367c, main's scheduled workflow renews only v3. The v2 artifact for the release 29 branch lasts until 2027-02-28.
-- Hosted apt resolution, archive sizes, fill duration and renewal still need a hosted run.
+- **Renewal is still untested.** It runs from `main` (`tool-mirror.yml`) and is first seen after the merge.
+- **Stricter than apt on package states.** `status_installed()` counts `installed`, `triggers-pending` and
+  `triggers-awaited`. apt also treats `unpacked`, `half-configured` and `half-installed` packages as present, so a base
+  dependency in those states stops the fill and the renewal at once. This can only fail loudly, never let a file
+  through (fix check of 936b6981).
+- **Base downgrade targets follow the fill's runner.** The closure holds only the base downgrade targets, such as
+  `perl-base` at the snapshot version, that the fill's runner needed. A later runner image with a different set
+  makes the daily renewal's minimal proof fail and ask for a refill. Consumers aren't affected, because they run only
+  the runner-status proof (fix check of 91fcd8e9).
+- **K2, the refusal's location.** A refusal of the minimal status shows in the job log, not in the evidence files.
+- **K3, alternatives.** The base follows the fill runner's choice among alternatives. A runner that chose differently
+  can still miss a file, and it then falls back to the network, honestly.
+- **K4, a model of apt.** The dependency check models apt; it isn't apt. Any disagreement fails loudly and can't let a
+  byte through.
+
+## The hosted proof (the lead, 2026-11-30)
+
+- **Fill 46508430919 on 91fcd8e9: success.**
+  - The minimal status kept 241 stanzas and dropped 976.
+  - The minimal-status pass added 207 archives (129,711,410 bytes) beyond the real install, and the mirror is 310
+    files (238,269,102 bytes; the artifact `toolchain-mirror-v3-a6b1d2aa…` is 226 MB).
+  - The runner proof read the pool with 207 files unused, the minimal proof read it with none unused, and together
+    they read exactly the pool.
+  - The policy is the same on both routes, and all six negative cases came out as expected.
+- **Earlier fills, and why they failed:**
+  - 46490319159 (353216f9) was cancelled, because the minimal status wasn't closed (REVIEW-367c M1).
+  - 46495645329 (70ccf361) failed at the closure's dpkg-dev call: "Packages were downgraded…" (fixed in 91fcd8e9).
+- **Checks 46508459877 on 91fcd8e9: green.**
 
 ## Open questions
 
-How many bytes does the first hosted format 3 fill actually download, and how much of the retry window does it use during a slow snapshot run?
+The first answer: on 2026-11-30 the format 3 fill downloaded about 130 MB beyond the real install. Its fill step took
+32 minutes (20:41–21:13 UTC) at the server's evening speed.
