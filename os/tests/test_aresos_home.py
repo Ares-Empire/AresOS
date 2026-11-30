@@ -13,12 +13,14 @@ import unittest
 from unittest import mock
 
 from home_headless import HomeHeadless, PROGRAM, PROTOCOL, ScreensHelper, screens, wire
-from laptop_home_headless import ROOT, headless_available, layer_library, load_program, needs, scratch, wait_for
+from laptop_home_headless import (ROOT, cairo_available, headless_available, layer_library, load_program, needs,
+                                   scratch, wait_for)
 from laptop_home_helper import INSTANCE, TOKEN, StandIn
 
 load_program(PROGRAM)
-from aresos_home import helper, search
-from aresos_home.surfaces import picture_monitor
+from aresos_home import helper, search, surfaces
+from aresos_home.look import _A_CELLS, _A_COLOURS, _A_PIXELS
+from aresos_home.surfaces import home_monitor, picture_monitor
 import test_aresos_shell as shell_tests
 import test_aresos_shell_views as shell_views
 
@@ -929,3 +931,454 @@ class HeadlessTest(unittest.TestCase):
         gui.start_home()
         self.wait_layer(gui)
         self.assertIsInstance(gui.request('end-labwc'), int)
+
+
+class Journal:
+    """Stand-ins for HomeView, GLib's timers, the Wayland round trip and the surfaces, writing one shared journal."""
+
+    def __init__(self):
+        self.entries, self.timers, self.serial, self.toasts = [], {}, 0, []
+
+    def focus_changed(self, focused, surface=None):
+        self.entries.append(('view_focus', focused, surface))
+
+    def alive(self):
+        self.entries.append(('alive',))
+
+    def open(self, app_id, callback):
+        self.entries.append(('open', app_id))
+        self.callback = callback
+
+    def timeout(self, milliseconds, callback):
+        self.serial += 1
+        self.timers[self.serial] = (milliseconds, callback)
+        return self.serial
+
+    def cancel(self, source):
+        milliseconds, _ = self.timers.pop(source)
+        self.entries.append(('cancel', milliseconds))
+
+    def fire(self, milliseconds):
+        """Run every timer of that length once, as GLib would when it falls due; a True return keeps it."""
+        for source, (length, callback) in list(self.timers.items()):
+            if length == milliseconds and not callback():
+                self.timers.pop(source, None)
+
+    def sync(self):
+        self.entries.append(('sync',))
+
+    def surface(self, *_):
+        journal = self
+
+        class Surface:
+            connector = 'eDP-1'
+
+            def redraw(self):
+                pass
+
+            def destroy(self):
+                journal.entries.append(('destroy',))
+
+        return Surface()
+
+    def control(self):
+        model = search.Search()
+        model.set_catalogue(([dict(id='notes', name='Notepad', generic_name='Text Editor', keywords=[]),
+                              dict(id='paint', name='Paint', generic_name=None, keywords=[])], []))
+        return surfaces.SearchControl(self, model, self.surface, self.timeout, self.cancel, self.sync,
+                                      self.toasts.append)
+
+
+class SurfaceLogicTest(unittest.TestCase):
+    """Package 366, part F: the search's and the toast's rules that run without a compositor."""
+
+    def setUp(self):
+        self.logged = []
+        self.enterContext(mock.patch.object(surfaces, 'log', self.logged.append))
+
+    def test_home_monitor(self):
+        def entry(name, home, world=True):
+            return dict(name=name, home=home, world=world, covered=False, bar='none', reserve=False)
+
+        awake = dict(world='awake', screens=[entry('HDMI-A-1', False), entry('DP-1', True)])
+        self.assertEqual(home_monitor(['eDP-1', 'DP-1'], awake), 1)
+        # Unlike the picture, the search does not step aside for the world awake on its output.
+        self.assertIsNone(picture_monitor(['eDP-1', 'DP-1'], awake))
+        self.assertEqual(home_monitor(['HDMI-A-1', 'eDP-1'], awake), 1)
+        self.assertEqual(home_monitor(['HDMI-A-1', 'DP-2'], awake), 0)
+        self.assertEqual(home_monitor(['DP-2', 'eDP-1'], dict(world='off', screens=[entry('DP-1', False)])), 1)
+        self.assertEqual(home_monitor(['DP-2', 'eDP-1'], None), 1)
+        self.assertEqual(home_monitor([None, 'DP-2'], None), 0)
+        self.assertIsNone(home_monitor([], awake))
+
+    def test_enter_closes_in_order_and_then_opens(self):
+        journal = Journal()
+        control = journal.control()
+        control.requested()
+        self.assertEqual(list(journal.timers.values())[0][0], surfaces.DEADLINE)
+        control.active(True)
+        self.assertEqual(journal.entries, [('cancel', 1000), ('view_focus', True, 'search')])
+        control.text('note')
+        control.key('Return')
+        self.assertEqual(journal.entries[2:], [('cancel', 1000), ('destroy',), ('sync',),
+                                               ('view_focus', False, 'search'), ('open', 'notes')])
+        self.assertEqual(self.logged, ['search opened on eDP-1', 'search closed on eDP-1'])
+        self.assertIsNone(control.surface)
+        self.assertEqual(journal.timers, {})
+
+    def test_enter_with_no_hit_does_nothing(self):
+        journal = Journal()
+        control = journal.control()
+        control.requested()
+        control.active(True)
+        control.text('zzz')
+        control.key('KP_Enter')
+        self.assertIsNotNone(control.surface)
+        self.assertEqual(journal.entries, [('cancel', 1000), ('view_focus', True, 'search')])
+
+    def test_no_keyboard_within_the_deadline_closes_and_sends_nothing(self):
+        journal = Journal()
+        control = journal.control()
+        control.requested()
+        journal.fire(surfaces.DEADLINE)
+        self.assertIsNone(control.surface)
+        self.assertEqual(journal.entries, [('destroy',), ('sync',)])
+        self.assertEqual(journal.timers, {})
+        control.active(True)   # a late activation of the destroyed window
+        self.assertEqual(journal.entries, [('destroy',), ('sync',)])
+
+    def test_the_beat_runs_only_while_open_with_the_keyboard(self):
+        journal = Journal()
+        control = journal.control()
+        control.requested()
+        self.assertEqual([length for length, _ in journal.timers.values()], [surfaces.DEADLINE])
+        control.active(True)
+        self.assertEqual([length for length, _ in journal.timers.values()], [surfaces.BEAT])
+        journal.fire(surfaces.BEAT)
+        journal.fire(surfaces.BEAT)
+        self.assertEqual(journal.entries.count(('alive',)), 2)
+        control.key('Escape')
+        self.assertEqual(journal.entries[-4:], [('cancel', 1000), ('destroy',), ('sync',),
+                                                ('view_focus', False, 'search')])
+        self.assertEqual(journal.timers, {})
+        journal.fire(surfaces.BEAT)
+        self.assertEqual(journal.entries.count(('alive',)), 2)
+
+    def test_each_way_to_close(self):
+        for name, close in (('second Super', lambda control: control.requested()),
+                            ('keyboard taken', lambda control: control.active(False)),
+                            ('click outside', lambda control: control.outside()),
+                            ('Escape', lambda control: control.key('Escape'))):
+            with self.subTest(name):
+                journal = Journal()
+                control = journal.control()
+                control.requested()
+                control.active(True)
+                close(control)
+                self.assertIsNone(control.surface)
+                self.assertEqual(journal.entries[1:], [('view_focus', True, 'search'), ('cancel', 1000), ('destroy',),
+                                                       ('sync',), ('view_focus', False, 'search')])
+                control.requested()   # the next Super opens a fresh search
+                self.assertIsNotNone(control.surface)
+
+    def test_a_second_super_before_the_keyboard_closes_and_sends_nothing(self):
+        journal = Journal()
+        control = journal.control()
+        control.requested()
+        control.requested()
+        self.assertEqual(journal.entries, [('cancel', 1000), ('destroy',), ('sync',)])
+
+    def test_failed_opens_toast_and_activated_never_does(self):
+        journal = Journal()
+        control = journal.control()
+        for state in ('activated', 'starting', 'focused', 'background', 'closed'):
+            control.opened('notes', {'state': state})
+        self.assertEqual(journal.toasts, [])
+        control.opened('notes', {'state': 'failed', 'message': 'Notepad is not installed'})
+        control.opened('notes', dict(helper.UNAVAILABLE))
+        self.assertEqual(journal.toasts, ["Couldn't open Notepad: Notepad is not installed", search.OFFLINE])
+
+    def test_toast_replacement_and_end(self):
+        journal = Journal()
+        shown = []
+
+        def surface(text):
+            shown.append(text)
+            return journal.surface()
+
+        toast = surfaces.ToastControl(surface, journal.timeout, journal.cancel)
+        toast.show('first')
+        self.assertEqual([length for length, _ in journal.timers.values()], [surfaces.TOAST])
+        toast.show('second')
+        self.assertEqual(shown, ['first', 'second'])
+        self.assertEqual(journal.entries, [('cancel', 5000), ('destroy',)])
+        self.assertEqual(len(journal.timers), 1)
+        journal.fire(surfaces.TOAST)
+        self.assertEqual(journal.entries, [('cancel', 5000), ('destroy',), ('destroy',)])
+        self.assertEqual(journal.timers, {})
+        self.assertIsNone(toast.surface)
+
+    @needs(cairo_available(), 'pycairo')
+    def test_look_a_cells_are_the_look_packs(self):
+        import cairo
+
+        pack = ROOT / 'os/config/usr/share/aresos/look'
+        colours = json.loads((pack / 'look.json').read_text())['colours']
+        for name, (rows, _inset) in _A_CELLS.items():
+            with self.subTest(name):
+                image = cairo.ImageSurface.create_from_png(str(pack / f'sprites/{name}.png'))
+                data, stride = bytes(image.get_data()), image.get_stride()
+                self.assertEqual((image.get_width(), image.get_height()), (len(rows[0]), len(rows)))
+                for y, row in enumerate(rows):
+                    for x, pixel in enumerate(row):
+                        blue, green, red, alpha = data[y * stride + 4 * x:y * stride + 4 * x + 4]
+                        expected = None if pixel == '.' else _A_COLOURS[_A_PIXELS[pixel]]
+                        self.assertEqual(None if alpha == 0 else f'#{red:02x}{green:02x}{blue:02x}', expected)
+        for name, colour in _A_COLOURS.items():
+            self.assertEqual(colours[name], colour)
+
+    def test_no_new_public_name_in_look(self):
+        from aresos_home import look
+
+        self.assertEqual(sorted(name for name in vars(look) if not name.startswith('_')),
+                         ['LookKit', 'SHADOW', 'math', 'mix', 'rgb'])
+
+
+FOCUS_TRUE = dict(op='view_focus', focused=True, surface='search')
+FOCUS_FALSE = dict(op='view_focus', focused=False, surface='search')
+EVIDENCE = os.environ.get('HOME_TEST_EVIDENCE')
+
+
+@needs(headless_available() and layer_library()
+       and all(shutil.which(tool, path='/usr/bin') for tool in ('grim', 'foot'))
+       and find_spec('PIL') is not None,
+       'private labwc, the layer library, grim, Pillow and foot')
+class SearchSurfaceTest(unittest.TestCase):
+    """Package 366, part F, in a private labwc: the search and the toast against a 1.3 stand-in helper."""
+
+    def setUp(self):
+        self.work = Path(self.enterContext(scratch()))
+        self.socket_path = self.work / 'helper.sock'
+
+    def start(self, *, rc=False, font=False, programs=()):
+        server = SearchHelper(self.socket_path, page_size=100)
+        server.programs = [*server.programs, *programs]
+        server.first = [screens(world='awake', on_output=True)]
+        server.start()
+        self.addCleanup(server.drop)
+        path = self.work / 'fixture'
+        path.mkdir()
+        gui = self.enterContext(HomeHeadless(path, self.socket_path, rc=rc, font_dir=(
+            ROOT / 'os/config/usr/share/fonts/aresos') if font else None))
+        gui.parent()
+        if trace := os.environ.get('HOME_TEST_TRACE'):
+            self.addCleanup(lambda: gui.trace.exists() and shutil.copyfile(gui.trace, trace))
+        gui.start_home()
+        wait_for(lambda: 'list_apps' in [request['op'] for request in server.sent()]
+                 and server.sent()[0] == dict(op='view_focus', focused=False))
+        windows = shell_tests.shell.Windows()
+        connection, client = gui.watch_windows(windows)
+        self.enterContext(connection)
+
+        def active():
+            client.roundtrip()
+            return (window := windows.active()) and window.app_id
+
+        def mapped(app_id):
+            client.roundtrip()
+            return any(window.app_id == app_id for window in windows.toplevels.values())
+
+        active.mapped = mapped
+        return server, gui, active
+
+    def window(self, gui, active, app_id, **fields):
+        gui.request('window', app_id=app_id, **fields)
+        wait_for(lambda: active() == app_id)
+
+    def typed(self, gui, app_id, text):
+        wait_for(lambda: (gui.path / app_id).exists() and (gui.path / app_id).read_text() == text)
+
+    def open_search(self, server, gui, count=1):
+        before = server.sent().count(FOCUS_TRUE)
+        server.emit('search_requested')
+        wait_for(lambda: server.sent().count(FOCUS_TRUE) == before + 1)
+        made = gui.surfaces('aresos-search')
+        self.assertEqual(len(made), count)
+        return made[-1]
+
+    def close_search(self, server, count=1):
+        wait_for(lambda: server.sent().count(FOCUS_FALSE) == count)
+
+    def evidence(self, gui, name):
+        if EVIDENCE:
+            shutil.copyfile(gui.capture(), Path(EVIDENCE) / name)
+
+    def test_search_surface_takes_typing_and_escape_gives_foot_the_keyboard(self):
+        server, gui, active = self.start()
+        self.window(gui, active, 'home-test-foot')
+        with gui.virtual_input() as device:
+            record = self.open_search(server, gui)
+            self.assertEqual((record['output'], record['layer'], record['keyboard']), ('HEADLESS-1', 3, 1))
+            self.assertIn(record['input'], (None, [(0, 0, 1920, 1080)]))
+            # The search holds the keyboard without changing any window's activation.
+            self.assertEqual(active(), 'home-test-foot')
+            device.type('xy')
+            time.sleep(2.3)
+            device.press('Escape')
+            self.close_search(server)
+            sent = server.sent()
+            self.assertGreaterEqual(sent[sent.index(FOCUS_TRUE):sent.index(FOCUS_FALSE)].count(dict(op='view_alive')), 2)
+            self.assertNotIn(dict(op='view_alive'), sent[sent.index(FOCUS_FALSE):])
+            self.assertIsNotNone(gui.surfaces('aresos-search')[0]['gone'])
+            device.type('b')
+            device.press('Return')
+        self.typed(gui, 'home-test-foot', 'b')
+        self.assertEqual(gui.log_lines()[-2:], ['aresos-home: search opened on HEADLESS-1',
+                                                'aresos-home: search closed on HEADLESS-1'])
+        self.assertEqual(gui.request('status'), None)
+
+    def test_enter_sends_the_open_after_view_focus_false(self):
+        server, gui, active = self.start()
+        self.window(gui, active, 'home-test-foot')
+        with gui.virtual_input() as device:
+            self.open_search(server, gui)
+            device.type('web')
+            device.press('Return')
+            wait_for(lambda: any(request['op'] == 'activate_app' for request in server.sent()))
+            sent = server.sent()
+            opened = next(index for index, request in enumerate(sent) if request['op'] == 'activate_app')
+            self.assertLess(sent.index(FOCUS_FALSE), opened)
+            self.assertTrue(sent[opened]['app_id'].startswith('test-web-'))
+            self.assertEqual(sent[opened]['screen'], 'world')
+            device.type('a')
+            device.press('Return')
+        self.typed(gui, 'home-test-foot', 'a')
+        self.assertFalse(any('web' in line for line in gui.log_lines()))
+
+    def test_world_at_the_bottom_gets_the_keyboard_back_and_a_click_outside_reaches_nothing(self):
+        server, gui, active = self.start(rc=True)
+        self.window(gui, active, 'aresos-desktop')
+        self.window(gui, active, 'home-test-part')
+        with gui.virtual_input() as device:
+            device.click(60, 1000)   # the world, beside the part-screen window
+            wait_for(lambda: active() == 'aresos-desktop')
+            self.open_search(server, gui)
+            device.press('Escape')
+            self.close_search(server)
+            wait_for(lambda: active() == 'aresos-desktop')
+            # A click outside the box, on the part-screen window: it closes the search and focuses nothing.
+            self.open_search(server, gui, 2)
+            device.click(960, 700)
+            self.close_search(server, 2)
+            time.sleep(0.3)
+            self.assertEqual(active(), 'aresos-desktop')
+            device.type('w')
+            device.press('Return')
+        self.typed(gui, 'aresos-desktop', 'w')
+        self.assertFalse((gui.path / 'home-test-part').exists())
+        with gui.virtual_input() as device:
+            device.click(960, 700)   # the point clicked above is on the part-screen window
+            wait_for(lambda: active() == 'home-test-part')
+        self.assertEqual(sorted(path.name for path in gui.path.glob('executed-*')), [])
+
+    def test_a_window_that_maps_while_open_gets_the_keyboard_after(self):
+        server, gui, active = self.start()
+        self.window(gui, active, 'home-test-foot')
+        with gui.virtual_input() as device:
+            self.open_search(server, gui)
+            gui.request('window', app_id='home-test-new')
+            wait_for(lambda: active.mapped('home-test-new'))
+            time.sleep(0.5)
+            # labwc raises the new window but leaves the keyboard with the search while it is open.
+            self.assertEqual(server.sent().count(FOCUS_FALSE), 0)
+            device.press('Escape')
+            self.close_search(server)
+            wait_for(lambda: active() == 'home-test-new')
+            device.type('n')
+            device.press('Return')
+        self.typed(gui, 'home-test-new', 'n')
+
+    def test_a_second_exclusive_surface_closes_the_search(self):
+        server, gui, active = self.start()
+        self.window(gui, active, 'home-test-foot')
+        with gui.virtual_input():
+            self.open_search(server, gui)
+            gui.request('barrier', settings=gui.layer_env)
+            self.close_search(server)
+            wait_for(lambda: (gui.path / 'barrier.json').exists()
+                     and json.loads((gui.path / 'barrier.json').read_text())['active'])
+            time.sleep(1.5)
+            self.assertEqual(gui.request('status'), None)
+            self.assertNotIn(dict(op='view_alive'), server.sent()[server.sent().index(FOCUS_FALSE):])
+
+    def test_no_keyboard_closes_it_within_a_second_and_sends_nothing(self):
+        # No virtual keyboard: this labwc's seat has no keyboard at all, so the search never gets one.
+        server, gui, _active = self.start()
+        start = len(server.sent())
+        server.emit('search_requested')
+        wait_for(lambda: (made := gui.surfaces('aresos-search')) and made[0]['gone'] is not None)
+        record = gui.surfaces('aresos-search')[0]
+        self.assertGreaterEqual(record['gone'] - record['made'], 950)
+        self.assertLess(record['gone'] - record['made'], 1500)
+        time.sleep(0.5)
+        self.assertEqual(server.sent()[start:], [])
+
+    def test_a_composed_character_through_the_input_method(self):
+        server, gui, active = self.start(programs=[dict(
+            id='test-fete', name='Fête', generic_name=None, keywords=[], exec_name='native-only', available=True)])
+        self.window(gui, active, 'home-test-foot')
+        with gui.virtual_input('de') as device:
+            self.open_search(server, gui)
+            device.press('f', 'dead_circumflex', 'e', 'Return')
+            wait_for(lambda: any(request['op'] == 'activate_app' for request in server.sent()))
+        self.assertEqual([request['app_id'] for request in server.sent() if request['op'] == 'activate_app'],
+                         ['test-fete'])
+
+    def test_toast_passes_clicks_and_ends_after_five_seconds(self):
+        server, gui, active = self.start(rc=True, font=True)
+        self.window(gui, active, 'foot')   # maximized by the image's rule
+        self.window(gui, active, 'home-test-part')
+        with gui.virtual_input() as device:
+            server.emit('notice', text=NOTICE)
+            wait_for(lambda: gui.surfaces('aresos-toast'))
+            record = gui.surfaces('aresos-toast')[0]
+            self.assertEqual((record['output'], record['layer'], record['keyboard'], record['input']),
+                             ('HEADLESS-1', 2, 0, []))
+            time.sleep(0.5)
+            self.evidence(gui, 'toast.png')
+            device.click(960, 1080 - 36 - 42)   # the toast's middle, over the maximized foot
+            wait_for(lambda: active() == 'foot')
+            wait_for(lambda: gui.surfaces('aresos-toast')[0]['gone'] is not None, duration=8)
+            record = gui.surfaces('aresos-toast')[0]
+            self.assertGreaterEqual(record['gone'] - record['made'], 4950)
+            self.assertLess(record['gone'] - record['made'], 5600)
+
+    def test_toast_over_a_full_screen_window(self):
+        """Recorded, not required by the brief: labwc hides the top layer under a true full-screen window, so the
+        toast does not show there (a Known limit; section 12 chose the top layer)."""
+        from PIL import Image
+
+        server, gui, active = self.start(rc=True, font=True)
+        self.window(gui, active, 'home-test-full', fullscreen=True)
+        server.emit('notice', text=NOTICE)
+        wait_for(lambda: gui.surfaces('aresos-toast'))
+        time.sleep(0.5)
+        with Image.open(gui.capture()) as image:
+            band = image.convert('RGB').crop((0, 900, 1920, 1080))
+            data = band.tobytes()
+            face = sum(data[i:i + 3] == b'\x2b\x28\x32' for i in range(0, len(data), 3))
+        self.evidence(gui, 'toast-over-full-screen.png')
+        self.assertLess(face, 100, f'{face} plate pixels: the toast shows over a full-screen window')
+        self.assertEqual(gui.surfaces('aresos-toast')[0]['keyboard'], 0)
+
+    def test_search_picture_in_look_a(self):
+        server, gui, active = self.start(font=True)
+        self.window(gui, active, 'home-test-foot')
+        with gui.virtual_input() as device:
+            self.open_search(server, gui)
+            device.type('test')
+            device.press('Down')
+            time.sleep(0.5)
+            self.evidence(gui, 'search-open.png')
+            device.press('Escape')
+            self.close_search(server)
