@@ -22,6 +22,8 @@
     "334a review round 2 makes the four release isolation checks fail closed on every CI and bench path.",
     "361 (the helper for the session) changes aresos-desktop; its new checkout bytes wait here for the next rehearsal (R30).",
     "365 (the native home with a black picture) changes aresos-desktop again on top of 361; its checkout bytes wait here for the next rehearsal (R30).",
+    "367: the signed tool cache",
+    "367: review 1 fixes",
     "366 step 1: Super's route and the recovery key's kill",
     "366 step 2b: the beat's end and notices",
     "366 step 5: the VM's Super check and the recovery key's wait"
@@ -29,7 +31,7 @@
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "87bd02b4c8a022ad3bfbf743304501f69107fdcebeb75138055c4206338b9b16",
+      "sha256": "4a776738913734a8198560baff19fe026a5d5fa1c0b5f29398056d31483ff08e",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -47,6 +49,10 @@
     {
       "sha256": "c6979aad0515de088b719da16eb221c645629065257162571289f036a7fd6c9a",
       "path": "os/config/usr/libexec/aresos-desktop"
+    },
+    {
+      "sha256": "a0d135cfa405ac5063ad2bf2e190a9f22817039e9637e831f4b8e75f06ec60e5",
+      "path": "os/tests/test_ci_api_permissions.py"
     },
     {
       "sha256": "23c4da91d08619ef8b1c37ca8f25c16f7dd9ba82e8135dd6c754f561c62050a4",

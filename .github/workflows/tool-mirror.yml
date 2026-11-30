@@ -1,0 +1,68 @@
+name: Tool mirror
+run-name: Tool mirror daily proof and renewal
+
+# Package 367. Every day on main: prove the newest signed tool mirror on today's runner image, and upload
+# it again when less than half of its retention is left. That needs no snapshot server. With no mirror
+# that passes, the run fails and says to dispatch "OS image" with check_build=toolchain-cache. A failed
+# proof also shows runner-image drift before a release meets it.
+# Schedules run from main only, so this file could not be tried from the package's branch.
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tool-mirror
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    name: Prove the signed tool mirror and renew it when due
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Read-only: actions: read lists and downloads the mirror's artifacts. Only the fetch step gets the token.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The same step as before every install in os-image.yml: it lists and downloads, and opens nothing.
+      - name: Fetch the signed tool mirror (never fails the job)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
+      # The consumers' own cleanup step, so that this runner's packages are theirs.
+      - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+        with:
+          extra-squeeze: 'true'
+      - name: Prove the newest mirror on today's runner image
+        id: mirror
+        timeout-minutes: 15
+        run: bash os/ci/toolchain-fill.sh renew
+      # Its name and its retention come from os/ci/toolchain_mirror.py.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.mirror.outputs.upload == 'true'
+        with:
+          name: ${{ steps.mirror.outputs.name }}
+          path: toolchain-upload/toolchain-mirror.tar
+          retention-days: ${{ steps.mirror.outputs.retention_days }}
+          if-no-files-found: error
+      - name: Bound evidence
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" evidence
+          test "$(du -sb evidence | cut -f1)" -lt 180000000
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: tool-mirror-evidence
+          path: evidence/
+          retention-days: 3
+          if-no-files-found: error
