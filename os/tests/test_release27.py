@@ -385,13 +385,12 @@ class AptPatienceTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt' or shutil.which('bash') is None, 'needs a Linux bash')
     def test_apt_patience_values_must_be_numbers(self):
-        script = (ROOT / 'os/ci/install-tools.sh').read_text().split('sudo apt-get', 1)[0]
-        script = script.replace('jq -r .repository os/ci/toolchain.json', 'echo http://example.invalid')
-        script = script.replace("jq -r '.suites[]' os/ci/toolchain.json", 'echo noble')
-        script += 'printf "%s' + chr(92) + 'n" "${options[@]}"' + chr(10)
+        # Package 367: the script is sourced (its install does not run) and builds one route's apt options.
+        script = 'source os/ci/install-tools.sh; prepare network "$1"; printf "%s\\n" "${options[@]}"'
         with tempfile.TemporaryDirectory(dir=ROOT / 'os/tests') as directory:
-            run = lambda **env: subprocess.run(['bash', '-c', script], cwd=directory, capture_output=True, text=True,
-                                               env=dict(os.environ, **env))
+            states = iter(range(100))
+            run = lambda **env: subprocess.run(['bash', '-c', script, 'bash', f'{directory}/{next(states)}'], cwd=ROOT,
+                                               capture_output=True, text=True, env=dict(os.environ, **env))
             self.assertIn('Acquire::Retries=3', run().stdout)
             # Other rehearsals get the variables empty: the shared defaults stay.
             empty = run(ARESOS_APT_RETRIES='', ARESOS_APT_TIMEOUT='')
@@ -401,7 +400,7 @@ class AptPatienceTest(unittest.TestCase):
             good = run(ARESOS_APT_RETRIES='5', ARESOS_APT_TIMEOUT='60').stdout
             self.assertIn('Acquire::Retries=5', good)
             self.assertIn('Acquire::https::Timeout=60', good)
-            for env in (dict(ARESOS_APT_RETRIES='5;x'), dict(ARESOS_APT_TIMEOUT='60 -o x')):
+            for env in (dict(ARESOS_APT_RETRIES='5;x'), dict(ARESOS_APT_TIMEOUT='60 -o x'), dict(ARESOS_APT_PATIENCE='soon')):
                 with self.subTest(env=env):
                     self.assertNotEqual(run(**env).returncode, 0)
 
