@@ -112,8 +112,8 @@ class TerminalShellTest(unittest.TestCase):
     def test_terminal_wrapper_marks_only_the_recovery_terminal(self):
         wrapper = (CONFIG / 'usr/bin/aresos-terminal').read_text()
         rc = ET.parse(CONFIG / 'usr/share/aresos/labwc/rc.xml').getroot()
-        binds = {b.get('key'): b.find('action').get('command') for b in rc.iter('keybind')}
-        self.assertEqual(binds['W-C-Escape'], '/usr/bin/aresos-terminal --recovery')
+        recovery = rc.find(".//keybind[@key='W-C-Escape']")
+        self.assertIn('/usr/bin/aresos-terminal --recovery', [action.get('command') for action in recovery])
         # Package 23: the session starts the desktop supervisor, which opens a terminal only to say what to do;
         # Super+Ctrl+Escape still opens the recovery terminal at any time.
         self.assertIn('/usr/libexec/aresos-desktop session &',

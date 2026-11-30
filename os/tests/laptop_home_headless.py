@@ -309,26 +309,56 @@ class Headless:
                 os.close(fd)
             client.roundtrip()
             codes = {**EVDEV, **(QWERTZ if layout == 'de' else {})}
+            modifiers = {'Control_L': 1 << 2, 'Super_L': 1 << 6}  # Control and Mod4 in KEYMAP
+            depressed = 0
 
-            def click(x=960, y=540):
+            def send_move(x, y):
                 now = int(time.monotonic() * 1000) & 0xffffffff
                 client._send(device, 1, struct.pack('=5I', now, round(x), round(y), 1920, 1080))
                 client._send(device, 4)
-                for pressed in (1, 0):
-                    client._send(device, 2, struct.pack('=III', now, 0x110, pressed))
-                    client._send(device, 4)
+
+            def send_button(pressed):
+                now = int(time.monotonic() * 1000) & 0xffffffff
+                client._send(device, 2, struct.pack('=III', now, 0x110, pressed))
+                client._send(device, 4)
+
+            def move(x, y):
+                send_move(x, y)
+                client.roundtrip()
+
+            def button(pressed):
+                send_button(pressed)
+                client.roundtrip()
+
+            def click(x=960, y=540):
+                send_move(x, y)
+                send_button(True)
+                send_button(False)
+                client.roundtrip()
+
+            def send_key(key, pressed):
+                nonlocal depressed
+                now = int(time.monotonic() * 1000) & 0xffffffff
+                client._send(keyboard, 1, struct.pack('=III', now, codes[key], pressed))
+                if mask := modifiers.get(key):
+                    # Key first, then the new modifier state, in the same order as a physical keyboard.
+                    depressed = depressed | mask if pressed else depressed & ~mask
+                    client._send(keyboard, 2, struct.pack('=4I', depressed, 0, 0, 0))
+
+            def key(key, pressed):
+                send_key(key, pressed)
                 client.roundtrip()
 
             def press(*keys):
                 """Each key is a character on the layout or an xkb key name (Return, Escape, dead_circumflex)."""
                 for key in keys:
-                    for state in (1, 0):
-                        now = int(time.monotonic() * 1000) & 0xffffffff
-                        client._send(keyboard, 1, struct.pack('=III', now, codes[key], state))
+                    send_key(key, True)
+                    send_key(key, False)
                     client.roundtrip()
                     time.sleep(0.02)
 
-            yield types.SimpleNamespace(click=click, press=press, type=lambda text: press(*text))
+            yield types.SimpleNamespace(click=click, move=move, button=button, key=key,
+                                        press=press, type=lambda text: press(*text))
 
     @contextmanager
     def virtual_click(self):
@@ -346,8 +376,8 @@ KEYMAP = """xkb_keymap {
 # Linux input codes of the keys the tests press; the letters as on a US keyboard, QWERTZ swaps y and z.
 EVDEV = {**dict(zip('1234567890', range(2, 12))), **dict(zip('qwertyuiop', range(16, 26))),
          **dict(zip('asdfghjkl', range(30, 39))), **dict(zip('zxcvbnm', range(44, 51))),
-         'Escape': 1, 'BackSpace': 14, 'Return': 28, 'dead_circumflex': 41, 'Up': 103, 'Left': 105, 'Right': 106,
-         'Down': 108}
+         'Escape': 1, 'BackSpace': 14, 'Tab': 15, 'Return': 28, 'Control_L': 29, 'dead_circumflex': 41,
+         'Up': 103, 'Left': 105, 'Right': 106, 'Down': 108, 'Super_L': 125}
 QWERTZ = {'y': 44, 'z': 21}
 
 

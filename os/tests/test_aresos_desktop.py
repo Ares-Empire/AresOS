@@ -4547,8 +4547,9 @@ class SessionFilesTest(unittest.TestCase):
 
     def test_recovery_terminal_shortcut_is_kept(self):
         rc = (CONFIG / 'usr/share/aresos/labwc/rc.xml').read_text()
-        self.assertIn('<keybind key="W-C-Escape"><action name="Execute" command="/usr/bin/aresos-terminal --recovery" />',
-                      rc)
+        import xml.etree.ElementTree as ET
+        recovery = ET.fromstring(rc).find(".//keybind[@key='W-C-Escape']")
+        self.assertIn('/usr/bin/aresos-terminal --recovery', [action.get('command') for action in recovery])
         self.assertIn('<windowRule identifier="aresos-desktop" serverDecoration="no"><action name="Maximize" />', rc)
         # Package 40: the desktop stays below every app window. Never skipTaskbar: the helper tracks the desktop by
         # its foreign-toplevel handle.
@@ -4557,14 +4558,14 @@ class SessionFilesTest(unittest.TestCase):
         self.assertNotIn('skipTaskbar', rc)
 
     def test_the_recovery_shortcut_also_ends_the_cover(self):
-        # Package 23b, PLAN-GAP 2: the terminal first (every check that reads the keybind's first action still
-        # finds it), then the supervisor's hide-cover, by absolute path like the session's other commands.
+        # Release the native home's keyboard grab even if the supervisor is stuck.
         import xml.etree.ElementTree as ET
         root = ET.parse(CONFIG / 'usr/share/aresos/labwc/rc.xml').getroot()
         binds = [bind for bind in root.iter('keybind') if bind.get('key') == 'W-C-Escape']
         self.assertEqual(len(binds), 1)
         self.assertEqual([(action.get('name'), action.get('command')) for action in binds[0]],
-                         [('Execute', '/usr/bin/aresos-terminal --recovery'),
+                         [('Execute', '/usr/bin/systemctl --user kill --signal=SIGKILL aresos-home.scope'),
+                          ('Execute', '/usr/bin/aresos-terminal --recovery'),
                           ('Execute', '/usr/libexec/aresos-desktop hide-cover')])
         self.assertTrue(os.access(CONFIG / 'usr/libexec/aresos-desktop', os.X_OK))
 

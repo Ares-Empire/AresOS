@@ -683,7 +683,8 @@ for key, action in actions.items():
     assert b'\0' + key.encode() + b'\0' in library, f'{key} is not a keysym name libxkbcommon knows'
     print(key, '->', binds[key])
 assert os.access('/usr/libexec/aresos-level', os.X_OK)
-assert binds['W-C-Escape'] == '/usr/bin/aresos-terminal --recovery'
+recovery = root.find(".//keybind[@key='W-C-Escape']")
+assert '/usr/bin/aresos-terminal --recovery' in [action.get('command') for action in recovery]
 PY
 for program in /usr/libexec/aresos-level /usr/libexec/aresos-settings /usr/libexec/aresos-indicator; do
     test "$(stat -c '%U:%G %a' "$program")" = 'root:root 755'
@@ -1082,7 +1083,7 @@ for manifest in map(Path, sys.argv[1:]):
 DRIVER_MANIFESTS
 pass 'the Mesa EGL and Intel Vulkan manifests are package-owned and name libraries in the image'
 
-# Super+Ctrl+Escape opens the recovery terminal, then ends the cover through the supervisor (PLAN-GAP 2). The
+# Super+Ctrl+Escape kills the native home, opens the recovery terminal, then ends the cover through the supervisor. The
 # supervisor takes the command as ares; with no supervisor running here it says so and exits 1.
 python3 - <<'PY'
 import xml.etree.ElementTree as ET
@@ -1090,7 +1091,8 @@ root = ET.parse('/usr/share/aresos/labwc/rc.xml').getroot()
 binds = [bind for bind in root.iter('keybind') if bind.get('key') == 'W-C-Escape']
 assert len(binds) == 1, binds
 actions = [(action.get('name'), action.get('command')) for action in binds[0]]
-assert actions == [('Execute', '/usr/bin/aresos-terminal --recovery'),
+assert actions == [('Execute', '/usr/bin/systemctl --user kill --signal=SIGKILL aresos-home.scope'),
+                   ('Execute', '/usr/bin/aresos-terminal --recovery'),
                    ('Execute', '/usr/libexec/aresos-desktop hide-cover')], actions
 PY
 install -d -o ares -g ares -m 0700 /tmp/pkg23b-run
