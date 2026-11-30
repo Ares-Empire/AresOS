@@ -1,5 +1,6 @@
 """The AresOS desktop supervisor and its Java wrapper (package 23; OS-BASE.md section 5, B1, B2, B5)."""
 import collections
+import contextlib
 import gzip
 import hashlib
 import importlib.machinery
@@ -13,6 +14,7 @@ import shutil
 import signal
 import struct
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -137,6 +139,11 @@ class FakeRunner:
         # The shutdown guard (package 25, 3.1): (active, systemd's word).
         self.guard = (True, 'active')
         self.helpers = []
+        self.helper_packets = []
+        self.on_status = None
+        self.ack_helper = True
+        self.helper_error = None
+        self.helper_kills = []
         self.helper_alive = False
         self.prisms = []
         self.views = []
@@ -162,13 +169,29 @@ class FakeRunner:
     def helper_running(self):
         return self.helper_alive
 
-    def start_helper(self, instance, nonce, env):
-        self.helpers.append((instance, nonce, env))
+    def start_helper(self, instance, env):
+        if self.helper_error is not None:
+            raise self.helper_error
+        self.helpers.append((instance, env))
+        self.helper_packets.append([])
         self.helper_alive = True
 
-    def stop_helper(self):
+    def send_helper(self, packet):
+        state = json.loads(packet)
+        self.helper_packets[-1].append(state)
+        if self.ack_helper and self.on_status is not None:
+            self.on_status(dict(event='ack', seq=state['seq']))
+        return True
+
+    def drain_helper(self):
+        pass
+
+    def end_helper(self, kill_at):
         self.stops += 1
         self.helper_alive = False
+
+    def kill_helper(self, now):
+        self.helper_kills.append(now)
 
     def start_prism(self, command, env):
         self.prisms.append((command, env))
@@ -244,12 +267,15 @@ class Base(unittest.TestCase):
         self.now[0] += seconds
         self.wall[0] += seconds
 
-    def supervisor(self, nvidia=False):
-        return desktop.Supervisor(self.paths, self.lock, self.runner, clock=lambda: self.now[0],
-                                  wall=lambda: self.wall[0], nvidia=nvidia,
-                                  environ={'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
-                                           'WAYLAND_DISPLAY': 'wayland-0', 'PATH': '/home/ares/.local/bin:/usr/bin',
-                                           'ARESOS_LAUNCH_NONCE': 'leaked-nonce-0000000000'})
+    def supervisor(self, nvidia=False, environ=None):
+        if environ is None:
+            environ = {'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
+                       'WAYLAND_DISPLAY': 'test-wayland', 'PATH': 'bin:/usr/bin',
+                       'ARESOS_LAUNCH_NONCE': desktop.new_token()}
+        sup = desktop.Supervisor(self.paths, self.lock, self.runner, clock=lambda: self.now[0],
+                                 wall=lambda: self.wall[0], nvidia=nvidia, environ=environ)
+        self.runner.on_status = sup.on_helper_status
+        return sup
 
     def jvm_request(self, **changes):
         instance = self.paths.instance('AresDesktop')
@@ -862,13 +888,17 @@ class FirstStartTest(Base):
         (command, env), = self.runner.prisms
         self.assertEqual(command[-3:], ['/usr/bin/prismlauncher', '--launch', 'AresDesktop'])
         self.assertNotIn('--world', command)
-        self.assertNotIn('ARESOS_LAUNCH_NONCE', env)
+        self.assertFalse('ARESOS_LAUNCH_NONCE' in env)
         self.assertEqual(env['PATH'], desktop.SYSTEM_PATH)
-        (instance, nonce, helper_env), = self.runner.helpers
-        self.assertEqual((instance, nonce), (sup.instance, sup.launch.nonce))
-        self.assertRegex(nonce, r'\A[A-Za-z0-9_-]{16,128}\Z')
+        (instance, helper_env), = self.runner.helpers
+        self.assertEqual(instance, sup.instance)
         self.assertRegex(instance, r'\A[A-Za-z0-9._-]{1,64}\Z')
-        self.assertNotIn('leaked-nonce', json.dumps(helper_env))
+        self.assertFalse('ARESOS_LAUNCH_NONCE' in helper_env)
+        self.assertEqual(helper_env['ARESOS_SHELL_HOME_FILE'], os.path.join(self.paths.state_dir, 'home.json'))
+        first, setup = self.runner.helper_packets[0]
+        self.assertTrue(first['launch'] is None)
+        self.assertEqual((first['world'], setup['world']), ('off', 'off'))
+        self.assertTrue(setup['launch']['nonce'] == sup.launch.nonce)
         self.assertEqual(len(self.runner.views), 1)
         self.assertIn('Sign in there with your own Microsoft account', self.runner.views[0])
         self.assertIn('3. Making your home… (the first start takes a moment)', self.runner.views[0])
@@ -878,7 +908,8 @@ class FirstStartTest(Base):
         sup.start()
         pid, env = self.run_game(sup)
         self.assertEqual(sup.state, 'SETUP')
-        self.assertEqual((env['ARESOS_DESKTOP_INSTANCE'], env['ARESOS_LAUNCH_NONCE']), self.runner.helpers[-1][:2])
+        self.assertEqual(env['ARESOS_DESKTOP_INSTANCE'], self.runner.helpers[-1][0])
+        self.assertTrue(env['ARESOS_LAUNCH_NONCE'] == self.runner.helper_packets[-1][-1]['launch']['nonce'])
         # A world that is no home in the worlds folder is never declared ready (package 25, 4.4); before, any
         # world's report was taken as it came.
         self.ready(sup, 'SomeOtherDesktop')
@@ -949,7 +980,9 @@ class RestartPolicyTest(Base):
                 sup.tick()
                 self.assertEqual(len(self.runner.prisms), crash + 2)
         self.assertEqual(len(set(nonces)), 3)
-        self.assertEqual([h[1] for h in self.runner.helpers], nonces)
+        self.assertEqual(len(self.runner.helpers), 1)
+        sent = [state['launch']['nonce'] for state in self.runner.helper_packets[0] if state['launch']]
+        self.assertTrue(list(dict.fromkeys(sent)) == nonces)
         self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'crashes'))
         self.assertIn('stopped unexpectedly 3 times', self.runner.views[-1])
         self.assertIn('exit code 1', self.runner.views[-1])
@@ -1215,7 +1248,7 @@ class RestartPolicyTest(Base):
         # Prism forwarded the launch to a Prism he had open: the game arrives late and is accepted.
         pid, env = self.run_game(sup)
         self.assertEqual(sup.state, 'STARTING')
-        self.assertEqual(env['ARESOS_LAUNCH_NONCE'], self.runner.helpers[-1][1])
+        self.assertTrue(env['ARESOS_LAUNCH_NONCE'] == self.runner.helper_packets[-1][-1]['launch']['nonce'])
 
     def test_prism_failing_right_away_is_recovery_with_its_output(self):
         sup = self.supervisor()
@@ -1319,13 +1352,14 @@ class RestartPolicyTest(Base):
         sup.tick()
         self.assertGreater(sup.deadline(), 0)
         self.end_game(sup, pid, 0)
-        # The slow-start view stopped the startup cover: only its SIGKILL is due, 2 s later (package 23b), once.
-        self.assertEqual([at for at, _ in sup.pending()], [self.now[0] + desktop.COVER_STOP_WAIT])
+        # The slow-start view stopped the startup cover: its SIGKILL is due 2 s later, alongside the helper beat.
+        self.assertEqual({action: at for at, action in sup.pending()}[sup.kill_covers],
+                         self.now[0] + desktop.COVER_STOP_WAIT)
         self.advance(desktop.COVER_STOP_WAIT)
         sup.tick()
         self.assertEqual(self.runner.cover_kills, [self.now[0]])
-        self.assertEqual(sup.pending(), [])
-        self.assertEqual(sup.deadline(), 30.0)
+        self.assertEqual([action for _, action in sup.pending()], [sup.beat_helper])
+        self.assertEqual(sup.deadline(), desktop.HELPER_BEAT)
         # A normally ended game is never mistaken for a lost hand-off later.
         self.advance(desktop.HANDOFF_TIMEOUT * 2)
         sup.tick()
@@ -1421,15 +1455,16 @@ class RestartPolicyTest(Base):
                 self.advance(desktop.BACKOFF)
                 sup.tick()
                 self.assertEqual(len(self.runner.prisms), 2)
-                self.assertNotIn('ARESOS_SHELL_KEEP_FOREGROUND', self.runner.helpers[0][2])
+                self.assertEqual(len(self.runner.helpers), 1)
+                self.assertFalse(self.runner.helper_packets[0][1]['launch']['keep_foreground'])
                 if covered:
                     # Under the cover nothing of his is in front, only the cover: the restarted hub takes the focus
                     # (23b review 1, finding 3).
                     self.assertTrue(sup.cover)
-                    self.assertNotIn('ARESOS_SHELL_KEEP_FOREGROUND', self.runner.helpers[-1][2])
+                    self.assertFalse(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
                 else:
                     # The automatic restart keeps an app in front (finding 11): the helper is told so.
-                    self.assertEqual(self.runner.helpers[-1][2].get('ARESOS_SHELL_KEEP_FOREGROUND'), '1')
+                    self.assertTrue(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
 
     def test_a_lost_hand_off_answer_after_acceptance_is_a_failed_start(self):
         # Review 2, finding 3: the supervisor accepted the JVM, but the wrapper never got the answer, so it stopped
@@ -1761,18 +1796,23 @@ class RestartPolicyTest(Base):
         self.heartbeat(sup)
         self.assertEqual(sup.state, 'IN_WORLD')
 
-    def test_an_exhausted_helper_after_the_hub_was_ready_shows(self):
+    def test_a_helper_with_repeated_failures_after_the_hub_was_ready_shows_until_ready(self):
         sup = self.supervisor()
         sup.start()
         pid, _ = self.in_world(sup)
-        for _ in range(desktop.HELPER_BUDGET[0]):
+        for attempt in range(desktop.HELPER_BUDGET[0]):
             self.runner.helper_alive = False
             sup.on_helper_exit(1)
-            self.advance(desktop.HELPER_RESTART)
-            sup.tick()
+            if attempt < desktop.HELPER_BUDGET[0] - 1:
+                self.advance(desktop.HELPER_RESTART)
+                sup.tick()
         self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'helper'))
         self.assertFalse(sup.launch.ready)
         self.assertIn(pid, self.runner.processes)
+        self.advance(desktop.HELPER_SLOW_RESTART)
+        sup.tick()
+        self.ready(sup)
+        self.assertEqual(sup.state, 'IN_WORLD')
 
     def test_a_damaged_hub_is_never_declared_ready(self):
         # Review 1, finding 2: the mod reports the marked world, but its home data is gone: not IN_WORLD.
@@ -2279,7 +2319,9 @@ class RecoveryReasonsTest(Base):
         self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'inputs'))
         self.assertIn('fabric-loader-0.19.5.jar does not match its pinned SHA-256', self.runner.views[-1])
         self.assertFalse(os.path.exists(self.paths.instances))
-        self.assertEqual((self.runner.prisms, self.runner.helpers), ([], []))
+        self.assertEqual(self.runner.prisms, [])
+        self.assertEqual(len(self.runner.helpers), 1)
+        self.assertTrue(self.runner.helper_packets[0][0]['launch'] is None)
 
     def test_a_changed_instance_stops_into_recovery_and_is_not_touched(self):
         desktop.provision(self.paths, self.lock)
@@ -2302,12 +2344,120 @@ class RecoveryReasonsTest(Base):
         self.assertEqual(sup.state, 'SETUP')
 
 
+class ViewTokenTest(Base):
+    def test_the_token_is_minted_once_across_retry_game_start_and_helper_recycle(self):
+        desktop.Persisted(latched=True, reason='state').save(self.paths.state_file)
+        sup = self.supervisor()
+        with mock.patch.object(desktop.secrets, 'token_urlsafe', wraps=desktop.secrets.token_urlsafe) as mint:
+            sup.start()
+            self.assertIsNone(sup.launch)
+            token = sup.read_runtime()['view_token']
+            self.assertTrue(bool(desktop.VIEW_TOKEN.fullmatch(token)))
+            self.assertTrue(self.runner.helpers[0][1]['ARESOS_VIEW_TOKEN'] == token)
+            self.assertTrue(sup.retry()[0])
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+            self.assertFalse('ARESOS_VIEW_TOKEN' in self.runner.prisms[-1][1])
+            _, env = self.run_game(sup)
+            self.assertFalse('ARESOS_VIEW_TOKEN' in env)
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+
+            self.runner.ack_helper = False
+            self.advance(desktop.HELPER_BEAT)
+            sup.tick()
+            self.advance(desktop.HELPER_SILENT)
+            sup.tick()
+            self.assertEqual(self.runner.stops, 1)
+            self.runner.ack_helper = True
+            self.advance(desktop.HELPER_RESTART)
+            sup.tick()
+            self.assertEqual(len(self.runner.helpers), 2)
+            self.assertTrue(self.runner.helpers[1][1]['ARESOS_VIEW_TOKEN'] == token)
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+        self.assertEqual([call for call in mint.call_args_list if call.args == (32,)], [mock.call(32)])
+
+    def test_first_runtime_write_keeps_all_adoption_fields_before_starting_the_helper(self):
+        sup = self.supervisor()
+        path = pathlib.Path(self.paths.runtime_file)
+        nonce = desktop.new_token()
+        prior = dict(launch='old-launch', mode='hub', automatic=True, accepted=True, reported=True, failed=False,
+                     jvm_pid=99, jvm_ticks=42, nonce=nonce, future_field={'saved': True})
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(prior), 0o600)
+        self.runner.processes[99] = (98, 42, '')
+        start_helper = self.runner.start_helper
+
+        def check_before_start(instance, env):
+            data = sup.read_runtime()
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(data.pop('instance'), instance)
+            self.assertTrue(data.pop('view_token') == env['ARESOS_VIEW_TOKEN'])
+            self.assertTrue(data == prior, 'the first write changed fields needed for adoption')
+            self.assertEqual(self.runner.watched, [99])
+            start_helper(instance, env)
+
+        with mock.patch.object(self.runner, 'start_helper', side_effect=check_before_start):
+            sup.start()
+        self.assertTrue(sup.launch.adopted)
+        self.assertEqual(self.runner.prisms, [])
+        self.assertTrue(sup.read_runtime()['nonce'] == nonce)
+
+    def test_restart_replaces_only_missing_or_malformed_tokens_without_changing_instance(self):
+        path = pathlib.Path(self.paths.runtime_file)
+        valid = desktop.secrets.token_urlsafe(32)
+        nonce = desktop.new_token()
+        for label, fields, mode, replaced in (
+                ('missing', {}, 0o600, True), ('null', {'view_token': None}, 0o600, True),
+                ('number', {'view_token': 42}, 0o600, True), ('wrong length', {'view_token': nonce}, 0o600, True),
+                ('wrong character', {'view_token': valid[:-1] + '!'}, 0o600, True),
+                ('valid', {'view_token': valid}, 0o600, False),
+                ('incorrect mode', {'view_token': valid}, 0o644, False)):
+            with self.subTest(case=label):
+                self.runner = FakeRunner()
+                self.runner.processes[99] = (98, 42, '')
+                sup = self.supervisor(environ={'ARESOS_VIEW_TOKEN': valid})
+                stored = dict(instance='desk-old', launch='old-launch', mode='hub', nonce=nonce,
+                              jvm_pid=99, jvm_ticks=42, **fields)
+                desktop.write_atomic(self.paths.runtime_file, json.dumps(stored), mode)
+                with mock.patch.object(desktop.secrets, 'token_urlsafe', wraps=desktop.secrets.token_urlsafe) as mint:
+                    sup.start()
+                self.assertEqual(mint.call_args_list, [mock.call(32)] if replaced else [])
+                data = sup.read_runtime()
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                self.assertEqual((data['instance'], data['launch'], data['jvm_pid']), ('desk-old', 'old-launch', 99))
+                self.assertTrue(data['nonce'] == nonce)
+                token = data['view_token']
+                self.assertTrue(bool(desktop.VIEW_TOKEN.fullmatch(token)))
+                self.assertEqual(token != valid, replaced)
+                self.assertTrue(self.runner.helpers[-1][1]['ARESOS_VIEW_TOKEN'] == token)
+                self.assertEqual(self.runner.prisms, [])
+
+
+    def test_a_runtime_file_gone_before_its_mode_check_is_rewritten_with_its_token(self):
+        valid = desktop.secrets.token_urlsafe(32)
+        stored = dict(instance='desk-old', view_token=valid)
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(stored), 0o600)
+        sup = self.supervisor()
+        real_stat = desktop.os.stat
+
+        def vanished(path, *args, **kwargs):
+            if os.fspath(path) == os.fspath(self.paths.runtime_file):
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(desktop.os, 'stat', side_effect=vanished):
+            sup.start()
+        data = sup.read_runtime()
+        self.assertEqual(data['instance'], 'desk-old')
+        self.assertTrue(data['view_token'] == valid)
+        self.assertEqual(stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode), 0o600)
+        self.assertTrue(self.runner.helpers[-1][1]['ARESOS_VIEW_TOKEN'] == valid)
+
 class AdoptionTest(Base):
-    def test_a_restarted_supervisor_watches_the_running_game_and_starts_nothing(self):
+    def test_a_restarted_supervisor_watches_the_game_and_starts_only_a_helper(self):
         desktop.provision(self.paths, self.lock)
         make_world(self.paths, self.lock)
         first = self.supervisor()
         first.start()
+        first.launch.automatic = True
         pid, env = self.run_game(first)
         self.ready(first)
         prisms = len(self.runner.prisms)
@@ -2316,7 +2466,14 @@ class AdoptionTest(Base):
         second.start()
         self.assertEqual(second.state, 'STARTING')
         self.assertEqual(len(self.runner.prisms), prisms)
-        self.assertEqual(self.runner.helpers[-1][:2], (first.instance, env['ARESOS_LAUNCH_NONCE']))
+        self.assertEqual(self.runner.helpers[-1][0], first.instance)
+        packet = self.runner.helper_packets[-1][0]
+        self.assertTrue(packet['launch']['nonce'] == env['ARESOS_LAUNCH_NONCE'])
+        self.assertEqual(packet['world'], 'starting')
+        self.assertTrue(packet['launch']['keep_foreground'])
+        runtime = second.read_runtime()
+        self.assertTrue(runtime['automatic'])
+        self.assertTrue(runtime['nonce'] == env['ARESOS_LAUNCH_NONCE'])
         self.ready(second)
         self.assertEqual(second.state, 'IN_WORLD')
         self.end_game(second, pid, 1)
@@ -2376,7 +2533,7 @@ class AdoptionTest(Base):
         self.advance(desktop.BACKOFF)
         sup.tick()
         self.assertEqual(len(self.runner.prisms), 1)
-        self.assertNotEqual(sup.launch.nonce, 'n' * 32)
+        self.assertFalse(sup.launch.nonce == 'n' * 32)
 
     def test_the_decision_after_an_end_survives_supervisor_restarts(self):
         # Review 2, finding 4: his quit stays stopped across two supervisor restarts; a pending crash restart keeps
@@ -2473,27 +2630,237 @@ class AdoptionTest(Base):
 
 
 class HelperTest(Base):
-    def test_the_helper_restarts_with_the_same_nonce_within_a_budget(self):
+    def test_snapshot_shapes_and_world_mapping_pass_the_helpers_parser(self):
+        shell = load('aresos_shell_for_desktop', CONFIG / 'usr/libexec/aresos-shell')
         sup = self.supervisor()
         sup.start()
-        nonce = sup.launch.nonce
-        for _ in range(desktop.HELPER_BUDGET[0] - 1):
-            self.runner.helper_alive = False
-            sup.on_helper_exit(1)
+        for state, accepted, pid, ready, failed, prism_exit, world, live in (
+                (desktop.SETUP, False, None, False, False, None, 'off', True),
+                (desktop.STARTING, False, None, False, False, None, 'starting', True),
+                (desktop.SETUP, True, None, False, False, None, 'starting', True),
+                (desktop.IN_WORLD, True, 42, True, False, 0, 'awake', True),
+                (desktop.STOPPING, True, 42, False, False, 0, 'starting', True),
+                (desktop.STOPPING, False, None, False, False, 0, 'off', False),
+                (desktop.AUTH_REQUIRED, False, None, False, False, 1, 'off', False),
+                (desktop.RECOVERY, True, None, False, True, None, 'off', False)):
+            with self.subTest(state=state, accepted=accepted, world=world):
+                sup.state = state
+                sup.launch.accepted, sup.launch.jvm_pid, sup.launch.ready = accepted, pid, ready
+                sup.launch.failed, sup.launch.prism_exit = failed, prism_exit
+                sup.sync_helper()
+                packet = self.runner.helper_packets[0][-1]
+                parsed = shell.parse_status(json.dumps(packet).encode())
+                self.assertEqual(parsed.world, world)
+                self.assertEqual(parsed.nonce is not None, live)
+                self.assertTrue(parsed.nonce == (sup.launch.nonce if live else None))
+
+    def test_startup_cap_leaves_half_again_for_the_first_ack(self):
+        shell = load('aresos_shell_for_budget', CONFIG / 'usr/libexec/aresos-shell')
+        self.assertEqual(shell.STARTUP_TIMEOUT, 20)
+        self.assertEqual(desktop.HELPER_FIRST_ACK, 30)
+        self.assertGreaterEqual(desktop.HELPER_FIRST_ACK, 1.5 * shell.STARTUP_TIMEOUT)
+
+    def test_starting_in_stopping_still_starts_the_helper(self):
+        sup = self.supervisor()
+        with mock.patch.object(sup, 'blocked', return_value=True):
+            sup.start()
+        self.assertEqual(sup.state, desktop.STOPPING)
+        self.assertEqual((len(self.runner.helpers), len(self.runner.prisms)), (1, 0))
+        self.assertEqual(self.runner.helper_packets[0][0]['world'], 'off')
+
+    def test_the_helper_recovers_after_five_failures_without_a_launch(self):
+        desktop.Persisted(latched=True, reason='state').save(self.paths.state_file)
+        sup = self.supervisor()
+        self.runner.helper_error = OSError('stand-in spawn error')
+        sup.start()
+        self.assertIsNone(sup.launch)
+        self.assertEqual(len(sup.helper_failures), 1)
+        for failures in range(2, 6):
             self.advance(desktop.HELPER_RESTART)
             sup.tick()
-        self.assertEqual([h[1] for h in self.runner.helpers], [nonce] * desktop.HELPER_BUDGET[0])
+            self.assertEqual(len(sup.helper_failures), failures)
+        self.assertTrue(sup.helper_slow)
+        self.assertEqual((sup.state, sup.reason), (desktop.RECOVERY, 'state'))
+        self.runner.helper_error = None
+        self.advance(desktop.HELPER_SLOW_RESTART - 1)
+        sup.tick()
+        self.assertFalse(self.runner.helper_running())
+        self.advance(1)
+        sup.tick()
+        self.assertTrue(self.runner.helper_running())
+        self.assertTrue(self.runner.helper_packets[0][0]['launch'] is None)
+        self.advance(desktop.HELPER_HEALTHY - 1)
+        sup.tick()
+        self.assertTrue(sup.helper_slow)
+        self.advance(1)
+        sup.tick()
+        self.assertFalse(sup.helper_slow)
+        self.assertEqual(sup.helper_failures, [])
         self.runner.helper_alive = False
         sup.on_helper_exit(1)
-        self.advance(desktop.HELPER_RESTART)
-        sup.tick()
-        self.assertEqual(len(self.runner.helpers), desktop.HELPER_BUDGET[0])
+        self.assertEqual(sup.helper_restart_at, self.now[0] + desktop.HELPER_RESTART)
 
-    def test_status_from_an_old_launch_is_ignored(self):
+    def test_no_first_ack_gets_the_full_allowance_then_kill_precedes_restart(self):
+        sup = self.supervisor()
+        self.runner.ack_helper = False
+        sup.start()
+        self.advance(desktop.HELPER_FIRST_ACK - 0.25)
+        sup.tick()
+        self.assertEqual(self.runner.stops, 0)
+        self.advance(0.25)
+        sup.tick()
+        self.assertEqual(self.runner.stops, 1)
+        self.assertEqual(len(sup.helper_failures), 1)
+        self.assertFalse(sup.helper_has_nonce())
+        self.assertLess(desktop.HELPER_KILL_WAIT, desktop.HELPER_RESTART)
+        # Both deadlines were overdue at the same tick, along with a cover's kill.
+        sup.cover_kill_at = self.now[0] + desktop.HELPER_KILL_WAIT
+        self.advance(desktop.HELPER_RESTART)
+        start = self.runner.start_helper
+        def check_order(*args):
+            self.assertEqual(self.runner.helper_kills, [self.now[0]])
+            start(*args)
+        with mock.patch.object(self.runner, 'start_helper', side_effect=check_order):
+            sup.tick()
+        self.assertEqual(self.runner.cover_kills, [self.now[0]])
+        self.assertEqual(len(self.runner.helpers), 2)
+        self.assertEqual(len(sup.helper_failures), 1)
+
+    def test_silence_is_measured_from_the_first_unanswered_send_attempt(self):
         sup = self.supervisor()
         sup.start()
+        with mock.patch.object(self.runner, 'send_helper', return_value=False):
+            self.advance(desktop.HELPER_BEAT)
+            sup.tick()
+            unanswered = self.now[0]
+            self.advance(desktop.HELPER_SILENT - 0.25)
+            sup.tick()
+            self.assertEqual(sup.helper_waiting, unanswered)
+            self.assertEqual(self.runner.stops, 0)
+            self.advance(0.25)
+            sup.tick()
+        self.assertEqual(self.runner.stops, 1)
+        self.assertIsNone(sup.app_windows())
+
+    def test_a_cleared_and_reused_nonce_waits_for_another_ack(self):
+        desktop.provision(self.paths, self.lock)
+        make_world(self.paths, self.lock)
+        sup = self.supervisor()
+        sup.start()
+        self.run_game(sup)
+        launch, old_seq = sup.launch, sup.helper_seq
+        self.assertTrue(sup.helper_has_nonce())
+        self.runner.ack_helper = False
+        sup.launch = None
+        sup.sync_helper()
+        self.assertFalse(sup.helper_has_nonce())
+        sup.launch = launch
+        sup.sync_helper()
+        self.assertFalse(sup.helper_has_nonce())
+        sup.helper_ack(old_seq)
+        sup.helper_ack(sup.helper_seq + 1)
         self.ready(sup)
-        self.assertEqual(sup.state, 'SETUP')
+        self.assertFalse(sup.launch.ready)
+        self.assertFalse(sup.helper_has_nonce())
+        state = self.runner.helper_packets[0][-1]
+        self.runner.ack_helper = True
+        self.advance(desktop.HELPER_BEAT)
+        sup.tick()
+        self.assertEqual(self.runner.helper_packets[0][-1]['seq'], state['seq'])
+        self.assertTrue(sup.helper_has_nonce())
+        self.ready(sup)
+        self.assertTrue(sup.launch.ready)
+        # A replacement may only count its own packets, including when the nonce is unchanged.
+        self.runner.helper_alive = False
+        sup.on_helper_exit(1)
+        self.runner.ack_helper = False
+        self.advance(desktop.HELPER_RESTART)
+        sup.tick()
+        sup.helper_ack(state['seq'])
+        self.assertFalse(sup.helper_has_nonce())
+
+    def test_the_ack_behind_windows_is_drained_before_recycle_and_old_socket_is_ignored(self):
+        sup = self.supervisor()
+        sup.start()
+        self.runner.ack_helper = False
+        self.advance(desktop.HELPER_BEAT)
+        sup.tick()
+        self.advance(desktop.HELPER_SILENT)
+        loop = object.__new__(desktop.Loop)
+        loop.supervisor = sup
+        with desktop.selectors.DefaultSelector() as loop.selector:
+            loop.runner = desktop.Runner(self.paths, loop)
+            current, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            old, old_peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            with current, peer, old, old_peer:
+                for pipe in (current, old):
+                    pipe.setblocking(False)
+                    loop.selector.register(pipe, desktop.selectors.EVENT_READ, ('helper-status', [b'']))
+                loop.runner.helper_pipe = current
+                ack = (json.dumps(dict(event='ack', seq=sup.helper_seq)) + '\n').encode()
+                old_peer.sendall(ack)
+                old_peer.close()
+                loop.drain_helper(old)
+                self.assertEqual(old.fileno(), -1)
+                self.assertIsNotNone(sup.helper_waiting)
+                peer.sendall(b'{"event": "windows", "count": 0}\n')
+                peer.sendall(ack)
+                self.runner.drain_helper = lambda: loop.drain_helper(current)
+                sup.tick()
+        self.assertEqual(self.runner.stops, 0)
+        self.assertEqual(sup.app_windows(), [])
+
+    def test_a_flooding_helper_cannot_hold_the_loop_and_a_full_backlog_still_drains(self):
+        loop = object.__new__(desktop.Loop)
+        loop.supervisor = mock.Mock()
+        loop.runner = mock.Mock()
+        line = b'{"event": "heartbeat", "ready": false, "world": null}\n'
+        # A helper that never stops writing: one wake reads at most HELPER_DRAIN_PACKETS packets, then returns.
+        flood = mock.Mock()
+        flood.fileno.return_value = 7
+        flood.recv.return_value = line
+        loop.runner.helper_pipe = flood
+        loop.on_helper_status(mock.Mock(fileobj=flood), [b''])
+        self.assertEqual(flood.recv.call_count, desktop.HELPER_DRAIN_PACKETS)
+        self.assertEqual(loop.supervisor.on_helper_status.call_count, desktop.HELPER_DRAIN_PACKETS)
+        # A real packet socket filled until the sender would block holds fewer, so one wake drains all of it.
+        loop.supervisor.reset_mock()
+        sender, pipe = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with sender, pipe:
+            sender.setblocking(False)
+            pipe.setblocking(False)
+            queued = 0
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    sender.send(line)
+                    queued += 1
+            self.assertLess(queued, desktop.HELPER_DRAIN_PACKETS)
+            loop.runner.helper_pipe = pipe
+            loop.on_helper_status(mock.Mock(fileobj=pipe), [b''])
+            self.assertEqual(loop.supervisor.on_helper_status.call_count, queued)
+            with self.assertRaises(BlockingIOError):
+                pipe.recv(65536)
+
+    def test_ending_a_helper_signals_without_waiting_for_it(self):
+        loop = mock.Mock()
+        runner = desktop.Runner(self.paths, loop)
+        process = mock.Mock()
+        process.poll.return_value = None
+        runner.helper = process
+        peer, runner.helper_pipe = socket.socketpair()
+        self.addCleanup(peer.close)
+        self.addCleanup(runner.helper_pipe.close)
+        runner.end_helper(4)
+        process.terminate.assert_called_once_with()
+        process.wait.assert_not_called()
+        self.assertFalse(runner.helper_running())
+        self.assertIsNone(runner.helper_pipe)
+        loop.forget.assert_not_called()
+        runner.kill_helper(3)
+        process.kill.assert_not_called()
+        runner.kill_helper(4)
+        process.kill.assert_called_once_with()
+        process.wait.assert_not_called()
 
 
 class CoverTest(Base):
@@ -2544,7 +2911,8 @@ class CoverTest(Base):
         self.assertEqual(sup.state, 'IN_WORLD')
         self.assertEqual(self.runner.cover_stops, [self.now[0] + desktop.COVER_STOP_WAIT])
         self.assertFalse(sup.cover)
-        self.assertEqual(sup.deadline(), desktop.COVER_STOP_WAIT)
+        self.assertEqual({action: at for at, action in sup.pending()}[sup.kill_covers],
+                         self.now[0] + desktop.COVER_STOP_WAIT)
         self.advance(desktop.COVER_STOP_WAIT - 0.1)
         sup.tick()
         self.assertEqual(self.runner.cover_kills, [])
@@ -2588,7 +2956,7 @@ class CoverTest(Base):
         self.advance(desktop.BACKOFF)
         sup.tick()
         self.assertEqual(len(self.runner.prisms), 2)
-        self.assertEqual(self.runner.helpers[-1][2].get('ARESOS_SHELL_KEEP_FOREGROUND'), '1')
+        self.assertTrue(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
         self.assertEqual(self.runner.covers, [False])
         self.assertFalse(sup.cover)
 
@@ -2607,15 +2975,15 @@ class CoverTest(Base):
         sup.tick()
         self.assertEqual(len(self.runner.prisms), 2)
         self.assertTrue(sup.launch.automatic)
-        self.assertEqual(len(self.runner.helpers), 2)
-        self.assertEqual([env.get('ARESOS_SHELL_KEEP_FOREGROUND') for _, _, env in self.runner.helpers], [None, None])
+        self.assertEqual(len(self.runner.helpers), 1)
+        self.assertFalse(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
         # A helper that fails and is started again while the cover is up: the same.
         self.runner.helper_alive = False
         sup.on_helper_exit(1)
         self.advance(desktop.HELPER_RESTART)
         sup.tick()
-        self.assertEqual(len(self.runner.helpers), 3)
-        self.assertNotIn('ARESOS_SHELL_KEEP_FOREGROUND', self.runner.helpers[-1][2])
+        self.assertEqual(len(self.runner.helpers), 2)
+        self.assertFalse(self.runner.helper_packets[-1][0]['launch']['keep_foreground'])
         # The restarted hub ends the cover as usual; nothing else about the restart changed.
         self.in_world(sup)
         self.assertFalse(sup.cover)
@@ -2648,8 +3016,8 @@ class CoverTest(Base):
                 sup.tick()
                 self.assertEqual(len(self.runner.prisms), 2)
                 self.assertTrue(sup.launch.automatic)
-                self.assertEqual([env.get('ARESOS_SHELL_KEEP_FOREGROUND') for _, _, env in self.runner.helpers],
-                                 [None, '1'])
+                self.assertEqual(len(self.runner.helpers), 1)
+                self.assertTrue(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
                 self.assertFalse(sup.cover)
                 self.assertEqual(self.runner.covers, [] if gone == 'never started' else [False])
 
@@ -2798,7 +3166,7 @@ class CoverTest(Base):
     # in a dialog of its own (sign-in, offline, "Continue launch?"), so the cover ends; the launch goes on unchanged.
 
     def timers(self, sup):
-        return sorted(action.__name__ for _, action in sup.pending())
+        return sorted(action.__name__ for _, action in sup.pending() if action != sup.beat_helper)
 
     def dialog_session(self, sup):
         """Prism waits for him 40 s before it hands over, then the hub: what the session did, step by step."""
@@ -2817,7 +3185,8 @@ class CoverTest(Base):
         sup = self.supervisor()
         sup.start()
         self.assertIn('uncover_prism', self.timers(sup))
-        self.assertEqual(sup.deadline(), desktop.COVER_PRISM_WAIT)
+        self.assertEqual({action: at for at, action in sup.pending()}[sup.uncover_prism],
+                         self.now[0] + desktop.COVER_PRISM_WAIT)
         self.advance(desktop.COVER_PRISM_WAIT - 0.1)
         sup.tick()
         self.assertTrue(sup.cover)
@@ -2868,7 +3237,8 @@ class CoverTest(Base):
         sup.start()
         self.run_game(sup)
         self.assertNotIn('uncover_prism', self.timers(sup))
-        self.assertEqual(sup.deadline(), desktop.START_TIMEOUT)
+        self.assertEqual({action: at for at, action in sup.pending()}[sup.start_timed_out],
+                         self.now[0] + desktop.START_TIMEOUT)
         # Fired once: after its stop and the SIGKILL timer, no cover timer is left and nothing fires again.
         sup = self.supervisor()
         self.runner.events.clear()
@@ -3374,6 +3744,47 @@ class MemoryProtectionFilesTest(unittest.TestCase):
 
 
 @unittest.skipUnless(LINUX, 'runs stand-in pressure sources')
+class DesktopCredentialCheckTest(unittest.TestCase):
+    def setUp(self):
+        paths = [str(ROOT / 'os/ci'), str(ROOT / 'os/ci/overlay')]
+        sys.path[:0] = paths
+        self.addCleanup(lambda: [sys.path.remove(path) for path in paths])
+        import checks
+        self.checks = checks
+
+    def test_raw_excerpts_fail_with_only_the_excerpt_name(self):
+        nonce, token = desktop.new_token(), desktop.secrets.token_urlsafe(32)
+        credentials = self.checks.desktop_credentials(dict(nonce=nonce, view_token=token))
+        for name, as_bytes in (('supervisor_log', False), ('prism_log', False), ('wrapper_output', True),
+                               ('wrapper communicate output', True)):
+            for kind, value in (('nonce', nonce), ('view_token', token)):
+                with self.subTest(name=name, field=kind), self.assertRaises(AssertionError) as failure:
+                    text = f'before{value}after'
+                    self.checks.checked_excerpt(name, text.encode() if as_bytes else text, credentials)
+                self.assertTrue(str(failure.exception) == f'{name} contains a desktop credential')
+        self.assertEqual(self.checks.checked_excerpt('wrapper_output', b'clean', credentials), 'clean')
+
+    def test_status_guard_reads_both_credentials_from_the_runtime_file(self):
+        nonce, token = desktop.new_token(), desktop.secrets.token_urlsafe(32)
+        with tempfile.TemporaryDirectory() as root:
+            runtime = pathlib.Path(root) / 'desktop-runtime.json'
+            desktop.write_atomic(str(runtime), json.dumps(dict(nonce=nonce, view_token=token)), 0o600)
+            with mock.patch.object(self.checks, 'DESKTOP_RUNTIME', runtime), mock.patch.object(self.checks, 'run') as run:
+                for field in ('stdout', 'stderr'):
+                    for kind, value in (('nonce', nonce), ('view_token', token)):
+                        with self.subTest(excerpt=field, field=kind):
+                            run.return_value = dict(returncode=1, stdout='', stderr='')
+                            run.return_value[field] = value
+                            with self.assertRaises(AssertionError) as failure:
+                                self.checks.desktop_status()
+                            self.assertTrue(str(failure.exception) == f'status {field} contains a desktop credential')
+
+    def test_process_assertion_details_include_only_pids_and_commands(self):
+        helper = dict(pid=10, cmdline=['python3', '/usr/libexec/aresos-shell'],
+                      env={'ARESOS_VIEW_TOKEN': desktop.secrets.token_urlsafe(32)})
+        self.assertTrue(self.checks.process_commands([helper]) == [(helper['pid'], helper['cmdline'])])
+
+
 class PressureCheckTest(unittest.TestCase):
     """Review 2, finding 9: the VM check passes only with real, proven pressure (checks.py, run in the VM)."""
 
@@ -3706,7 +4117,8 @@ class WrapperTest(unittest.TestCase):
                                *args], env=environ, input=stdin, capture_output=True, timeout=60, cwd=self.root)
 
     def test_the_game_gets_the_supervisors_environment_and_its_exit_is_reported(self):
-        result = self.wrap('-Xmx3072m', 'org.prismlauncher.EntryPoint', env={'FAKE_JAVA_EXIT': '3'})
+        result = self.wrap('-Xmx3072m', 'org.prismlauncher.EntryPoint',
+                           env={'FAKE_JAVA_EXIT': '3', 'ARESOS_VIEW_TOKEN': desktop.new_token()})
         self.assertEqual(result.returncode, 3, result.stderr)
         record = json.loads((self.root / 'record.json').read_text())
         self.assertEqual(record['argv'][1:], ['-Xmx3072m', 'org.prismlauncher.EntryPoint'])
@@ -3714,6 +4126,7 @@ class WrapperTest(unittest.TestCase):
         self.assertEqual(record['env']['ARESOS_LAUNCH_NONCE'], 'n' * 32)
         self.assertEqual(record['env']['PATH'], desktop.SYSTEM_PATH)
         self.assertNotIn('QT_PLUGIN_PATH', record['env'])
+        self.assertFalse('ARESOS_VIEW_TOKEN' in record['env'])
         self.assertNotIn('LD_PRELOAD', record['env'])
         ops = [r['op'] for r in self.requests]
         self.assertEqual(ops, ['jvm_start', 'jvm_started', 'jvm_exited'])
@@ -4023,17 +4436,35 @@ FAKE_PRISM = textwrap.dedent('''\
 
 FAKE_HELPER = textwrap.dedent('''\
     #!/usr/bin/python3
-    # Stands in for aresos-shell: reports the mod's world_ready and heartbeats on the status pipe.
     import json, os, signal, sys, time
     fd = int(os.environ['ARESOS_SHELL_STATUS_FD'])
+    os.set_blocking(fd, False)
     with open(os.environ['FAKE_LOG'], 'a') as output:
-        output.write('helper ' + os.environ['ARESOS_DESKTOP_INSTANCE'] + ' ' + os.environ['ARESOS_LAUNCH_NONCE'] + '\\n')
+        output.write('helper ' + os.environ['ARESOS_DESKTOP_INSTANCE'] + '\\n')
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     ready_file = os.environ['FAKE_READY']
+    launch = None
+
+    def send(message):
+        try:
+            os.write(fd, (json.dumps(message) + '\\n').encode())
+        except BlockingIOError:
+            pass
+
     while True:
-        if os.path.exists(ready_file):
-            os.write(fd, (json.dumps({'event': 'world_ready', 'world': 'AresHub'}) + '\\n').encode())
-        time.sleep(0.1)
+        while True:
+            try:
+                packet = os.read(fd, 8192)
+            except BlockingIOError:
+                break
+            if not packet:
+                sys.exit(0)
+            state = json.loads(packet)
+            launch = state['launch']
+            send(dict(event='ack', seq=state['seq']))
+        if launch is not None and os.path.exists(ready_file):
+            send(dict(event='world_ready', world='AresHub'))
+        time.sleep(0.05)
 ''')
 
 FAKE_VIEW = '#!/bin/sh\nexec sleep 300\n'
@@ -4305,8 +4736,8 @@ class LoopTest(Base):
             self.wait(lambda: sup.launch is not None and sup.launch.jvm_pid is not None)
             self.ready_file.touch()
             self.wait(lambda: sup.state == 'IN_WORLD')
-            nonce = sup.launch.nonce
-            self.assertIn(f'helper {sup.instance} {nonce}', self.log.read_text())
+            self.assertTrue(sup.helper_has_nonce())
+            self.assertEqual(self.log.read_text().splitlines().count(f'helper {sup.instance}'), 1)
             self.ready_file.unlink()
             pid = self.end_jvm(2)
             self.wait(lambda: sup.launch.jvm_pid != pid)

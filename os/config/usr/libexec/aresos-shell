@@ -62,15 +62,30 @@ the app's windows. window.instance is "multi" when every launch is its own
 process, and "single" when a launch hands over to an already running instance
 and exits (Chrome), so an early clean exit is not a failure.
 
-The supervisor that starts the desktop (package 23) gives this helper and the
-game the same ARESOS_DESKTOP_INSTANCE and ARESOS_LAUNCH_NONCE. The mod must
-present both in hello, world_ready and heartbeat. This binds a connection to
-the supervised desktop; it is a local session protocol, not a security
-boundary against other programs of the same user.
+The mod presents its instance and launch nonce in hello, world_ready and
+heartbeat. The supervisor gives the helper ARESOS_DESKTOP_INSTANCE and the
+session's ARESOS_VIEW_TOKEN. The helper runs in one of two modes.
 
-Readiness for the supervisor: when ARESOS_SHELL_STATUS_FD names a pipe the
-supervisor passed in, the helper writes one JSON object per line to it for
-every authenticated desktop event, and never reads from it:
+Managed mode takes the launch identity and keep-foreground flag from the
+two-way SOCK_SEQPACKET socket in ARESOS_SHELL_STATUS_FD and exits on its EOF
+or failure. It waits up to 5 seconds for the first valid state, then serves
+views even if it is still waiting. A valid desktop hello with no current
+nonce receives not_ready and closes. The mod retries at its normal pace.
+Standalone mode takes ARESOS_LAUNCH_NONCE and ARESOS_SHELL_KEEP_FOREGROUND
+from its environment. Its optional FD can be a write-only status pipe or a
+packet socket that accepts the same state updates. EOF on a standalone
+packet socket ends the reads while the helper continues serving.
+
+One state packet is a UTF-8 JSON object of at most 4096 bytes.
+  {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}
+The sequence is an integer from 1 to below 2^53. The launch can be null and
+world is starting, awake or off. Unknown keys are ignored. The supervisor
+sends each change at once and repeats the current state every second. The
+helper sends {"event": "ack", "seq": 4} only from the serving loop after
+listening and applying the state. The same sequence gets another ack without
+being reapplied. Older and malformed packets do not get an ack.
+
+The helper reports authenticated desktop and window events over the same FD.
   {"event": "desktop_connected"}
   {"event": "world_ready", "world": <save folder name>}
   {"event": "heartbeat", "ready": <bool>, "world": <save folder name or null>}
@@ -80,12 +95,18 @@ and, whether or not a desktop is connected (package 25, the black screen and
    "names": [<up to 8 of their names>]}
 An app window is every window but the desktop's, the covers', the
 supervisor's message window and the laptop home, minimized ones included. The count is null while
-window tracking is off, and once more when the compositor is lost.
+window tracking is off, and once more when the compositor is lost. The packet
+socket also takes the legacy windows request with its compositor barrier.
 
-After the supervisor restarts a crashed desktop it sets
-ARESOS_SHELL_KEEP_FOREGROUND=1: when the new desktop window takes focus while
-another window was in front, the helper gives that window its focus back once,
-so the restored hub waits below the app the owner is using (B2).
+An automatic restart without a cover sets keep_foreground. When the new desktop
+window takes focus, the helper can return focus to the app in front once per nonce.
+
+The optional absolute ARESOS_SHELL_HOME_FILE path holds a schema 1 home of at
+most 512 KiB. The helper loads it at startup and renames an invalid file with
+the .broken suffix. Each accepted complete publish updates memory and advances
+the helper's view revision before a writer thread saves the file atomically
+with mode 0600. get_home and home_changed report that revision as a decimal
+string. The publisher's revision only identifies its parts.
 """
 import argparse
 import dataclasses
@@ -99,6 +120,7 @@ import os
 import posixpath
 import re
 import secrets
+import select
 import selectors
 import shutil
 import signal
@@ -133,6 +155,13 @@ KEEP_WINDOW = 3.0
 # Pause between the end of one scope check and the start of the next (one batched systemctl call each).
 SCOPE_CHECK = 5.0
 SCOPE_TIMEOUT = 5.0
+FIRST_STATE_WAIT = 5.0
+WAYLAND_STARTUP_TIMEOUT = 5.0
+# Includes the first state, catalogue wait, Wayland listing and scope listing, with two seconds for
+# the remaining local work. The supervisor's first-ack budget (step 2a) is 30 seconds.
+STARTUP_TIMEOUT = 20.0
+MAX_STATUS_PACKET = 4096
+SEQUENCE_LIMIT = 1 << 53
 ADMISSION_SCOPE_TIMEOUT = 1.0
 JOURNAL_LIMIT = 256
 MAX_VIEWS = 4
@@ -189,6 +218,10 @@ APP_ACTIVATION_TIMEOUT = 1.0
 MAX_HOME_PARTS = 16
 MAX_HOME_APPS = 200
 MAX_HOME_COLOURS = 64
+MAX_HOME_FILE = 512 * 1024
+HOME_RETRY = 5.0
+HOME_RETRY_MAX = 60.0
+HOME_STOP_WAIT = 2.0
 HOME_COLOUR = re.compile(r'#[0-9A-Fa-f]{6}')
 HOME_KEY = re.compile(r'[A-Za-z0-9]')
 HOME_GROUP = re.compile(r'[a-z0-9_]{1,64}')
@@ -224,7 +257,8 @@ SCREENS = frozenset({'world'})
 # The launch secrets stay with the desktop; launched apps never inherit them,
 # nor the helper's own service plumbing.
 PRIVATE_ENVIRONMENT = ('ARESOS_LAUNCH_NONCE', 'ARESOS_VIEW_TOKEN', 'ARESOS_DESKTOP_INSTANCE', 'ARESOS_SHELL_STATUS_FD',
-                       'ARESOS_SHELL_KEEP_FOREGROUND', 'NOTIFY_SOCKET', 'LISTEN_FDS', 'LISTEN_PID', 'LISTEN_FDNAMES',
+                       'ARESOS_SHELL_KEEP_FOREGROUND', 'ARESOS_SHELL_HOME_FILE',
+                       'NOTIFY_SOCKET', 'LISTEN_FDS', 'LISTEN_PID', 'LISTEN_FDNAMES',
                        'WATCHDOG_PID', 'WATCHDOG_USEC', 'ARESOS_DESKTOP_LIFECYCLE')
 
 ENVELOPE = re.compile(r'aresos-shell/(\d{1,3})\.(\d{1,3})\Z')
@@ -336,8 +370,8 @@ class StatusPipe:
     """Readiness lines to the desktop supervisor on its private status FD (package 23).
 
     Packet sockets and the original pipe both carry these short lines whole. A full pipe drops the line (the next
-    heartbeat repeats the state); a closed pipe switches reporting off. Neither may ever stop the helper. A call
-    answers False only for a dropped line, so a report that no heartbeat repeats (`windows`) can be written again.
+    heartbeat repeats the state); a closed pipe switches reporting off. The managed server treats a permanent
+    socket error as a disconnect. A call answers False only for a dropped line, so `windows` can be written again.
     """
 
     def __init__(self, fd):
@@ -354,6 +388,96 @@ class StatusPipe:
         except OSError:
             self.fd = None
         return True
+
+
+def is_packet_socket(fd):
+    if not stat.S_ISSOCK(os.fstat(fd).st_mode):
+        return False
+    sock = socket.socket(fileno=fd)
+    try:
+        return sock.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_SEQPACKET
+    finally:
+        sock.detach()
+
+
+@dataclasses.dataclass(frozen=True)
+class SessionState:
+    seq: int
+    nonce: str | None = dataclasses.field(repr=False)
+    keep_foreground: bool
+    world: str
+
+
+def parse_status(packet):
+    """Read a legacy windows request or a snapshot. Error messages describe fields only."""
+    if re.fullmatch(rb'windows [0-9a-f]{32}', packet):
+        return packet[8:].decode('ascii')
+    if len(packet) > MAX_STATUS_PACKET:
+        raise ValueError('packet too long')
+    try:
+        message = json.loads(packet.decode('utf-8'), parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        raise ValueError('invalid UTF-8 JSON') from None
+    if not isinstance(message, dict) or message.get('op') != 'state':
+        raise ValueError('expected a state object')
+    seq = message.get('seq')
+    if type(seq) is not int or not 1 <= seq < SEQUENCE_LIMIT:
+        raise ValueError('invalid seq')
+    world = message.get('world')
+    if world not in ('starting', 'awake', 'off'):
+        raise ValueError('invalid world')
+    launch = message.get('launch')
+    if launch is None and 'launch' in message:
+        return SessionState(seq, None, False, world)
+    if not isinstance(launch, dict):
+        raise ValueError('invalid launch')
+    nonce = launch.get('nonce')
+    keep = launch.get('keep_foreground')
+    if not isinstance(nonce, str) or not NONCE.fullmatch(nonce) or type(keep) is not bool:
+        raise ValueError('invalid launch fields')
+    return SessionState(seq, nonce, keep, world)
+
+
+def read_status(fd):
+    """One packet. None means disconnected, and a ValueError means the packet was malformed."""
+    packet = os.read(fd, 8192)
+    if not packet:
+        # A live seqpacket peer can send an empty record too.
+        poll = select.poll()
+        poll.register(fd, select.POLLRDHUP | select.POLLHUP)
+        if poll.poll(0):
+            return None
+    return parse_status(packet)
+
+
+def wait_first_state(fd, timeout=FIRST_STATE_WAIT, clock=time.monotonic):
+    """Take only the first valid state, saving the latest windows request for the loop."""
+    deadline = clock() + timeout
+    windows_request = None
+    faults = set()
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(fd, selectors.EVENT_READ)
+            while (remaining := deadline - clock()) > 0 and selector.select(remaining):
+                if clock() >= deadline:
+                    break
+                try:
+                    message = read_status(fd)
+                except BlockingIOError:
+                    continue
+                except ValueError as error:
+                    faults.add(str(error))
+                    continue
+                if message is None:
+                    raise EOFError
+                if isinstance(message, SessionState):
+                    return message, windows_request
+                windows_request = message
+        return None, windows_request
+    finally:
+        # A malformed record must neither extend the wait nor force log IO during it.
+        for fault in sorted(faults):
+            LOG.warning('malformed status packet (%s)', fault)
 
 
 def no_status(**fields):
@@ -2733,6 +2857,7 @@ class Windows:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.toplevels = {}
+        self.output_names = {}
         self.opened = []
         self.closed = []
         self.owners = {}
@@ -2808,6 +2933,7 @@ class Windows:
 
     def output_gone(self, output):
         """A screen was unplugged: no window is on it any more, whether or not its output_leave came first."""
+        self.output_names.pop(output, None)
         if self.observer is not None:
             self.observer.output_gone(output)
         for toplevel in self.toplevels.values():
@@ -2979,14 +3105,15 @@ class ForeignToplevels:
     labwc implements the wlr foreign-toplevel protocol; it reports every
     toplevel's app_id, parent, state and outputs, and lets us activate or
     minimize one. Outputs are reported only for wl_output objects this client
-    has bound, so every wl_output is bound (and ignored otherwise).
+    has bound, so every wl_output is bound.
     """
     MANAGER = 'zwlr_foreign_toplevel_manager_v1'
     STATE_MAXIMIZED, STATE_MINIMIZED, STATE_ACTIVATED, STATE_FULLSCREEN = 0, 1, 2, 3
 
-    def __init__(self, sock, windows):
+    def __init__(self, sock, windows, startup_deadline=None):
         self.sock = sock
         self.windows = windows
+        self.startup_deadline = startup_deadline
         self.buffer = bytearray()
         # Requests the socket did not take yet, in order: once it is non-blocking a write can stop part-way, and the
         # rest goes out when the socket is writable again (Server.step), never dropped and never raised.
@@ -2999,30 +3126,41 @@ class ForeignToplevels:
         self.seat = None
         # wl_output global name -> our object ID for it.
         self.outputs = {}
+        self.named_outputs = set()
         self.registry = self._new('registry')
         self._send(1, 1, struct.pack('=I', self.registry))
 
     @classmethod
-    def connect(cls, windows, environ=None, timeout=5.0):
+    def connect(cls, windows, environ=None, timeout=WAYLAND_STARTUP_TIMEOUT):
         environ = os.environ if environ is None else environ
         display = environ.get('WAYLAND_DISPLAY')
         if not display:
             raise WaylandError('WAYLAND_DISPLAY is not set')
         path = display if posixpath.isabs(display) else posixpath.join(environ.get('XDG_RUNTIME_DIR', ''), display)
+        deadline = time.monotonic() + timeout
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(timeout)
         try:
+            cls.set_startup_timeout(sock, deadline)
             sock.connect(path)
-            client = cls(sock, windows)
+            client = cls(sock, windows, startup_deadline=deadline)
             client.roundtrip()
             if not client.bind():
                 raise WaylandError('the compositor does not offer ' + cls.MANAGER)
             client.roundtrip()
+            cls.set_startup_timeout(sock, deadline)
         except BaseException:
             sock.close()
             raise
         sock.setblocking(False)
+        client.startup_deadline = None
         return client
+
+    @staticmethod
+    def set_startup_timeout(sock, deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('compositor startup deadline expired')
+        sock.settimeout(remaining)
 
     def _new(self, kind):
         object_id = self.next_id
@@ -3038,12 +3176,16 @@ class ForeignToplevels:
         """Write what the socket takes now. A full socket keeps the rest queued (review 1, should-fix 2): a raised
         BlockingIOError would have ended the helper. A compositor that went away takes the compositor-loss path."""
         while self.outbuf:
+            if self.startup_deadline is not None:
+                self.set_startup_timeout(self.sock, self.startup_deadline)
             try:
                 sent = self.sock.send(self.outbuf)
             except BlockingIOError:
                 return
             except OSError as error:
                 raise WaylandError(f'lost the compositor connection while writing: {error}') from error
+            if not sent:
+                raise WaylandError('the compositor closed the connection while writing')
             del self.outbuf[:sent]
 
     @staticmethod
@@ -3059,9 +3201,9 @@ class ForeignToplevels:
         if manager is None:
             return False
         # Outputs first, so the manager's first list already says which screen each window is on.
-        for name, (interface, _) in list(self.globals.items()):
+        for name, (interface, version) in list(self.globals.items()):
             if interface == 'wl_output':
-                self.bind_output(name)
+                self.bind_output(name, version)
         self.manager = self._new('manager')
         self._send(self.registry, 0, struct.pack('=I', manager[0]) + self.string(self.MANAGER)
                    + struct.pack('=II', min(manager[1], 3), self.manager))
@@ -3071,10 +3213,13 @@ class ForeignToplevels:
                        + struct.pack('=II', 1, self.seat))
         return True
 
-    def bind_output(self, name):
-        self.outputs[name] = self._new('output')
+    def bind_output(self, name, offered):
+        version = min(offered, 4)
+        output = self.outputs[name] = self._new('output')
+        if version == 4:
+            self.named_outputs.add(output)
         self._send(self.registry, 0, struct.pack('=I', name) + self.string('wl_output')
-                   + struct.pack('=II', 1, self.outputs[name]))
+                   + struct.pack('=II', version, output))
 
     def sync(self):
         callback = self._new('callback')
@@ -3085,6 +3230,8 @@ class ForeignToplevels:
     def roundtrip(self):
         callback = self.sync()
         while callback in self.callbacks:
+            if self.startup_deadline is not None:
+                self.set_startup_timeout(self.sock, self.startup_deadline)
             data = self.sock.recv(65536)
             if not data:
                 raise WaylandError('the compositor closed the connection')
@@ -3160,7 +3307,7 @@ class ForeignToplevels:
                 (version,) = struct.unpack_from('=I', payload, offset)
                 self.globals[name] = (interface, version)
                 if interface == 'wl_output' and self.manager is not None:
-                    self.bind_output(name)  # a screen plugged in later
+                    self.bind_output(name, version)  # a screen plugged in later
             elif opcode == 1:
                 (name,) = struct.unpack_from('=I', payload)
                 interface, _ = self.globals.pop(name, (None, 0))
@@ -3168,7 +3315,13 @@ class ForeignToplevels:
                     raise WaylandError('the compositor removed ' + self.MANAGER)
                 if name in self.outputs:
                     # Its object stays known: an output_leave naming it may still be on its way.
-                    self.windows.output_gone(self.outputs.pop(name))
+                    output = self.outputs.pop(name)
+                    self.named_outputs.discard(output)
+                    self.windows.output_gone(output)
+        elif kind == 'output':
+            if opcode == 4 and object_id in self.named_outputs:  # wl_output.name since version 4
+                name, _ = self._string(payload, 0)
+                self.windows.output_names[object_id] = name
         elif kind == 'callback':
             self.callbacks.discard(object_id)
             self.kinds.pop(object_id, None)
@@ -3269,16 +3422,150 @@ class Home:
         return pending
 
 
+class HomeFile:
+    def __init__(self, path):
+        self.path = os.fspath(path)
+        self.folder = os.path.dirname(self.path)
+
+    def load(self):
+        try:
+            with open(self.path, 'rb', opener=self.open_for_read) as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    raise ValueError('not a regular file')
+                raw = handle.read(MAX_HOME_FILE + 1)
+            return self.decode(raw)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, RecursionError, Failure) as error:
+            try:
+                os.replace(self.path, self.path + '.broken')
+            except OSError as rename_error:
+                LOG.warning('home file ignored (%s); could not move it aside (%s, errno %s)',
+                            type(error).__name__, *exception_type(rename_error))
+            else:
+                LOG.warning('home file moved aside (%s)', type(error).__name__)
+            return None
+
+    @staticmethod
+    def open_for_read(path, flags):
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    @staticmethod
+    def decode(raw):
+        if len(raw) > MAX_HOME_FILE:
+            raise ValueError('home file too large')
+        document = json.loads(raw.decode('utf-8'), parse_constant=_reject_constant)
+        if not isinstance(document, dict) or type(document.get('schema')) is not int or document['schema'] != 1:
+            raise ValueError('invalid home schema')
+        revision = document.get('view_revision')
+        if type(revision) is not int or not 0 <= revision < SEQUENCE_LIMIT:
+            raise ValueError('invalid view revision')
+        home = Home.receive(None, dict(revision=str(revision), part=0, last=True,
+                                       palette=document.get('palette'), apps=document.get('apps')))
+        # Escaped lone surrogates in a valid JSON document must never reach a view's UTF-8 reply.
+        HomeFile.encode(home)
+        return home
+
+    @staticmethod
+    def encode(home):
+        return json.dumps(dict(schema=1, view_revision=int(home.revision), palette=home.palette,
+                               apps=list(home.apps.values())), separators=(',', ':'), ensure_ascii=False).encode()
+
+    def write(self, document):
+        fd, temporary = tempfile.mkstemp(dir=self.folder, prefix='.home-', suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'wb') as handle:
+                os.fchmod(handle.fileno(), 0o600)
+                handle.write(document)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.path)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+        try:
+            folder = os.open(self.folder, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
+        except OSError as error:
+            LOG.warning('home file replaced; folder sync failed (%s, errno %s)', *exception_type(error))
+
+
+class HomeWriter:
+    """One writer and one replaceable waiting document. Disk IO never holds the condition."""
+
+    def __init__(self, file, clock=time.monotonic):
+        self.file = file
+        self.clock = clock
+        self.ready = threading.Condition()
+        self.pending = None
+        self.stopping = False
+        self.thread = None
+
+    def submit(self, document):
+        with self.ready:
+            self.pending = document
+            if self.thread is None:
+                self.thread = threading.Thread(target=self.run, name='aresos-home-writer', daemon=True)
+                self.thread.start()
+            self.ready.notify()
+
+    def run(self):
+        retry_at = float('-inf')
+        delay = HOME_RETRY
+        failing = False
+        while True:
+            with self.ready:
+                while not self.stopping:
+                    remaining = retry_at - self.clock()
+                    if self.pending is not None and remaining <= 0:
+                        break
+                    self.ready.wait(remaining if self.pending is not None else None)
+                if self.stopping:
+                    return
+                document, self.pending = self.pending, None
+            try:
+                self.file.write(document)
+            except OSError as error:
+                retry_at = self.clock() + delay
+                delay = min(2 * delay, HOME_RETRY_MAX)
+                with self.ready:
+                    if self.pending is None:
+                        self.pending = document
+                if not failing:
+                    LOG.warning('home file writes failed (%s, errno %s)', *exception_type(error))
+                    failing = True
+            else:
+                retry_at = float('-inf')
+                delay = HOME_RETRY
+                if failing:
+                    LOG.info('home file writes work again')
+                    failing = False
+
+    def stop(self):
+        with self.ready:
+            self.stopping = True
+            self.ready.notify()
+        if self.thread is not None:
+            self.thread.join(HOME_STOP_WAIT)
+
+
 class Helper:
     """The protocol state machine. Sockets and the compositor stay outside it."""
 
     def __init__(self, registry_dir, instance, nonce, journal_path, launcher=None, windows=None,
                  activate=None, clock=time.monotonic, executable=None, window_timeout=WINDOW_TIMEOUT, registry=None,
                  watcher=None, status=no_status, keep_foreground=False, catalogue=None, icons=None, minimize=None,
-                 view_token=None, activation_barrier=None, drain_windows=None):
+                 view_token=None, activation_barrier=None, drain_windows=None, supervisor_world='off', home_file=None):
         self.instance = instance
         self.status = status
         self.keep_foreground = keep_foreground
+        self.keep_armed = {nonce} if nonce is not None and keep_foreground else set()
         self.desktop_appeared = None
         # The window that last lost focus to another one (not the desktop): where a restored desktop gives focus back.
         # Kept apart from active_handle, because a new window may be identified as the desktop only later (review 2,
@@ -3287,6 +3574,7 @@ class Helper:
         # The window a restored desktop last gave the focus back to, and when (package 40, review 1, finding 2).
         self.kept = None
         self.nonce = nonce
+        self.supervisor_world = supervisor_world
         if view_token and not VIEW_TOKEN.fullmatch(view_token):
             LOG.warning('ignoring a malformed ARESOS_VIEW_TOKEN')
             view_token = None
@@ -3336,8 +3624,13 @@ class Helper:
         self.desktop = None
         self.views = {}
         self.home = None
+        self.view_revision = 0
+        self.home_writer = HomeWriter(home_file) if home_file is not None else None
         self.publishing = None
         self.home_awaits_catalogue = False
+        if home_file is not None and (home := home_file.load()) is not None:
+            self.view_revision = int(home.revision)
+            self.set_home(home)
         self.events = 0
         self.checks = LaunchChecks()
         self.activating = {}
@@ -3361,6 +3654,25 @@ class Helper:
             self.windows_changed()
         else:
             self.report_windows()  # window tracking is off: the supervisor hears that the count is not known
+
+    def apply_session_state(self, state):
+        self.supervisor_world = state.world
+        if state.nonce is None or state.nonce != self.nonce:
+            if self.desktop is not None:
+                self.desktop.close()
+            self.publishing = None
+            self.search_handoff = self.search_at = None
+            self.handoff = self.returning_until = None
+            self.cancel_returns()
+            self.world = self.last_heartbeat = None
+            self.kept = self.desktop_appeared = None
+            self.keep_foreground = False
+            self.nonce = state.nonce
+        if self.nonce is None or not state.keep_foreground:
+            self.keep_foreground = False
+        elif self.nonce not in self.keep_armed:
+            self.keep_armed.add(self.nonce)
+            self.keep_foreground = True
 
     # -- restart reconciliation
 
@@ -3588,7 +3900,7 @@ class Helper:
         except Failure as failure:
             self.error(conn, request_id, failure)
             return
-        # None: the answer comes later (a launch whose check is still running).
+        # None means the handler owns the reply, as with an asynchronous launch or a completed home publish.
         if result is not None:
             self.reply(conn, request_id, result)
             if operation == 'hello':
@@ -3668,23 +3980,20 @@ class Helper:
                 conn.app_windows = snapshot
                 self.emit_to(conn, 'apps_state', apps=snapshot)
 
-    def authorized(self, message):
+    def desktop_identity(self, message):
         instance, nonce = message.get('instance'), message.get('nonce')
-        if not isinstance(instance, str) or not isinstance(nonce, str):
-            return False
-        try:
-            return (hmac.compare_digest(instance.encode('utf-8'), self.instance.encode('utf-8'))
-                    and hmac.compare_digest(nonce.encode('utf-8'), self.nonce.encode('utf-8')))
-        except UnicodeError:
-            return False
+        return instance == self.instance and isinstance(nonce, str) and NONCE.fullmatch(nonce) is not None
+
+    def authorized(self, message):
+        return (self.nonce is not None and self.desktop_identity(message)
+                and hmac.compare_digest(message['nonce'], self.nonce))
 
     def hello_client(self, message):
         role = message.get('role', DESKTOP)
         if role == 'view':
             instance, token = message.get('instance'), message.get('token')
-            if (self.view_token and 'nonce' not in message and isinstance(instance, str)
+            if (self.view_token and 'nonce' not in message and instance == self.instance
                     and isinstance(token, str) and VIEW_TOKEN.fullmatch(token)
-                    and hmac.compare_digest(instance.encode('utf-8'), self.instance.encode('utf-8'))
                     and hmac.compare_digest(token, self.view_token)):
                 name = message.get('view')
                 if not isinstance(name, str) or not VIEW_NAME.fullmatch(name):
@@ -3693,8 +4002,12 @@ class Helper:
             LOG.warning('refused a view hello (%s)', 'credentials did not match' if self.view_token
                         else 'no view token configured')
             raise Failure('not_authorized', 'view credentials do not match', close=True)
-        if role == DESKTOP and 'token' not in message and self.authorized(message):
-            return DESKTOP
+        if role == DESKTOP and 'token' not in message and self.desktop_identity(message):
+            if self.nonce is None:
+                LOG.info('refused a desktop hello while waiting for a launch')
+                raise Failure('not_ready', 'no desktop launch is ready to authenticate', close=True)
+            if hmac.compare_digest(message['nonce'], self.nonce):
+                return DESKTOP
         LOG.warning('refused a hello with the wrong desktop instance, role or credentials')
         raise Failure('not_authorized', 'desktop instance or launch nonce does not match', close=True)
 
@@ -3833,12 +4146,20 @@ class Helper:
             self.publishing = home
             return {}
         self.refresh_catalogue()
+        self.view_revision = (self.view_revision + 1) % SEQUENCE_LIMIT
+        home.revision = str(self.view_revision)
+        document = HomeFile.encode(home) if self.home_writer is not None else None
+        self.set_home(home)
+        self.emit_views('home_changed', revision=home.revision)
+        self.reply(conn, request_id, {})
+        if self.home_writer is not None:
+            self.home_writer.submit(document)
+
+    def set_home(self, home):
         self.home = home
         self.home_awaits_catalogue = not self.catalogue_complete()
         if not self.home_awaits_catalogue:
             self.filter_published_home()
-        self.emit_views('home_changed', revision=home.revision)
-        return {}
 
     def filter_published_home(self):
         unknown = sorted(self.home.apps.keys() - self.catalogue_apps.keys())
@@ -4985,6 +5306,7 @@ def prepare_socket(path, uid=None):
         raise SystemExit(f'{path} exists and is not a socket')
     probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
+        probe.settimeout(1.0)
         probe.connect(path)
     except (ConnectionRefusedError, FileNotFoundError):
         os.unlink(path)
@@ -5044,7 +5366,8 @@ class SearchSignal:
 
 
 class Server:
-    def __init__(self, path, helper, wayland=None, uid=None, search=None, status_fd=None):
+    def __init__(self, path, helper, wayland=None, uid=None, search=None, status_fd=None,
+                 managed=False, initial_seq=0, windows_request=None):
         self.path = path
         self.helper = helper
         self.wayland = wayland
@@ -5054,6 +5377,9 @@ class Server:
         self.peers = {}
         self.stopping = False
         self.windows_request = self.windows_sync = None
+        self.saved_windows_request = windows_request
+        self.managed = managed
+        self.seq = initial_seq
         prepare_socket(path, self.uid)
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)
@@ -5071,8 +5397,8 @@ class Server:
         self.selector.register(helper.watcher.reader, selectors.EVENT_READ, 'scopes')
         if search is not None and search.reader is not None:
             self.selector.register(search.reader, selectors.EVENT_READ, 'search')
-        if status_fd is not None and stat.S_ISSOCK(os.fstat(status_fd).st_mode):
-            self.selector.register(status_fd, selectors.EVENT_READ, 'windows')
+        if status_fd is not None and is_packet_socket(status_fd):
+            self.selector.register(status_fd, selectors.EVENT_READ, 'status')
 
     def watch(self, peer):
         events = selectors.EVENT_READ | (selectors.EVENT_WRITE if peer.outbuf else 0)
@@ -5104,8 +5430,14 @@ class Server:
         self.helper.connected(peer)
 
     def step(self, timeout=0.5):
+        if self.saved_windows_request is not None:
+            self.request_windows(self.saved_windows_request)
+            self.saved_windows_request = None
+            self.watch_wayland()
         for key, mask in self.selector.select(timeout):
             self.handle(key, mask)
+            if self.stopping:
+                return
         # After this round's compositor news, so the search sees the windows as they are now. The flag is read every
         # round: a signal that came before the wake-up pipe existed is not lost.
         if self.search is not None and self.search.take():
@@ -5115,6 +5447,7 @@ class Server:
             self.helper.report_windows(request=self.windows_request)
             self.windows_request = self.windows_sync = None
         self.helper.tick()
+        self.check_status_write()
         self.watch_wayland()
 
     def watch_wayland(self):
@@ -5144,19 +5477,8 @@ class Server:
         if key.data == 'search':
             self.search.drain()
             return
-        if key.data == 'windows':
-            try:
-                packet = os.read(key.fd, 64)
-            except BlockingIOError:
-                return
-            except OSError:
-                packet = b''
-            if not packet:
-                self.selector.unregister(key.fd)
-            elif re.fullmatch(rb'windows [0-9a-f]{32}', packet):
-                self.windows_request = packet[8:].decode('ascii')
-                # Wait for pending compositor events, also when the helper has just resumed after a stall.
-                self.windows_sync = self.wayland.sync() if self.wayland is not None else None
+        if key.data == 'status':
+            self.handle_status(key.fd)
             return
         peer = key.data
         if mask & selectors.EVENT_WRITE:
@@ -5180,7 +5502,47 @@ class Server:
                 log_unexpected('unexpected error while handling a request; dropping that connection')
                 peer.close()
 
-    def run(self):
+    def request_windows(self, request):
+        self.windows_request = request
+        # Wait for pending compositor events, also when the helper has just resumed after a stall.
+        self.windows_sync = self.wayland.sync() if self.wayland is not None else None
+
+    def handle_status(self, fd):
+        try:
+            message = read_status(fd)
+        except BlockingIOError:
+            return
+        except OSError as error:
+            LOG.warning('status socket read failed (%s, errno %s)', *exception_type(error))
+            message = None
+        except ValueError as error:
+            LOG.warning('malformed status packet (%s)', error)
+            return
+        if message is None:
+            self.selector.unregister(fd)
+            if self.managed:
+                self.stopping = True
+        elif isinstance(message, str):
+            self.request_windows(message)
+        elif message.seq >= self.seq:
+            if message.seq > self.seq:
+                self.helper.apply_session_state(message)
+                self.seq = message.seq
+            self.ack()
+
+    def check_status_write(self):
+        if self.managed and isinstance(self.helper.status, StatusPipe) and self.helper.status.fd is None:
+            self.stopping = True
+
+    def ack(self):
+        self.helper.status(event='ack', seq=self.seq)
+        self.check_status_write()
+
+    def run(self, started=None):
+        if self.seq:
+            self.ack()
+        if started is not None:
+            started()
         while not self.stopping:
             self.step()
         self.close()
@@ -5190,6 +5552,8 @@ class Server:
             peer.close()
         self.selector.close()
         self.listener.close()
+        if self.helper.home_writer is not None:
+            self.helper.home_writer.stop()
         if self.search is not None:
             self.search.close()
         self.helper.watcher.stop()
@@ -5204,7 +5568,7 @@ class Server:
 
 
 def build(registry_dir, instance, nonce, journal_path, environ=None, launcher=None, clock=time.monotonic,
-          connect=None, status=no_status, keep_foreground=False):
+          connect=None, status=no_status, keep_foreground=False, supervisor_world='off'):
     """Start-up in the order that matters: owners from the registry first, then the compositor's window list."""
     environ = os.environ if environ is None else environ
     catalogue = Discovery(Catalogue(registry_dir, environ=environ))
@@ -5217,13 +5581,21 @@ def build(registry_dir, instance, nonce, journal_path, environ=None, launcher=No
     except (OSError, WaylandError, struct.error) as error:
         LOG.warning('window tracking is off, apps report starting only (%s, errno %s)', *exception_type(error))
         wayland, windows = None, None
+    home_path = environ.get('ARESOS_SHELL_HOME_FILE')
+    home_file = None
+    if home_path is not None:
+        if os.path.isabs(home_path):
+            home_file = HomeFile(home_path)
+        else:
+            LOG.warning('ignoring ARESOS_SHELL_HOME_FILE because it is not absolute')
     helper = Helper(registry_dir, instance, nonce, journal_path, launcher=launcher, windows=windows,
                     activate=wayland.activate if wayland and wayland.seat is not None else None,
                     clock=clock, registry=registry, status=status,
                     keep_foreground=keep_foreground, catalogue=catalogue, icons=IconCache(environ=environ),
                     minimize=wayland.minimize if wayland else None, view_token=environ.get('ARESOS_VIEW_TOKEN'),
                     activation_barrier=wayland.activation_barrier if wayland else None,
-                    drain_windows=wayland.drain if wayland else None)
+                    drain_windows=wayland.drain if wayland else None, supervisor_world=supervisor_world,
+                    home_file=home_file)
     helper.watcher.watch(helper.watched_units())
     helper.watcher.start()
     return helper, wayland
@@ -5233,6 +5605,16 @@ def main(argv=None):
     # First of all (package 53d): until this handler is in place SIGUSR1 would end the helper. Package 23c's supervisor
     # also starts it with SIGUSR1 ignored, for the moments before Python runs this line.
     search = SearchSignal.install()
+    # Several local steps touch files or log sinks. A kernel timer bounds the whole startup even if one hangs.
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.setitimer(signal.ITIMER_REAL, STARTUP_TIMEOUT)
+    try:
+        return startup(search, argv)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def startup(search, argv):
     parser = argparse.ArgumentParser(description=f'AresOS app helper ({protocol()})')
     parser.add_argument('--registry', default=REGISTRY, help='folder of reviewed app entries')
     parser.add_argument('--socket', help='socket path (default $XDG_RUNTIME_DIR/aresos/shell.sock)')
@@ -5241,9 +5623,11 @@ def main(argv=None):
     parser.add_argument('--check-svg', metavar='FILE', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.check_svg is not None:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         return check_svg_file(args.check_svg)
     logging.basicConfig(level=logging.INFO, format='aresos-shell: %(levelname)s %(message)s')
     if args.list:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         apps, revision = load_registry(args.registry)
         rows = []
         for app in sorted(apps.values(), key=lambda app: app.id):
@@ -5252,25 +5636,52 @@ def main(argv=None):
         print(json.dumps({'revision': revision, 'apps': rows}, indent=2))
         return 0
     runtime = os.environ.get('XDG_RUNTIME_DIR')
-    instance, nonce = os.environ.get('ARESOS_DESKTOP_INSTANCE', ''), os.environ.get('ARESOS_LAUNCH_NONCE', '')
+    instance, nonce = os.environ.get('ARESOS_DESKTOP_INSTANCE', ''), os.environ.get('ARESOS_LAUNCH_NONCE')
     if not runtime or not os.path.isabs(runtime):
         parser.error('XDG_RUNTIME_DIR must be set')
-    if not INSTANCE.match(instance) or not NONCE.match(nonce):
-        parser.error('ARESOS_DESKTOP_INSTANCE and ARESOS_LAUNCH_NONCE (16+ URL-safe characters) must be set '
-                     'by the desktop supervisor')
+    if not INSTANCE.fullmatch(instance):
+        parser.error('ARESOS_DESKTOP_INSTANCE must be set by the desktop supervisor')
+    if nonce is not None and not NONCE.fullmatch(nonce):
+        parser.error('invalid ARESOS_LAUNCH_NONCE (expected 16+ URL-safe characters)')
     status = no_status
-    status_fd = os.environ.get('ARESOS_SHELL_STATUS_FD', '')
-    if status_fd:
-        if not status_fd.isdigit():
-            parser.error('ARESOS_SHELL_STATUS_FD must be a file descriptor number')
-        status = StatusPipe(int(status_fd))
+    fd_text = os.environ.get('ARESOS_SHELL_STATUS_FD', '')
+    status_fd = None
+    if fd_text:
+        try:
+            fd = int(fd_text) if fd_text.isascii() and fd_text.isdecimal() else -1
+            status = StatusPipe(fd)
+            if is_packet_socket(fd):
+                status_fd = fd
+        except (OSError, OverflowError, ValueError):
+            parser.error('ARESOS_SHELL_STATUS_FD must name an open file descriptor')
+    managed = nonce is None
+    if managed and status_fd is None:
+        parser.error('without ARESOS_LAUNCH_NONCE, ARESOS_SHELL_STATUS_FD must be a SOCK_SEQPACKET socket')
     path = args.socket or os.environ.get('ARESOS_SHELL_SOCKET') or os.path.join(runtime, 'aresos', 'shell.sock')
     configure_log()
-    prepare_socket(path)
+    prepare_socket(path)  # Refuse another helper before reading or reconciling its journal.
+    initial = windows_request = None
+    keep_foreground = False
+    world = 'off'
+    if managed:
+        try:
+            initial, windows_request = wait_first_state(status_fd)
+        except EOFError:
+            return 0
+        except OSError as error:
+            LOG.warning('status socket read failed (%s, errno %s)', *exception_type(error))
+            return 1
+        if initial is None:
+            LOG.warning('no valid state arrived before the first-state deadline')
+        else:
+            nonce, keep_foreground, world = initial.nonce, initial.keep_foreground, initial.world
+    else:
+        keep_foreground = os.environ.get('ARESOS_SHELL_KEEP_FOREGROUND') == '1'
     helper, wayland = build(args.registry, instance, nonce, os.path.join(os.path.dirname(path), 'shell-journal.json'),
-                            status=status, keep_foreground=os.environ.get('ARESOS_SHELL_KEEP_FOREGROUND') == '1')
+                            status=status, keep_foreground=keep_foreground, supervisor_world=world)
     search.wake_through_pipe()
-    server = Server(path, helper, wayland, search=search, status_fd=status.fd if status_fd else None)
+    server = Server(path, helper, wayland, search=search, status_fd=status_fd, managed=managed,
+                    initial_seq=initial.seq if initial is not None else 0, windows_request=windows_request)
 
     def stop(signum, frame):
         server.stopping = True
@@ -5279,7 +5690,7 @@ def main(argv=None):
     signal.signal(signal.SIGINT, stop)
     LOG.info('serving %s (%d apps)', protocol(), len(helper.apps))
     try:
-        server.run()
+        server.run(started=lambda: signal.setitimer(signal.ITIMER_REAL, 0))
     except WaylandError as error:
         # Window tracking is part of the negotiated contract; restart rather than silently lose it.
         LOG.error('lost the compositor (%s)', type(error).__name__)

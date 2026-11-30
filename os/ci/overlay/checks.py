@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import pwd
+import stat
 import subprocess
 import threading
 import time
@@ -82,12 +84,50 @@ def processes():
     return rows
 
 
+DESKTOP_RUNTIME = pathlib.Path('/run/user/1001/aresos/desktop-runtime.json')
+
+
+def read_desktop_runtime():
+    try:
+        return json.loads(DESKTOP_RUNTIME.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def desktop_credentials(runtime=None):
+    if runtime is None:
+        runtime = read_desktop_runtime()
+    values = (runtime.get('nonce'), runtime.get('view_token'))
+    return {value for value in values if isinstance(value, str) and value}
+
+
+def checked_excerpt(name, text, credentials):
+    if isinstance(text, bytes):
+        text = text.decode(errors='replace')
+    if any(value in text for value in credentials):
+        raise AssertionError(f'{name} contains a desktop credential')
+    return text
+
+
+def checked_status(result, credentials):
+    for field in ('stdout', 'stderr'):
+        checked_excerpt(f'status {field}', result[field], credentials)
+    return result
+
+
+def process_commands(rows):
+    return [(row['pid'], row['cmdline']) for row in rows]
+
+
 def desktop_session():
     """Package 23: the desktop supervisor, the app helper and Prism run as ares in the session, nothing as root."""
     for _ in range(90):
         status = run('runuser', '-u', 'ares', '--', 'env', '-i', 'HOME=/var/home/ares', 'XDG_RUNTIME_DIR=/run/user/1001',
                      '/usr/libexec/aresos-desktop', 'status')
         rows = processes()
+        runtime = read_desktop_runtime()
+        credentials = desktop_credentials(runtime)
+        checked_status(status, credentials)
         prism = [r for r in rows if r['exe'].startswith('/usr/lib/prismlauncher/') or
                  any('/usr/lib/prismlauncher/' in part for part in r['cmdline'][:1])]
         if status['returncode'] == 0 and prism:
@@ -100,20 +140,26 @@ def desktop_session():
     ours = [r for r in rows if any(name in ' '.join(r['cmdline'][:2]) for name in
                                    ('aresos-desktop', 'aresos-shell', 'prismlauncher'))
             or r['exe'].startswith('/usr/lib/prismlauncher/')]
-    assert ours and all(r['uid'] == 1001 for r in ours), [(r['pid'], r['uid'], r['cmdline']) for r in ours]
+    assert ours and all(r['uid'] == 1001 for r in ours), process_commands(ours)
     keeper = [r for r in ours if r['cmdline'][1:3] == ['/usr/libexec/aresos-desktop', 'session']]
     supervisor = [r for r in ours if r['cmdline'][1:3] == ['/usr/libexec/aresos-desktop', 'supervise']]
-    assert len(keeper) == 1 and len(supervisor) == 1, ours
-    assert keeper[0]['cmdline'][0] == '/usr/bin/python3', keeper
+    assert len(keeper) == 1 and len(supervisor) == 1, process_commands(ours)
+    assert keeper[0]['cmdline'][0] == '/usr/bin/python3', process_commands(keeper)
     helper = [r for r in ours if r['cmdline'][1:2] == ['/usr/libexec/aresos-shell']]
-    assert len(helper) == 1, ours
-    runtime = json.loads(pathlib.Path('/run/user/1001/aresos/desktop-runtime.json').read_text())
-    assert helper[0]['env'].get('ARESOS_DESKTOP_INSTANCE') == state['instance'] == runtime['instance'], helper
-    assert helper[0]['env'].get('ARESOS_LAUNCH_NONCE') == runtime['nonce'], 'the helper has the launch nonce'
-    assert prism, ours
+    assert len(helper) == 1, process_commands(ours)
+    assert helper[0]['env'].get('ARESOS_DESKTOP_INSTANCE') == state['instance'] == runtime['instance'], (
+        process_commands(helper))
+    assert 'ARESOS_LAUNCH_NONCE' not in helper[0]['env'], 'the helper takes the launch nonce by packet'
+    token = runtime.get('view_token')
+    assert token and helper[0]['env'].get('ARESOS_VIEW_TOKEN') == token, process_commands(helper)
+    home_file = pathlib.Path(pwd.getpwuid(1001).pw_dir) / '.local/state/aresos/home.json'
+    assert helper[0]['env'].get('ARESOS_SHELL_HOME_FILE') == str(home_file), process_commands(helper)
+    assert stat.S_IMODE(DESKTOP_RUNTIME.stat().st_mode) == 0o600, 'desktop runtime file must have mode 0600'
+    assert prism, process_commands(ours)
     assert all('ARESOS_LAUNCH_NONCE' not in r['env'] for r in prism), 'Prism must not get the launch nonce'
+    assert all('ARESOS_VIEW_TOKEN' not in r['env'] for r in prism), process_commands(prism)
     scope = [r for r in prism if f'/aresos.slice/aresos-desktop-{runtime["launch"]}.scope' in r['cgroup']]
-    assert scope, [(r['pid'], r['cgroup']) for r in prism]
+    assert scope, process_commands(prism)
     instance = pathlib.Path('/var/home/ares/.local/share/PrismLauncher/instances/AresDesktop')
     links = {link: os.readlink(instance / link) for link in ('patches', 'libraries', 'minecraft/mods',
                                                               'minecraft/saves')}
@@ -123,10 +169,12 @@ def desktop_session():
                      'minecraft/saves': '/var/home/ares/.local/share/aresos/worlds'}, links
     prism_log = pathlib.Path('/var/home/ares/.local/share/PrismLauncher/logs/PrismLauncher-0.log').read_text(
         errors='replace')
+    checked_excerpt('prism_log', prism_log, credentials)
     assert 'Updates Enabled            : No' in prism_log
     assert 'ID of instance to launch   : "AresDesktop"' in prism_log, prism_log[:3000]
     supervisor_log = pathlib.Path('/var/home/ares/.local/state/aresos/desktop.log').read_text(errors='replace')
-    return dict(state=state, runtime={k: v for k, v in runtime.items() if k != 'nonce'}, links=links,
+    checked_excerpt('supervisor_log', supervisor_log, credentials)
+    return dict(state=state, runtime={k: v for k, v in runtime.items() if k not in ('nonce', 'view_token')}, links=links,
                 prism_scope=scope[0]['cgroup'],
                 processes=[dict(pid=r['pid'], uid=r['uid'], cmdline=r['cmdline'][:4]) for r in ours],
                 supervisor_log=supervisor_log[-4000:], prism_log=prism_log[:6000])
@@ -139,6 +187,7 @@ MIB, GIB = 1024 ** 2, 1024 ** 3
 
 def desktop_status():
     result = run(*AS_ARES, '/usr/libexec/aresos-desktop', 'status')
+    checked_status(result, desktop_credentials())
     assert result['returncode'] == 0, result
     return json.loads(result['stdout'])
 
@@ -155,6 +204,7 @@ def desktop_jvm():
     lock = json.loads(pathlib.Path('/usr/share/aresos/minecraft/desktop.lock.json').read_text())
     instance = '/var/home/ares/.local/share/PrismLauncher/instances/AresDesktop'
     pause = '/tmp/aresos-ci-jvm.paused'
+    credentials = desktop_credentials()
     # A real JVM that waits (HotSpot's PauseAtStartup) until its pause file is removed or it is killed.
     wrapper = subprocess.Popen([*AS_ARES, 'INST_ID=AresDesktop', f'INST_DIR={instance}',
                                 '/usr/libexec/aresos-desktop-java', lock['java']['path'],
@@ -166,11 +216,15 @@ def desktop_jvm():
         state = desktop_status()
         if state['jvm_pid']:
             break
-        assert wrapper.poll() is None, wrapper.communicate()
+        if wrapper.poll() is not None:
+            output, _ = wrapper.communicate()
+            checked_excerpt('wrapper communicate output', output, credentials | desktop_credentials())
+            raise AssertionError(f'the JVM wrapper exited before starting the JVM ({wrapper.returncode})')
         time.sleep(0.5)
     jvm = state['jvm_pid']
     assert jvm, state
-    runtime = json.loads(pathlib.Path('/run/user/1001/aresos/desktop-runtime.json').read_text())
+    runtime = json.loads(DESKTOP_RUNTIME.read_text())
+    credentials.update(desktop_credentials(runtime))
     unit = f'aresos-game-{runtime["launch"]}.scope'
     folder = cgroup_folder(jvm)
     assert folder.endswith(f'/user@1001.service/aresos.slice/{unit}'), folder
@@ -180,11 +234,16 @@ def desktop_jvm():
     environ = dict(item.split('=', 1) for item in pathlib.Path(f'/proc/{jvm}/environ').read_text().split('\0')
                    if '=' in item)
     assert environ.get('ARESOS_LAUNCH_NONCE') == runtime['nonce'], 'the JVM has the launch nonce'
+    assert 'ARESOS_VIEW_TOKEN' not in environ, 'the JVM must not get the view token'
     assert environ.get('ARESOS_DESKTOP_INSTANCE') == runtime['instance']
     assert '__NV_PRIME_RENDER_OFFLOAD' not in environ, 'no NVIDIA offload without the NVIDIA driver'
     kill = run(*AS_ARES, '/usr/bin/systemctl', '--user', 'kill', '--signal=SIGKILL', unit)
     assert kill['returncode'] == 0, kill
-    output, _ = wrapper.communicate(timeout=60)
+    try:
+        output, _ = wrapper.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        raise AssertionError('the JVM wrapper did not exit after the scope was killed') from None
+    output = checked_excerpt('wrapper_output', output, credentials)
     assert wrapper.returncode == 128 + 9, (wrapper.returncode, output)
     for _ in range(60):
         state = desktop_status()
@@ -196,7 +255,7 @@ def desktop_jvm():
     after = desktop_status()
     assert (after['state'], after['reason'], after['jvm_pid']) == ('RECOVERY', 'killed', None), after
     return dict(jvm_cgroup=folder, memory_high=memory_high, unit=unit, wrapper_exit=wrapper.returncode,
-                wrapper_output=output.decode(errors='replace')[-2000:], after=after)
+                wrapper_output=output[-2000:], after=after)
 
 
 def survivors():
@@ -271,10 +330,12 @@ def timed_status():
     try:
         result = subprocess.run([*AS_ARES, '/usr/libexec/aresos-desktop', 'status'], capture_output=True,
                                 text=True, timeout=RESPONSIVE)
+        elapsed = time.monotonic() - started
+        checked_status(dict(stdout=result.stdout, stderr=result.stderr), desktop_credentials())
         json.loads(result.stdout)
     except (subprocess.TimeoutExpired, ValueError):
         return None
-    return time.monotonic() - started if result.returncode == 0 else None
+    return elapsed if result.returncode == 0 else None
 
 
 def oom_evidence(pid):
@@ -384,7 +445,7 @@ def session_fonts(env):
 def cover_start():
     supervisor = [r for r in processes() if r['uid'] == 1001
                   and r['cmdline'][1:3] == ['/usr/libexec/aresos-desktop', 'supervise']]
-    assert len(supervisor) == 1, supervisor
+    assert len(supervisor) == 1, process_commands(supervisor)
     display = supervisor[0]['env'].get('WAYLAND_DISPLAY')
     assert display, 'the supervisor has no WAYLAND_DISPLAY'
     env = [*AS_ARES, f'WAYLAND_DISPLAY={display}']
@@ -409,7 +470,7 @@ def cover_start():
     assert len(pids) == 1, pids
     COVER['pid'] = pids[0]
     row = next(r for r in processes() if r['pid'] == pids[0])
-    assert row['env'].get('WAYLAND_DISPLAY') == display, row['env']
+    assert row['env'].get('WAYLAND_DISPLAY') == display, process_commands([row])
     return dict(returncode=0, pid=pids[0], corners=corners, display=display, fonts=fonts,
                 stdout='COVER_UP corners %s; fontconfig as ares: %s' % (corners, fonts))
 
@@ -441,11 +502,12 @@ def shortcut_reached_the_supervisor():
     the command itself answers the same and changes nothing."""
     log = pathlib.Path('/var/home/ares/.local/state/aresos/desktop.log')
     for _ in range(40):
-        if 'hide-cover (Super+Ctrl+Escape): no startup cover is up' in log.read_text(errors='replace'):
+        excerpt = checked_excerpt('supervisor_log', log.read_text(errors='replace'), desktop_credentials())
+        if 'hide-cover (Super+Ctrl+Escape): no startup cover is up' in excerpt:
             break
         time.sleep(0.25)
     else:
-        raise AssertionError('Super+Ctrl+Escape never reached the supervisor: ' + log.read_text(errors='replace')[-2000:])
+        raise AssertionError('Super+Ctrl+Escape never reached the supervisor: ' + excerpt[-2000:])
     before = desktop_status()
     result = run(*AS_ARES, '/usr/libexec/aresos-desktop', 'hide-cover')
     assert (result['returncode'], result['stdout'].strip()) == (0, 'No startup cover is up.'), result

@@ -331,29 +331,33 @@ One shared file of queries and expected hits, read by both sides' tests, keeps t
 
 ### Changes to the helper that are not on the wire
 
-- **Its life is the supervisor's.** The supervisor starts it once, with the instance and the view token and no
-  nonce. It still dies with the supervisor (supervisor `:3804-3805`). The keeper restarts a failed supervisor after
-  2 s (supervisor `:4628`), the new supervisor starts a new helper, and views reconnect with the same token.
-- **Every helper gets what the running world needs, before it serves anyone.** The supervisor's first packet to a
-  helper it started carries its whole state: the live launch's nonce and its keep-foreground flag, if a launch is
-  alive or starting, and the world's state. That holds for the session's first helper, for one restarted after a
-  failure, and for the one a new supervisor starts after it adopted a game. Without it the running mod could not say
-  hello to the new helper (helper `:3391-3394`), and both the hotbar and the mod's search would stop opening apps.
-- **The flag is worked out by today's rule at each send** (supervisor `:2020-2025`): an automatic restart with no
-  cover waits below the app in front.
-- **A new launch's nonce is in the helper before the game can use it.** For a start by the supervisor: before
-  Prism is started. For a game started from Prism's own window, the supervisor makes the nonce at the JVM gate
-  (supervisor `:2212-2215`). It hands it over there and answers the wrapper after the helper's `ack`, as a `save`
-  reply comes later today (supervisor `:4402-4409`). With no helper running it answers at once, and the helper gets
-  the nonce in its first packet.
-- **Each packet is acknowledged.** The helper answers `ack`. The supervisor sends again each second until then. The
-  read grows from 64 bytes. Until a nonce arrives, a desktop hello is refused.
-  *To verify in package 1:* that the mod tries its hello again after a refusal.
-- **Its restarts never stop for good.** After five failures in a minute it is tried every 30 seconds. Today's
-  `helper` recovery window stays for a running world.
-- **The home on disk.** The helper writes each complete `publish_home` to `home.json` in the supervisor's state
-  folder (supervisor `:372-373`), whole or not at all, readable by him only. It loads it at start, so `get_home`
-  answers with no game running.
+- **The supervisor manages the helper.** It starts the helper with the instance, view token and status socket.
+  The helper dies with the supervisor or when the status socket closes. If the keeper replaces a failed
+  supervisor, the new supervisor starts its own helper and views can reconnect with the saved token.
+- **One state packet.** Every new helper first gets the whole current state, including after adoption or a
+  failure. The packet carries the world's state and the live launch's nonce and keep-foreground flag, or
+  `launch: null`. After 5 s without a valid first packet the helper still serves views. A well-formed desktop
+  hello then gets `not_ready` until a nonce arrives. Package 361's headless check observed that refusal, and the
+  mod uses its usual unavailable-helper retry of 0.5 s, doubling to 10 s. The shared hello examples cover the
+  refusal, and `ShellClientTest` checks the retry and subsequent open against FakeHelper.
+- **The launch state goes out at once.** The supervisor sends it before starting Prism, or at the JVM gate for a
+  game started from Prism's own window. Both proceed immediately. The beat repeats the latest packet, and a
+  replacement helper gets it as its first state.
+- **The beat continues while the helper runs.** The supervisor repeats the current state every second. An
+  `ack` means the helper has applied the sequence and is serving. It can repeat an ack for an already applied
+  sequence. The supervisor accepts readiness and heartbeats only after an ack for the current nonce or a later
+  state. A new helper has 30 s to ack. After its first ack, 10 s from an unanswered send attempt triggers
+  replacement.
+- **Focus after an automatic restart.** With no cover the flag lets the helper give focus back to the app in
+  front once per nonce, when the restored desktop window first takes focus.
+- **The helper keeps retrying.** Exits, spawn errors and silent-helper recycles count toward the same budget.
+  The interval is 2 s and becomes 30 s after five failures in a minute. A minute of healthy service restores
+  the 2 s pace. With a running world, the `helper` recovery window explains the automatic retry and closes when
+  the hub reports ready again.
+- **The home on disk.** The supervisor passes the path to `home.json` in its state folder. Each accepted complete
+  `publish_home` updates memory and advances the helper's view revision. The helper answers and queues the
+  atomic file write on a thread, which retries failures at increasing intervals. It loads the home at startup
+  so `get_home` works with no game, and puts an invalid file aside as `home.json.broken`.
 - **Pins without a world** (package 11). Only the mod makes pins today, so a laptop that never ran the world has
   none (helper `:3491-3496`). Two hands write the home document, never at the same time: the mod while a world runs,
   and the helper on the native home's request while none runs.
@@ -377,9 +381,10 @@ One shared file of queries and expected hits, read by both sides' tests, keeps t
   config folder beside `settings.json` (`os/config/usr/libexec/aresos-settings:35-39` names that folder). It writes
   the file whole or not at all, readable by him only. It also seeds the first icons, once (T498). Section 6 has the
   rules.
-- **Output names.** The helper reads each output's name, so it and the views mean the same screen. For the icons it
-  also keeps each screen's make, model and serial number where the output gives them (section 6).
-  *To verify:* that labwc 0.9.6 offers `wl_output` version 4.
+- **Output names.** Package 361's headless run recorded labwc 0.9.6 offering `wl_output` version 4 and sending
+  an output name. The helper binds up to version 4, reads names at version 4 and removes a name when the
+  output goes away. `screens` (package 3a) will send those names to views. Reading make, model and serial
+  comes with the icons (package 3I, section 6).
 - **More window requests.** Bring back (`unset_minimized`) and close, beside activate and minimize. Titles are kept.
   The time each window was last active is kept, per app.
 - **While the world sleeps** (package 9) the helper never activates the world's window and sends the mod nothing.
@@ -425,12 +430,12 @@ A side that did not offer a capability gets none of it. The laptop home pins min
 | Interface | Change |
 |---|---|
 | Lifecycle channel (mod and supervisor), 1.0 to 1.1 | Capability `still` (package 8): `{"op": "still", "id": n}`, answered `still_saved`. The mod writes one frame without its interface to a fixed file, `aresos/home/still.png` in his cache folder, whole or not at all. The supervisor never takes a path from the mod. Capability `sleep` (package 9): `sleep`, `wake` and `resume`, in outline in section 9. Gate 1 fixes their exact form. A mod without `sleep` never sleeps. |
-| Supervisor to helper (status socket) | Packets beside today's `windows`: the live launch's nonce with its keep-foreground flag, and the world's state (package 1); a notice (package 6); a still's number (package 8). Each is acknowledged, and the first two are sent again to every new helper. Super stays SIGUSR1, as 23c plans it. |
-| Helper to supervisor (status socket) | Lines beside today's: `ack`; the outputs with the home output; whether the view `home` is connected and what it negotiated; a view that stopped answering; his "Start anyway"; from package 8 `still_shown`; from package 9 a wake request with its reason; from package 3V each output's covered state and whether its picture is up. |
+| Supervisor to helper (status socket) | The legacy `windows` request and a UTF-8 JSON `state` packet of at most 4096 bytes (package 1). The packet carries a fresh `seq` on each change, the live launch with its nonce and keep-foreground flag or `launch: null`, and `world` as `starting`, `awake` or `off`. Every new helper gets the current packet. A notice (package 6) and a still's number (package 8) are separate planned packets. Super stays SIGUSR1, as 23c plans it. |
+| Helper to supervisor (status socket) | `{"event": "ack", "seq": n}` for the state packet alongside the existing readiness and window reports. Later packages add the outputs with the home output, whether the view `home` is connected and what it negotiated, a view that stopped answering, "Start anyway", `still_shown` (8), a wake request with its reason (9) and each output's covered state and whether its picture is up (3V). |
 | Supervisor and the player (a pipe pair; package 3V) | To the player: the screens whose picture is up, which of them are covered, and whether a cover or the black screen is up. From the player: the beat (section 6). The exact form is 3V's brief. The player gets no view token, no nonce and no socket of the helper's. |
 | Supervisor commands | `aresos-desktop world on`, `world off` and `world on --anyway` (package 7), `wake` (package 9), beside 23c's `search`. A normal style is `world off` to the supervisor, whichever of the two it is. From package 3V also `video`: the supervisor reads the settings and makes the player match. In the Video style it starts the player afresh and clears its count of ends. In any other style it stops the player. |
 | Settings (`aresos-settings`) | `home` = `picture`, `video` or `minecraft`. Its default is `minecraft` until package 12 makes it `picture`; `video` joins with package 3V. `picture` = `plain`, `black`, `file` or `town` (default `plain`). `picture-file` and `video-file`: the program's first values that are not one of a list, each an absolute path to a file he can read, checked when set. They are set by the command only, never through `set_setting`. `video-battery-pause` = `never`, `below-20`, `below-50` or `always`: when a video pauses on battery (section 6). `icon-align` = `on` or `off` (default `on`). A change of `home` to or from `minecraft` ends in one supervisor request. In which order the file is written and the supervisor is asked, and what a crash between the two leaves, is gate 2's row 4. From package 3V a change between `picture` and `video`, setting `home` to `video` while it already is `video`, any write of `video-file` (also the same value), or a change of `video-battery-pause` ends in `aresos-desktop video`. |
-| `publish_home` | The wire is unchanged. |
+| `publish_home` | The publisher's `revision` groups the parts of a complete publish. `get_home` and `home_changed` give the helper's view revision as a decimal string. |
 
 ---
 
@@ -1192,7 +1197,7 @@ it.
 
 | After | Must still work | Shown by |
 |---|---|---|
-| 1 | The world's hotbar, gates, `/name`, the mod's search and Super's route to it, with any helper that replaces the first. | Under a running world: kill the helper; replace the supervisor; start the game from Prism's own window. Each time the mod's next hello is accepted and a hotbar click opens an app. A restart after a crash still waits below the app in front. |
+| 1 | The world's hotbar, gates, `/name`, the mod's search and Super's route to it, with any helper that replaces the first. | Under a running world, kill the helper, stop it with SIGSTOP, replace the supervisor, and start the game from Prism's own window. Each time the mod's next hello is accepted and a hotbar click opens an app. A restart after a crash still waits below the app in front. |
 | 2 | Opening from the world against a helper without `activate_app`. The laptop home's 1.2 view. | The mod against a 1.2 helper sends `open_app`. The 1.2 example messages pass unchanged. |
 | 3a | All that the laptop home does today. | Its tests pass after the split, unchanged but for one harness line (B362). No surface, slot or typing line is removed. |
 | 6 | Super over an awake world when the native search is absent, silent or hung. | Kill the native home: Super reaches the mod's search. Stop it mid-search: the alive beat ends it within seconds, and then Super does. The recovery key ends it with the supervisor stopped. |
