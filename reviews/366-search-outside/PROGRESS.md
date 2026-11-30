@@ -1,6 +1,6 @@
 # Package 366 progress
 
-Base `8bd593b229915a44710fafc166c081c9222ebb94` (main at the step 1 pull; main had not moved at steps 2a and 2b).
+Base `8bd593b229915a44710fafc166c081c9222ebb94` (main at the step 1 pull; main had not moved at steps 2a, 2b and 3).
 
 ## Done
 
@@ -46,6 +46,143 @@ Commits on top of step 2a:
 - `2ee3bd43` **The supervisor's half** (`aresos-desktop`, `linux-aresos` reads it): `home_silent` read from the
   current helper's acks, each higher value used once, the home ended by SIGKILL through its `Popen` or its pidfd,
   the notice packet, the header docstring lines, the `rebind.py pending` row, and the unit and real-loop tests.
+
+### Step 3 (Claude Opus; for `linux-hub`'s read)
+
+Commits on top of step 2b:
+- `20bcd042` **The model and the ranking cases**: new `os/config/usr/lib/aresos-home/aresos_home/search.py` (standard
+  library only, no GTK, imports only `aresos_home.finder`), `mod/src/test/resources/search-cases.json` (21 apps, 7
+  houses, 22 cases), new module `os/tests/test_aresos_home_search.py`.
+- `77427792` **HomeView** in `aresos_home/helper.py` and its cases in `os/tests/test_aresos_home.py` (`SearchViewTest`
+  against a 1.3 stand-in, `RealHelperTest` against the real helper in process). No new import and no new public name
+  in `helper.py` (a test pins the public names); `finder.py` and `look.py` unchanged.
+- `c8052f32` **Three existing headless cases** in `test_aresos_home.py` made deterministic (below). No assertion
+  changed.
+
+## Verification (step 3)
+
+Each module ran alone, `python3 -m unittest discover -s os/tests -p '<module>'`, inside `.work/366/run-modules.sh`'s
+isolation (bwrap, no network, a tmpfs `/run`, `env -i`, temporary HOME and XDG folders, `/usr/bin/false` for
+`systemctl` and `systemd-run`). The headless rigs need gtk4-layer-shell, which the laptop's image lacks: the lock's
+`gtk4-layer-shell-1.3.0-1.fc44.x86_64` came from Fedora's mirror, matched the lock's sha256
+(`os/packages.lock.json`; koji's unsigned copy does not), and is extracted in `.work/366/layer/` (136 KiB).
+`.work/366/run-modules-layer.sh` adds `LAPTOP_HOME_TEST_LAYER_DIR` (absolute) and `LAPTOP_HOME_REQUIRE_HEADLESS=1`;
+`run-modules-layer-v.sh` also puts one empty folder in the private `/run` (the native module asserts the host has a
+`/run` for its rig to hide) and runs verbose. Step 4 can use both.
+
+| Module | Result |
+| --- | --- |
+| `test_aresos_home_search.py` | `Ran 10 tests` · `OK` |
+| `test_aresos_home.py` (layer, required) | `Ran 37 tests in 12.2s` · `OK`, four runs in a row on the final code |
+| `test_aresos_laptop_home.py` (layer, required) | `Ran 16 tests` · `OK` (unchanged module) |
+| `test_aresos_laptop_home_native.py` (layer, required, `/run` folder) | `Ran 38 tests` · `OK (skipped=2)`: the two opt-in memory runs (unchanged module) |
+
+- Mutations of `HomeView`, each failing `SearchViewTest`/`RealHelperTest`: no `activated` mapping (2 failures); no
+  `view_focus` after the hello (16); beats without the `view_alive` grant (1); events delivered without their grant
+  (3); the screen hint without `search_view` (1); `surface` without `search_view` (1); events before the hello's
+  check lost (1 error); a change event during a read ignored (1, after the pages case gained that phase); the open
+  written in a task instead of in the hop (1, the order case); `activate_app` never used (13); a bad notice ending the
+  connection (1 error); no `None` catalogue on a disconnect (2, after `until()` got its own deadline: it had looped on
+  reconnect publishes).
+- Mutations of the model, each failing `test_aresos_home_search.py`: houses not marked mine (6), the slash kept (2), no
+  eight-row cap (2), the frame wrapping (1), controls typed (1), `activated` toasting (1), a moved frame kept after
+  typing (1, after the case was tightened).
+- No test log holds a token or a nonce (grep of every log above). No query text is logged anywhere: `HomeView` and
+  `search.py` print nothing.
+- `git diff --check` passed.
+
+**Found while running `test_aresos_home.py` (for `linux-hub`):** since step 2a (`daaee947`) `Server.handle_status`
+drains the status socket until `BlockingIOError`. Its existing headless case `test_home_view_receives_screens_from_the_real_helper`
+passed a blocking `socketpair` end as `status_fd` without a `StatusPipe`, so it hung in `recv` (2a and 2b did not run
+this module). `c8052f32` makes that end non-blocking, as `StatusPipe` does in the program. The helper is right as
+used by `startup()`; a `Server` that set `O_NONBLOCK` on `status_fd` itself would not depend on that order
+(`linux-hub`'s call, not done here: `aresos-shell` is not step 3's file).
+
+**The other two headless changes in `c8052f32`:** `test_ungranted_screens_keep_fallback` (and in `77427792` the refusal
+case) waited for exactly one (two) requests; an accepted hello is now followed at once by `view_focus`, so each waits
+for the hello itself. `test_two_outputs_move_the_single_surface` failed 2 of 4 full runs: the fallback picture can
+already be on HEADLESS-2 before the hello is answered, so the test's first wait passes early, and a `screens` event
+sent then reaches the view before the hello's reply and is replaced by the reply's own newer one (B365's keep-the-newest
+rule). A race in the test since B365; it now waits for the `view_focus` that follows an accepted hello.
+`test_exact_hello_and_only_write_over_whole_connection` became `test_exact_hello_and_writes_over_whole_connection`:
+the new hello, then `view_focus` false (part E changes the hello; B365's "nothing after the hello" ends with it).
+
+## What the code doesn't show (step 3 as built): the interface step 4 builds on
+
+**Construction** (`aresos-home`'s `activate`): `HomeView(socket_path, instance, token, publish, schedule, *, apps=None,
+search_requested=None, notice=None)`, then `start()`; `stop()` at exit as today. `schedule(callback, *args)` is called
+on the worker thread and must run `callback(*args)` on the GTK thread: `GLib.idle_add` as today. Every callback must
+return `None` or `False`, or `GLib.idle_add` runs it again. `idle_add` runs at idle priority, below redraws; if the
+first Super's 1 s is tight, step 4 can pass a `schedule` with `priority=GLib.PRIORITY_DEFAULT`.
+
+**Callbacks (GTK thread, through `schedule`):**
+- `publish(screens or None)`: unchanged (B365).
+- `apps(pair or None)`: `pair = (programs, houses)`, the whole catalogue and home of one consistent read: `programs`
+  `[{'id', 'name', 'generic_name' (str or None), 'keywords' (list of str)}]`, `houses` `[{'id', 'short', 'name'}]` (the
+  catalogue's name, else the short name). Fresh lists each time. `None` after every connection end or failed attempt
+  (repeats while the helper is away). Hand it straight to `Search.set_catalogue`. With `apps=None` (today's entry) the
+  catalogue is never read.
+- `search_requested()`: no argument. Open the search if none is open, else close it (part F).
+- `notice(text)`: 1 to 200 characters with no control character; show it as the toast. Malformed notices never arrive.
+
+**Methods (call on the GTK thread; each hops to the worker with `call_soon_threadsafe` and writes there, so the GTK
+call order is the socket order; none blocks):**
+- `focus_changed(focused, surface=None)`: `focused` a bool, `surface` `'search'`, `'icons'` or `None`, else
+  `ValueError`. Sends `view_focus` at once while connected; kept and sent again after each accepted hello (also
+  `False`). Without `search_view`, `'search'` goes as the plain report (no `surface`).
+- `alive()`: one `view_alive` beat. **HomeView keeps no timer:** step 4's search surface calls `alive()` once a second
+  from a GLib timeout while it holds the keyboard. Dropped while not connected or without the `view_alive` grant; the
+  reply is not awaited.
+- `open(app_id, callback)`: `activate_app` (or `open_app` to a helper without it), with `"screen": "world"` when
+  `search_view` is granted. `callback(result)` on the GTK thread: `{'state': 'activated' | 'starting' | 'focused' |
+  'background' | 'closed'}` or `{'state': 'failed', 'message': <helper's words or 'Could not open the app'>}`; while
+  not connected (or before `start()`, after `stop()`, or with neither open grant) at once `UNAVAILABLE` ("Opening is
+  back in a moment"). A reply that does not come within 5 s gives `UNAVAILABLE` too.
+- `granted`: the frozenset the last accepted hello granted (worker's; read-only for diagnostics).
+
+**The model** (`aresos_home/search.py`, `Search()`): `set_catalogue(pair or None)`; `reset()` when the search opens
+(query, frame); `add_text(text)` for the IM context's committed text; `key(name)` with `Gdk.keyval_name`'s names
+(`BackSpace`, `Up`/`KP_Up`, `Down`/`KP_Down`, `Return`/`KP_Enter`/`ISO_Enter`, `Escape`; others do nothing) returns
+`None`, `('open', app_id)` or `search.CLOSE` (`('close', None)`; an app named `close` is still `('open', 'close')`).
+After every call: `query`, `ranked` (all ids or `None`), `rows` (up to 8 `{'id', 'name', 'framed'}`), `framed`, `hint`.
+`toast(app_id, result)` gives the toast line for an open's result: `None` for every success (`activated` included),
+`OFFLINE` alone for `UNAVAILABLE`, else `Couldn't open <name>: <message>`.
+
+**Enter, in part F's close order:** `key('Return')` gives `('open', id)` → stop the beat, destroy the surface,
+`Gdk.Display.sync`, `focus_changed(False, 'search')`, `open(id, on_result)`; `on_result` shows `toast(id, result)`
+when it is not `None`. The hop keeps `view_focus` ahead of `activate_app` on the socket (tested both ways round).
+
+**JUDGMENT-CALL** (the brief does not settle these):
+1. Without `search_view`, a focus report for `'search'` goes without `surface`, and an open goes without the screen
+   hint: the helper refuses both from a view that does not hold it, and that would fail every open.
+2. On every connection end the view hands `None` to `apps`: the search then shows "Opening is back in a moment" and no
+   rows, Enter does nothing, and the query stays. The typing line kept its rows with that hint, but nothing could open
+   either way.
+3. A malformed notice is dropped and never ends the connection (best effort, and a held one would be resent to every
+   reconnect for 90 s). A catalogue row without a string name, a house without a string short name, or a bad home
+   revision ends the connection, as a bad `screens` event does.
+4. Any committed text appends, not only a letter first (the typing line's rule existed because other keys had other
+   meanings in the town); C0 and C1 controls, DEL and lone surrogates are not typed. A leading slash is dropped once,
+   as `town.py` does.
+5. Up and Down move the frame within the rows shown and stop at the ends (no wrap). A new catalogue keeps a moved frame
+   while its row is still shown; typing or Backspace gives the frame back to the best hit (as `set_query`).
+6. Rows carry id, name and framed only: part F draws names only.
+7. The model makes the toast line for a failed open, in the typing line's words; success states give none.
+8. The catalogue is read only when `apps` is given, so today's entry, until step 4 wires it, adds only the longer
+   hello and the `view_focus` after it.
+9. With neither `open_app` nor `activate_app` granted, an open answers `UNAVAILABLE`.
+10. `app_state` is asked for, as the brief lists it; nothing reads it in 6.
+11. The ranking cases leave accents out: the finder is accent-sensitive (`é` is not `e`) and LAPTOP-HOME 2.2 does not
+    say. Note for the package that joins the mod: `AppSearch.java` ranks by words with no kinds today, so the mod will
+    need changes to pass this file (the brief's Known limit "Two rankers").
+
+**Known limits added by step 3** (low harm under decision 24):
+- An open whose connection ends before its reply answers `UNAVAILABLE` only after the 5 s request timeout, as
+  `HelperView` does; the app may have opened. The search is already closed then, so it is one late toast.
+- `os/ci/image-checks.sh:916-917` lists the package's nine files exactly, so an image built from this branch fails that
+  check until step 5 adds `search.py` (part G). Once step 4's `aresos-home` imports `search`, the native home's import
+  check (`:985`, it refuses `aresos_home.finder`) fails as well until step 5 allows `finder` and `search`. Both are
+  part G's planned changes; no hosted build runs before step 5.
 
 ## Verification (step 2b)
 
@@ -304,14 +441,14 @@ final rig uses a single private compositor and the explicit fixture window.
 
 ## Left in order
 
-1. **3** Native home view and finder model (part E); runs `test_aresos_home.py` too. The view beats with `view_alive`
-   once a second while its search holds the keyboard (from a GLib timeout on the GTK thread), asks for `notices`, and
-   passes `search_requested` and `notice` to the GTK thread; the helper side of both is in place.
-2. **4** Search and toast surfaces and their private headless proof.
-3. **5** End-to-end and VM checks, memory proof, final-head hosted runs, and report. Laptop proof
-   still includes the real world, full-screen Chrome, pointer lock and recovery with a stopped supervisor.
+1. **4** (`linux-desktop`) Search and toast surfaces in `aresos-home`, `surfaces.py` (or a new module) and look A, on
+   the interface above, with their private headless proof (`.work/366/run-modules-layer*.sh` and `.work/366/layer/`
+   are ready for its rigs).
+2. **5** End-to-end and VM checks, `os/ci` (`home_files` gains `search.py`; the native home's import check allows
+   `finder` and `search`), memory proof, final-head hosted runs, and the report. Laptop proof still includes the real
+   world, full-screen Chrome, pointer lock and recovery with a stopped supervisor.
 
 Merge requires the reads in the brief's merge conditions (`linux-aresos`: step 1, 2b's supervisor, step 5's `os/ci`
 and 2a's `0d303aa0`; `linux-hub`: 2a, 2b's helper, 3; `linux-desktop`: 4), a green `checks_only` run and a hosted
-build and VM run on the final head, and a fresh Opus review that says SAFE. No hosted workflow was dispatched in
-steps 1, 2a or 2b. No file in `.work/` exceeds 500 MB.
+build and VM run on the final head, the Mod workflow green, and a fresh Opus review that says SAFE. No hosted workflow
+was dispatched in steps 1, 2a, 2b or 3. No file in `.work/` exceeds 500 MB.
