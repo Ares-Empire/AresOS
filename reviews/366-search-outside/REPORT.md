@@ -213,13 +213,26 @@ scripts ran through `.work/366/run-check.sh` (the same isolation).
 - step 4: home 58, home_search 10, laptop_home 16, laptop_home_native 38 (skipped 2), all OK; `SearchSurfaceTest`
   twice more in a row; mutations failed; pictures `search-open.png`, `toast.png`, `toast-over-full-screen.png`.
 
-**Hosted runs:** pending, dispatched by the lead (`checks_only` and `check_build=build` on the final head, once the lead
-has checked the tool server with `linux-aresos`). Run ids: pending. Head: pending.
+**Hosted runs** (dispatched by the lead, 2026-11-30):
+- On the code head `47d83f7a`: `checks_only` run 46400653438 **success**, with the pull request's Mod workflow and
+  home-paths. An earlier `checks_only` on `ee78242c` (46396673282) was cancelled as superseded. `check_build=build` run
+  46401042924 **failed outside the package** at "Install pinned tools on disposable runner" (11:15:47 to 11:26:43 UTC,
+  exit 100): `snapshot.ubuntu.com` answered 503 Service Unavailable on several index files, and the build and VM steps
+  were skipped.
+- Main (B367, the signed tool cache, `4f0532c2`) was merged in as `2aa8f0b9`. The only conflict was the notes list in
+  `os/manifest/ci/16/pending-rebind.json` (both sides kept); every bound file still matches its recorded bytes.
+- On the final code head `2aa8f0b9`: `checks_only` run 46468361197 **success**; the pull request's Mod workflow and
+  home-paths pass. `check_build=build` run 46468433336 **success** (17:50 to 18:54 UTC): the tools came from the signed
+  mirror in 35 s (`route=mirror artifact=15393207203 run=46439147359`), and both UEFI VM passes printed "UEFI VM checks
+  passed: session, updater/sleep policy, Super and the native search, recovery shortcut, ...". In each pass Super
+  opened the native search with the keyboard (signalled 1, asked 1, keyboard 1) and Escape closed it with the same home
+  still running (`home_ends` 0). The recovery key then ended the home once (`home_ends` 0 to 1). The search picture is
+  in the run's `check-build-evidence` artifact (`vm-pass-*/aresos-search.png`).
 
 ## Not verified
 
-- **The VM checks** (`native-home`, `super-open`, `super-closed`, the recovery key's home end): written and unit-tested;
-  only the hosted build and VM run runs them (pending).
+- **The VM checks** (`native-home`, `super-open`, `super-closed`, the recovery key's home end) ran in the hosted build's
+  two UEFI VM passes (run 46468433336, above) and passed; they are verified in the VM, not on the laptop.
 - **Left for the laptop** (a person at the real session):
   - Super over the real world and over full-screen Chrome;
   - the real game's pointer lock (whether the search gets keys, and clicks, while the game holds a locked pointer);
@@ -384,7 +397,7 @@ Low harm under decision 24 (`docs/design/CONTROL.md:348`), each with its reason.
 
 ## Open questions
 
-None blocking. For the lead: `linux-aresos` has not yet read step 5's two `os/ci` commits (`4b984f12`, `84618013`).
+None. `linux-aresos` read step 5's two `os/ci` commits (`4b984f12`, `84618013`) as CLEAN on 2026-11-30.
 
 ## Left in `.work/366/`
 
