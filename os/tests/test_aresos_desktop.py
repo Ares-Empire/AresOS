@@ -247,6 +247,9 @@ class FakeRunner:
     def helper_running(self):
         return self.helper_alive
 
+    def signal_helper_search(self):
+        return self.helper_running()
+
     def start_helper(self, instance, env):
         if self.helper_error is not None:
             raise self.helper_error
@@ -2714,6 +2717,94 @@ class AdoptionTest(Base):
 
 
 class HelperTest(Base):
+    def test_search_signals_only_after_this_helpers_ack_in_every_state(self):
+        sup = self.supervisor()
+        loop = types.SimpleNamespace(supervisor=sup)
+        self.runner.ack_helper = False
+        signals = self.enterContext(mock.patch.object(self.runner, 'signal_helper_search', return_value=True))
+
+        def search():
+            self.assertEqual(desktop.Loop.handle(loop, None, b'{"op":"search"}'), {'ok': True})
+
+        search()
+        sup.start()
+        search()
+        signals.assert_not_called()
+        sup.helper_ack(sup.helper_seq + 1)
+        search()
+        signals.assert_not_called()
+        sup.helper_ack(sup.helper_seq)
+        for state in (desktop.SETUP, desktop.STARTING, desktop.IN_WORLD, desktop.AUTH_REQUIRED,
+                      desktop.RECOVERY, desktop.STOPPING):
+            with self.subTest(state=state):
+                sup.state = state
+                signals.reset_mock()
+                search()
+                signals.assert_called_once_with()
+
+        sup.start_helper()
+        self.assertIsNotNone(sup.helper_first_ack)
+        signals.reset_mock()
+        search()
+        signals.assert_not_called()
+        sup.helper_ack(sup.helper_seq)
+        search()
+        signals.assert_called_once_with()
+
+    def test_search_field_sends_a_new_seq_even_when_the_world_stays_awake(self):
+        sup = self.supervisor()
+        sup.start()
+        sup.launch.accepted, sup.launch.jvm_pid, sup.launch.ready = True, 42, True
+        for state, expected in ((desktop.SETUP, 'view'), (desktop.STARTING, 'view'),
+                                (desktop.AUTH_REQUIRED, 'view'), (desktop.RECOVERY, 'view'),
+                                (desktop.IN_WORLD, 'world'), (desktop.STOPPING, 'none')):
+            with self.subTest(state=state):
+                sup.state = state
+                sup.tick()
+                packet = self.runner.helper_packets[0][-1]
+                self.assertEqual((packet['world'], packet['search']), ('awake', expected))
+                if state == desktop.IN_WORLD:
+                    awake_seq = packet['seq']
+                if state == desktop.STOPPING:
+                    self.assertEqual(packet['seq'], awake_seq + 1)
+
+    def test_runner_search_signals_only_its_live_current_helper_without_waiting(self):
+        runner = desktop.Runner(self.paths, mock.Mock())
+        live, ending, exited = mock.Mock(), mock.Mock(), mock.Mock()
+        live.poll.return_value = ending.poll.return_value = None
+        exited.poll.return_value = 0
+        runner.helper_ending = (ending, 10)
+        self.assertFalse(runner.signal_helper_search())
+        runner.helper = exited
+        self.assertFalse(runner.signal_helper_search())
+        runner.helper = live
+        self.assertTrue(runner.signal_helper_search())
+        live.send_signal.assert_called_once_with(signal.SIGUSR1)
+        for process in (live, ending, exited):
+            process.wait.assert_not_called()
+        ending.send_signal.assert_not_called()
+        exited.send_signal.assert_not_called()
+
+    def test_only_the_helper_preexec_ignores_sigusr1(self):
+        runner = desktop.Runner(self.paths, mock.Mock())
+        with mock.patch.object(desktop, 'die_with_parent') as death, \
+                mock.patch.object(desktop.signal, 'signal') as disposition, \
+                mock.patch.object(desktop.subprocess, 'Popen') as popen:
+            popen.return_value.stdout = None
+            runner.start_helper('fixture', {})
+            self.addCleanup(runner.helper_pipe.close)
+            prepare = popen.call_args.kwargs['preexec_fn']
+            disposition.assert_not_called()
+            prepare()
+            disposition.assert_called_once_with(signal.SIGUSR1, signal.SIG_IGN)
+            death.return_value.assert_called_once_with()
+            disposition.reset_mock()
+            runner.start_prism(['prism'], {})
+            self.assertNotIn('preexec_fn', popen.call_args.kwargs)
+            runner.start_home_step('launch', ['home'], {})
+            self.assertIsNone(popen.call_args.kwargs['preexec_fn'])
+            disposition.assert_not_called()
+
     def test_snapshot_shapes_and_world_mapping_pass_the_helpers_parser(self):
         shell = load('aresos_shell_for_desktop', CONFIG / 'usr/libexec/aresos-shell')
         sup = self.supervisor()

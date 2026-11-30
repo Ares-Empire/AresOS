@@ -232,6 +232,11 @@ HELPER = textwrap.dedent('''\
     start_file = control / 'helper-start'
     start = read(start_file)
     start_file.unlink(missing_ok=True)
+    if start == 'hold-search-handler':
+        (control / 'before-search-handler').touch()
+        while not (control / 'install-search-handler').exists():
+            time.sleep(0.02)
+    signal.signal(signal.SIGUSR1, lambda *_: record(search=True))
     launch, said, first = None, None, True
     dropped = control / 'hold-after-drop'
     while True:
@@ -537,12 +542,12 @@ class GuardianLoopTest(base.Base):
     def save(self, reason='manual', timeout=10):
         return desktop.request(self.paths, {'op': 'save', 'reason': reason}, timeout=timeout)
 
-    def command(self, *words, runtime=None):
+    def command(self, *words, runtime=None, timeout=90):
         """The real `aresos-desktop` command, under `env -i` too: (exit code, stdout, stderr)."""
         environment = self.environment if runtime is None else [
             self.environment[0], f'XDG_RUNTIME_DIR={runtime}', self.environment[2]]
         done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', str(SUPERVISOR), *words],
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, cwd=self.root)
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, cwd=self.root)
         if words == ('status',) and runtime is None:
             self.runtime()
             self.assertFalse(any(value in done.stdout or value in done.stderr for value in self.credentials),
@@ -940,6 +945,59 @@ class GuardianLoopTest(base.Base):
         self.wait(lambda: self.status().get('state') == 'IN_WORLD')
         self.assertEqual(self.helper_pids(), [helper])
         self.assertNotIn('recycled', self.log())
+
+    def test_search_is_silent_and_signals_the_helper_only_after_its_handler_is_ready(self):
+        (self.control / 'helper-start').write_text('hold-search-handler')
+        self.start(wait=False)
+        self.wait(lambda: (self.control / 'before-search-handler').exists())
+        helper, = self.helper_pids()
+        self.assertTrue(self.mine(helper))
+        text = pathlib.Path(f'/proc/{helper}/status').read_text()
+        ignored = int(next(line.split()[1] for line in text.splitlines() if line.startswith('SigIgn:')), 16)
+        self.assertTrue(ignored & (1 << (signal.SIGUSR1 - 1)))
+        self.assertEqual(self.command('search', timeout=2), (0, '', ''))
+        self.assertIn('search (Super): no live, acknowledged helper could be signalled', self.log())
+        (self.control / 'install-search-handler').touch()
+        self.wait(self.game_ready)
+        self.assertEqual(self.command('search', timeout=2), (0, '', ''))
+        self.wait(lambda: any(row.get('search') for row in self.helper_events(helper)))
+        self.assertEqual(sum(row.get('search', False) for row in self.helper_events(helper)), 1)
+        self.assertIn('search (Super): signalled the helper', self.log())
+
+    def test_search_is_silent_without_a_supervisor_or_valid_runtime(self):
+        for runtime in (None, '', str(self.root / 'missing-runtime')):
+            with self.subTest(runtime=runtime):
+                self.assertEqual(self.command('search', runtime=runtime, timeout=2), (0, '', ''))
+        self.assertFalse(pathlib.Path(self.paths.run_dir).exists())
+        pathlib.Path(self.paths.run_dir).mkdir()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as refused:
+            refused.bind(self.paths.socket)
+        self.assertEqual(self.command('search', timeout=2), (0, '', ''))
+
+    def test_search_uses_a_one_second_deadline_and_ignores_a_malformed_reply(self):
+        pathlib.Path(self.paths.run_dir).mkdir()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(self.paths.socket)
+            listener.listen()
+            listener.settimeout(2)
+            for reply in (None, b'invalid JSON\n'):
+                with self.subTest(reply=reply):
+                    started = time.monotonic()
+                    with subprocess.Popen([sys.executable, '-B', str(SUPERVISOR), 'search'], cwd=self.root,
+                                          env=dict(item.split('=', 1) for item in self.environment),
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as command:
+                        peer, _ = listener.accept()
+                        with peer, peer.makefile('rb') as request:
+                            peer.settimeout(2)
+                            self.assertEqual(json.loads(request.readline()), {'op': 'search'})
+                            if reply is not None:
+                                peer.sendall(reply)
+                            out, err = command.communicate(timeout=max(0, 2 - (time.monotonic() - started)))
+                            self.assertEqual((command.returncode, out, err), (0, b'', b''))
+                    elapsed = time.monotonic() - started
+                    self.assertLess(elapsed, 2)
+                    if reply is None:
+                        self.assertGreaterEqual(elapsed, 0.9)
 
     def test_a_helper_that_never_acks_is_recycled_after_its_first_ack_allowance(self):
         (self.control / 'helper-start').write_text('never')

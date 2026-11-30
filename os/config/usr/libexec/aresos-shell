@@ -82,7 +82,9 @@ packet socket ends the reads while the helper continues serving.
 One state packet is a UTF-8 JSON object of at most 4096 bytes.
   {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}
 The sequence is an integer from 1 to below 2^53. The launch can be null and
-world is starting, awake or off. Unknown keys are ignored. The supervisor
+world is starting, awake or off. The optional search field is world (the mod's
+search is allowed), view (only a view may handle Super), or none (stopping).
+Its default is world. Unknown keys are ignored. The supervisor
 sends each change at once and repeats the current state every second. The
 helper sends {"event": "ack", "seq": 4} only from the serving loop after
 listening and applying the state. The same sequence gets another ack without
@@ -411,6 +413,7 @@ class SessionState:
     nonce: str | None = dataclasses.field(repr=False)
     keep_foreground: bool
     world: str
+    search: str = 'world'
 
 
 def parse_status(packet):
@@ -431,16 +434,19 @@ def parse_status(packet):
     world = message.get('world')
     if world not in ('starting', 'awake', 'off'):
         raise ValueError('invalid world')
+    search = message.get('search', 'world')
+    if search not in ('world', 'view', 'none'):
+        raise ValueError('invalid search')
     launch = message.get('launch')
     if launch is None and 'launch' in message:
-        return SessionState(seq, None, False, world)
+        return SessionState(seq, None, False, world, search)
     if not isinstance(launch, dict):
         raise ValueError('invalid launch')
     nonce = launch.get('nonce')
     keep = launch.get('keep_foreground')
     if not isinstance(nonce, str) or not NONCE.fullmatch(nonce) or type(keep) is not bool:
         raise ValueError('invalid launch fields')
-    return SessionState(seq, nonce, keep, world)
+    return SessionState(seq, nonce, keep, world, search)
 
 
 def read_status(fd):
@@ -3583,6 +3589,7 @@ class Helper:
         self.kept = None
         self.nonce = nonce
         self.supervisor_world = supervisor_world
+        self.supervisor_search = 'world'
         if view_token and not VIEW_TOKEN.fullmatch(view_token):
             LOG.warning('ignoring a malformed ARESOS_VIEW_TOKEN')
             view_token = None
@@ -3665,6 +3672,7 @@ class Helper:
 
     def apply_session_state(self, state):
         self.supervisor_world = state.world
+        self.supervisor_search = state.search
         if state.nonce is None or state.nonce != self.nonce:
             if self.desktop is not None:
                 self.desktop.close()
@@ -5157,6 +5165,10 @@ class Helper:
     def search_blocked(self):
         """Why Super cannot open the search over the world now, or None. Read again when the world's activation comes:
         only the current state counts (review 1, should-fix 1)."""
+        if self.supervisor_search == 'none':
+            return 'AresOS is stopping'
+        if self.supervisor_search != 'world':
+            return "the world's search is unavailable in this session state"
         conn = self.desktop
         if conn is None or conn.closing or conn.minor < 2 or 'shell_search' not in conn.capabilities:
             return 'no desktop that offered shell_search on aresos-shell/1.2'
@@ -5180,6 +5192,9 @@ class Helper:
         helper last read can be half of a change of focus (review 2, finding 1). shell_search and the uncovering
         follow only once the world is the one active window (search_landed), at once if it is that now.
         """
+        if self.supervisor_search == 'none':
+            LOG.info('Super ignored: AresOS is stopping')
+            return
         now = self.clock()
         if self.search_at is not None and now - self.search_at < SEARCH_COALESCE:
             return
@@ -5730,6 +5745,8 @@ def startup(search, argv):
         keep_foreground = os.environ.get('ARESOS_SHELL_KEEP_FOREGROUND') == '1'
     helper, wayland = build(args.registry, instance, nonce, os.path.join(os.path.dirname(path), 'shell-journal.json'),
                             status=status, keep_foreground=keep_foreground, supervisor_world=world)
+    if initial is not None:
+        helper.supervisor_search = initial.search
     search.wake_through_pipe()
     server = Server(path, helper, wayland, search=search, status_fd=status_fd, managed=managed,
                     initial_seq=initial.seq if initial is not None else 0, windows_request=windows_request)

@@ -29,9 +29,10 @@ home file path and a two-way SOCK_SEQPACKET status FD from its environment.
 Only a standalone helper takes its nonce and keep-foreground flag from its
 environment. A managed helper exits on status EOF or failure.
 The managed status socket carries one UTF-8 JSON state object per packet.
-  {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}
+  {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting", "search": "view"}
 Packets are limited to 4096 bytes. The sequence is an integer from 1 to below
-2^53, the launch can be null, and world is starting, awake or off. A change
+2^53, the launch can be null, and world is starting, awake or off. The search
+field is world in IN_WORLD, none in STOPPING and view in the other states. A change
 sends a fresh sequence and the one-second beat repeats the current packet.
 An ack means the helper applied the state and is serving. Readiness requires
 an ack for the current nonce or a later state. Prism and the JVM gate proceed
@@ -80,6 +81,10 @@ the same facts to ~/.local/state/aresos/desktop-exit.json first. The owner's
 commands (`aresos-desktop status|retry|forget-hub|reset-instance`) use status,
 retry and forget_hub; `save`, `stop`, `restart`, `logout` and `use-home
 <folder>` (package 25, below) use the ops of the same names.
+Lone Super runs `aresos-desktop search`: a silent request with a one-second
+deadline. The supervisor sends SIGUSR1 only to its current live helper after
+that child's first state ack, in any supervisor state. The helper child ignores
+SIGUSR1 across exec until it installs its handler.
 
 The lifecycle channel (package 25; OS-BASE B1, `save_world`): the game gets
 ARESOS_DESKTOP_LIFECYCLE=1, and its mod then connects to the same socket with
@@ -2094,15 +2099,16 @@ class Supervisor:
 
     def helper_state(self):
         launch = self.launch
+        search = {IN_WORLD: 'world', STOPPING: 'none'}.get(self.state, 'view')
         if launch is None or launch.failed or (not launch.accepted and launch.prism_exit is not None):
-            return None, 'off'
+            return None, 'off', search
         if launch.jvm_pid is not None and launch.ready:
             world = 'awake'
         elif launch.accepted or self.state == STARTING:
             world = 'starting'
         else:
             world = 'off'
-        return dict(nonce=launch.nonce, keep_foreground=launch.automatic and not self.cover), world
+        return dict(nonce=launch.nonce, keep_foreground=launch.automatic and not self.cover), world, search
 
     def start_helper(self):
         self.helper_restart_at = None
@@ -2125,7 +2131,7 @@ class Supervisor:
         snapshot = self.helper_state()
         if not first and snapshot == self.helper_snapshot:
             return
-        launch, _ = snapshot
+        launch = snapshot[0]
         old_launch = self.helper_snapshot[0] if self.helper_snapshot is not None else None
         self.helper_seq += 1
         if self.helper_snapshot is None or (launch and launch['nonce']) != (old_launch and old_launch['nonce']):
@@ -2139,9 +2145,9 @@ class Supervisor:
         self.helper_beat_at = now + HELPER_BEAT
         if self.helper_waiting is None:
             self.helper_waiting = now
-        launch, world = self.helper_snapshot
+        launch, world, search = self.helper_snapshot
         seq = self.helper_seq
-        packet = json.dumps(dict(op='state', seq=seq, launch=launch, world=world)).encode('utf-8')
+        packet = json.dumps(dict(op='state', seq=seq, launch=launch, world=world, search=search)).encode('utf-8')
         # In the unit rig the recipient answers inline. In the loop ack handling is a separate socket event.
         already_sent = seq in self.helper_sent
         self.helper_sent.add(seq)
@@ -2158,6 +2164,18 @@ class Supervisor:
 
     def helper_has_nonce(self):
         return self.runner.helper_running() and self.nonce_seq > 0 and self.helper_acked >= self.nonce_seq
+
+    def request_search(self):
+        signalled = False
+        if self.helper_acked > 0:
+            # A stop and a search can arrive in the same event loop round, before tick sends the new state.
+            self.sync_helper()
+            signalled = self.runner.signal_helper_search()
+        if signalled:
+            LOG.info('search (Super): signalled the helper')
+        else:
+            LOG.info('search (Super): no live, acknowledged helper could be signalled')
+        return {'ok': True}
 
     def helper_ack(self, seq):
         if type(seq) is not int or seq not in self.helper_sent or not self.runner.helper_running():
@@ -4245,6 +4263,12 @@ class Runner:
         return self.helper is not None and self.helper.poll() is None
 
     def start_helper(self, instance, env):
+        install_parent_death = die_with_parent(os.getpid())
+
+        def prepare_child():
+            signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+            install_parent_death()
+
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         process = None
         try:
@@ -4252,7 +4276,7 @@ class Runner:
                 fd = child.fileno()
                 env = dict(env, ARESOS_DESKTOP_INSTANCE=instance, ARESOS_SHELL_STATUS_FD=str(fd))
                 process = subprocess.Popen([HELPER], env=env, pass_fds=(fd,), stdin=subprocess.DEVNULL,
-                                           preexec_fn=die_with_parent(os.getpid()))
+                                           preexec_fn=prepare_child)
             self.loop.watch_helper(process, parent)
         except OSError:
             if process is not None:
@@ -4263,6 +4287,15 @@ class Runner:
             parent.close()
             raise
         self.helper, self.helper_pipe = process, parent
+
+    def signal_helper_search(self):
+        if not self.helper_running():
+            return False
+        try:
+            self.helper.send_signal(signal.SIGUSR1)
+        except OSError:
+            return False
+        return True
 
     def send_helper(self, packet):
         if self.helper_pipe is None or not self.helper_running():
@@ -4957,6 +4990,8 @@ class Loop:
             return {'ok': ok, 'message': text}
         if op == 'hide_cover':
             return {'ok': True, 'message': supervisor.owner_hides_cover()}
+        if op == 'search':
+            return supervisor.request_search()
         return {'ok': False, 'error': 'unknown_operation', 'message': f'unknown op {op!r}'}
 
     # the lifecycle channel and saves (package 25, brief section 1)
@@ -5390,7 +5425,7 @@ def reset_instance(paths):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='aresos-desktop', description='AresOS desktop supervisor (package 23)')
     parser.add_argument('command', choices=['session', 'supervise', 'status', 'retry', 'forget-hub',
-                                            'reset-instance', 'explain', 'hide-cover', 'save', 'stop',
+                                            'reset-instance', 'explain', 'hide-cover', 'search', 'save', 'stop',
                                             'restart', 'logout', 'use-home'])
     parser.add_argument('folder', nargs='?',
                         help='use-home: the dated folder in ~/.local/share/aresos/worlds that becomes the home, '
@@ -5401,6 +5436,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (args.command == 'use-home') != (args.folder is not None):
         parser.error('use-home takes one folder name, and no other command takes one')
+    if args.command == 'search':
+        try:
+            request(Paths.from_environ(), {'op': 'search'}, timeout=1)
+        except (SystemExit, OSError, ValueError, RecursionError):
+            pass  # Best effort, including when the session has no runtime directory.
+        return 0
     paths = Paths.from_environ()
     if args.command == 'use-home':
         return use_home_command(paths, args.folder)

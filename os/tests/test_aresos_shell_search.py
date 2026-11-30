@@ -2,6 +2,7 @@
 
 Everything runs in this process: no helper subprocess, no real WAYLAND_DISPLAY or XDG_RUNTIME_DIR.
 """
+import json
 import os
 import pathlib
 import select
@@ -59,6 +60,38 @@ class SearchBase(ViewBase):
         conn = self.desktop(helper, **options)
         self.world(helper)
         return helper, conn
+
+
+class SessionSearchTest(SearchBase):
+    def test_search_policy_packet_accepts_three_values_and_defaults_to_world(self):
+        packet = dict(op='state', seq=1, world='awake', launch=None)
+        self.assertEqual(shell.parse_status(json.dumps(packet).encode()).search, 'world')
+        for launch in (None, dict(nonce=NONCE, keep_foreground=False)):
+            for value in ('world', 'view', 'none', 'unexpected', None, []):
+                with self.subTest(managed_launch=launch is not None, value=value):
+                    encoded = json.dumps(dict(packet, launch=launch, search=value)).encode()
+                    if value in ('world', 'view', 'none'):
+                        self.assertEqual(shell.parse_status(encoded).search, value)
+                    else:
+                        with self.assertRaisesRegex(ValueError, '^invalid search$'):
+                            shell.parse_status(encoded)
+
+    def test_view_and_stopping_block_route_two_with_a_ready_world(self):
+        for value in ('view', 'none'):
+            with self.subTest(value=value):
+                helper, conn = self.ready()
+                before = list(conn.sent)
+                helper.apply_session_state(shell.SessionState(1, NONCE, False, 'awake', value))
+                self.assertIsNotNone(helper.search_blocked())
+                with mock.patch.object(shell, 'LOG') as log:
+                    helper.search()
+                self.assertEqual(conn.sent, before)
+                self.assertEqual(self.activations, [])
+                self.assertEqual(self.minimized, [])
+                if value == 'none':
+                    log.info.assert_called_once_with('Super ignored: AresOS is stopping')
+                helper.apply_session_state(shell.SessionState(2, NONCE, False, 'awake'))
+                self.assertIsNone(helper.search_blocked())
 
 
 class SignalTest(SearchBase):
