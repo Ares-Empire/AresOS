@@ -161,8 +161,10 @@ entry there is the record of how it was.
 2. **Two clipboard races in one guarded launch.** Each launch starts with fresh state and one retry. Deskflow
    sends Start without waiting for the clipboard reply. If it loses the race twice during that launch, input
    can still work while clipboard sharing between the Mac and laptop silently fails. The VM gate fails an
-   armed start without a clipboard grant. The owner can reopen Deskflow to get a fresh retry. The ordering
-   fix belongs upstream.
+   armed start without a clipboard grant. Clicking Deskflow again does nothing while that core runs (the guard
+   holds its lock and the hub treats the exit as handed over), so the workaround is: turn sharing Off (the guarded
+   core exits), turn it On, then open Deskflow from the hub; logging out and in again also works. Either gives a
+   fresh launch with a fresh retry. The ordering fix belongs upstream.
    [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
    [Deskflow startup, lines 597–623](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp#L597-L623) ·
    [Deskflow retry, lines 293–322](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp#L293-L322) ·
@@ -171,7 +173,7 @@ entry there is the record of how it was.
    ordinary login. The owner can see a start without clipboard sharing or an interrupted share. A lookup can
    refuse the clipboard call, and a frontend handoff can close a session. A restarted backend begins with
    an empty inventory and Deskflow reconnects after EIS disconnects. The effect is limited to loss of service.
-   Reopen Deskflow, or turn sharing Off and On and then reopen it from the hub. A leftover from a refused
+   Turn sharing Off and On and then open Deskflow from the hub, or log out and in again. A leftover from a refused
    `RequestClipboard` in the AresOS backend looks the same to the gate as one from the upstream race.
    [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
    [Backend sender check, lines 676–746](../../os/input-portal/src/portal.rs#L676-L746) ·

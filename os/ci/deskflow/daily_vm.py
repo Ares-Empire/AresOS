@@ -146,7 +146,11 @@ class Checks:
         self.server('hook')
         initial = self.server('armed')
         time.sleep(1)
-        assert self.server('armed') == initial, 'Deskflow did not keep one armed session'
+        # The frontend may close the idle leftover in that second, so only `leftover` may change (review 8, B).
+        stable = self.server('armed')
+        assert ({key: value for key, value in stable.items() if key != 'leftover'}
+                == {key: value for key, value in initial.items() if key != 'leftover'}), \
+            'Deskflow did not keep one armed session'
         self.dialog('pair', absent=True)
         self.check(2, 'password turned On, one scoped Deskflow session stayed armed', **initial)
 
