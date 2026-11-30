@@ -1,7 +1,83 @@
 # 367 progress
 
-**Step 3, the build: done on 2026-11-30 by a fresh builder (Claude Fable 5.2), from the brief, DESIGN.md and
-BRIEF-REVIEW-1.** This file is also the builder's report (Claude agents cannot create `REPORT.md`).
+**Step 5, the fixes for REVIEW-1 (SAFE, two should-fixes) and for the first fill's failed proof: done on 2026-11-30
+by a fresh fixer (Claude Opus 5.5), with the lead's choice of findings and the lead's decision on the mirror's
+indexes.** The build step's report follows from "Retention" on.
+
+## The first fill's failed proof: the mirror serves compressed indexes (`60efa6ad`)
+
+The first fill, 46426930440 on bffb51cb, failed in its proof.
+- **The network route worked,** patience included. The update took 7 minutes (28.5 MB), the `.deb` files 31 minutes
+  (38.4 MB). The whole network install ended at 14:01:25Z.
+- **The mirror proof's `apt-get update` failed.** apt asked the `file:` mirror for each index's `.xz`, the form the
+  pinned InRelease names. `Sources.xz` failed with "Hash Sum mismatch", `Packages.xz` with an empty reason, so the
+  `file` method does not fall back to the uncompressed copies the mirror held. BRIEF-REVIEW-1 and REVIEW-1 had read
+  apt's source as saying it would.
+
+**The lead's decision, built:** the mirror serves each index byte for byte as the snapshot publishes it, so apt
+reads it as it reads any mirror.
+- **The download.** After the learning install, `install-tools.sh indexes LISTS DEST` (fill only) asks
+  `toolchain_mirror.py indexes` for each kept index's `.xz` path and its sha256 from the pinned InRelease in apt's
+  lists (the pins are checked again). Each file comes through `apt-helper download-file <uri> <dest> SHA256:<hash>`,
+  which keeps a file only when the hash matches, with the step's retries and timeouts (`prepare`'s options) and
+  `patient`'s bound.
+  - Today that is 15 files, 28147692 bytes. From the laptop: the three pinned InRelease files name all 15, and the
+    snapshot serves `noble-security/main/source/Sources.xz` at its plain path with the pinned sha256.
+  - The log goes to `evidence/toolchain-indexes.txt`.
+- **`build`** copies each `.xz` to its `dists/` path and checks it against the pinned InRelease. It still places the
+  pool files from apt's uncompressed lists, each checked against InRelease first. The mirror holds no uncompressed
+  index any more, about 147 MB less.
+- **`Acquire::GzipIndexes=false` stays:** `build` reads apt's lists uncompressed to place the pool files.
+- **No `Acquire::CompressionTypes::Order`, and no reliance on the `file` method's fallback.** If a later runner image
+  preferred another compressed form, the proof would fail and the job would use the network and say so.
+- **The negative proof's index case** flips a byte of the largest `Packages.xz` (`noble/universe` on the runner).
+  It must still stop at `update`.
+- **`FORMAT = 2`, so the artifact has a new name** (`toolchain-mirror-v2-…`), for the new layout. No format 1
+  artifact was ever uploaded: the API lists none, and the only fill failed before its upload.
+- **The tests.** The apt stand-in now asks a mirror for the `.xz` and never falls back, as apt did on the runner. A
+  mirror of the first fill's layout fails its proof at `update` and the network serves. A new `apt-helper` stand-in
+  keeps a file only with the right sha256. Tests cover:
+  - the downloads (every path, with its pinned sha256, after the learning install, before the proof);
+  - a failed or wrong download stopping the fill before the upload;
+  - `build` refusing a wrong or missing `.xz`;
+  - the uploaded tar holding only the 15 `.xz` indexes.
+
+## Review 1 fixes
+
+Six commits on c5a7b1ff, before the compressed-index commit above. This file's own commit comes last, with
+`[skip ci]`. No workflow was dispatched.
+
+- **S1, `e51d4e27`:** `open_mirror` refuses a candidate for any `Exception` from the readers, the manifest or the
+  pins, not only `Refused`. It records `<type>: <message>`, removes the attempt and tries the next candidate.
+  KeyboardInterrupt and SystemExit still stop the step. The test crafts both of the review's inputs (an LZMA member
+  with corrupt data, a manifest nested a million deep, 2 MB) with a good third candidate behind them, which is used.
+  Neither crashed attempt is left on disk.
+- **N8, `2aa5a017`:** `arch=amd64` on every source line, `deb` and `deb-src`, on both routes, from one `ARCH`
+  constant that also names the `binary-amd64/Packages` indexes the fill lays out.
+  - Today's runners have one architecture (the baseline policy has 12 `amd64 Packages` lines and no other), so apt
+    gets the same architecture list as its default. Neither route should behave differently.
+  - **The final head's fill is the first real apt run of these lines, on both routes.** No mirror exists, so it
+    learns anew: its network install reads the network lines, and its proof and negative proof read the mirror
+    lines.
+- **N6, `056074ff`:** `install_tools` removes `evidence/toolchain-mirror-*` and `evidence/toolchain-route.txt` first.
+  A test seeds an earlier job's files and shows only this install's route line is left.
+- **N3, `5a9607b4`** (optional, taken):
+  - Only a failed *first* download makes the fetch outcome an error.
+  - A later failed download removes its partial zip and stops the fetch, keeping the candidates already downloaded.
+    It is recorded as the outcome's `incomplete` note, a dropped row and a run-page warning.
+  - If every downloaded candidate is then refused, the route line reads `every downloaded candidate was refused (the
+    download of artifact N failed: …): …`, so it never suggests the refused ones were all there were.
+- **S2, N4, N9, `fa17478c`** (`os-image.yml`):
+  - S2: `regressions`, `model`, `switch` and `rehearsal` exclude `toolchain-cache` beside `bench`. A test shows each
+    combination starts its job without the mode and not with it. It also sweeps every branch the gates name, every
+    rehearsal mode, `switch_from_run` and each release flag: a `toolchain-cache` dispatch starts no job but the fill.
+  - N4: the fill step's limit is 270 (was 285) of the job's 300 minutes. A test pins 270, the patience of 240 and
+    25 minutes left for the cleanup and the `always()` steps. No other file pinned 285.
+  - N9: the upload comment says 90 days, the owner's yes (board T669). `tool-mirror.yml` had no stale wording; its
+    `retention-days: 3` is the evidence artifact's, as before.
+- **The rebind, `593d6caf`:** `rebind.py pending '367: review 1 fixes'`, once, after the last change to
+  `os-image.yml`. Its row is `4a776738…08e`, equal to the file on disk and in git. `test_ci_api_permissions.py` is
+  unchanged (`a0d135cf…0e5`). All nine rows match their files.
 
 ## Retention: 90 days (the lead's commit)
 
@@ -10,11 +86,10 @@ relayed answer is not the owner's yes. The lead read the answer first hand. The 
 Aresus tab on 2026-11-30 with "Yes, standing copy" (`board` shows it answered; the lead closed it). The lead then set
 `RETENTION_DAYS = 90` in `os/ci/toolchain_mirror.py`; `test_toolchain_mirror` passes, 36 tests.
 
-- The first fill (46426930440) ran on bffb51cb and uploads with 3 days.
-- One more `check_build=toolchain-cache` dispatch on a head with 90 renews that copy at 90 days, without the
-  snapshot server.
-- `os-image.yml:345`'s comment still says "three days while the owner decides". It is a bound file, so that comment
-  is fixed in the review-fix round with its rebind row.
+- The first fill (46426930440, on bffb51cb, 3 days) failed in its proof and uploaded nothing (see the top of this
+  file). The final head's fill uploads with 90 days.
+- `os-image.yml`'s upload comment said "three days while the owner decides". The review-fix round fixed it (N9),
+  with its rebind row.
 
 ## Done
 
@@ -52,23 +127,36 @@ Aresus tab on 2026-11-30 with "Yes, standing copy" (`board` shows it answered; t
 
 Both on `bffb51cb`, the last code commit, dispatched 2026-11-30 at 14:17 CET:
 
-- **`checks_only=true`: run 46426847124.** In progress when the builder stopped.
-- **`check_build=toolchain-cache`: run 46426930440.** In progress when the builder stopped. It started only the job
-  `toolchain-cache`; the checks run went on beside it (the fill's own queue). It uploads with 3 days' retention.
-  Expect a long first step: this is the first time apt itself meets the new source lines, the mirror route and
-  the fill's strict checks. Its evidence artifact is `toolchain-cache-evidence`; read `toolchain-fill.txt` first.
+- **`checks_only=true`: run 46426847124.** Green: both of its jobs passed.
+- **`check_build=toolchain-cache`: run 46426930440.** It started only the job `toolchain-cache`; the checks run went
+  on beside it (the fill's own queue). **It failed in its fill step,** at the mirror proof's `update`, after a good
+  network install. The top of this file has the details and the fix. It uploaded no mirror, only its evidence.
 
 This file's own commit comes after them with `[skip ci]`; no run is on it.
 
 ## Left, in order
 
-1. The lead watches both runs.
-2. When the fill has uploaded: dispatch `check_build=build` on the same head. Expect `route=mirror` in the notice
-   and in `toolchain-route.txt`, and `toolchain-installed.txt`, `toolchain-sha256.txt` and `firmware-contract.json`
-   equal to the baseline folder's.
-3. The retention (top of this file): one line, then one more fill dispatch.
-4. The fresh Opus review of the package, fixes, green runs on the final head.
-5. After the merge: `tool-mirror.yml` runs for the first time (dispatch it once on `main`). It is untested.
+1. **The lead reads the fixes** (or has them reread) and dispatches the final-head runs. This file's commit is
+   `[skip ci]`, so its push started no run.
+   - `checks_only=true`;
+   - `check_build=toolchain-cache`. No mirror exists, so it learns anew: the network install (about 45 minutes at
+     the first fill's speed), the 15 `.xz` downloads (about 7), the build, the proof, `complete`, `same-policy`, the
+     negative proof, then the upload at 90 days. It is the first runner to show apt reading the `.xz` mirror, and
+     `apt-helper download-file` with these options as the runner user. Read `toolchain-indexes.txt` and
+     `toolchain-fill.txt` first;
+   - then `check_build=build`, expecting `route=mirror`, and `toolchain-installed.txt`, `toolchain-sha256.txt` and
+     `firmware-contract.json` equal to the baseline folder's.
+2. The merge, once all three are green.
+
+## After the merge
+
+- **`tool-mirror.yml`** runs for the first time: dispatch it once on `main`. It is untested.
+- **Never dispatch the fill on a release branch with a titled budget ledger (review 1, N7).**
+  - Its run title, "OS image check build (toolchain-cache, never published)", is not in the ledger.
+    `rehearsal_guard.budget` would then stop the branch's next release dispatch, and a fill still running there
+    trips "Another branch workflow is active".
+  - No release branch needs its own fill: artifacts from `main` or this branch serve every branch. If one ever does,
+    record the title in its ledger first.
 
 ## Decided differently from the brief, the design or the review
 
@@ -92,6 +180,8 @@ This file's own commit comes after them with `[skip ci]`; no run is on it.
 - **The proof asks for `edk2=<the pinned ovmf version>`**; the real install asks dpkg, as before.
   `firmware_contract.py` requires the two to be equal.
 - **`toolchain-fill.sh` is a file the deliverables did not name.** The fill job and the daily workflow share it.
+- **The index download lives in `install-tools.sh` (`indexes`, fill only), not in `toolchain-fill.sh`.** It reuses
+  `prepare`'s validated retries and timeouts and `patient`'s bound. No release job calls it.
 
 ## What the code doesn't show
 
@@ -106,9 +196,10 @@ This file's own commit comes after them with `[skip ci]`; no run is on it.
 
 ## Unverified: only the hosted runs show these
 
-- **Everything apt does** (no apt on the laptop; the unit tests use stand-ins): `target=` and `by-hash=no` in
-  one-line sources; a `file:` mirror with only uncompressed indexes under `--error-on=any`; that apt's lists hold a
-  byte-exact `…_InRelease` on both routes; `apt-get indextargets` printing `Created-By:` lines;
+- **Everything apt does** (no apt on the laptop; the unit tests use stand-ins): `target=`, `arch=` and `by-hash=no`
+  in one-line sources; a `file:` mirror serving `.xz` indexes under `--error-on=any` (the uncompressed-only mirror
+  is disproved by 46426930440); `apt-helper download-file` with a `SHA256:` hash as the runner user; that apt's
+  lists hold a byte-exact `…_InRelease` on both routes; `apt-get indextargets` printing `Created-By:` lines;
   `Dir::Cache`/`Dir::Cache::archives` in the workspace; `Dir::State::status` for the fill's proof; the form of
   `--print-uris` lines (`%2b` for `+` is assumed and decoded); `Acquire::Source-Symlinks=false`; the form of
   `apt-cache policy` lines that the route comparison normalises.
@@ -122,7 +213,8 @@ This file's own commit comes after them with `[skip ci]`; no run is on it.
 ## Known limits
 
 - **Runner-image drift** (decision 4, no closure): a later image that needs a package the mirror lacks fails the
-  proof. The install then uses the network and says so; the daily workflow fails on the same day.
+  proof. The install then uses the network and says so; the daily workflow fails on the same day. The same holds
+  for a later apt that prefers a compressed form other than `.xz`: the mirror holds only the `.xz` indexes.
 - **A same-repository decoy** can still be uploaded by anyone who can run a job here, also from a changed
   `os-image.yml` on a branch. It costs nothing while a good candidate is among the newest three; more than three
   newer decoys cost the mirror route, never integrity.
@@ -132,9 +224,34 @@ This file's own commit comes after them with `[skip ci]`; no run is on it.
   `ARESOS_APT_TIMEOUT`; review S1's remark). Unchanged, out of scope.
 - **The rehearsal job's extra packages** (`libarchive-tools` and so on) still come from the runner's own Ubuntu
   mirrors, as before.
+- **Extra inert files can ride along (review 1, N1).** A candidate can add files that nothing references, with its
+  manifest rewritten to list them. It passes the readers, the manifest, the pins and the proof, because apt never
+  reads them. They reach the runner's disk only as data, are never executed, and are removed at the end. A renewal
+  re-uploads them, though. `build`'s rule on open (every `dists/` file named by its pinned InRelease, every `pool/`
+  sha256 in a checked index) would close this if it is ever wanted.
+- **The manifest's free-form fields are self-reported (review 1, N2).** `built`, `repository` and `snapshot` are not
+  checked, and the manifest goes into release evidence as `toolchain-mirror-manifest.json`. Don't read `built` as
+  provenance. The route line's `artifact`, `run`, `created` and `days_left` come from the GitHub API, so it stays
+  honest.
+- **Network-route `.deb` downloads run as root (review 1, N5).** apt's archives directory is in the workspace, which
+  `_apt` cannot reach, so apt downloads "unsandboxed as root". Before, only `update` did. It is apt's own https
+  method talking to the snapshot server, and the separate archives directory is what the brief review's S2 asked for.
+  A root-owned directory per route that `_apt` can traverse would remove it.
 
 ## Local verification
 
+**The fix round, on the final code (`60efa6ad`):**
+- `bash -n` on `install-tools.sh` and `toolchain-fill.sh`; the module parses; `os-image.yml` and `tool-mirror.yml`
+  parse as YAML.
+- The same 26 modules as below, one at a time, the same way: **700 tests, all OK** (1 skipped in
+  `test_aresos_desktop`). `test_toolchain_mirror` now has 43; every other count is unchanged.
+  `test_owner_setup_resume` has the same 6 `case_sensitive` errors as below.
+- Each new test was first run against the code before its fix, where it fails (S1: `LZMAError` escapes; N6: the
+  inherited files stay; S2: the four gates start their jobs).
+- The pre-push hook's "public terms check skipped" is known (board T668). The fix round's whole diff and its commit
+  messages were searched by hand for the owner's name, home paths and addresses: nothing.
+
+**The build step:**
 - `bash -n` on `os/ci/install-tools.sh` and `os/ci/toolchain-fill.sh`, `py_compile` on `toolchain_mirror.py`, and a
   YAML parse of all 14 workflows: fine.
 - `python3 -B -m unittest discover -s os/tests -p '<module>.py'`, one module at a time, with
