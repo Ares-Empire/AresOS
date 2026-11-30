@@ -1,0 +1,22 @@
+test_decoder_child_gets_bytes_and_a_bare_environment (test_aresos_laptop_home.IconTest.test_decoder_child_gets_bytes_and_a_bare_environment) ... ok
+test_decoder_handles_filters_palettes_and_alpha (test_aresos_laptop_home.IconTest.test_decoder_handles_filters_palettes_and_alpha) ... ok
+test_decoder_output_cap_holds_before_the_reply_is_kept (test_aresos_laptop_home.IconTest.test_decoder_output_cap_holds_before_the_reply_is_kept) ... ok
+test_decoder_sandbox_hides_the_helper_socket_runtime_folder_and_processes (test_aresos_laptop_home.IconTest.test_decoder_sandbox_hides_the_helper_socket_runtime_folder_and_processes)
+REVIEW-1 finding 1: the child parsing the PNG reaches neither the helper's socket, a file in the runtime ... ok
+test_icon_surface_contains_and_premultiplies (test_aresos_laptop_home.IconTest.test_icon_surface_contains_and_premultiplies) ... ok
+test_no_sandbox_tool_no_icon (test_aresos_laptop_home.IconTest.test_no_sandbox_tool_no_icon) ... ok
+test_only_the_catalogue_icon_and_png_limits (test_aresos_laptop_home.IconTest.test_only_the_catalogue_icon_and_png_limits) ... ok
+test_cache_reader_ignores_internal_fields_and_handles_bad_data (test_aresos_laptop_home.SyncTest.test_cache_reader_ignores_internal_fields_and_handles_bad_data) ... ok
+test_complete_cache_null_restart_empty_publish_and_catalogue_change (test_aresos_laptop_home.SyncTest.test_complete_cache_null_restart_empty_publish_and_catalogue_change) ... ok
+test_full_multibyte_cache_round_trips_at_the_helper_limits (test_aresos_laptop_home.SyncTest.test_full_multibyte_cache_round_trips_at_the_helper_limits) ... ok
+test_reconnect_intervals_keep_retrying_at_two_seconds (test_aresos_laptop_home.SyncTest.test_reconnect_intervals_keep_retrying_at_two_seconds) ... ok
+test_revision_change_between_pages_restarts_the_transaction (test_aresos_laptop_home.SyncTest.test_revision_change_between_pages_restarts_the_transaction) ... ok
+test_writer_refuses_an_unreadable_cache_and_keeps_the_previous_file (test_aresos_laptop_home.SyncTest.test_writer_refuses_an_unreadable_cache_and_keeps_the_previous_file) ... ok
+test_only_edp_is_selected_and_the_layer_is_configured (test_aresos_laptop_home.WindowAndPowerTest.test_only_edp_is_selected_and_the_layer_is_configured) ... ok
+test_sysfs_battery_fallback (test_aresos_laptop_home.WindowAndPowerTest.test_sysfs_battery_fallback) ... ok
+test_upower_supply_and_missing_service (test_aresos_laptop_home.WindowAndPowerTest.test_upower_supply_and_missing_service) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 6.502s
+
+OK

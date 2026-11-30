@@ -3,7 +3,11 @@ from itertools import product
 import json
 import os
 import pathlib
+import queue
+import secrets
+import stat
 import subprocess
+import threading
 import unittest
 from unittest import mock
 
@@ -33,16 +37,20 @@ class ViewBase(Base):
     def discovery():
         return shell.Discovery(shell.Catalogue(REGISTRY, entry_dirs=(), deployments=(), executable=lambda _: True))
 
-    def start(self, *, tracked=False, token=TOKEN, status=shell.no_status, catalogue=None, windows=None):
+    def start(self, *, tracked=False, token=TOKEN, status=shell.no_status, catalogue=None, windows=None,
+              nonce=NONCE, home_file=None):
         if tracked and windows is None:
             windows = shell.Windows(self.clock)
         registry = (catalogue.apps, catalogue.revision) if catalogue is not None else shell.load_registry(REGISTRY)
         if catalogue is None:
             registry[0][WEB.id] = WEB
-        helper = shell.Helper(REGISTRY, INSTANCE, NONCE, self.journal, launcher=self.launcher(), windows=windows,
+        helper = shell.Helper(REGISTRY, INSTANCE, nonce, self.journal, launcher=self.launcher(), windows=windows,
                               activate=self.activate, clock=self.clock, executable=lambda _: True,
-                              registry=registry, status=status, view_token=token, catalogue=catalogue)
+                              registry=registry, status=status, view_token=token, catalogue=catalogue,
+                              home_file=home_file)
         self.addCleanup(helper.watcher.stop)
+        if home_file is not None:
+            self.addCleanup(helper.home_writer.stop)
         return helper
 
     def call(self, helper, conn, op, request_id='r-1', **fields):
@@ -87,6 +95,36 @@ class ViewBase(Base):
 
 
 class AuthenticationTest(ViewBase):
+    def test_only_a_well_formed_desktop_hello_gets_not_ready_without_a_nonce(self):
+        helper = self.start(nonce=None)
+        view = self.view(helper)
+        nonce = secrets.token_urlsafe(24)
+        token = secrets.token_urlsafe(32)
+        hello = dict(major=1, minor=2, instance=INSTANCE, nonce=nonce)
+        cases = (({}, 'not_ready'), ({'instance': 'wrong'}, 'not_authorized'),
+                 ({'role': []}, 'not_authorized'), ({'token': token}, 'not_authorized'),
+                 ({'nonce': None}, 'not_authorized'), ({'nonce': 4}, 'not_authorized'),
+                 ({'nonce': 'short'}, 'not_authorized'), ({'nonce': 'a' * 129}, 'not_authorized'))
+        with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'INFO') as logs:
+            for overrides, error in cases:
+                conn = Conn()
+                helper.connected(conn)
+                reply = self.call(helper, conn, 'hello', **(hello | overrides))
+                self.assertEqual(reply['error'], error)
+                self.assertTrue(conn.closing)
+            conn = Conn()
+            helper.connected(conn)
+            self.assertEqual(self.call(helper, conn, 'hello', major=1, minor=2, instance=INSTANCE)['error'],
+                             'not_authorized')
+        self.assertFalse(any(secret in line for secret in (nonce, token) for line in logs.output))
+        self.assertIsNone(self.call(helper, view, 'get_home')['revision'])
+        helper.apply_session_state(shell.SessionState(1, NONCE, False, 'starting'))
+        conn = Conn()
+        helper.connected(conn)
+        self.assertEqual(self.call(helper, conn, 'hello', **hello)['error'], 'not_authorized')
+        self.assertIsNone(helper.desktop)
+        self.desktop(helper)
+
     def test_view_focus_requires_an_authenticated_view_and_a_boolean(self):
         helper = self.start()
         desktop, view = self.desktop(helper), self.view(helper)
@@ -566,7 +604,7 @@ class HomeTest(ViewBase):
                 self.assertEqual(self.call(helper, desktop, 'publish_home', **args)['error'], 'malformed')
                 self.assertEqual(self.publish(helper, desktop, [], revision='18', part=1)['error'], 'malformed')
                 home = self.call(helper, view, 'get_home')
-                self.assertEqual((home['revision'], home['apps']), ('17', [house()]))
+                self.assertEqual((home['revision'], home['apps']), ('1', [house()]))
         self.assertEqual(len(view.events('home_changed')), 1)
 
     def test_bounds_and_field_shapes(self):
@@ -578,7 +616,7 @@ class HomeTest(ViewBase):
         self.assertEqual(self.publish(helper, desktop, [], part=16)['error'], 'malformed')
         for part in range(16):
             self.assertTrue(self.publish(helper, desktop, [], part=part, last=part == 15)['ok'])
-        self.assertEqual(self.call(helper, view, 'get_home')['revision'], '17')
+        self.assertEqual(self.call(helper, view, 'get_home')['revision'], '1')
 
         for palette in ([['a', '#aabbcc']], {'é': '#aabbcc'}, {'.': '#aabbcc'}, {'aa': '#aabbcc'},
                         {'a': '#abc'}, {'a': 1}, {str(index): '#aabbcc' for index in range(65)}):
@@ -595,7 +633,7 @@ class HomeTest(ViewBase):
         self.assertTrue(self.publish(helper, desktop, apps[:100], revision='18', last=False)['ok'])
         self.assertEqual(self.publish(helper, desktop, apps[100:] + [house()], revision='18', part=1)['error'],
                          'malformed')
-        self.assertEqual(self.call(helper, view, 'get_home')['revision'], '17')
+        self.assertEqual(self.call(helper, view, 'get_home')['revision'], '1')
 
     def test_home_survives_desktop_reconnection_but_a_partial_publish_does_not(self):
         helper = self.start()
@@ -640,7 +678,7 @@ class HomeTest(ViewBase):
         catalogue.finished = (catalogue.apps, catalogue.revision, catalogue.legacy)
         helper.tick()
         self.assertEqual(view.events('apps_changed'), [])
-        self.assertEqual([event['revision'] for event in view.events('home_changed')], ['17', '17'])
+        self.assertEqual([event['revision'] for event in view.events('home_changed')], ['1', '1'])
         self.assertEqual(self.call(helper, view, 'get_home')['apps'], [house()])
 
     def test_real_wire_limit_paginates_large_unicode_home_with_palette_on_every_page(self):
@@ -655,7 +693,7 @@ class HomeTest(ViewBase):
         received, cursor, page_count = [], None, 0
         while True:
             page = self.call(helper, view, 'get_home', **({'cursor': cursor} if cursor else {}))
-            self.assertEqual((page['revision'], page['palette']), ('17', palette))
+            self.assertEqual((page['revision'], page['palette']), ('1', palette))
             wire_size = len(json.dumps(page, ensure_ascii=False, separators=(',', ':')).encode()) + 1
             self.assertLessEqual(wire_size, 64 * 1024)
             page_count += 1
@@ -669,6 +707,196 @@ class HomeTest(ViewBase):
         self.assertEqual(self.call(helper, view, 'get_home', cursor='bad')['error'], 'invalid_cursor')
         self.assertEqual(self.call(helper, view, 'get_home', cursor=1)['error'], 'malformed')
         self.assertEqual(self.call(helper, desktop, 'get_home')['error'], 'invalid_state')
+
+
+class PersistedHomeTest(ViewBase):
+    def home_file(self):
+        return shell.HomeFile(pathlib.Path(self.folder.name) / 'home.json')
+
+    @staticmethod
+    def document(revision=18, **fields):
+        return json.dumps(dict(schema=1, view_revision=revision, palette={'a': '#aabbcc'},
+                               apps=[house()]) | fields).encode()
+
+    def test_home_is_loaded_without_a_game_and_delayed_filter_keeps_revision(self):
+        file = self.home_file()
+        rows = [house('uninstalled'), house()]
+        file.write(self.document(apps=rows, future={'setting': True}))
+        catalogue = self.discovery()
+        helper = self.start(nonce=None, home_file=file, catalogue=catalogue)
+        view = self.view(helper)
+        first = self.call(helper, view, 'get_home')
+        self.assertEqual((first['revision'], first['apps']), ('18', sorted(rows, key=lambda row: row['id'])))
+        catalogue.finished = (catalogue.apps, catalogue.revision, catalogue.legacy)
+        helper.tick()
+        self.assertEqual([event['revision'] for event in view.events('home_changed')], ['18'])
+        self.assertEqual(self.call(helper, view, 'get_home')['apps'], [house()])
+        self.assertEqual(list(file.load().apps.values()), rows)
+
+    def test_publish_replies_while_disk_is_held_and_only_the_latest_waiting_home_is_written(self):
+        file = self.home_file()
+        file.write(self.document())
+        self.assertEqual(stat.S_IMODE(os.stat(file.path).st_mode), 0o600)
+        helper = self.start(home_file=file)
+        desktop, view = self.desktop(helper), self.view(helper)
+        writes, finished = queue.Queue(), queue.Queue()
+        release = threading.Event()
+        write = file.write
+
+        def held_write(document):
+            writes.put((document, desktop.sent[-1]['id']))
+            release.wait(2)
+            write(document)
+            finished.put(True)
+
+        with mock.patch.object(file, 'write', side_effect=held_write):
+            try:
+                self.assertTrue(self.publish(helper, desktop, [house()], revision='game-999', request_id='home-19')['ok'])
+                document, replied = writes.get(timeout=1)
+                self.assertEqual((shell.HomeFile.decode(document).revision, replied), ('19', 'home-19'))
+                self.assertTrue(self.publish(helper, desktop, [], revision='game-999')['ok'])
+                newest = [house('uninstalled'), house('terminal')]
+                self.assertTrue(self.publish(helper, desktop, newest, revision='game-1', request_id='home-21')['ok'])
+                self.assertTrue(finished.empty())
+                self.assertEqual(file.load().revision, '18')
+                self.assertEqual([event['revision'] for event in view.events('home_changed')], ['19', '20', '21'])
+                home = self.call(helper, view, 'get_home')
+                self.assertEqual((home['revision'], home['apps']), ('21', [house('terminal')]))
+            finally:
+                release.set()
+            document, replied = writes.get(timeout=1)
+            saved = shell.HomeFile.decode(document)
+            self.assertEqual((saved.revision, list(saved.apps.values()), replied), ('21', newest, 'home-21'))
+            for _ in range(2):
+                finished.get(timeout=1)
+        self.assertTrue(writes.empty())
+        rebooted = self.start(nonce=None, home_file=file)
+        home = self.call(rebooted, self.view(rebooted), 'get_home')
+        self.assertEqual((home['revision'], home['apps']), ('21', [house('terminal')]))
+
+    def test_missing_invalid_and_unreadable_files_and_the_next_publish(self):
+        file = self.home_file()
+        path, broken = pathlib.Path(file.path), pathlib.Path(file.path + '.broken')
+        with mock.patch.object(shell.LOG, 'disabled', False), self.assertNoLogs(shell.LOG, 'WARNING'):
+            self.assertIsNone(file.load())
+        invalid = (
+            b'\xff', b'[]', b' ' * (shell.MAX_HOME_FILE + 1), self.document(schema=True), self.document(schema=2),
+            self.document(revision=True), self.document(revision=-1), self.document(revision=shell.SEQUENCE_LIMIT),
+            self.document(revision='18'), self.document(palette={'a': '#abc'}),
+            self.document(apps=[house(), house()]), self.document(apps=[house(cells='z' * 144)]),
+            self.document(apps=[house(short='\ud800')]), self.document(apps=[house(f'app-{i}') for i in range(201)]),
+        )
+        with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'WARNING') as logs:
+            for document in invalid:
+                path.write_bytes(document)
+                self.assertIsNone(file.load())
+                self.assertTrue(broken.read_bytes() == document)
+                self.assertFalse(path.exists())
+            path.write_bytes(self.document())
+            with mock.patch.object(file, 'open_for_read', side_effect=PermissionError(13, 'hidden detail')):
+                self.assertIsNone(file.load())
+        self.assertEqual(len(logs.output), len(invalid) + 1)
+        self.assertFalse(any('hidden detail' in line for line in logs.output))
+        self.assertTrue(broken.read_bytes() == self.document())
+        helper = self.start(home_file=file)
+        written = threading.Event()
+        write = file.write
+
+        def observe(document):
+            write(document)
+            written.set()
+
+        with mock.patch.object(file, 'write', side_effect=observe):
+            self.assertTrue(self.publish(helper, self.desktop(helper), [house()])['ok'])
+            self.assertTrue(written.wait(1))
+        self.assertEqual(file.load().revision, '1')
+
+    def test_replace_is_the_commit_point(self):
+        file = self.home_file()
+        file.write(self.document())
+        following = self.document(revision=19)
+        with mock.patch('os.replace', side_effect=OSError(5, 'hidden detail')):
+            with self.assertRaises(OSError):
+                file.write(following)
+        self.assertEqual(file.load().revision, '18')
+        self.assertEqual(os.listdir(self.folder.name), ['home.json'])
+        fsync = os.fsync
+
+        def fail_folder(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(5, 'hidden detail')
+            fsync(fd)
+
+        with mock.patch('os.fsync', side_effect=fail_folder), mock.patch.object(shell.LOG, 'disabled', False), \
+                self.assertLogs(shell.LOG, 'WARNING') as logs:
+            file.write(following)
+        self.assertEqual(file.load().revision, '19')
+        self.assertEqual(logs.output, ['WARNING:aresos-shell:home file replaced; folder sync failed (OSError, errno 5)'])
+        self.assertEqual(os.listdir(self.folder.name), ['home.json'])
+
+    def test_the_last_safe_view_revision_wraps_to_a_valid_file(self):
+        file = self.home_file()
+        file.write(self.document(revision=shell.SEQUENCE_LIMIT - 1))
+        helper = self.start(home_file=file)
+        view = self.view(helper)
+        with mock.patch.object(helper.home_writer, 'submit') as submit:
+            self.assertTrue(self.publish(helper, self.desktop(helper), [])['ok'])
+        [document] = submit.call_args.args
+        self.assertEqual(shell.HomeFile.decode(document).revision, '0')
+        self.assertEqual(self.call(helper, view, 'get_home')['revision'], '0')
+
+    def test_writer_shutdown_waits_at_most_two_seconds_for_an_in_flight_write(self):
+        writer = shell.HomeWriter(self.home_file())
+        writer.thread = mock.Mock()
+        writer.stop()
+        writer.thread.join.assert_called_once_with(2.0)
+
+    def test_new_documents_do_not_shorten_retry_pace_and_success_resets_it(self):
+        file = mock.Mock(spec=shell.HomeFile)
+        writer = shell.HomeWriter(file, self.clock)
+        self.addCleanup(writer.stop)
+        attempts, waits = queue.Queue(), queue.Queue()
+        failures = iter((True,) * 7 + (False, True, False))
+        condition_wait = writer.ready.wait
+
+        def write(document):
+            attempts.put(document)
+            if next(failures):
+                raise OSError(5, 'hidden detail')
+
+        def wait(timeout=None):
+            waits.put(timeout)
+            return condition_wait()
+
+        file.write.side_effect = write
+        with mock.patch.object(writer.ready, 'wait', side_effect=wait), mock.patch.object(shell.LOG, 'disabled', False), \
+                self.assertLogs(shell.LOG, 'INFO') as logs:
+            try:
+                writer.submit(b'first')
+                self.assertEqual(attempts.get(timeout=1), b'first')
+                self.assertEqual(waits.get(timeout=1), 5)
+                self.now[0] += 1
+                writer.submit(b'waiting')
+                self.assertEqual(waits.get(timeout=1), 4)
+                self.assertTrue(attempts.empty())
+                for delay, next_delay in zip((4, 10, 20, 40, 60, 60, 60), (10, 20, 40, 60, 60, 60, None)):
+                    self.now[0] += delay
+                    newest = str(delay).encode()
+                    writer.submit(newest)
+                    self.assertEqual(attempts.get(timeout=1), newest)
+                    self.assertEqual(waits.get(timeout=1), next_delay)
+                writer.submit(b'new failure')
+                self.assertEqual(attempts.get(timeout=1), b'new failure')
+                self.assertEqual(waits.get(timeout=1), 5)
+                self.now[0] += 5
+                with writer.ready:
+                    writer.ready.notify()
+                self.assertEqual(attempts.get(timeout=1), b'new failure')
+                self.assertIsNone(waits.get(timeout=1))
+            finally:
+                writer.stop()
+        self.assertEqual(logs.output, ['WARNING:aresos-shell:home file writes failed (OSError, errno 5)',
+                                       'INFO:aresos-shell:home file writes work again'] * 2)
 
 
 class WindowViewsTest(ViewBase):
@@ -995,6 +1223,12 @@ class ContractExamplesTest(ViewBase):
             received = self.send(helper, conn, fixture(stem + '-request'))
             self.assertEqual(received, fixture(reply or stem + '-reply'))
 
+        helper = self.start(nonce=None)
+        peer = Conn()
+        helper.connected(peer)
+        request(peer, 'desktop-hello-not-ready')
+        self.assertTrue(peer.closing)
+
         helper = self.start(tracked=True)
         helper.cursor_key = bytes(32)
         desktop = self.desktop(helper)
@@ -1015,6 +1249,8 @@ class ContractExamplesTest(ViewBase):
         helper.connected(peer)
         request(peer, 'view-hello-busy')
         request(view, 'get-home', 'get-home-empty-reply')
+        # These shared examples start at the 17th completed publish and include its exact wire values.
+        helper.view_revision = 16
         request(desktop, 'publish-home')
         self.assertEqual(view.events('home_changed'), [fixture('home-changed-event')])
         request(view, 'get-home')

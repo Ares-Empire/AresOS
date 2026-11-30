@@ -91,16 +91,16 @@ class ShellClientTest {
         helper.capabilities = caps;
         helper.minor = 3;
         helper.launchState = "focused";
-        var expected = example13("activate-app-request");
+        var expected = example("1.3", "activate-app-request");
         helper.override = request -> {
             if (!"activate_app".equals(FakeHelper.string(request, "op"))) return null;
-            var reply = example13("activate-app-reply");
+            var reply = example("1.3", "activate-app-reply");
             reply.add("id", request.get("id"));
             return reply;
         };
         connect();
         assertTrue(client.canActivateApps());
-        helper.raw(example13("apps-state-event").toString());
+        helper.raw(example("1.3", "apps-state-event").toString());
         FakeHelper.await(() -> client.appWindows().size() == 3, "three app marks");
         assertEquals(Map.of("browser", new ShellClient.AppWindows(2, true, false),
                 "notepad", new ShellClient.AppWindows(1, false, true),
@@ -127,13 +127,50 @@ class ShellClientTest {
         assertEquals("world", FakeHelper.string(helper.received("open_app").getFirst(), "screen"));
     }
 
-    private static JsonObject example13(String name) {
-        try (var stream = ShellClientTest.class.getResourceAsStream("/shell-1.3/" + name + ".json")) {
+    private static JsonObject example(String version, String name) {
+        try (var stream = ShellClientTest.class.getResourceAsStream("/shell-" + version + "/" + name + ".json")) {
             return JsonParser.parseString(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8))
                     .getAsJsonObject();
         } catch (IOException error) {
             throw new java.io.UncheckedIOException(error);
         }
+    }
+
+    @Test void aHelloRefusedAsNotReadyRetriesWithTheNormalBackoff() throws Exception {
+        var request = example("1.2", "desktop-hello-not-ready-request");
+        var refused = example("1.2", "desktop-hello-not-ready-reply");
+        helper.minor = request.get("minor").getAsInt();
+        helper.launchState = "focused";
+        var secondHello = new CompletableFuture<Long>();
+        helper.override = message -> {
+            if (!request.get("op").equals(message.get("op"))) return null;
+            if (helper.received("hello").size() == 1) {
+                var reply = refused.deepCopy();
+                reply.add("id", message.get("id"));
+                return reply;
+            }
+            secondHello.complete(System.nanoTime());
+            return null;
+        };
+        var unavailable = new CompletableFuture<Long>();
+        var settings = ShellClient.Settings.DEFAULT;
+        client = helper.client(settings);
+        client.addListener(new ShellClient.Listener() {
+            @Override public void status(ShellClient.Status status) {
+                if (status.state() == ShellClient.State.UNAVAILABLE) unavailable.complete(System.nanoTime());
+            }
+        });
+        client.start();
+        long firstFailure = unavailable.get(5, TimeUnit.SECONDS);
+        long retried = secondHello.get(5, TimeUnit.SECONDS);
+        long delay = retried - firstFailure;
+        assertTrue(delay >= settings.firstRetry().toNanos() && delay < settings.maxRetry().toNanos(),
+                "the second hello must follow the normal backoff");
+        FakeHelper.await(() -> client.status().state() == ShellClient.State.CONNECTED, "the second hello succeeded");
+        assertEquals(2, helper.received("hello").size());
+        assertEquals(request.get("requires"), helper.received("hello").getFirst().get("requires"));
+        assertEquals("focused", join(client.open("notepad")).state());
+        assertEquals(1, helper.launches.get());
     }
 
     @Test void incompatibleHelpersBlockLaunches() throws Exception {

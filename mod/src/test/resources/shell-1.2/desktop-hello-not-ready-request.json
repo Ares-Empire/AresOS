@@ -1,0 +1,17 @@
+{
+  "protocol": "aresos-shell/1.2",
+  "id": "h-not-ready",
+  "op": "hello",
+  "major": 1,
+  "minor": 2,
+  "instance": "desk-1",
+  "nonce": "test-nonce-0123456789abcdef",
+  "capabilities": [
+    "list_apps",
+    "open_app"
+  ],
+  "requires": [
+    "list_apps",
+    "open_app"
+  ]
+}

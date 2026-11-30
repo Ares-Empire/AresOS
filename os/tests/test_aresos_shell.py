@@ -3,6 +3,7 @@ import importlib.machinery
 import json
 import os
 import pathlib
+import signal
 import socket
 import stat
 import struct
@@ -1360,6 +1361,42 @@ class Wrapped:
 
 
 class WaylandTest(unittest.TestCase):
+    def test_connect_writes_and_both_listings_use_one_startup_deadline(self):
+        sock = mock.Mock()
+        now = [100.0]
+        limits = []
+        message, string = FakeCompositor.message, shell.ForeignToplevels.string
+
+        def connect(_):
+            self.assertEqual(limits[-1], 5.0)
+            now[0] += 1.0
+
+        def send(data):
+            now[0] += 0.25
+            return len(data)
+
+        def registry():
+            now[0] += 1.0
+            return (message(2, 0, struct.pack('=I', 7) + string(shell.ForeignToplevels.MANAGER) + struct.pack('=I', 3))
+                    + message(3, 0, struct.pack('=I', 0)))
+
+        def partial_listing():
+            now[0] += 2.0
+            return b'\0'
+
+        sock.connect.side_effect = connect
+        sock.send.side_effect = send
+        sock.settimeout.side_effect = limits.append
+        listing = iter((registry, partial_listing))
+        sock.recv.side_effect = lambda _: next(listing)()
+        with mock.patch.object(shell.socket, 'socket', return_value=sock), \
+                mock.patch.object(shell.time, 'monotonic', side_effect=lambda: now[0]):
+            with self.assertRaises(TimeoutError):
+                shell.ForeignToplevels.connect(shell.Windows(), {'WAYLAND_DISPLAY': 'test-display'})
+        self.assertEqual(limits, [5.0, 4.0, 3.75, 3.5, 2.5, 2.25, 2.0])
+        self.assertEqual(sock.recv.call_count, 2)
+        sock.close.assert_called_once()
+
     def test_connect_binds_the_manager_and_seat_and_reads_toplevels(self):
         client_end, server_end = socket.socketpair()
         self.addCleanup(client_end.close)
@@ -1538,6 +1575,40 @@ class SplitReadTest(Base):
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'needs Linux Unix sockets and SO_PEERCRED')
 class ServerTest(Base):
+    def test_the_startup_deadline_ends_the_process_if_local_io_hangs(self):
+        script = """
+import runpy, sys, threading
+main = runpy.run_path(sys.argv[1])['main']
+main.__globals__.update(STARTUP_TIMEOUT=0.1, configure_log=threading.Event().wait)
+sys.exit(main([]))
+"""
+        folder = self.folder.name
+        env = dict(HOME=folder, XDG_STATE_HOME=folder, XDG_RUNTIME_DIR=folder, XDG_CONFIG_HOME=folder,
+                   ARESOS_DESKTOP_INSTANCE=INSTANCE, ARESOS_LAUNCH_NONCE=NONCE)
+        done = subprocess.run([sys.executable, '-c', script, str(HELPER)], env=env, timeout=5, capture_output=True)
+        self.assertEqual(done.returncode, -signal.SIGALRM)
+
+    def test_build_only_uses_an_explicit_absolute_home_path_and_strips_it_from_apps(self):
+        env = dict(HOME=self.folder.name, XDG_STATE_HOME=self.folder.name, XDG_RUNTIME_DIR=self.folder.name,
+                   XDG_CONFIG_HOME=self.folder.name)
+        home = pathlib.Path(self.folder.name) / 'home.json'
+        home.write_text('{"schema":1,"view_revision":12,"palette":{},"apps":[]}')
+        def no_display(_windows, _env):
+            raise shell.WaylandError
+
+        with mock.patch.object(shell.Discovery, 'start'), mock.patch.object(shell, 'IconCache'), \
+                mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'WARNING') as logs:
+            for value in (None, 'home.json', str(home)):
+                if value is not None:
+                    env['ARESOS_SHELL_HOME_FILE'] = value
+                helper, _ = shell.build(REGISTRY, INSTANCE, None, self.journal, environ=env, launcher=self.launcher(),
+                                        connect=no_display)
+                self.addCleanup(helper.watcher.stop)
+                self.assertEqual(helper.view_revision, 12 if value == str(home) else 0)
+                self.assertEqual(helper.home_writer is not None, value == str(home))
+        self.assertEqual(sum('not absolute' in line for line in logs.output), 1)
+        self.assertNotIn('ARESOS_SHELL_HOME_FILE', shell.child_environment(env))
+
     def server(self, path):
         helper = self.helper()
         server = shell.Server(path, helper)

@@ -376,24 +376,24 @@ helper that does not know them works as today.
     - **Made:** once per session, by the session's first supervisor, at the moment it makes `instance` (its runtime
       file does not exist yet). A restarted supervisor reads it back. Never new for a game start, a retry or a
       helper restart.
-    - **A restarted supervisor without a valid token** (missing, malformed, or the file of another instance) makes a
-      new one with that instance and restarts the helper and the laptop home, so no process keeps an old token. The
-      game is never restarted for this: it keeps its launch and nonce.
+    - **A restarted supervisor with a missing or malformed token** makes a new one under the same instance.
+      Its new helper gets that token, and the game keeps its launch and nonce. Package 3a will restart the laptop
+      home when the token changes.
     - **Kept:** as `view_token` in the supervisor's runtime file under `$XDG_RUNTIME_DIR` (written atomically, mode
       0600), never in a file under `HOME`, so it ends with the session.
-    - **Given:** as `ARESOS_VIEW_TOKEN` to every helper the supervisor starts and to the laptop home, never to the
-      game; both the supervisor and the helper list it in `PRIVATE_ENVIRONMENT`.
+    - **Given:** as `ARESOS_VIEW_TOKEN` to every helper the supervisor starts, and to the laptop home when 3a
+      adds its launch. The supervisor and helper filter it from other children, and the JVM wrapper drops it
+      from the game's environment.
     - **In the helper:** read once at start, and compared with `hmac.compare_digest`, never `==`. A malformed value
       counts as none and is logged once, without the value. A wrong token and no token configured both get `not_authorized` with the same text and close the
       connection, so a client cannot tell them apart; only the helper's log says which, never with a value.
-  - **The token lasts the whole session.** Each game start gives the game and the helper a new nonce
-    (`ensure_helper(restart=True)` in `aresos-desktop`). The view reconnects with the same token after 0.5, 1
+  - **The token lasts the whole session.** Each game start sends the new nonce in a state packet to the helper
+    that already serves the session. After a helper restart, the view reconnects with the same token after 0.5, 1
     and 2 seconds, then every 2 seconds. While disconnected, it shows the last town and running apps it saw,
     disables opening, and shows "Opening is back in a moment". After hello it fetches `get_home` and
     `list_apps` and receives a fresh `apps_running`.
-  - **PLAN-GAP.** The supervisor makes and hands over the token and starts the laptop home in package 23c
-    (`linux-aresos`). The runtime-field export in `os/ci/overlay/checks.py` needs to redact `view_token` before
-    the supervisor starts saving it.
+  - **PLAN-GAP.** Package 361 supplies the helper's token and omits it from the exported runtime fields.
+    Package 3a still needs to start the laptop home with that token and restart the home on token rotation.
   - **For `linux-aresos`.** The helper's focus return now uses the last window's compositor outputs when a view
     is connected. Check the 23c screen moves and disconnects against that rule.
   - **Connections.** A same-name hello replaces only that view. A fifth distinct connected view gets `busy`.

@@ -57,7 +57,7 @@ A slim Fedora image was the first draft's choice. Its packages would differ from
 |---|---|---|
 | Screenshot | `grim` on the private compositor | `os/ci/overlay/checks.py`, `cover_start`, uses it the same way in the VM |
 | Buttons and text | The accessibility tree (AT-SPI) on the private bus: role, name, box. The accessibility bus must be switched on for Qt and GTK. An empty tree is `UNUSABLE`, never a pass. | New. *Assumption:* the image ships the AT-SPI bus. |
-| The laptop home | It draws with Cairo only, so it has no tree (`docs/design/LAPTOP-HOME.md`, section 4). Each house's `box` comes from the program's own scene model, through a test channel. | `os/config/usr/libexec/aresos-laptop-home`, `build_scene`; `laptop_home_headless.py`, `install_channel` |
+| The laptop home | It draws with Cairo only, so it has no tree (`docs/design/LAPTOP-HOME.md`, section 4). Each house's `box` comes from the program's own scene model, through a test channel. | `os/config/usr/lib/aresos-home/aresos_home/town.py`, `build_scene`; `laptop_home_headless.py`, `install_channel` |
 | Pointer and keys | labwc's virtual pointer and keyboard, with a German keymap | `laptop_home_headless.py`, `virtual_input` |
 | State | A watching view on the helper (`apps_running`, `get_home`, `list_apps`); the home's scene model; logs; `wlr-randr` | `aresos-shell`, `report_running`; `install_channel` |
 
@@ -132,8 +132,8 @@ Two routes run the same script.
 - The real game or Prism sign-in. A fresh VM has no account and stays in `SETUP` (`checks.py`, `desktop_session`).
 - Hardware.
 - The laptop home, for now:
-  - The helper gets its view token only with package 23c (`LAPTOP-HOME.md` section 5, PLAN-GAP).
-  - After 23c it runs only with the launcher's screen override: the VM's one output is `Virtual-1` (`briefs/321-deskflow-image.md`), not `eDP`.
+  - The supervisor supplies the helper's view token and the probe reads it from the runtime file. Starting the laptop home still waits for package 3a (`LAPTOP-HOME.md` section 5, PLAN-GAP).
+  - The laptop home's launcher needs the screen override in the VM, whose one output is `Virtual-1` (`briefs/321-deskflow-image.md`).
 - The real installer route. That stays with the two-disk rehearsal (`os/ci/two_disk_vm.py`) and under the install hold (`docs/INSTALL-STATUS.md`).
 
 **How Claude sees, acts and reads**
@@ -582,7 +582,7 @@ Low-harm edge cases live here, by the brief's safety bar (decision 24).
 - A screen text or a web page could mislead Claude's reading. The harm ends at the disposable desktop.
 
 **The desk**
-- `bwrap` may not start inside the rootless container. Icons then show without pictures (`aresos-shell`, the icon cache's start; `aresos-laptop-home`, `run_sandboxed`).
+- `bwrap` may not start inside the rootless container. Icons then show without pictures (`aresos-shell`, the icon cache's start; `os/config/usr/lib/aresos-home/aresos_home/pictures.py`, `run_sandboxed`).
 - The image's `rc.xml` keeps live bindings there. `W-C-Escape` and the brightness keys run commands that reach nothing of his but can fail noisily.
 - A desk test of the battery reading itself must use a fake `/sys` folder. The launcher passes a fixed reading so that pictures never show the laptop's.
 - Headless labwc aborts when an output with a custom mode is switched off and on while a client holds the output manager (`reviews/316-input-portal/KNOWN-LIMITS.md`). The desk never switches an output off.

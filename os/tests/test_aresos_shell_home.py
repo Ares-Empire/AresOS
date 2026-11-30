@@ -14,6 +14,7 @@ is activated again soon after it gave the focus back minimizes nothing; uncoveri
 on the world's screen.
 """
 import json
+import secrets
 import socket
 import struct
 from unittest import mock
@@ -125,9 +126,9 @@ class Screens:
     def unplug(self, name):
         self.client.feed(message(self.client.registry, 1, word(name)))
 
-    def plug(self, name):
+    def plug(self, name, version=4):
         self.client.feed(message(self.client.registry, 0, word(name) + shell.ForeignToplevels.string('wl_output')
-                                 + word(4)))
+                                 + word(version)))
 
 
 class CoveredTest(Base):
@@ -212,6 +213,27 @@ class CoveredTest(Base):
         self.assertIn(b'wl_output', bind[2])
         self.assertIn(30, self.screens.client.outputs)
         self.assertFalse(self.screens.client.minimize(12345))
+
+    def test_output_names_require_version_four_and_leave_with_the_global(self):
+        self.start()
+        screens = self.screens
+        binds = [payload for _, _, payload in screens.binds[:2]]
+        self.assertEqual([struct.unpack('=II', payload[-8:])[0] for payload in binds], [4, 4])
+        for name, offer, expected in ((30, 3, 3), (31, 7, 4)):
+            screens.plug(name, offer)
+            output = screens.client.outputs[name]
+            (bind,) = screens.requests()
+            self.assertEqual(struct.unpack('=II', bind[2][-8:]), (expected, output))
+            screens.client.feed(message(output, 5, screens.client.string('ignored description')))
+            self.assertNotIn(output, self.windows.output_names)
+            screens.client.feed(message(output, 4, screens.client.string('DP-1')))
+            self.assertEqual(self.windows.output_names.get(output), 'DP-1' if expected == 4 else None)
+            screens.unplug(name)
+            self.assertNotIn(output, self.windows.output_names)
+            self.assertIn(output, screens.client.kinds)
+            screens.client.feed(message(output, 4, screens.client.string('late name')))
+            self.assertNotIn(output, self.windows.output_names)
+            self.assertEqual(screens.requests(), [])  # no wl_output.release
 
     def test_only_a_maximized_or_fullscreen_window_that_is_not_minimized_covers_the_world(self):
         self.start()
@@ -334,6 +356,33 @@ class CoveredTest(Base):
         self.changed()
         self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(APP, 4)])
         self.assertEqual(self.covered(conn), [True])
+
+    def test_a_packet_arms_keep_foreground_only_once_per_nonce(self):
+        self.start()
+        helper, screens = self.helper_, self.screens
+        nonce = secrets.token_urlsafe(24)
+        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], [screens.left])
+        self.changed()
+        helper.apply_session_state(shell.SessionState(1, nonce, True, 'starting'))
+        screens.change(APP, [])
+        screens.window(DESKTOP, 'aresos-desktop', [ACTIVATED], [screens.left])
+        self.changed()
+        self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(APP, 4)])
+        self.assertFalse(helper.keep_foreground)
+        helper.apply_session_state(shell.SessionState(2, nonce, True, 'awake'))
+        self.assertFalse(helper.keep_foreground)
+        helper.apply_session_state(shell.SessionState(3, None, False, 'off'))
+        helper.apply_session_state(shell.SessionState(4, nonce, True, 'starting'))
+        self.assertFalse(helper.keep_foreground)
+
+        next_nonce = secrets.token_urlsafe(24)
+        helper.apply_session_state(shell.SessionState(5, next_nonce, False, 'starting'))
+        self.assertFalse(helper.keep_foreground)
+        helper.apply_session_state(shell.SessionState(6, next_nonce, True, 'starting'))
+        self.assertTrue(helper.keep_foreground)
+        helper.apply_session_state(shell.SessionState(7, next_nonce, False, 'off'))
+        helper.apply_session_state(shell.SessionState(8, next_nonce, True, 'starting'))
+        self.assertFalse(helper.keep_foreground)
 
     def test_a_helper_starting_under_a_covered_world_minimizes_nothing(self):
         def before():

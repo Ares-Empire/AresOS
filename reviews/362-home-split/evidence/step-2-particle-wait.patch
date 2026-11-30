@@ -1,0 +1,10 @@
+--- .work/362/base/os/tests/test_aresos_laptop_home_native.py (archived)
++++ .work/362/base/os/tests/test_aresos_laptop_home_native.py
+@@ -804,0 +805,2 @@
++        if not name.startswith('check-'):
++            self.view.until(lambda scene: not any(house['puff'] for house in houses_of(scene).values()))
+--- .work/362/split/os/tests/test_aresos_laptop_home_native.py (archived)
++++ .work/362/split/os/tests/test_aresos_laptop_home_native.py
+@@ -804,0 +805,2 @@
++        if not name.startswith('check-'):
++            self.view.until(lambda scene: not any(house['puff'] for house in houses_of(scene).values()))
