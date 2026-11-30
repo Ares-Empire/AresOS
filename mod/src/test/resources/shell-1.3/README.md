@@ -11,3 +11,13 @@ A desktop or view that negotiates `screens` receives the world state and up to o
 `activate_app` confirms that the chosen window or its modal child has focus,
 joins a launch that has started without a window, or falls through to
 `open_app`. The example includes the desktop's optional `screen` hint.
+
+Package 366 adds three named capabilities for views. `view_alive` and `notices` go to a 1.3 view that asks;
+`search_view` only to the view named `home` that also asks for `view_alive`.
+
+- `search-requested-event.json` asks the native search to open: Super was pressed. It goes only to the view that
+  holds `search_view`. Sent while that view holds the keyboard for its search, it asks the search to close.
+- `view-focus-search-request.json` is `view_focus` with its optional `surface`, here the search holding the
+  keyboard. `surface` is `search` (only from a `search_view` holder) or `icons`. Without it, the request is the 1.2 one.
+- `view-alive-request.json` is the search's keyboard beat, once a second while it holds the keyboard. The helper
+  replies `{}`. A client without the `view_alive` grant gets `invalid_state`.
