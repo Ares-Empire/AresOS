@@ -766,6 +766,9 @@ class HeadlessTest(unittest.TestCase):
         supervisor, status = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self.enterContext(supervisor)
         self.enterContext(status)
+        # Since package 366 the helper drains its status socket until it would block; in the program StatusPipe makes
+        # the fd non-blocking first (aresos-shell, STATUS_DRAIN_PACKETS). A blocking end here would hang the read.
+        status.setblocking(False)
         server = shell.Server(str(self.socket_path), service, wayland=wayland, status_fd=status.fileno(), managed=True)
         self.addCleanup(server.close)
         updates = queue.Queue()
@@ -837,7 +840,8 @@ class HeadlessTest(unittest.TestCase):
         with ScreensHelper(self.socket_path, screens(world='awake', on_output=True), grant=False) as server:
             gui = self.fixture()
             gui.start_home()
-            wait_for(lambda: len(server.requests) == 1)
+            # Package 366: an accepted hello is followed at once by view_focus, so wait for the hello itself.
+            wait_for(lambda: [request['op'] for request in server.requests].count('hello') == 1)
             gui.request('capture', output='HEADLESS-1')
             self.wait_layer(gui)
             self.assertEqual(gui.layer_output(), 'HEADLESS-1')
@@ -847,6 +851,10 @@ class HeadlessTest(unittest.TestCase):
             gui = self.fixture(outputs=2)
             gui.start_home()
             wait_for(lambda: gui.layer_output() == 'HEADLESS-2')
+            # The fallback picture can already be on HEADLESS-2 before the hello is answered, and a screens event
+            # sent then is replaced by the hello's newer one. The view_focus that follows an accepted hello (package
+            # 366) says the next event goes straight through.
+            wait_for(lambda: 'view_focus' in [request['op'] for request in server.requests])
             server.send_screens(screens('HEADLESS-1'))
             wait_for(lambda: gui.layer_output() == 'HEADLESS-1')
             gui.request('output-off', output='HEADLESS-1')
