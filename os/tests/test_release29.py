@@ -610,6 +610,8 @@ class ImageDiffTest(unittest.TestCase):
             ('new', 'usr/lib/sysusers.d/other.conf', 'u other /var/lib/other "Other"\n', 'unsupported sysusers UID/GID'),
             ('new', 'usr/local/lib/sysusers.d/other.conf', 'g other 250\n', 'also claims'),
             ('new', 'etc/sysusers.d/aresos-tools.conf', '# override\n', 'overrides'),
+            ('new', 'run/sysusers.d/aresos-tools.conf', '# override\n', 'overrides'),
+            ('old', 'var/usrlocal/lib/sysusers.d/aresos-tools.conf', '', 'overrides'),
         )
         for number, (side, rel, raw, reason) in enumerate(cases):
             with self.subTest(side=side, raw=raw):
@@ -618,8 +620,13 @@ class ImageDiffTest(unittest.TestCase):
                 self.assertTrue(any(problem.startswith(f'Control sysusers rule in {side}: {rel}') and reason in problem
                                     for problem in result['problems']), result['problems'])
                 path.unlink()
-                if rel.startswith('etc/'):
-                    path.parent.rmdir()
+                for parent in path.parents:  # Remove the folders this case made, up to one the fixture has.
+                    if parent == self.roots[side]:
+                        break
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        break
 
     def test_control_rejects_colliding_or_wrong_rows_in_accounts_and_backups(self):
         cases = (

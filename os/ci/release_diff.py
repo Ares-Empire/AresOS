@@ -2598,7 +2598,9 @@ class Classifier29(Classifier28):
                    'with exactly the reviewed aresos-tools UID/GID 250 declaration')
 
         # Every directory systemd-sysusers reads (sysusers.d(5)); /run and /usr/local are absent in R28 and R29.
-        directories = ('usr/lib/sysusers.d', 'usr/local/lib/sysusers.d', 'run/sysusers.d', 'etc/sysusers.d')
+        # usr/local is a link to ../var/usrlocal in R28 and R29, so its real folder is scanned too.
+        directories = ('usr/lib/sysusers.d', 'usr/local/lib/sysusers.d', 'var/usrlocal/lib/sysusers.d', 'run/sysusers.d',
+                       'etc/sysusers.d')
         for directory in directories:
             if directory in inventory and inventory[directory]['kind'] != stat.S_IFDIR:
                 yield f'Control sysusers rule in {side}: {directory} is not a directory'
@@ -2609,7 +2611,8 @@ class Classifier29(Classifier28):
         for rel in configs:
             if rel == CONTROL_SYSUSERS:
                 continue
-            if rel == 'etc/sysusers.d/aresos-tools.conf':
+            if posixpath.basename(rel) == 'aresos-tools.conf':
+                # A file of the same name in /etc, /run or /usr/local masks the vendor declaration, even when empty.
                 yield f'Control sysusers rule in {side}: {rel} overrides {CONTROL_SYSUSERS}'
                 continue
             try:
