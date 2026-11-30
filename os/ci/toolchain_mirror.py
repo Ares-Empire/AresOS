@@ -480,8 +480,13 @@ def open_mirror(fetched, dest, config, config_sha):
             unpack_tar(tar_path, attempt)
             manifest = verify_manifest(attempt, config_sha)
             check_pins(mirror_inrelease(attempt, config), config, 'mirror')
-        except Refused as refusal:
-            result['refused'].append(dict(artifact=candidate.get('artifact'), reason=clean(refusal)))
+        except Exception as error:
+            # Refused is the normal way out. Any other error a crafted candidate can raise in the readers, the
+            # manifest or the pins (an LZMA member with corrupt data, a manifest nested too deep for the JSON
+            # reader) refuses that candidate too, so the next one is still tried (review 1, S1).
+            # KeyboardInterrupt and SystemExit are not Exceptions and still stop the step.
+            reason = str(error) if isinstance(error, Refused) else f'{type(error).__name__}: {error}'
+            result['refused'].append(dict(artifact=candidate.get('artifact'), reason=clean(reason)))
             shutil.rmtree(attempt, ignore_errors=True)
             continue
         finally:

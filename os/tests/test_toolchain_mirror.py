@@ -455,6 +455,33 @@ class OpenTest(World):
         self.assertEqual(sorted(path.name for path in self.root.glob('opened*')), ['opened'])
         self.assertEqual(sorted(path.name for path in (self.root / 'fetched').glob('*.tar')), [])
 
+    @unittest.skipIf(zipfile.lzma is None, 'needs the lzma module')
+    def test_a_candidate_that_crashes_a_reader_is_refused_and_the_next_one_is_still_tried(self):
+        # Review 1, S1: errors other than Refused, raised by crafted candidates, refuse only that candidate.
+        lzma_zip = self.zipped(self.mirror, 'lzma.zip', zipfile.ZIP_LZMA)
+        raw = bytearray(lzma_zip.read_bytes())
+        with zipfile.ZipFile(lzma_zip) as archive:
+            offset = archive.getinfo(tm.TAR_MEMBER).header_offset
+        name_length, extra_length = int.from_bytes(raw[offset + 26:offset + 28], 'little'), int.from_bytes(raw[offset + 28:offset + 30], 'little')
+        # The member's data: zip's 4-byte LZMA header and 5 property bytes, then the stream, which is garbled here.
+        stream = offset + 30 + name_length + extra_length + 9
+        raw[stream:stream + 64] = b'\xff' * 64
+        lzma_zip.write_bytes(bytes(raw))
+        # A manifest nested a million deep is 2 MB, under the manifest cap, and too deep for the JSON reader.
+        deep = self.root / 'deep'
+        shutil.copytree(self.mirror, deep)
+        (deep / 'manifest.json').write_text('[' * 1_000_000 + ']' * 1_000_000)
+        self.assertLess((deep / 'manifest.json').stat().st_size, tm.MAX_MANIFEST)
+        result = self.open(self.fetched(lzma_zip, self.zipped(deep, 'deep.zip'), self.zipped(self.mirror, 'good.zip')))
+        self.assertEqual((result['mirror'], result['artifact']['artifact']), (str(self.root / 'opened'), 102))
+        self.assertEqual([row['artifact'] for row in result['refused']], [100, 101])
+        self.assertRegex(result['refused'][0]['reason'], r'^LZMAError: ')
+        self.assertRegex(result['refused'][1]['reason'], r'^RecursionError: ')
+        tm.verify_manifest(self.root / 'opened', self.config_sha)
+        # Neither crashed attempt is left on disk.
+        self.assertEqual(sorted(path.name for path in self.root.glob('opened*')), ['opened'])
+        self.assertEqual(sorted(path.name for path in (self.root / 'fetched').glob('*.tar')), [])
+
     def test_every_other_outcome_names_its_own_reason(self):
         self.assertEqual(self.open(self.root / 'nowhere')['reason'], 'the fetch step left no outcome')
         cases = {
