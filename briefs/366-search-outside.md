@@ -14,10 +14,10 @@ answers to the draft's questions are under "Decided by the lead". `linux-aresos`
 NOT READY with one must-fix); all three are folded in (see "Reads before the build").
 **Leads.** `linux-hub` leads the brief and owns the helper's and the view's parts. `linux-desktop` builds the surfaces
 (part F, step 4). `linux-aresos` owns `aresos-desktop` and `rc.xml` and reads every diff that touches them before merge.
-**Builder:** one fresh builder per step. Codex `gpt-6.2-sol` at `high`, the workhorse, for rules, a small protocol and
-tests on well-mapped code: Codex is scarce until Saturday 5 December (about 70% of the week used on 29 November).
-Every Codex step runs at `high`: with the way back dropped (BRIEF-REVIEW-1, must-fix 1), no step changes the
-helper's focus handling. Step 4 is `linux-desktop`'s, built by a fresh Claude Opus agent.
+**Builders:** one fresh builder per step. Step 1 (`os/`, the Super key) is Codex `gpt-6.2-sol` at `high`. Steps 2a,
+2b, 3 and 5 are fresh Claude Opus agents, and step 4 too (`linux-desktop`'s): the laptop's Codex allowance is about 75%
+used with five days to go and R29 needs it, while the Claude week has room (`mac-capacity`, 2026-11-30 08:22). Every
+step's work is read by someone who did not build it (Steps), and a fresh Opus agent reviews the whole package.
 **Reviews:** one fresh Claude Opus review of this brief, then the build. After the build, a fresh read-only Claude Opus
 agent reviews the package against this brief.
 
@@ -434,7 +434,7 @@ the home through B365's end path.
 ## Steps
 
 One fresh builder per step, about 80 tool calls at most. Each step merges `main` in first; commits small logical commits
-with the trailer `Codex-Model: <model and effort>` (a Claude builder uses its own attribution lines); pushes
+with the trailer `Codex-Model: <model and effort>` (a Claude builder uses its own attribution lines and model name); pushes
 `pkg/366-search-outside`; keeps `reviews/366-search-outside/PROGRESS.md` true (done, left in order, what the code doesn't
 show, the base commit); and stops. Evidence goes in `reviews/366-search-outside/evidence/` (gitignored: `git add -f`).
 Scripts stay in `.work/366/`.
@@ -442,19 +442,19 @@ Scripts stay in `.work/366/`.
 - **Step 1, Super's route** (part A), `os/` only, its own commits first on the branch. Confirm labwc's `onRelease` first.
    `linux-aresos` reads this step's commits before step 2a starts. Codex `gpt-6.2-sol` `high`.
 - **Step 2a, the routes** (part B): the grants, the routes and their log lines, the deadline, `view_focus`'s `surface`, the
-   guard, the examples. Helper only; `linux-hub` reads it. Codex `gpt-6.2-sol` `high`.
+   guard, the examples. Helper only; `linux-hub` reads it. A fresh Claude Opus agent.
 - **Step 2b, the beat and the notices** (parts C and D), the helper's half and the supervisor's half in separate commits,
    with `rebind.py pending` for `aresos-desktop`. `linux-hub` reads the helper's, `linux-aresos` the supervisor's.
-   Codex `gpt-6.2-sol` `high`.
-- **Step 3, the view and the model** (part E). Codex `gpt-6.2-sol` `high`.
+   A fresh Claude Opus agent.
+- **Step 3, the view and the model** (part E). `linux-hub` reads it. A fresh Claude Opus agent.
 - **Step 4, the surfaces** (part F), launched by `linux-desktop` with a fresh Claude Opus builder once step 3 is pushed. It
    starts on a stand-in view only if step 3 stalls. `linux-desktop` reads it.
 - **Step 5, checks, the whole path, memory, hosted runs, the report** (part G and the end-to-end check), with `rebind.py
    pending` after its last change to `os/ci/vm.py`. Write `reviews/366-search-outside/REPORT.md` in `AGENTS.md`'s
    format, with a section each for `linux-aresos` (both supervisor diffs, `rc.xml`, the changed first-action checks, the
    VM checks), `linux-hub` (routes, beat, notices) and `linux-desktop` (surfaces, look, memory). Delete PROGRESS.md and
-   list what is left in `.work/366/`. A Claude builder leaves the report's text in PROGRESS.md for the lead. Codex
-   `gpt-6.2-sol` `high`.
+   list what is left in `.work/366/`. A Claude builder leaves the report's text in PROGRESS.md for the lead (its file
+   tool refuses `REPORT.md`). A fresh Claude Opus agent.
 
 ## Tests and proof
 
@@ -625,7 +625,7 @@ Low harm under the bar. Copy each into the report with its reason.
 - **Bound files:** every change to `aresos-desktop`, `os/ci/vm.py`, or any other file in
   `os/manifest/ci/16/pending-rebind.json` or the active source bindings, runs `python3
   reviews/27-first-update-release/rebind.py pending "<note>"` in the same step.
-- **Codex builders push and stop:** a builder never watches hosted CI inside its turn. It dispatches, writes the run ids
+- **Builders push and stop:** a builder, Codex or Claude, never watches hosted CI inside its turn. It dispatches, writes the run ids
   and the head SHA into PROGRESS.md, and stops; the lead watches from a shell.
 - In anything committed, write `the owner`, never his name. Repo-relative paths; home paths with `owner`.
 - No token or nonce in a log, report, test output or assertion message. No query text in a log.
@@ -687,9 +687,8 @@ The draft's six questions, answered by `linux-hub` after checking the two claims
 7. **Escape closes the search, and a second Super closes it** (differs 11 and 12). Both are what other systems do (the
    Start menu, Spotlight), so they are the lead's calls, not the owner's; the report tells the owner.
 
-**Codex's allowance.** Steps 1, 2a, 2b, 3 and 5 are Codex's at the efforts above while the allowance lasts (it must reach
-Saturday 5 December). If the lead sees it run short, a step goes to a fresh Claude Opus builder with the same brief and
-step text instead; the step's PROGRESS.md and commits make the switch clean.
+**Codex's allowance.** Only step 1 is Codex's (header, "Builders"). If Codex runs short before step 1, a fresh Claude
+Opus builder takes it with the same brief and step text.
 
 ## Reads before the build
 
