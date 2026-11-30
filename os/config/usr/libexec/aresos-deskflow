@@ -332,10 +332,13 @@ def serve(argv, core, prompt, openssl, pairing_within, sharing_on, runtime_dir, 
     with tempfile.TemporaryDirectory(prefix='aresos-deskflow-', dir=runtime_dir) as runtime:
         profile = Path(runtime) / 'Deskflow'
         prepare_profile(source, profile, enroll=pairing)
+        # Deskflow records its one clipboard retry in state. Give every launch a fresh retry.
+        state = Path(runtime) / 'state'
+        state.mkdir(mode=0o700)
         # Do not let an XWayland fallback bypass the input portal. TMPDIR keeps the core's IPC socket, which
         # Deskflow opens to everyone, in this folder that only the owner can enter.
-        env = dict(os.environ, XDG_CONFIG_HOME=runtime, QT_QPA_PLATFORM='wayland', XDG_SESSION_TYPE='wayland',
-                   TMPDIR=runtime)
+        env = dict(os.environ, XDG_CONFIG_HOME=runtime, XDG_STATE_HOME=str(state),
+                   QT_QPA_PLATFORM='wayland', XDG_SESSION_TYPE='wayland', TMPDIR=runtime)
         env.pop('DISPLAY', None)
         with core_start(core, env, record, launcher) as process:
             signal.signal(signal.SIGTERM, lambda *_: process.terminate())

@@ -38,7 +38,16 @@ from pathlib import Path
 plan = json.loads(Path(os.environ['STANDIN_PLAN']).read_text())
 profile = Path(os.environ['XDG_CONFIG_HOME']) / 'Deskflow'
 trusted = profile / 'tls/trusted-clients'
+state_home = Path(os.environ.get('XDG_STATE_HOME') or Path(os.environ['HOME']) / '.local/state')
+state_dir_existed = state_home.is_dir()
+state_home.mkdir(parents=True, exist_ok=True)
+state_file = state_home / 'Deskflow.state'
+state_existed = state_file.exists()
+state_file.write_text('[server]\nxdpClipboardRetried=true\n')
 report = {'argv': sys.argv[1:], 'tmpdir': os.environ['TMPDIR'], 'config': os.environ['XDG_CONFIG_HOME'],
+          'state_dir_existed': state_dir_existed,
+          'state_home': str(state_home), 'state_existed': state_existed,
+          'state_mode': state_home.stat().st_mode & 0o777, 'state_uid': state_home.stat().st_uid,
           'platform': os.environ.get('QT_QPA_PLATFORM'), 'display': os.environ.get('DISPLAY'),
           'settings': (profile / 'Deskflow.conf').read_text(),
           'certificate': (profile / 'tls/deskflow.pem').exists(),
@@ -100,6 +109,7 @@ class PairingTest(unittest.TestCase):
         self.asked = []
         self.launcher = runpy.run_path(str(LAUNCHER))
         self.enterContext(patch.dict(os.environ, {
+            'HOME': str(self.root), 'XDG_STATE_HOME': '',
             'XDG_CONFIG_HOME': str(self.root / 'config'), 'XDG_RUNTIME_DIR': str(self.runtime),
             'STANDIN_PLAN': str(self.plan), 'STANDIN_REPORT': str(self.report),
             'XDG_CACHE_HOME': str(self.root / 'cache'), 'XDG_DATA_HOME': str(self.root / 'data'),
@@ -211,6 +221,30 @@ class PairingTest(unittest.TestCase):
         self.assertEqual(report['processes'], report['actual_processes'])
         self.assertEqual(report['record_mode'], 0o600)
         self.assertFalse((self.runtime / 'aresos-deskflow.pid').exists())
+
+    def test_each_launch_starts_with_private_state(self):
+        trusted = self.source / 'tls/trusted-clients'
+        trusted.parent.mkdir()
+        trusted.write_text(f'v2:sha256:{MAC.lower()}\n')
+        inherited = self.root / 'custom-state'
+        inherited.mkdir()
+        previous = inherited / 'Deskflow.state'
+        saved_state = '[server]\nxdpClipboardRetried=true\n[gui]\nwindowGeometry=fixture\n'
+        previous.write_text(saved_state)
+
+        for state_home in ('', str(inherited)):
+            with self.subTest(state_home=state_home), patch.dict(os.environ, XDG_STATE_HOME=state_home):
+                report = self.launch()
+                state = Path(report['state_home'])
+                self.assertEqual(state, Path(report['config']) / 'state')
+                self.assertEqual(state.parent.parent, self.runtime)
+                self.assertTrue(report['state_dir_existed'])
+                self.assertFalse(report['state_existed'])
+                self.assertEqual(report['state_mode'], 0o700)
+                self.assertEqual(report['state_uid'], os.getuid())
+                self.assertFalse(state.exists(), 'the runtime profile was removed')
+                self.assertFalse((self.root / '.local/state/Deskflow.state').exists())
+                self.assertEqual(previous.read_text(), saved_state)
 
     def test_a_trust_list_with_two_entries_is_refused_and_points_to_enroll(self):
         (self.source / 'tls').mkdir()
