@@ -2773,6 +2773,24 @@ class HelperTest(Base):
                 if state == desktop.STOPPING:
                     self.assertEqual(packet['seq'], awake_seq + 1)
 
+    def test_search_sends_a_changed_state_before_it_signals(self):
+        # A stop and a Super in the same loop round, before tick sends the new state (B366 REVIEW-1, should-fix 2):
+        # the helper must already hold `none` when the signal comes, so the state packet goes out first.
+        sup = self.supervisor()
+        sup.start()
+        sup.launch.accepted, sup.launch.jvm_pid, sup.launch.ready = True, 42, True
+        sup.state = desktop.IN_WORLD
+        sup.tick()
+        self.assertGreater(sup.helper_acked, 0)
+        self.assertEqual(self.runner.helper_packets[0][-1]['search'], 'world')
+        loop = types.SimpleNamespace(supervisor=sup)
+        seen = []
+        self.enterContext(mock.patch.object(self.runner, 'signal_helper_search', side_effect=lambda: seen.append(
+            self.runner.helper_packets[0][-1]['search']) or True))
+        sup.state = desktop.STOPPING
+        self.assertEqual(desktop.Loop.handle(loop, None, b'{"op":"search"}'), {'ok': True})
+        self.assertEqual(seen, ['none'])
+
     def test_runner_search_signals_only_its_live_current_helper_without_waiting(self):
         runner = desktop.Runner(self.paths, mock.Mock())
         live, ending, exited = mock.Mock(), mock.Mock(), mock.Mock()
@@ -2831,6 +2849,7 @@ class HelperTest(Base):
                 packet = self.runner.helper_packets[0][-1]
                 parsed = shell.parse_status(json.dumps(packet).encode())
                 self.assertEqual(parsed.world, world)
+                self.assertEqual(parsed.search, {desktop.IN_WORLD: 'world', desktop.STOPPING: 'none'}.get(state, 'view'))
                 self.assertEqual(parsed.nonce is not None, live)
                 self.assertTrue(parsed.nonce == (sup.launch.nonce if live else None))
 

@@ -32,8 +32,8 @@ the home first, so the recovery terminal always gets the keyboard.
   no wait.
 - **The changed first-action checks** (`51b15acf`, the ones the brief names): the recovery key's two blocks in
   `os/ci/image-checks.sh`, `os/tests/test_everyday_account.py` and `os/tests/test_aresos_desktop.py` read the whole
-  three-action list or find the terminal by its command. No other assertion changed. No packet- or seq-count
-  assertion broke because of the `search` field.
+  three-action list or find the terminal by its command. Besides these, only B365's exact-hello assertion changed
+  (PLAN-GAP 6). No packet- or seq-count assertion broke because of the `search` field.
 - **The Super pin** (`0d303aa0`, your should-fix 2 on step 1): the image check and `test_everyday_account.py` require
   exactly one keybind on `Super_L`, `onRelease="yes"`, whose one action is `Execute '/usr/libexec/aresos-desktop
   search'`, and none on `Super_R`.
@@ -106,11 +106,17 @@ the home first, so the recovery terminal always gets the keyboard.
     status drain, `daaee947`, and the Super pin, `0d303aa0`);
   - both of those commits (08:58): CLEAN, with one optional comment, added in `7a438c0a`;
   - step 2b's supervisor commit `2ee3bd43`: CLEAN, agreeing with its judgment calls and the frozen-helper limit;
-  - step 5's `os/ci` commits (`4b984f12`, `84618013`) and the `vm.py` rebind row: pending.
+  - step 5's `os/ci` commits (`4b984f12`, `84618013`), the `vm.py` rebind row, the status socket guard (`79a05f72`)
+    and the lead's `check_aresos_home.py` fix (11:08): CLEAN, with two notes kept as known limits and the IN_WORLD
+    plan gap accepted, subject to the review's confirmation (given).
 - **`linux-hub` (the lead):** step 1's helper check, step 2a's routes, step 2b's helper commits and step 3's `HomeView`:
   CLEAN. The lead decided that `Server` guards its own status socket (step 5, `79a05f72`).
 - **`linux-desktop`:** step 4, the surfaces: CLEAN, accepting the `IMContextSimple` plan gap.
-- **The final review** by a fresh Claude Opus agent: pending.
+- **REVIEW-1**, a fresh Claude Opus agent, the whole package at `ee78242c`: **SAFE**, no must-fix. Its two
+  should-fixes are closed by the lead: `test_aresos_cover.py` writes `rig_rc` instead of the real `rc.xml`, and a new
+  `test_search_sends_a_changed_state_before_it_signals` fails when `request_search`'s `sync_helper()` is removed
+  (checked by the lead). Its nit is closed too: the supervisor-to-helper cross test now checks the parsed `search`
+  value. Its two known limits are added below.
 
 ## Verified
 
@@ -314,7 +320,11 @@ in labwc 0.9.6 by the end-to-end check's row 2).
    device (`WLR_LIBINPUT_NO_DEVICES=1`), so nothing could run, but it broke this package's rule that every `Execute` in
    every copy is replaced. The lead changed it to write `home_headless.rig_rc(path)`. The check passed after the
    change in `.work/366/run-check.sh`'s isolation (2026-11-30 11:04, all seven rows), and B365's tracked evidence was
-   unchanged.
+   unchanged. REVIEW-1 found the same in `os/tests/test_aresos_cover.py`, whose labwc runs outside bwrap; the lead
+   changed it to `rig_rc` as well.
+6. **B365's exact-hello assertion changed** (step 3, REVIEW-1's nit): part E has HomeView ask for thirteen capabilities,
+   so `test_aresos_home.py`'s check of the hello's exact capability list follows it. The brief's "change no existing
+   assertion" did not foresee it; the change is what part E specifies.
 
 ## Known limits
 
@@ -360,7 +370,17 @@ Low harm under decision 24 (`docs/design/CONTROL.md:348`), each with its reason.
   the search closes through `is-active` (not rig-tested).
 - (5) Two Supers closer than 0.3 s are one press (53d's `SEARCH_COALESCE`), also when the first opened the search and
   the second was meant to close it.
-- (5) The VM checks Super only in SETUP (PLAN-GAP 4).
+- (5) The VM checks Super only in SETUP (PLAN-GAP 4). REVIEW-1 confirmed that the unit tests, the real-loop CLI test
+  in IN_WORLD, the end-to-end check's route-2 row and the SETUP VM check cover the world's route together; no test drives
+  the real helper's fallback from the real supervisor's IN_WORLD packet in one run.
+- (REVIEW-1) While the search is open, labwc keeps the window behind it as its active window (`seat.c:605-607`,
+  `action.c:831-846`), so Alt+F4 over the search closes that app, or asks the world to save and quit, instead of
+  closing the search.
+- (REVIEW-1) A search that already holds the keyboard but reports it after route 1's 1 s deadline: the fallback raises
+  the world, and Escape then gives the keyboard to the world rather than the window that had it. Nothing else opens.
+- (OS lead's read of step 5) The VM's Super retries overwrite `super-open-result.json`, so the evidence keeps only the
+  last attempt; and the recovery-key check would also accept a home that crashed on its own between Escape and the
+  key, a window of milliseconds after the identity check.
 
 ## Open questions
 
