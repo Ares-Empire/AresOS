@@ -426,6 +426,32 @@ class FetchTest(unittest.TestCase):
                 self.assertEqual(tm.command_fetch(self.root / 'fetched'), 0)
             self.assertEqual(json.loads((self.root / 'fetched/outcome.json').read_text())['status'], 'error')
 
+    def test_a_failed_later_download_keeps_the_candidates_already_downloaded(self):
+        # Review 1, N3: only a failed first download makes the outcome an error (the test above).
+        api = FakeApi([artifact(number, f'2026-11-30T0{number}:00:00Z') for number in (1, 2, 3, 4)])
+
+        def get(path, target=None):
+            if path.endswith('/artifacts/3/zip'):
+                pathlib.Path(target).write_bytes(b'half a zip')
+                raise tm.Refused(f'GET {path} failed: HTTP 502')
+            return api(path, target)
+
+        outcome = self.fetch(get)
+        self.assertEqual((outcome['status'], [row['artifact'] for row in outcome['candidates']]), ('found', [4]))
+        self.assertEqual(outcome['incomplete'], 'the download of artifact 3 failed: GET repos/o/r/actions/artifacts/3/zip failed: HTTP 502')
+        self.assertEqual(outcome['dropped'], [dict(artifact=3, created_at='2026-11-30T03:00:00Z', reason=outcome['incomplete'])])
+        # Nothing older is downloaded after the failure, and its partial zip is gone.
+        self.assertEqual([call for call in api.calls if '/zip' in call], ['repos/o/r/actions/artifacts/4/zip'])
+        self.assertEqual(sorted(path.name for path in (self.root / 'fetched').iterdir()), ['candidate-1.zip'])
+        environment = dict(GITHUB_REPOSITORY='o/r', GITHUB_REPOSITORY_ID='1')
+        shutil.rmtree(self.root / 'fetched')
+        with patch.object(tm.fetch, '__defaults__', (get, NOW)), patch.dict(os.environ, environment), \
+                patch.object(tm, 'load_config', lambda: ({}, 'x')), patch.object(tm, 'artifact_name', lambda _: 'the-name'), \
+                patch('builtins.print') as printed:
+            self.assertEqual(tm.command_fetch(self.root / 'fetched'), 0)
+        self.assertIn('::warning title=Tool mirror download failed::the download of artifact 3 failed',
+                      printed.call_args_list[-1].args[0])
+
     def test_renewal_is_due_below_half_of_the_one_retention_constant(self):
         self.assertTrue(tm.renewal_due(tm.RETENTION_DAYS / 2 - 0.01))
         self.assertFalse(tm.renewal_due(tm.RETENTION_DAYS / 2))
@@ -505,6 +531,15 @@ class OpenTest(World):
         self.assertEqual(result['mirror'], None)
         self.assertRegex(result['reason'], r'^every candidate was refused: artifact 100: unreadable zip')
         self.assertFalse((self.root / 'opened').exists())
+        # A later download failed (review 1, N3): the route line says the refused ones were not all there were.
+        shutil.rmtree(self.root / 'fetched')
+        failed = 'the download of artifact 101 failed: GET x failed: HTTP 502'
+        result = self.open(self.fetched(self.root / 'not-a.zip', outcome=dict(
+            status='found', name='n', listed=2, dropped=[dict(artifact=101, reason=failed)], incomplete=failed,
+            candidates=[dict(artifact=100, run=7, created_at='2026-11-30T00:00:00Z', days_left=2.5)])))
+        self.assertEqual(result['mirror'], None)
+        self.assertRegex(result['reason'], r'^every downloaded candidate was refused \(the download of artifact 101 failed: '
+                                           r'GET x failed: HTTP 502\): artifact 100: unreadable zip')
 
 
 class FillTest(World):

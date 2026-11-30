@@ -73,6 +73,11 @@ def clean(text):
     return re.sub(r'[^\x20-\x7e]', '?', str(text))[:400]
 
 
+def describe(error):
+    """A refusal says what it refused; any other error also names its type."""
+    return str(error) if isinstance(error, Refused) else f'{type(error).__name__}: {error}'
+
+
 def load_config(path=CONFIG):
     raw = pathlib.Path(path).read_bytes()
     config = json.loads(raw)
@@ -398,7 +403,7 @@ def fetch(directory, name, repository, repository_id, get=api_get, now=None):
     listed = list_artifacts(repository, name, get)
     # Newest first by our own sort, whatever order the API answered in.
     ordered = sorted(listed, key=lambda item: (str(item.get('created_at')), str(item.get('id'))), reverse=True)
-    candidates, dropped, runs = [], [], {}
+    candidates, dropped, runs, incomplete = [], [], {}, None
     for item in ordered:
         if len(candidates) == MAX_CANDIDATES:
             break
@@ -413,7 +418,17 @@ def fetch(directory, name, repository, repository_id, get=api_get, now=None):
                 reason = run_reason(runs[run_id], repository_id)
         if reason is None:
             artifact_id, file = item['id'], f'candidate-{len(candidates) + 1}.zip'
-            get(f'repos/{repository}/actions/artifacts/{artifact_id}/zip', directory / file)
+            try:
+                get(f'repos/{repository}/actions/artifacts/{artifact_id}/zip', directory / file)
+            except Exception as error:
+                if not candidates:
+                    raise
+                # The candidates already downloaded still serve (review 1, N3). The outcome says that one more
+                # was meant to follow them, and nothing older is tried after a failed download.
+                (directory / file).unlink(missing_ok=True)
+                incomplete = clean(f'the download of artifact {artifact_id} failed: {describe(error)}')[:200]
+                dropped.append(dict(artifact=artifact_id, created_at=item.get('created_at'), reason=incomplete))
+                break
             digest, size = sha256_file(directory / file)
             reported = item.get('digest')
             if isinstance(reported, str) and reported.startswith('sha256:') and reported != 'sha256:' + digest:
@@ -428,7 +443,7 @@ def fetch(directory, name, repository, repository_id, get=api_get, now=None):
                                workflow=runs[run_id]['path'], event=runs[run_id]['event'],
                                branch=runs[run_id].get('head_branch'), head_sha=runs[run_id].get('head_sha')))
     return dict(status='found' if candidates else 'none', name=name, listed=len(listed), candidates=candidates,
-                dropped=dropped[:20])
+                dropped=dropped[:20], incomplete=incomplete)
 
 
 def command_fetch(directory):
@@ -452,6 +467,8 @@ def command_fetch(directory):
               f"{outcome['name']}; {len(outcome['dropped'])} dropped")
         for row in outcome['dropped']:
             print('dropped ' + clean(json.dumps(row)))
+        if outcome.get('incomplete'):
+            print('::warning title=Tool mirror download failed::' + outcome['incomplete'])
     return 0
 
 
@@ -489,8 +506,7 @@ def open_mirror(fetched, dest, config, config_sha):
             # manifest or the pins (an LZMA member with corrupt data, a manifest nested too deep for the JSON
             # reader) refuses that candidate too, so the next one is still tried (review 1, S1).
             # KeyboardInterrupt and SystemExit are not Exceptions and still stop the step.
-            reason = str(error) if isinstance(error, Refused) else f'{type(error).__name__}: {error}'
-            result['refused'].append(dict(artifact=candidate.get('artifact'), reason=clean(reason)))
+            result['refused'].append(dict(artifact=candidate.get('artifact'), reason=clean(describe(error))))
             shutil.rmtree(attempt, ignore_errors=True)
             continue
         finally:
@@ -499,7 +515,10 @@ def open_mirror(fetched, dest, config, config_sha):
         result.update(mirror=str(dest), artifact=candidate, tar_sha256=tar_sha, built=manifest.get('built'),
                       files=len(manifest['files']))
         return result
-    result['reason'] = clean('every candidate was refused: ' + '; '.join(
+    # When a later download failed, the route line says so: the refused candidates were not all there were.
+    incomplete = outcome.get('incomplete')
+    head = f'every downloaded candidate was refused ({incomplete}): ' if incomplete else 'every candidate was refused: '
+    result['reason'] = clean(head + '; '.join(
         f"artifact {row['artifact']}: {row['reason']}" for row in result['refused']))
     return result
 
