@@ -122,8 +122,10 @@ B362), `os/build.sh`, `os/.containerignore`, `os/packages.lock.json` (`gtk4-laye
   window on two outputs names the first of them in announcement order. If the chosen output's name is over 64
   characters or holds a control character, `screens` is `[]`: the helper never falls through to another output, and
   the home shows the picture on its own fallback.
-- **Sent** once after hello and whenever the payload changes, at most once per pass of the serving loop, as
-  `apps_state`. The first one goes out right behind the hello's reply, so a client can read both at once (part B).
+- **Sent** after hello and whenever the payload changes: checked on hello and once per pass of the serving loop,
+  sent only when it differs from what that connection last got (`conn.screens`, as `apps_state` keeps
+  `conn.app_windows`). No per-pass set: a change between hello and the pass may send twice, the newer last
+  (`linux-hub`, 2026-11-30). The first one goes out right behind the hello's reply, so a client can read both at once (part B).
   It carries no path, nonce or token.
 - **The two-screen return ignores only the new home.** `closed_on_other_screen` (`aresos-shell:4761-4767`;
   `:5061-5067` on B361's branch) reads the world's outputs only `if self.views`, so any connected view stops the
