@@ -3628,7 +3628,6 @@ class Helper:
         self.connections = []
         self.desktop = None
         self.views = {}
-        self.screens_sent = set()
         self.home = None
         self.view_revision = 0
         self.home_writer = HomeWriter(home_file) if home_file is not None else None
@@ -4015,14 +4014,13 @@ class Helper:
                                               bar='none', reserve=False)])
 
     def report_screens(self, connections):
-        listeners = [conn for conn in connections if self.screens_capable(conn) and conn not in self.screens_sent]
+        listeners = [conn for conn in connections if self.screens_capable(conn)]
         if not listeners:
             return
         snapshot = self.screens_snapshot()
         for conn in listeners:
             if conn.screens != snapshot:
                 conn.screens = snapshot
-                self.screens_sent.add(conn)
                 self.emit_to(conn, 'screens', **snapshot)
 
     def desktop_identity(self, message):
@@ -4857,8 +4855,6 @@ class Helper:
         connections = (self.desktop, *self.views.values()) if self.desktop is not None else self.views.values()
         self.report_app_windows(connections)
         self.report_screens(connections)
-        # A hello can already have sent screens during this pass.
-        self.screens_sent.clear()
         self.report_windows()  # again here, for a line the full pipe dropped
 
     def windows_changed(self):

@@ -184,21 +184,20 @@ class OpenAppsTest(ViewBase):
         for conn in (mod, view, legacy, legacy_desktop):
             self.assertEqual(conn.events('screens'), [])
 
-    def test_screens_matches_wire_example_and_coalesces_each_pass(self):
+    def test_screens_matches_wire_example_and_sends_changes_since_hello(self):
         helper = self.start(tracked=True)
         windows = helper.windows
         windows.output_names[1] = 'HDMI-A-1'
         self.show(windows, 10, GAME, outputs=(1,))
         helper.apply_session_state(shell.SessionState(1, NONCE, False, 'awake'))
         desktop, _ = self.hello13(helper, capabilities=['screens'])
-        view, _ = self.hello13(helper, view='home', capabilities=['screens'])
         self.assertEqual(desktop.sent[1], example('screens-event'))
+        helper.tick()
+        self.assertEqual(desktop.events('screens'), [example('screens-event')])
+
+        view, _ = self.hello13(helper, view='home', capabilities=['screens'])
         self.assertEqual(view.sent[1], example('screens-event'))
         helper.apply_session_state(shell.SessionState(2, NONCE, False, 'starting'))
-        helper.tick()  # Both connections have already received their hello snapshot in this pass.
-        for conn in (desktop, view):
-            self.assertEqual(conn.events('screens'), [example('screens-event')])
-
         windows.output_names[2] = 'eDP-1'
         windows.output_gone(1)
         helper.tick()
