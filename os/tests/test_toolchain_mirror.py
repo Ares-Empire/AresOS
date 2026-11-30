@@ -1088,17 +1088,56 @@ class RouteTest(StandIns):
         self.assertEqual(installs, [True, False] * 4)
         self.assertNotEqual(self.install(ARESOS_TOOLCHAIN_ROUTE='mirror')[0].returncode, 0)
 
+    def test_sourced_installer_runs_its_own_mirror_proof(self):
+        caller = self.work / 'caller.sh'
+        caller.write_text('[[ $# == 0 ]] || exit 77\nsource os/ci/install-tools.sh\ninstall_tools\n')
+        result, calls, route = self.install(self.zipped(self.mirror, 'good.zip'), script=(caller.name,))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(route[-1], '^route=mirror ')
+        self.assertEqual({call[0] for call in calls}, {'mirror'})
+        self.assertIn('PROOF STAGE passed', (self.work / 'evidence/toolchain-mirror-proof.txt').read_text())
+
     def test_patience_repeats_a_failed_fetch_but_not_for_ever_and_only_for_the_fill_job(self):
-        script = ('source os/ci/install-tools.sh; sleep() { :; }; tries=0; fetch() { tries=$((tries + 1)); [[ $tries -ge $1 ]]; }; '
-                  'patient fetch "$1" && echo "fetched after $tries" || echo "gave up after $tries"')
-        run = lambda succeeds_at, **environment: subprocess.run(
-            ['bash', '-c', script, 'bash', str(succeeds_at)], cwd=self.work, capture_output=True, text=True,
-            env={**{key: value for key, value in os.environ.items() if not key.startswith('ARESOS_')}, **environment}).stdout.split('\n')[-2]
+        run = self.patience_run
         self.assertEqual(run(3, ARESOS_APT_PATIENCE='5'), 'fetched after 3')
         self.assertEqual(run(99, ARESOS_APT_PATIENCE='5'), 'gave up after 20')
         self.assertEqual(run(3, ARESOS_APT_PATIENCE='0'), 'gave up after 1')
         self.assertEqual(run(3), 'gave up after 1')
         self.assertEqual(run(1), 'fetched after 1')
+
+    def test_patience_stops_on_non_fetch_errors_and_retries_timeouts(self):
+        fetch = 'E: Failed to fetch https://example.invalid/a.deb  503 Service Unavailable'
+        for error in ('E: Unmet dependencies. Try apt --fix-broken install.',
+                      f'{fetch}\nE: Could not write to the archives directory.',
+                      'Unknown command error'):
+            with self.subTest(error=error):
+                self.assertEqual(self.patience_run(3, error, ARESOS_APT_PATIENCE='5'), 'gave up after 1')
+        for error, code in [('Err:1 URL\n  Connection timed out', 100),
+                            (fetch + '\nE: Download Failed', 100), ('', 124)]:
+            with self.subTest(error=error):
+                self.assertEqual(self.patience_run(3, error, code, ARESOS_APT_PATIENCE='5'), 'fetched after 3')
+
+    def patience_run(self, succeeds_at, message='E: Failed to fetch https://example.invalid/a.deb', code=100, **environment):
+        script = """
+            source os/ci/install-tools.sh
+            state=$PWD
+            sleep() { :; }
+            echo 0 > tries
+            fetch() {
+                local tries
+                tries=$(( $(cat tries) + 1 ))
+                echo "$tries" > tries
+                if [[ $tries -ge $1 ]]; then return 0; fi
+                printf '%s\\n' "$2" >&2
+                return "$3"
+            }
+            if patient fetch "$@"; then echo "fetched after $(cat tries)"; else echo "gave up after $(cat tries)"; fi
+        """
+        env = {key: value for key, value in os.environ.items() if not key.startswith('ARESOS_')}
+        result = subprocess.run(['bash', '-c', script, 'bash', str(succeeds_at), message, str(code)],
+                                cwd=self.work, capture_output=True, text=True, env={**env, **environment})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()[-1]
 
 
 class FillScriptTest(StandIns):

@@ -24,9 +24,8 @@ config=os/ci/toolchain.json
 
 # Only the fill job sets ARESOS_APT_PATIENCE (minutes): a failed fetch from the snapshot server is then
 # tried again until that time is up, and every install downloads first, so no dpkg call is repeated.
-# apt keeps the files it has, resumes partial ones and verifies them all. Twenty tries bound a failure
-# that is not the server's: it comes back at once every time, while one try against a slow server
-# already holds apt's own retries for every file.
+# apt keeps the files it has and resumes partial ones. Each attempt already includes apt's own
+# retries for every file, and the fill allows at most twenty attempts per call.
 deadline=
 if [[ -n ${ARESOS_APT_PATIENCE:-} ]]; then
     if [[ ! $ARESOS_APT_PATIENCE =~ ^[0-9]+$ ]]; then echo 'ARESOS_APT_PATIENCE must be a number' >&2; exit 2; fi
@@ -34,13 +33,36 @@ if [[ -n ${ARESOS_APT_PATIENCE:-} ]]; then
 fi
 
 patient() {
-    local attempt=1
-    until "$@"; do
-        if [[ -z $deadline || $(date +%s) -ge $deadline || $attempt -ge 20 ]]; then return 1; fi
+    if [[ -z $deadline ]]; then
+        "$@" || return 1
+        return 0
+    fi
+    local attempt=1 log result
+    log=$(mktemp "$state/apt-attempt.XXXXXX") || return 1
+    while true; do
+        if LC_ALL=C "$@" 2>&1 | tee "$log"; then
+            rm -- "$log"
+            return 0
+        else
+            result=("${PIPESTATUS[@]}")
+        fi
+        if [[ ${result[1]} != 0 || $(date +%s) -ge $deadline || $attempt -ge 20 ]]; then break; fi
+        # A failed fetch can have a summary line as well as URI errors. Any other apt error wins.
+        if ! awk -v status="${result[0]}" '
+            /^[EW]: Failed to fetch |^E: (Unable to fetch some archives|Some index files failed to download|Download Failed$)/ {
+                fetch = 1; next
+            }
+            /^E:/ { other = 1; next }
+            /[Cc]onnection timed out|[Cc]onnection timeout/ { fetch = 1 }
+            END { exit !( !other && (fetch || status == 124) ) }
+        ' "$log"; then break; fi
         attempt=$((attempt + 1))
         echo 'A fetch from the snapshot server failed; trying again in 30 seconds'
         sleep 30
+        if [[ $(date +%s) -ge $deadline ]]; then break; fi
     done
+    rm -- "$log"
+    return 1
 }
 
 # prepare ROUTE STATE [MIRROR]: apt's options for a route, with apt state and an archives directory of
@@ -223,7 +245,7 @@ install_tools() {
         exit 2
     elif opened=$("${tool[@]}" open "$fetched" "$mirror"); then
         # A candidate passed the strict readers, its manifest and the pins. Now it must serve every apt call.
-        if bash "$0" prove "$mirror" "$work/proof" > evidence/toolchain-mirror-proof.txt 2>&1; then
+        if bash "${BASH_SOURCE[0]}" prove "$mirror" "$work/proof" > evidence/toolchain-mirror-proof.txt 2>&1; then
             route=mirror
             cp "$mirror/manifest.json" evidence/toolchain-mirror-manifest.json
             cp "$work/proof/used.txt" evidence/toolchain-mirror-used.txt
