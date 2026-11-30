@@ -500,16 +500,80 @@ def status():
     return require(guest_command(PORTAL, '--status')).strip()
 
 
+def session_sender(path):
+    match = re.fullmatch(r'/org/freedesktop/portal/desktop/session/([0-9]+)_([0-9]+)/[A-Za-z0-9_]+', path)
+    return f':{match[1]}.{match[2]}' if match else None
+
+
+def deskflow_session(lines, log='', sender_pids=None, cores=(), *, armed=True, capture=None):
+    """Return (live path, tolerated leftover path or None) for a matching inventory."""
+    if len(lines) == 1:
+        line = lines[0]
+        if f'app="{DESKTOP_ID}"' not in line:
+            return None
+        if armed and ('enabled=true' not in line or 'barriers=0' in line):
+            return None
+        if capture is not None and f'capturing={str(capture).lower()}' not in line:
+            return None
+        return line.split(': app=', 1)[0], None
+
+    if len(lines) != 2 or len(cores) != 1 or not sender_pids:
+        return None
+    pattern = (rf'(?P<path>/[^: ]+): app="{re.escape(DESKTOP_ID)}" enabled=(?P<enabled>true|false)'
+               r' barriers=(?P<barriers>0|[1-9][0-9]*) capturing=(?P<capturing>true|false)')
+    matches = [re.fullmatch(pattern, line) for line in lines]
+    if not all(matches):
+        return None
+    leftover, live = sorted(matches, key=lambda match: match['enabled'])
+    if (leftover['enabled'], leftover['barriers'], leftover['capturing']) != ('false', '0', 'false'):
+        return None
+    if live['enabled'] != 'true' or live['barriers'] == '0':
+        return None
+    if capture is not None and live['capturing'] != str(capture).lower():
+        return None
+
+    live_path, leftover_path = live['path'], leftover['path']
+    sender = session_sender(live_path)
+    if (live_path == leftover_path or sender is None or session_sender(leftover_path) != sender
+            or sender_pids.get(sender) != cores[0]):
+        return None
+
+    started = set(re.findall(
+        r'(?:^|aresos_input_portal::portal: )session started session=(\S+) [^\n]*\bclipboard_enabled=(true|false)$',
+        log, re.MULTILINE,
+    ))
+    if ({enabled for path, enabled in started if path == live_path} != {'true'}
+            or {enabled for path, enabled in started if path == leftover_path} != {'false'}):
+        return None
+    handed = Counter(re.findall(
+        r'(?:^|aresos_input_portal::portal: )handed EIS socket to client session=(\S+)$', log, re.MULTILINE,
+    ))
+    if handed[live_path] != 1 or handed[leftover_path] != 0:
+        return None
+    return live_path, leftover_path
+
+
 def backend_session(armed=True, capture=None):
     lines = status().splitlines()
-    if len(lines) != 1 or f'app="{DESKTOP_ID}"' not in lines[0]:
+    evidence = {}
+    if len(lines) == 2:
+        cores = core_pids()
+        senders = {session_sender(line.split(': app=', 1)[0]) for line in lines}
+        if len(cores) != 1 or len(senders) != 1 or None in senders:
+            return None
+        sender, = senders
+        try:
+            evidence = dict(cores=cores, sender_pids={sender: backend_pid(sender)}, log=session_log())
+        except (AssertionError, IndexError, OSError, ValueError, subprocess.TimeoutExpired):
+            return None
+    match = deskflow_session(lines, armed=armed, capture=capture, **evidence)
+    if match is None:
         return None
-    line = lines[0]
-    if armed and ('enabled=true' not in line or 'barriers=0' in line):
-        return None
-    if capture is not None and f'capturing={str(capture).lower()}' not in line:
-        return None
-    return line.split(': app=', 1)[0]
+    path, leftover = match
+    if leftover is not None:
+        # A wait can read the same inventory repeatedly. Count each leftover path once per boot.
+        daily_state.setdefault('leftover_sessions_tolerated', Counter()).setdefault(leftover, 1)
+    return path
 
 
 def current_owner(name):
@@ -580,6 +644,7 @@ def startup_diagnostics():
     safe_lines = [line for line in lines if not LOG_DATA.search(line)]
     evidence = dict(
         core_pids=core_pids(), source_profile=(session['home'] / '.config/Deskflow/Deskflow.conf').is_file(),
+        leftover_sessions_tolerated=daily_state.get('leftover_sessions_tolerated', {}),
         created=log.count('session created'),
         off_refusals=off_refusals(log), worker_started='Wayland worker started' in log,
         worker_failed='could not start the Wayland worker' in log,
@@ -1397,6 +1462,7 @@ def daily_proof(request):
         # Leave time for the response to reach the host before systemd stops the CI channel.
         subprocess.Popen(['sh', '-c', 'sleep 1; exec systemctl poweroff'], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return dict(returncode=0, leftover_sessions_tolerated=daily_state.get('leftover_sessions_tolerated', {}))
     else:
         raise ValueError(op)
     return dict(returncode=0)

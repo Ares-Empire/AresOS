@@ -1,4 +1,5 @@
 """Run the DRM controls and the daily Deskflow checks on the CI-only disk."""
+from collections import Counter
 import contextlib
 import json
 import os
@@ -17,6 +18,7 @@ from qmp import QMP  # noqa: E402
 PRIMARY = 'Virtual-1'
 SECONDARY = 'Virtual-2'
 STATES = ('none', 'listener', 'backend')
+DAILY_BOOTS = ('daily-use', 'reboot-on', 'reboot-off')
 HOTPLUG_REHEARSAL = (
     "Before publication, get the owner's direct OK to run the check build's backend by hand "
     "on the laptop without installing it and unplug and replug the external monitor three times."
@@ -360,6 +362,20 @@ def daily(disk, work, evidence):
         shutil.rmtree(state)
 
 
+def daily_tolerated_sessions(evidence):
+    tolerated = Counter()
+    for boot_name in DAILY_BOOTS:
+        operations = evidence / boot_name / 'operations.jsonl'
+        if operations.is_file():
+            # The guest reports cumulative snapshots on diagnostics and before shutdown.
+            counts = {}
+            with operations.open() as stream:
+                for line in stream:
+                    counts = json.loads(line)['result'].get('leftover_sessions_tolerated', counts)
+            tolerated.update(counts)
+    return dict(tolerated)
+
+
 def main():
     if (os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted'
             or os.environ.get('GITHUB_JOB') != 'check-build'):
@@ -402,6 +418,8 @@ def main():
         daily_result = dict(status='failed' if failures else 'passed', failed_checks=failures)
     except Exception as error:
         daily_result = dict(status='failed', detail=str(error)[-4000:])
+    if tolerated := daily_tolerated_sessions(evidence):
+        daily_result['leftover_sessions_tolerated'] = tolerated
     print(f'DESKFLOW_VM daily {json.dumps(daily_result)}', flush=True)
     unexpected_abort = results['custom-none']['status'] == 'compositor-assertion'
     passed = output_passed and not unexpected_abort and daily_result['status'] == 'passed'

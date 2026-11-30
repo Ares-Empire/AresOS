@@ -354,3 +354,157 @@ class DeskflowVMTest(unittest.TestCase):
             result = json.loads(pathlib.Path('evidence/deskflow/result.json').read_text())
         self.assertEqual(len(result['boots']), 6)
         self.assertEqual(result['daily'], {'status': 'failed', 'failed_checks': ['log privacy']})
+
+
+class DeskflowSessionTest(unittest.TestCase):
+    # Exact status and backend lines from run24-session-log-tail.txt.
+    LIVE = '/org/freedesktop/portal/desktop/session/1_53/portal537083054'
+    LEFTOVER = '/org/freedesktop/portal/desktop/session/1_53/portal1250790538'
+    STATUS = (
+        f'{LIVE}: app="org.deskflow.deskflow" enabled=true barriers=1 capturing=false',
+        f'{LEFTOVER}: app="org.deskflow.deskflow" enabled=false barriers=0 capturing=false',
+    )
+    LOG = (
+        f'2026-11-30T23:02:51.112534Z  INFO aresos_input_portal::portal: session started session={LEFTOVER} capabilities=3 clipboard_enabled=false\n'
+        f'2026-11-30T23:02:51.127073Z  INFO aresos_input_portal::portal: session started session={LIVE} capabilities=3 clipboard_enabled=true\n'
+        f'2026-11-30T23:02:51.129361Z  INFO aresos_input_portal::portal: handed EIS socket to client session={LIVE}\n'
+    )
+    SENDERS = {':1.53': 2934}
+    CORES = (2934,)
+
+    def test_one_session_keeps_the_original_armed_and_capture_checks(self):
+        other_app = self.STATUS[0].replace('org.deskflow.deskflow', 'org.aresos.other')
+        capturing = self.STATUS[0].replace('capturing=false', 'capturing=true')
+        for line, armed, capture, expected in (
+            (self.STATUS[0], True, None, self.LIVE),
+            (self.STATUS[0], True, False, self.LIVE),
+            (self.STATUS[0], True, True, None),
+            (capturing, True, True, self.LIVE),
+            (capturing, True, False, None),
+            (self.STATUS[1], True, None, None),
+            (self.STATUS[1], False, None, self.LEFTOVER),
+            (self.STATUS[1], False, False, self.LEFTOVER),
+            (self.STATUS[1], False, True, None),
+            (self.STATUS[0].replace('enabled=true', 'enabled=false'), True, None, None),
+            (self.STATUS[0].replace('barriers=1', 'barriers=0'), True, None, None),
+            (other_app, False, None, None),
+            ('no sessions', False, None, None),
+        ):
+            with self.subTest(line=line, armed=armed, capture=capture):
+                result = actions.deskflow_session([line], armed=armed, capture=capture)
+                self.assertEqual(result, (expected, None) if expected is not None else None)
+                with patch.object(actions, 'status', return_value=line), patch.object(actions, 'core_pids') as cores:
+                    self.assertEqual(actions.backend_session(armed=armed, capture=capture), expected)
+                cores.assert_not_called()
+
+    def test_run_24_inventory_returns_the_live_path_in_either_order(self):
+        for lines in (self.STATUS, self.STATUS[::-1]):
+            with self.subTest(lines=lines):
+                self.assertEqual(actions.deskflow_session(lines, self.LOG, self.SENDERS, self.CORES, capture=False),
+                                 (self.LIVE, self.LEFTOVER))
+                self.assertIsNone(actions.deskflow_session(lines, self.LOG, self.SENDERS, self.CORES, capture=True))
+        captured = (self.STATUS[0].replace('capturing=false', 'capturing=true'), self.STATUS[1])
+        self.assertEqual(actions.deskflow_session(captured, self.LOG, self.SENDERS, self.CORES, capture=True),
+                         (self.LIVE, self.LEFTOVER))
+
+    def test_two_session_status_rejections(self):
+        live, leftover = self.STATUS
+        for label, lines in (
+            ('leftover enabled', (live, leftover.replace('enabled=false', 'enabled=true'))),
+            ('leftover armed', (live, leftover.replace('barriers=0', 'barriers=1'))),
+            ('leftover capturing', (live, leftover.replace('capturing=false', 'capturing=true'))),
+            ('live disabled', (live.replace('enabled=true', 'enabled=false'), leftover)),
+            ('live lacks barriers', (live.replace('barriers=1', 'barriers=0'), leftover)),
+            ('two live', (live, live.replace(self.LIVE, self.LEFTOVER))),
+            ('three sessions', (live, leftover, leftover.replace(self.LEFTOVER, self.LEFTOVER + '3'))),
+            ('different live app', (live.replace('org.deskflow.deskflow', 'org.aresos.other'), leftover)),
+            ('different leftover app', (live, leftover.replace('org.deskflow.deskflow', 'org.aresos.other'))),
+        ):
+            with self.subTest(label=label):
+                self.assertIsNone(actions.deskflow_session(lines, self.LOG, self.SENDERS, self.CORES))
+                self.assertIsNone(actions.deskflow_session(lines, self.LOG, self.SENDERS, self.CORES, armed=False))
+
+    def test_two_session_log_rejections(self):
+        leftover_started, live_started, live_eis = self.LOG.splitlines(keepends=True)
+        for label, log in (
+            ('leftover clipboard true', self.LOG.replace('clipboard_enabled=false', 'clipboard_enabled=true')),
+            ('leftover handed EIS', self.LOG + live_eis.replace(self.LIVE, self.LEFTOVER)),
+            ('live clipboard false', self.LOG.replace('clipboard_enabled=true', 'clipboard_enabled=false')),
+            ('live handed EIS twice', self.LOG + live_eis),
+            ('live missing EIS', self.LOG.replace(live_eis, '')),
+            ('live missing start', self.LOG.replace(live_started, '')),
+            ('leftover missing start', self.LOG.replace(leftover_started, '')),
+        ):
+            with self.subTest(label=label):
+                self.assertIsNone(actions.deskflow_session(self.STATUS, log, self.SENDERS, self.CORES))
+
+    def test_two_session_core_rejections(self):
+        other_sender = (self.STATUS[0], self.STATUS[1].replace('1_53', '1_54'))
+        other_log = self.LOG.replace(self.LEFTOVER, self.LEFTOVER.replace('1_53', '1_54'))
+        for label, lines, log, senders, cores in (
+            ('different senders, same PID', other_sender, other_log, {':1.53': 2934, ':1.54': 2934}, self.CORES),
+            ('different senders and PIDs', other_sender, other_log, {':1.53': 2934, ':1.54': 2935}, self.CORES),
+            ('sender did not resolve', self.STATUS, self.LOG, {}, self.CORES),
+            ('sender PID differs from core', self.STATUS, self.LOG, {':1.53': 2935}, self.CORES),
+            ('no core', self.STATUS, self.LOG, self.SENDERS, ()),
+            ('two cores', self.STATUS, self.LOG, self.SENDERS, (2934, 2935)),
+        ):
+            with self.subTest(label=label):
+                self.assertIsNone(actions.deskflow_session(lines, log, senders, cores))
+
+    def test_wrapper_records_a_tolerated_path_once_in_diagnostics_and_shutdown(self):
+        counts = {self.LEFTOVER: 1}
+        with (
+            patch.object(actions, 'status', return_value='\n'.join(self.STATUS)),
+            patch.object(actions, 'core_pids', return_value=list(self.CORES)),
+            patch.object(actions, 'bus', return_value='u 2934') as bus,
+            patch.object(actions, 'session_log', return_value=self.LOG),
+            patch.object(actions, 'session', {'daily': True, 'home': pathlib.Path('/fixture')}),
+            patch.object(actions, 'daily_state', {}),
+            patch.object(actions, 'backend_connections', return_value=1),
+            patch.object(actions, 'guest_command', return_value=Mock(stdout='\n'.join(self.STATUS), returncode=0)),
+            patch.object(actions.subprocess, 'Popen'),
+        ):
+            self.assertEqual(actions.backend_session(), self.LIVE)
+            bus.assert_called_once_with('call', actions.DBUS_SERVICE, actions.DBUS_PATH, actions.DBUS_SERVICE,
+                                        'GetConnectionUnixProcessID', 's', ':1.53')
+            self.assertEqual(actions.backend_session(), self.LIVE)
+            bus.side_effect = AssertionError('sender disappeared')
+            self.assertIsNone(actions.backend_session())
+            self.assertEqual(actions.diagnostics({})['leftover_sessions_tolerated'], counts)
+            self.assertEqual(actions.daily_proof({'op': 'poweroff'})['leftover_sessions_tolerated'], counts)
+
+    def test_daily_result_counts_each_boot_snapshot_once(self):
+        key = 'leftover_sessions_tolerated'
+        counts = {self.LEFTOVER: 1}
+
+        @contextlib.contextmanager
+        def boot(_disk, _work, _evidence):
+            guest = Mock()
+            guest.request.return_value = {'first_boot_backend': 0, 'worker_connections': 1}
+            yield guest
+
+        def daily_result(_disk, _work, evidence):
+            for name in ('daily-use', 'reboot-on'):
+                operations = evidence / name / 'operations.jsonl'
+                operations.parent.mkdir()
+                operations.write_text(''.join(json.dumps({'result': {key: counts}}) + '\n' for _ in range(2)))
+            return []
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.chdir(directory):
+            disk = pathlib.Path('vm-work/output/disk.raw')
+            disk.parent.mkdir(parents=True)
+            disk.touch()
+            with (
+                patch.object(vm, 'boot', boot),
+                patch.object(vm, 'regular', return_value={'status': 'passed'}) as regular,
+                patch.object(vm, 'custom', return_value={'status': 'passed'}) as custom,
+                patch.object(vm, 'daily', side_effect=daily_result),
+                patch.dict(os.environ, HOSTED, clear=True),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                regular.__name__ = 'regular'
+                custom.__name__ = 'custom'
+                vm.main()
+            result = json.loads(pathlib.Path('evidence/deskflow/result.json').read_text())
+        self.assertEqual(result['daily'], {'status': 'passed', 'failed_checks': [], key: {self.LEFTOVER: 2}})
