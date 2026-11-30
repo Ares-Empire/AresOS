@@ -38,6 +38,8 @@ INSTALL_JOBS = ('check-build', 'image', 'release-27', 'release-28', 'release-28-
 SUITES = ['noble', 'noble-updates', 'noble-security']
 COMPONENTS = ['main', 'universe', 'restricted', 'multiverse']
 DEB = 'pool/universe/p/podman/podman_1+ds1_amd64.deb'
+CLOSURE_DEB = 'pool/universe/t/tool-helper/tool-helper_1_amd64.deb'
+CLOSURE_BYTES = b'the tool dependency'
 NOW = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
 sha = lambda data: hashlib.sha256(data).hexdigest()
 
@@ -58,7 +60,9 @@ def synthetic(root):
         for component in COMPONENTS:
             text = ''
             if (suite, component) == ('noble-updates', 'universe'):
-                text = f'Package: podman\nVersion: 1\nFilename: {DEB}\nSize: {len(deb)}\nSHA256: {sha(deb)}\n\n'
+                text = (f'Package: podman\nVersion: 1\nDepends: tool-helper\nFilename: {DEB}\nSize: {len(deb)}\nSHA256: {sha(deb)}\n\n'
+                        f'Package: tool-helper\nVersion: 1\nFilename: {CLOSURE_DEB}\n'
+                        f'Size: {len(CLOSURE_BYTES)}\nSHA256: {sha(CLOSURE_BYTES)}\n\n')
             entries[f'{component}/binary-amd64/Packages'] = text.encode()
         text = ''
         if suite == 'noble-updates':
@@ -98,7 +102,7 @@ class World(unittest.TestCase):
         (self.root / 'toolchain.json').write_bytes(self.config_bytes)
         self.config, self.config_sha = tm.load_config(self.root / 'toolchain.json')
         self.mirror = self.root / 'mirror'
-        tm.build(self.root / 'lists', self.root / 'archives', self.root / 'source', self.root / 'indexes', self.mirror,
+        tm.build(self.root / 'lists', [self.root / 'archives'], self.root / 'source', self.root / 'indexes', self.mirror,
                  self.config, self.config_sha, dict(run_id='1'))
 
     def zipped(self, mirror, name, compression=zipfile.ZIP_DEFLATED):
@@ -125,7 +129,8 @@ class NameAndSourcesTest(unittest.TestCase):
     def test_the_name_is_the_format_and_the_hash_of_toolchain_json(self):
         raw = (ROOT / 'os/ci/toolchain.json').read_bytes()
         config, config_sha = tm.load_config()
-        self.assertEqual(tm.artifact_name(config_sha), f'toolchain-mirror-v{tm.FORMAT}-{sha(raw)}')
+        self.assertEqual(tm.FORMAT, 3)
+        self.assertEqual(tm.artifact_name(config_sha), f'toolchain-mirror-v3-{sha(raw)}')
         self.assertNotEqual(tm.artifact_name(sha(raw + b' ')), tm.artifact_name(config_sha))
         # The real pins: one per suite, and the source index of main only (design 6 and 7).
         self.assertEqual(sorted(config['inrelease_sha256']), sorted(config['suites']))
@@ -568,6 +573,18 @@ class OpenTest(World):
                                            r'GET x failed: HTTP 502\): artifact 100: unreadable zip')
 
 
+class MinimalStatusTest(unittest.TestCase):
+    def test_only_the_base_stanzas_are_kept_byte_for_byte(self):
+        essential = b'Package: base\r\nPriority: optional\r\nEssential:\tyes  \r\nDescription: \xff\r\n continued\r\n'
+        required = b'Package: required\nEssential: no\nPriority: required\n'
+        important = b'Package: important\npRiOrItY: important'
+        optional = b'Package: optional\nPriority: optional\nDescription: detail\n Essential: yes\n'
+        extra = b'Package: extra\nPriority: extra\n'
+        status = essential + b'\r\n' + optional + b'\n' + required + b'\n' + extra + b'\n' + important
+        self.assertEqual(tm.minimal_status(status), (essential + b'\r\n' + required + b'\n' + important, 3, 2))
+        self.assertEqual(tm.minimal_status(b''), (b'', 0, 0))
+
+
 class FillTest(World):
     def test_the_mirror_is_laid_out_from_checked_indexes_by_hash(self):
         self.assertEqual(tm.tree_files(self.mirror), sorted(
@@ -606,8 +623,24 @@ class FillTest(World):
                 served = self.root / 'indexes/dists/noble-security/main/source/Sources.xz'
                 change()
                 with self.assertRaisesRegex(tm.Refused, reason):
-                    tm.build(copy / 'lists', copy / 'archives', copy / 'source', copy / 'indexes', copy / 'mirror',
+                    tm.build(copy / 'lists', [copy / 'archives'], copy / 'source', copy / 'indexes', copy / 'mirror',
                              self.config, self.config_sha, {})
+
+    def test_the_archives_are_unioned_and_same_name_with_different_bytes_is_refused(self):
+        archives, closure = self.root / 'archives', self.root / 'closure'
+        closure.mkdir()
+        (closure / pathlib.Path(CLOSURE_DEB).name).write_bytes(CLOSURE_BYTES)
+        dest = self.root / 'union'
+        tm.build(self.root / 'lists', [archives, closure], self.root / 'source', self.root / 'indexes', dest,
+                 self.config, self.config_sha, {})
+        self.assertEqual((dest / DEB).read_bytes(), (archives / pathlib.Path(DEB).name).read_bytes())
+        self.assertEqual((dest / CLOSURE_DEB).read_bytes(), CLOSURE_BYTES)
+        conflict = closure / pathlib.Path(DEB).name
+        conflict.write_bytes(b'other bytes')
+        with self.assertRaisesRegex(tm.Refused, rf'{re.escape(conflict.name)} has two hashes.*'
+                                    rf'{tm.sha256_file(archives / conflict.name)[0]} and {tm.sha256_file(conflict)[0]}'):
+            tm.build(self.root / 'lists', [archives, closure], self.root / 'source', self.root / 'indexes',
+                     self.root / 'conflict', self.config, self.config_sha, {})
 
     def test_the_fill_downloads_each_compressed_index_its_pinned_inrelease_names(self):
         rows = tm.compressed_indexes(self.root / 'lists', self.config)
@@ -706,14 +739,17 @@ sources = pathlib.Path(options['Dir::Etc::sourcelist']).read_text()
 local = re.search(r' file:(\S+)/ ', sources)
 route = 'mirror' if local else 'network'
 config = json.loads(pathlib.Path(os.environ['FAKE_CONFIG']).read_text())
-call = f"{route}:{' '.join(rest)}"
+status = options.get('Dir::State::status')
+minimal = status and 'Package: tool-helper\n' not in pathlib.Path(status).read_text()
+log_route = 'closure' if not local and minimal else route
+call = f"{log_route}:{' '.join(rest)}"
 if pathlib.Path(sys.argv[0]).name == 'apt-cache':
     if rest[0] == 'policy' and len(rest) > 1:
         for name in rest[1:]:
             print(f"{name}:\n  Installed: (none)\n  Candidate: {config['packages'][name]}")
     sys.exit(0)
 with open(os.environ['FAKE_LOG'], 'a') as log:
-    log.write(json.dumps([route] + rest) + '\n')
+    log.write(json.dumps([log_route] + rest) + '\n')
 if os.environ.get('FAKE_FAIL') and re.search(os.environ['FAKE_FAIL'], call):
     print('E: Failed to fetch something  made-up failure', file=sys.stderr)
     sys.exit(100)
@@ -729,7 +765,7 @@ fetching = '--print-uris' not in rest
 if (os.environ.get('FAKE_NEWER_INSTALLED') and rest[0] == 'install' and '--reinstall' in rest
         and '--download-only' in rest and '--allow-downgrades' not in rest):
     refuse('Packages were downgraded and -y was used without --allow-downgrades.')
-if (route == 'mirror' and rest[0] == 'install' and ('--print-uris' in rest or '--download-only' in rest)
+if ((local or minimal) and rest[0] == 'install' and ('--print-uris' in rest or '--download-only' in rest)
         and not options.get('Dir::State::extended_states', '').startswith(os.environ['FAKE_WORK'])):
     refuse('Failed to write temporary StateFile /var/lib/apt/extended_states')
 if rest[0] == 'update' and local:
@@ -752,24 +788,38 @@ if rest[0] == 'update' and local:
 elif rest[0] == 'update':
     for path in pathlib.Path(os.environ['FAKE_SNAPSHOT']).iterdir():
         shutil.copyfile(path, pathlib.Path(options['Dir::State::lists']) / path.name)
-elif rest[0] == 'install' and fetching and local:
-    stanza = lzma.decompress((pathlib.Path(local[1]) / 'dists/noble-updates/universe/binary-amd64/Packages.xz').read_bytes()).decode()
-    package = pathlib.Path(local[1]) / re.search(r'Filename: (\S+)', stanza)[1]
-    if not package.exists():
-        refuse(f'Failed to fetch file:{package}  File not found')
-    if digest(package) != re.search(r'SHA256: (\S+)', stanza)[1]:
-        refuse(f'Failed to fetch file:{package}  Hash Sum mismatch')
+elif rest[0] == 'install' and local:
+    index = lzma.decompress((pathlib.Path(local[1]) / 'dists/noble-updates/universe/binary-amd64/Packages.xz').read_bytes()).decode()
+    for stanza in index.strip().split('\n\n'):
+        name = re.search(r'Filename: (\S+)', stanza)[1]
+        if 'Package: tool-helper\n' in stanza and (not minimal or not any(arg.startswith('podman=') for arg in rest)):
+            continue
+        package = pathlib.Path(local[1]) / name
+        if not fetching:
+            print(f"'file:{local[1]}/{name.replace('+', '%2b')}' {package.name} 1 MD5Sum:0")
+        elif not package.exists():
+            refuse(f'Failed to fetch file:{package}  File not found')
+        elif digest(package) != re.search(r'SHA256: (\S+)', stanza)[1]:
+            refuse(f'Failed to fetch file:{package}  Hash Sum mismatch')
 elif rest[0] == 'install' and fetching:
-    for path in pathlib.Path(os.environ['FAKE_ARCHIVES']).glob('*.deb'):
-        shutil.copyfile(path, pathlib.Path(options['Dir::Cache::archives']) / path.name)
+    if minimal and ('--download-only' not in rest or 'Priority: optional' in pathlib.Path(status).read_text()):
+        refuse('closure install must be download-only against the minimal status')
+    directory = 'FAKE_CLOSURE_ARCHIVES' if minimal else 'FAKE_ARCHIVES'
+    archives = pathlib.Path(options['Dir::Cache::archives'])
+    if minimal and archives == pathlib.Path(os.environ['FAKE_WORK']) / '.work/apt/network/cache/archives':
+        refuse('closure install must use separate archives')
+    for path in pathlib.Path(os.environ[directory]).glob('*.deb'):
+        shutil.copyfile(path, archives / path.name)
 elif rest[0] == 'source' and fetching and not local:
+    if minimal and '--download-only' not in rest:
+        refuse('closure source must be download-only')
     for path in pathlib.Path(os.environ['FAKE_SOURCE']).iterdir():
         if path.is_file():
             shutil.copyfile(path, path.name)
 elif rest[0] == 'indextargets':
     print('MetaKey: main/binary-amd64/Packages\nCreated-By: Packages\n\nMetaKey: main/source/Sources\nCreated-By: Sources\n')
 elif '--print-uris' in rest and local:
-    names = ['pool/main/e/edk2/edk2_1.dsc', 'pool/main/e/edk2/edk2_1.orig.tar.xz'] if rest[0] == 'source' else ['pool/universe/p/podman/podman_1%2bds1_amd64.deb']
+    names = ['pool/main/e/edk2/edk2_1.dsc', 'pool/main/e/edk2/edk2_1.orig.tar.xz']
     for name in names:
         print(f"'file:{local[1]}/{name}' {name.rsplit('/', 1)[1]} 1 MD5Sum:0")
 '''
@@ -1009,9 +1059,13 @@ class FillScriptTest(StandIns):
         super().setUp()
         shutil.copy(ROOT / 'os/ci/toolchain-fill.sh', self.work / 'os/ci/toolchain-fill.sh')
         (self.root / 'live-InRelease').write_text(self.inrelease['noble-updates'])
+        self.status = self.root / 'runner-status'
+        self.status.write_text('Package: base\nEssential: yes\n\nPackage: tool-helper\nPriority: optional\n')
+        self.closure = self.root / 'closure'
+        shutil.copytree(self.served['archives'], self.closure)
+        (self.closure / pathlib.Path(CLOSURE_DEB).name).write_bytes(CLOSURE_BYTES)
         stand_ins = {
-            # The laptop has no dpkg: the package state is an empty file there.
-            'cp': '#!/usr/bin/bash\nif [[ $1 == /var/lib/dpkg/status ]]; then : > "$2"; else exec /usr/bin/cp "$@"; fi\n',
+            'cp': '#!/usr/bin/bash\nif [[ $1 == /var/lib/dpkg/status ]]; then set -- "$FAKE_STATUS" "$2"; fi\nexec /usr/bin/cp "$@"\n',
             'apt-config': '#!/usr/bin/bash\necho \'Acquire::Retries "1";\'\n',
             'gpgv': '#!/usr/bin/bash\nexit 0\n',
             'curl': '#!/usr/bin/bash\nwhile [[ $1 != -o ]]; do shift; done\n[[ -n ${FAKE_LIVE-} ]] && exec /usr/bin/cp "$FAKE_LIVE" "$2"\nexit 6\n'}
@@ -1022,7 +1076,8 @@ class FillScriptTest(StandIns):
 
     def fill(self, mode, *zips, **environment):
         self.output.write_text('')
-        result, calls, _ = self.install(*zips, script=('os/ci/toolchain-fill.sh', mode), GITHUB_OUTPUT=str(self.output), **environment)
+        result, calls, _ = self.install(*zips, script=('os/ci/toolchain-fill.sh', mode), GITHUB_OUTPUT=str(self.output),
+                                        FAKE_STATUS=str(self.status), FAKE_CLOSURE_ARCHIVES=str(self.closure), **environment)
         return result, calls, dict(line.split('=', 1) for line in self.output.read_text().splitlines())
 
     def test_a_fill_learns_builds_proves_and_only_then_asks_for_the_upload(self):
@@ -1032,13 +1087,20 @@ class FillScriptTest(StandIns):
                                   'upload': 'true'})
         # Only the learning install changed packages, and only from the network.
         self.assertEqual({call[0] for call in calls if self.changes_packages(call)}, {'network'})
+        packages = ['podman=1', 'ovmf=1']
+        self.assertEqual([call for call in calls if call[0] == 'closure' and call[1] != 'indextargets'], [
+            ['closure', 'install', '--download-only', '-y', '--allow-downgrades', *packages],
+            ['closure', 'install', '--download-only', '-y', '--reinstall', '--allow-downgrades', *packages],
+            ['closure', 'install', '--download-only', '-y', '--no-install-recommends', 'dpkg-dev', 'python3-yaml'],
+            ['closure', 'source', '--download-only', 'edk2=1'],
+        ])
         # Then each compressed index the pinned InRelease names, by apt's downloader with its pinned sha256.
         downloads = [call for call in calls if call[1] == 'download-file']
         self.assertEqual([(uri, wanted) for _, _, uri, wanted in downloads],
                          [(self.config['repository'] + path, 'SHA256:' + digest)
                           for path, digest, _ in tm.compressed_indexes(self.root / 'lists', self.config)])
         first, last = calls.index(downloads[0]), calls.index(downloads[-1])
-        self.assertEqual({call[0] for call in calls[:first]}, {'network'})
+        self.assertEqual({call[0] for call in calls[:first]}, {'network', 'closure'})
         self.assertGreater(first, max(index for index, call in enumerate(calls) if self.changes_packages(call)))
         self.assertEqual(calls[last + 1][0], 'mirror')
         rows = json.loads((self.work / 'evidence/toolchain-negative-proof.json').read_text())
@@ -1050,14 +1112,23 @@ class FillScriptTest(StandIns):
         self.assertRegex(rows[4]['line'], 'MISMATCH|not the pinned file')
         report = (self.work / 'evidence/toolchain-fill.txt').read_text()
         for line in ('the proof read exactly the pool files of the manifest', 'both routes give the pinned packages the same candidates',
-                     'only the pins refuse it', 'mirror built: 21 files'):
+                     'only the pins refuse it', 'mirror built: 22 files', 'minimal dpkg status: kept 1 stanzas, dropped 1',
+                     'the runner-status proof read only manifest pool files (1 unused)'):
             self.assertIn(line, report)
+        evidence = self.work / 'evidence'
+        minimal_used = set((evidence / 'toolchain-mirror-used.txt').read_text().splitlines())
+        runner_used = set((evidence / 'toolchain-mirror-runner-used.txt').read_text().splitlines())
+        self.assertEqual(minimal_used - runner_used, {CLOSURE_DEB})
+        self.assertTrue(runner_used < minimal_used)
+        control_used = self.work / '.work/toolchain-fill/negative/control.state/used.txt'
+        self.assertEqual(set(control_used.read_text().splitlines()), minimal_used)
         self.assertEqual(len(list((self.work / 'evidence/toolchain-negative-logs').iterdir())), 6)
         # What the upload step carries is a mirror that a fresh job opens, proves and installs from. It serves each
         # index compressed and holds no uncompressed copy.
         tar = self.work / 'toolchain-upload/toolchain-mirror.tar'
         with tarfile.open(tar) as archive:
             served = [name for name in archive.getnames() if re.fullmatch(r'dists/[^/]+/.+/(Packages|Sources)(\.xz)?', name)]
+            self.assertEqual(archive.extractfile(CLOSURE_DEB).read(), CLOSURE_BYTES)
         self.assertEqual(len(served), 15)
         self.assertTrue(all(name.endswith('.xz') for name in served), served)
         with zipfile.ZipFile(self.root / 'artifact.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -1090,10 +1161,51 @@ class FillScriptTest(StandIns):
         self.assertIn('Hash Sum mismatch', (self.work / 'evidence/toolchain-indexes.txt').read_text())
         self.assertFalse((self.work / '.work/toolchain-fill/indexes/dists/noble-updates/universe/binary-amd64/Packages.xz').exists())
         self.assertFalse((self.work / 'toolchain-upload').exists())
-        self.assertEqual([call[0] for call in calls if call[1] not in ('download-file',)][-1], 'network')
+        self.assertEqual([call[0] for call in calls if call[1] != 'download-file'][-1], 'closure')
+
+    def test_fill_records_the_archive_hash_conflict_and_refuses_to_upload(self):
+        conflict = self.closure / pathlib.Path(DEB).name
+        conflict.write_bytes(b'other bytes')
+        initial = self.served['archives'] / conflict.name
+        result, _, output = self.fill('fill')
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn('upload', output)
+        self.assertIn(f'{conflict.name} has two hashes across the archives: {sha(initial.read_bytes())} and {sha(conflict.read_bytes())}',
+                      (self.work / 'evidence/toolchain-fill.txt').read_text())
+
+    def test_a_runner_only_mirror_is_refilled_after_failing_the_minimal_status_proof(self):
+        incomplete = self.zipped(self.mirror, 'incomplete.zip')
+        result, calls, output = self.fill('fill', incomplete)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.get('upload'), 'true')
+        evidence = self.work / 'evidence'
+        self.assertIn('PROOF STAGE passed', (evidence / 'toolchain-existing-proof.txt').read_text())
+        failure = (evidence / 'toolchain-existing-minimal-proof.txt').read_text()
+        self.assertIn(f'{CLOSURE_DEB}  File not found', failure)
+        self.assertIn('the minimal-status proof failed at download', (evidence / 'toolchain-fill.txt').read_text())
+        self.assertTrue(any(call[0] == 'closure' for call in calls))
+        with tarfile.open(self.work / 'toolchain-upload/toolchain-mirror.tar') as archive:
+            self.assertIn(CLOSURE_DEB, archive.getnames())
+
+    def test_renewal_refuses_an_existing_mirror_with_pool_files_the_minimal_proof_never_reads(self):
+        closed = self.root / 'closed-with-extra'
+        tm.build(self.root / 'lists', [self.root / 'archives', self.closure], self.root / 'source', self.root / 'indexes',
+                 closed, self.config, self.config_sha, {})
+        (closed / 'pool/extra.deb').write_bytes(b'unused')
+        tm.write_manifest(closed, self.config, self.config_sha, {})
+        result, calls, output = self.fill('renew', self.zipped(closed, 'extra.zip'))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn('upload', output)
+        self.assertEqual({call[0] for call in calls}, {'mirror'})
+        report = (self.work / 'evidence/toolchain-fill.txt').read_text()
+        self.assertIn('in the mirror but not read by the proof: pool/extra.deb', report)
+        self.assertIn('the minimal-status proof failed at pool comparison', report)
 
     def test_a_proven_mirror_is_uploaded_again_only_when_due_and_no_mirror_fails_the_renewal(self):
-        good = self.zipped(self.mirror, 'good.zip')
+        closed = self.root / 'closed'
+        tm.build(self.root / 'lists', [self.root / 'archives', self.closure], self.root / 'source', self.root / 'indexes',
+                 closed, self.config, self.config_sha, {})
+        good = self.zipped(closed, 'good.zip')
         outcome = lambda left: dict(status='found', name='n', listed=1, dropped=[], candidates=[
             dict(artifact=100, run=7, created_at='2026-11-30T00:00:00Z', days_left=left)])
         for mode, left, uploaded in (('renew', tm.RETENTION_DAYS / 2 + 0.1, False), ('renew', tm.RETENTION_DAYS / 2 - 0.1, True),
@@ -1178,13 +1290,15 @@ class WorkflowShapeTest(unittest.TestCase):
         script = (ROOT / 'os/ci/toolchain-fill.sh').read_text()
         self.assertEqual(script.count("echo 'upload=true'"), 1)
         order = [script.index(part) for part in (
-            'ARESOS_TOOLCHAIN_ROUTE=network bash os/ci/install-tools.sh', 'bash os/ci/install-tools.sh indexes ', '"${tool[@]}" build ',
-            'bash os/ci/install-tools.sh prove "$mirror" "$work/proof"', '"${tool[@]}" complete ', '"${tool[@]}" same-policy ',
-            '"${tool[@]}" negative ', "ask_for_upload 'a new mirror was filled and proven")]
+            'ARESOS_TOOLCHAIN_ROUTE=network install_tools', 'learn_closure "$PWD/', 'indexes .work/apt/network/lists',
+            '"${tool[@]}" build ', 'prove_pool minimal-status "$work/proof" evidence/toolchain-mirror-proof.txt complete',
+            'prove_pool runner-status "$work/runner-proof" evidence/toolchain-mirror-runner-proof.txt subset',
+            '"${tool[@]}" same-policy ', 'ARESOS_TOOLCHAIN_STATUS="$work/minimal-status" "${tool[@]}" negative ',
+            "ask_for_upload 'a new mirror was filled and proven")]
         self.assertEqual(order, sorted(order))
         self.assertTrue(script.rstrip().endswith("ask_for_upload 'a new mirror was filled and proven, and its damaged copies were refused'"))
         renewal = script[script.index('if opened='):script.index('if [[ $mode == renew ]]')]
-        self.assertLess(renewal.index('install-tools.sh prove "$mirror" "$work/existing"'), renewal.index('ask_for_upload'))
+        self.assertLess(renewal.index('prove_pool minimal-status "$work/existing-minimal"'), renewal.index('ask_for_upload'))
         self.assertIn('echo "retention_days=$("${tool[@]}" retention)"', script)
 
     def test_the_new_mode_runs_its_own_job_in_its_own_queue(self):

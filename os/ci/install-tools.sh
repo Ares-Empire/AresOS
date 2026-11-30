@@ -80,11 +80,11 @@ prepare() {
     fi
 }
 
-# after_update RECORD: what must hold after every `apt-get update`, before anything is resolved from its lists.
+# after_update RECORD [LISTS]: check the indexes before anything is resolved from them.
 after_update() {
     # apt's own copies of InRelease must be the pinned files: any genuine Ubuntu InRelease for these
     # suites, older or newer, passes the keyring.
-    "${tool[@]}" pins lists "$state/lists" | tee -a "$1"
+    "${tool[@]}" pins lists "${2:-$state/lists}" | tee -a "$1"
     # Only Packages and Sources are index targets. apt ignores a misspelled source option silently.
     local targets
     targets=$(apt-get "${options[@]}" indextargets | sed -n 's/^Created-By: //p' | sort -u | tr '\n' ' ')
@@ -104,16 +104,9 @@ after_update() {
     if [[ ${#packages[@]} -eq 0 ]]; then echo 'toolchain.json names no packages' >&2; exit 1; fi
 }
 
-# prove MIRROR STATE: every apt call of the install, download-only, against MIRROR. Nothing is installed.
-# apt hashes each file it would use where it lies. The fill job proves a new mirror with this, and the
-# install proves a fetched one with it before it trusts the mirror with the first real install.
-prove() {
-    local tested=$1 edk2
-    prepare mirror "$2" "$tested"
-    stage() { echo "$1" > "$state/stage"; echo "PROOF STAGE $1"; }
-    if [[ -n ${ARESOS_TOOLCHAIN_STATUS:-} ]]; then
-        # The fill job resolves against the package state from before its own network install.
-        options+=(-o "Dir::State::status=$ARESOS_TOOLCHAIN_STATUS")
+download_package_state() {
+    if [[ -n ${1:-} ]]; then
+        options+=(-o "Dir::State::status=$1")
     fi
     # A proof changes nothing on the runner, apt's auto/manual marks included: `install` records that a
     # requested package already installed is now manual, also with --print-uris (run without sudo) and
@@ -125,6 +118,25 @@ prove() {
         : > "$state/extended_states"
     fi
     options+=(-o "Dir::State::extended_states=$state/extended_states")
+}
+
+# Both download-only passes resolve against an unchanged dpkg status across all three calls.
+download_installs() {
+    "$@" --allow-downgrades "${packages[@]}"
+    # A runner may still have a newer version than the pin here. The real reinstall has already
+    # downgraded it in the first install, so its call keeps the downgrade guard.
+    "$@" --reinstall --allow-downgrades "${packages[@]}"
+    "$@" --no-install-recommends dpkg-dev python3-yaml
+}
+
+# prove MIRROR STATE: every apt call of the install, download-only, against MIRROR. Nothing is installed.
+# apt hashes each file it would use where it lies. The fill job proves a new mirror with this, and the
+# install proves a fetched one with it before it trusts the mirror with the first real install.
+prove() {
+    local tested=$1 edk2
+    prepare mirror "$2" "$tested"
+    stage() { echo "$1" > "$state/stage"; echo "PROOF STAGE $1"; }
+    download_package_state "${ARESOS_TOOLCHAIN_STATUS:-}"
     stage pins
     "${tool[@]}" pins mirror "$tested" | tee "$state/inrelease.txt"
     stage update
@@ -137,12 +149,7 @@ prove() {
         apt-get "${options[@]}" install --print-uris -y "$@" >> "$state/uris.txt"
         sudo apt-get "${options[@]}" install --download-only -y "$@"
     }
-    proof_install --allow-downgrades "${packages[@]}"
-    # Download-only leaves the runner's packages as they are. Where its image carries a newer version than the pin,
-    # the real install has already downgraded it when its --reinstall runs; here the reinstall still plans that
-    # downgrade, which -y refuses without --allow-downgrades (CodeRabbit on PR190). The real call keeps its guard.
-    proof_install --reinstall --allow-downgrades "${packages[@]}"
-    proof_install --no-install-recommends dpkg-dev python3-yaml
+    download_installs proof_install
     # The install asks for the source of the ovmf it installed; firmware_contract.py requires that to be
     # the pinned ovmf version.
     edk2="edk2=$(jq -r .packages.ovmf "$config")"
@@ -155,6 +162,23 @@ prove() {
     stage used
     "${tool[@]}" used "$tested" "$state/uris.txt" > "$state/used.txt"
     stage passed
+}
+
+# Fill only. Reuse the network install's pinned lists, with fresh archives and a reduced dpkg status.
+learn_closure() {
+    local lists=$1 status_file=$2 closure_state=$3 edk2
+    prepare network "$closure_state"
+    options+=(-o "Dir::State::lists=$lists")
+    download_package_state "$status_file"
+    after_update "$state/inrelease.txt" "$lists"
+    download_installs patient sudo apt-get "${options[@]}" install --download-only -y
+    edk2="edk2=$(jq -r .packages.ovmf "$config")"
+    mkdir "$state/source"
+    (
+        cd "$state/source"
+        patient apt-get "${options[@]}" source --download-only "$edk2"
+    )
+    rm -r "$state/source"
 }
 
 # indexes LISTS DEST: the fill only. A mirror serves each index compressed, byte for byte as the snapshot

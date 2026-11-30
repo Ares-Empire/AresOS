@@ -15,9 +15,11 @@ Commands (install-tools.sh, toolchain-fill.sh and the workflows use them):
   open FETCHED DEST             without a token: unpack the first candidate that passes every check
   pins mirror|lists DIR         the three InRelease pins, on a mirror or on apt's lists
   indexes LISTS                 the fill: each compressed index a mirror serves, with its sha256 from the pinned InRelease
-  build LISTS ARCHIVES SOURCE INDEXES DEST   the fill: lay the learned files out as a mirror
+  minimal-status STATUS DEST    the fill: keep the base dpkg stanzas and print the counts
+  build LISTS INSTALLED CLOSURE SOURCE INDEXES DEST   the fill: lay the learned files out as a mirror
   used MIRROR URIS              the mirror files a proof's apt calls read
-  complete MIRROR USED          the fill: the proof read exactly the mirror's pool
+  complete MIRROR USED          the minimal-status proof read exactly the mirror's pool
+  subset MIRROR USED            the runner-status proof used only files from the mirror's pool
   same-policy A B               the fill: both routes' policy for the pinned packages
   negative MIRROR WORK REPORT   the fill: damaged copies must be refused
   due OPENED                    exit 0 when the opened mirror's artifact should be uploaded again
@@ -41,8 +43,8 @@ import urllib.parse
 import zipfile
 import zlib
 
-# 2: the mirror serves each index compressed, as the snapshot publishes it (no artifact of format 1 was uploaded).
-FORMAT = 2
+# Format 3 requires the package closure. It keeps format 2's compressed indexes.
+FORMAT = 3
 # A standing copy of Ubuntu's packages, downloadable from the public repository: the owner said yes in his board
 # tab (T669, 2026-11-30, "Yes, standing copy"), so 90 days, GitHub's most for a public repository. The workflows
 # read it from here, and a mirror with less than half of it left is uploaded again without the snapshot server.
@@ -640,9 +642,26 @@ def compressed_indexes(lists, config):
     return rows
 
 
+def minimal_status(status):
+    """Keep the base dpkg stanzas without decoding or rewriting their bytes."""
+    reduced, kept, dropped = bytearray(), 0, 0
+    keep = False
+    for separator, lines in itertools.groupby(status.splitlines(keepends=True),
+                                               key=lambda line: line in (b'\n', b'\r\n')):
+        raw = b''.join(lines)
+        if not separator:
+            keep = bool(re.search(rb'(?m)^(?:(?i:Essential):[ \t]*yes|(?i:Priority):[ \t]*(?:required|important))[ \t]*\r?$',
+                                  raw))
+            kept += keep
+            dropped += not keep
+        if keep:
+            reduced.extend(raw)
+    return bytes(reduced), kept, dropped
+
+
 def build(lists, archives, source, indexes, dest, config, config_sha, built):
-    """The mirror tree from one network install: apt's lists, its archives directory, the source files, and the
-    compressed indexes the fill downloaded (INDEXES/dists/<suite>/...).
+    """The mirror tree from the real install and minimal-status downloads: apt's lists, both archives directories,
+    the real install's source files, and the compressed indexes (INDEXES/dists/<suite>/...).
 
     Every index must be the file its pinned InRelease names, and every pool file is placed by its sha256 as a
     checked index lists it, never by its name. A file no index knows stops the fill. apt's uncompressed lists
@@ -653,8 +672,16 @@ def build(lists, archives, source, indexes, dest, config, config_sha, built):
     inrelease = lists_inrelease(lists, config)
     check_pins(inrelease, config, 'lists')
     learned = {'deb': {}, 'source': {}}
-    for path in sorted(pathlib.Path(archives).glob('*.deb')):
-        learned['deb'][sha256_file(path)[0]] = path
+    by_name, conflicts = {}, []
+    for directory in archives:
+        for path in sorted(pathlib.Path(directory).glob('*.deb')):
+            digest, _ = sha256_file(path)
+            previous = by_name.setdefault(path.name, digest)
+            if previous != digest:
+                conflicts.append(f'{path.name} has two hashes across the archives: {previous} and {digest}')
+            learned['deb'][digest] = path
+    if conflicts:
+        raise Refused('\n'.join(conflicts))
     for path in sorted(pathlib.Path(source).iterdir()):
         if path.is_file() and not path.is_symlink():
             learned['source'][sha256_file(path)[0]] = path
@@ -711,7 +738,7 @@ def used_paths(mirror, text):
 
 
 def pool_difference(mirror, used):
-    """The fill's proof must read exactly the pool the network install filled (name and, by the manifest, sha256)."""
+    """Compare the proof's URIs to the pool recorded by the manifest."""
     manifest = json.loads((pathlib.Path(mirror) / 'manifest.json').read_bytes())
     pool = {entry['path'] for entry in manifest['files'] if entry['path'].startswith('pool/')}
     return sorted(pool - set(used)), sorted(set(used) - pool)
@@ -845,20 +872,30 @@ def main(argv):
         lists, = arguments
         for path, digest, _ in compressed_indexes(lists, config):
             print(path, digest)
+    elif command == 'minimal-status':
+        status, dest = map(pathlib.Path, arguments)
+        reduced, kept, dropped = minimal_status(status.read_bytes())
+        dest.write_bytes(reduced)
+        print(f'minimal dpkg status: kept {kept} stanzas, dropped {dropped}')
     elif command == 'build':
-        lists, archives, source, indexes, dest = arguments
-        manifest = build(lists, archives, source, indexes, dest, config, config_sha, built_by_run())
+        lists, installed, closure, source, indexes, dest = arguments
+        manifest = build(lists, (installed, closure), source, indexes, dest, config, config_sha, built_by_run())
         print(f"mirror built: {len(manifest['files'])} files, {sum(entry['size'] for entry in manifest['files'])} bytes")
     elif command == 'used':
         mirror, uris = arguments
         print('\n'.join(used_paths(mirror, pathlib.Path(uris).read_text(errors='replace'))))
-    elif command == 'complete':
+    elif command in ('complete', 'subset'):
         mirror, used = arguments
         unread, unknown = pool_difference(mirror, pathlib.Path(used).read_text().split())
-        for path in unread:
-            print(f'in the mirror but not read by the proof: {path}')
         for path in unknown:
             print(f'read by the proof but not in the manifest: {path}')
+        if command == 'subset':
+            if unknown:
+                return 1
+            print(f'the runner-status proof read only manifest pool files ({len(unread)} unused)')
+            return 0
+        for path in unread:
+            print(f'in the mirror but not read by the proof: {path}')
         if unread or unknown:
             return 1
         print('the proof read exactly the pool files of the manifest')
