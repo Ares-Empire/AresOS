@@ -41,10 +41,10 @@ import zipfile
 import zlib
 
 FORMAT = 1
-# The lead's decision 6: three days until the owner's yes to a standing copy of Ubuntu's packages, downloadable
-# from the public repository, is on record (board T669). This is the one place to raise it, to 90. The workflows
+# A standing copy of Ubuntu's packages, downloadable from the public repository: the owner said yes in his board
+# tab (T669, 2026-11-30, "Yes, standing copy"), so 90 days, GitHub's most for a public repository. The workflows
 # read it from here, and a mirror with less than half of it left is uploaded again without the snapshot server.
-RETENTION_DAYS = 3
+RETENTION_DAYS = 90
 CONFIG = pathlib.Path('os/ci/toolchain.json')
 KEYRING = '/usr/share/keyrings/ubuntu-archive-keyring.gpg'
 TAR_MEMBER = 'toolchain-mirror.tar'

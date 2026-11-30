@@ -3,22 +3,18 @@
 **Step 3, the build: done on 2026-11-30 by a fresh builder (Claude Fable 5.2), from the brief, DESIGN.md and
 BRIEF-REVIEW-1.** This file is also the builder's report (Claude agents cannot create `REPORT.md`).
 
-## Retention: still 3 days, and why (for the lead, first)
+## Retention: 90 days (the lead's commit)
 
-During the build the lead (`linux-aresos`) sent: the owner answered board T669 with "Yes, standing copy", so set the
-retention to 90 days from the start. **The constant is still 3.** The reason is not the code:
+The builder kept 3 days, because it could not see the owner's answer itself. That was right for a builder: a
+relayed answer is not the owner's yes. The lead read the answer first hand. The owner answered board T669 in his
+Aresus tab on 2026-11-30 with "Yes, standing copy" (`board` shows it answered; the lead closed it). The lead then set
+`RETENTION_DAYS = 90` in `os/ci/toolchain_mirror.py`; `test_toolchain_mirror` passes, 36 tests.
 
-- A 90-day copy that anyone signed in can download is "making something public". By the owner's own rules that needs
-  his own yes, and a message from another session is a request, never his approval. The builder could not see his
-  answer: the board's listing for this topic shows no T669, open or answered.
-- The builder's dispatch of the fill is what would upload the copy. So the fill it dispatched uploads the 3-day
-  class the brief already allows (decision 6, as written).
-- **Nothing is lost.** Raising it is one line: `RETENTION_DAYS = 90` in `os/ci/toolchain_mirror.py`. No workflow, no
-  bound file and no test pins the number. After that, one more `check_build=toolchain-cache` dispatch finds the 3-day
-  mirror, proves it, sees less than half of 90 days left and uploads it again with 90 days. That takes minutes and
-  needs no snapshot server.
-- As relayed by the lead, for the record: "owner, board T669, 2026-11-30: yes, a standing copy". The lead, who holds
-  that answer first hand, makes the one-line commit, as decision 6 planned.
+- The first fill (46426930440) ran on bffb51cb and uploads with 3 days.
+- One more `check_build=toolchain-cache` dispatch on a head with 90 renews that copy at 90 days, without the
+  snapshot server.
+- `os-image.yml:345`'s comment still says "three days while the owner decides". It is a bound file, so that comment
+  is fixed in the review-fix round with its rebind row.
 
 ## Done
 

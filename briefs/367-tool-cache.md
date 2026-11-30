@@ -252,3 +252,5 @@ except where this section says otherwise. BRIEF-REVIEW-1 said READY with one mus
    after the last change to either.
 10. **Builder:** a fresh Fable 5.2 agent, given this brief, the design and the review. It keeps `PROGRESS.md`
     current. If its context passes about 250k tokens, it stops at a clean commit with "left in order".
+11. **The owner's answer on retention (board T669, 2026-11-30): "Yes, standing copy".** The retention is 90 days, set by
+    the lead after the build step.
