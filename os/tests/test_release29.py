@@ -605,8 +605,10 @@ class ImageDiffTest(unittest.TestCase):
             ('old', 'usr/lib/sysusers.d/other.conf', 'g other 250\n', 'also claims'),
             ('new', 'etc/sysusers.d/other.conf', 'u! other -:250 "Other user"\n', 'also claims'),
             ('new', 'etc/sysusers.d/other.conf', 'm other aresos-tools\n', 'also claims'),
-            ('old', 'usr/lib/sysusers.d/other.conf', 'u other 250 "unclosed\n', 'No closing quotation'),
-            ('new', 'usr/lib/sysusers.d/other.conf', 'r aresos-tools 1-999\n', 'invalid sysusers action'),
+            ('old', 'usr/lib/sysusers.d/other.conf', 'u other 251 "unclosed\n', 'No closing quotation'),
+            ('new', 'usr/lib/sysusers.d/other.conf', 'r - 1-999\n', 'invalid sysusers action'),
+            ('new', 'usr/lib/sysusers.d/other.conf', 'u other /var/lib/other "Other"\n', 'unsupported sysusers UID/GID'),
+            ('new', 'usr/local/lib/sysusers.d/other.conf', 'g other 250\n', 'also claims'),
             ('new', 'etc/sysusers.d/aresos-tools.conf', '# override\n', 'overrides'),
         )
         for number, (side, rel, raw, reason) in enumerate(cases):
@@ -618,17 +620,6 @@ class ImageDiffTest(unittest.TestCase):
                 path.unlink()
                 if rel.startswith('etc/'):
                     path.parent.rmdir()
-
-    def test_control_leaves_unreadable_lines_without_the_account_or_id_to_the_runtime_proof(self):
-        # A range, a path-derived ID or another syntax this parser can't read is no claim on aresos-tools or 250 by
-        # itself. Dynamic allocation is proved on the booted image (release_checks.py), not here.
-        for number, raw in enumerate(('r - 1-999\n', 'u other /var/lib/other "Other"\n', 'u other 251 "unclosed\n',
-                                      'g other 2500\n', 'u other 1250 "Other user" /var/lib/other /usr/sbin/nologin\n')):
-            with self.subTest(raw=raw):
-                path = self.write('new', 'usr/lib/sysusers.d/other.conf', raw)
-                _, result = self.diff(f'sysusers-quiet-{number}')
-                self.assertFalse([problem for problem in result['problems'] if 'other.conf' in problem], result['problems'])
-                path.unlink()
 
     def test_control_rejects_colliding_or_wrong_rows_in_accounts_and_backups(self):
         cases = (
@@ -707,6 +698,19 @@ class ImageDiffTest(unittest.TestCase):
         (self.roots['new'] / other).chmod(0o755)
         _, result = self.diff('dnf-cache-other-repo')
         self.assertIn(other, result['unexplained'])
+        (self.roots['new'] / other).rmdir()
+        second = 'var/cache/libdnf5/@commandline-0123456789abcdef'
+        (self.roots['new'] / second / 'packages').mkdir(parents=True)
+        for path in (self.roots['new'] / second, self.roots['new'] / second / 'packages'):
+            path.chmod(0o755)
+        _, result = self.diff('dnf-cache-second-pair')
+        self.assertTrue({folder, second} <= set(result['unexplained']), result['unexplained'])
+        for path in (self.roots['new'] / second / 'packages', self.roots['new'] / second):
+            path.rmdir()
+        (self.roots['old'] / folder).mkdir()
+        (self.roots['old'] / folder).chmod(0o755)
+        _, result = self.diff('dnf-cache-lone-packages')
+        self.assertIn(folder + '/packages', result['unexplained'])
 
     def test_frame_rejects_missing_sprite_wrong_mode_and_reordered_mouse_bindings(self):
         frame = rd.FRAME_THEME_29 + '/menu-active.png'

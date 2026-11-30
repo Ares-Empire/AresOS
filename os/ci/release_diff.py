@@ -2101,9 +2101,6 @@ def plain_directory(value):
     return value is not None and value['kind'] == stat.S_IFDIR and root_owned(value, 0o755) and not value['xattrs']
 
 
-SYSUSERS_CONTROL_TOKEN = re.compile(r'aresos-tools|(?<![0-9])250(?![0-9])')
-
-
 def sysusers_lines(raw):
     if raw is None:
         raise ValueError('missing or not a regular file')
@@ -2577,10 +2574,14 @@ class Classifier29(Classifier28):
         if rel in GENERATED_29 and all(plain_file(value, mode) for value in (before, after)):
             return 'generated', GENERATED_29[rel]
         if before is None and DNF_COMMANDLINE_29.fullmatch(rel) and plain_directory(after):
-            # Exactly the two empty folders, nothing below them: a file in either stays unexplained.
-            inventory = self.policy['inventory']
-            below = {path for path in inventory if path.startswith(rel + '/')}
-            if below == (set() if rel.endswith('/packages') else {rel + '/packages'}):
+            # Exactly one new pair of empty folders, nothing below them (dry run 3's Codex review): a second
+            # command-line folder, a packages folder under an older one, or a file in either stays unexplained.
+            inventory, old = self.policy['inventory'], self.policy['old_inventory']
+            folder = rel.removesuffix('/packages')
+            folders = [path for path in inventory if path.startswith('var/cache/libdnf5/@commandline')]
+            if sorted(folders) == [folder, folder + '/packages'] \
+                    and folder not in old and folder + '/packages' not in old \
+                    and plain_directory(inventory[folder]) and plain_directory(inventory[folder + '/packages']):
                 return 'generated', DNF_COMMANDLINE_REASON_29
         return None
 
@@ -2596,7 +2597,8 @@ class Classifier29(Classifier28):
             yield (f'Control sysusers rule in {side}: {CONTROL_SYSUSERS} must be a plain root:root 0644 file '
                    'with exactly the reviewed aresos-tools UID/GID 250 declaration')
 
-        directories = ('usr/lib/sysusers.d', 'etc/sysusers.d')
+        # Every directory systemd-sysusers reads (sysusers.d(5)); /run and /usr/local are absent in R28 and R29.
+        directories = ('usr/lib/sysusers.d', 'usr/local/lib/sysusers.d', 'run/sysusers.d', 'etc/sysusers.d')
         for directory in directories:
             if directory in inventory and inventory[directory]['kind'] != stat.S_IFDIR:
                 yield f'Control sysusers rule in {side}: {directory} is not a directory'
@@ -2617,14 +2619,10 @@ class Classifier29(Classifier28):
                         if sysusers_claims_control(line):
                             yield f'Control sysusers rule in {side}: {rel}:{number} also claims aresos-tools or UID/GID 250'
                     except ValueError as error:
-                        # A line this parser can't read is a problem only when it names the account or the ID.
-                        # Ranges (r), path-derived and dynamic IDs in the base image's declarations are left to two
-                        # other proofs: every changed sysusers file must be explained by the diff like any other path,
-                        # and the release walks assert on the booted image that exactly aresos-tools holds UID and
-                        # GID 250 (release28_walk.py, control release_checks.py). Failing closed on standard Fedora
-                        # syntax would stop a release on files R28 shipped unchanged.
-                        if SYSUSERS_CONTROL_TOKEN.search(line):
-                            yield f'Control sysusers rule in {side}: {rel}:{number}: {error}'
+                        # Strict on purpose (dry run 3's reviews): a range, a path-derived ID, a specifier or an escape
+                        # this parser can't resolve could still land on 250. None of the 50 files R28 and R29 ship
+                        # hits this; image-checks.sh's full systemd-sysusers run and getent checks are the second proof.
+                        yield f'Control sysusers rule in {side}: {rel}:{number}: {error}'
             except (OSError, ValueError):
                 yield f'Control sysusers rule in {side}: {rel} is not a readable regular UTF-8 file'
 
