@@ -683,7 +683,8 @@ for key, action in actions.items():
     assert b'\0' + key.encode() + b'\0' in library, f'{key} is not a keysym name libxkbcommon knows'
     print(key, '->', binds[key])
 assert os.access('/usr/libexec/aresos-level', os.X_OK)
-assert binds['W-C-Escape'] == '/usr/bin/aresos-terminal --recovery'
+recovery = root.find(".//keybind[@key='W-C-Escape']")
+assert '/usr/bin/aresos-terminal --recovery' in [action.get('command') for action in recovery]
 PY
 for program in /usr/libexec/aresos-level /usr/libexec/aresos-settings /usr/libexec/aresos-indicator; do
     test "$(stat -c '%U:%G %a' "$program")" = 'root:root 755'
@@ -912,7 +913,7 @@ for directory in "$home_modules" "$home_package"; do
     test "$(LC_ALL=C stat -c '%F %U:%G %a' "$directory")" = 'directory root:root 755'
 done
 test "$(LC_ALL=C ls -A "$home_modules")" = aresos_home
-home_files=(__init__.py finder.py helper.py look.py paint.py pictures.py process.py surfaces.py town.py)
+home_files=(__init__.py finder.py helper.py look.py paint.py pictures.py process.py search.py surfaces.py town.py)
 test "$(LC_ALL=C ls -A "$home_package")" = "$(printf '%s\n' "${home_files[@]}")"
 for module in "${home_files[@]}"; do
     test "$(LC_ALL=C stat -c '%F %U:%G %a' "$home_package/$module")" = 'regular file root:root 644'
@@ -921,7 +922,7 @@ test ! -e /usr/libexec/__pycache__
 test ! -L /usr/libexec/__pycache__
 test "$(LC_ALL=C stat -c '%F %U:%G %a' "$home_entry")" = 'regular file root:root 755'
 test "$(LC_ALL=C stat -c '%F %U:%G %a' "$native_home_entry")" = 'regular file root:root 755'
-pass 'both home entries and the nine package files have the expected paths, ownership and modes, with no bytecode cache'
+pass 'both home entries and the ten package files have the expected paths, ownership and modes, with no bytecode cache'
 # Package 53f: the laptop home draws natively. Load the program's own load_gui() without a display, as the cover's
 # check does: GTK 4, Pango and Cairo as ares, with the Cairo renderer and no GPU device asked for.
 test -x /usr/libexec/aresos-laptop-home
@@ -981,14 +982,18 @@ assert gui.layer.get_major_version() >= 1
 package = Path('/usr/lib/aresos-home/aresos_home')
 loaded = {name: module for name, module in sys.modules.items()
           if name == 'aresos_home' or name.startswith('aresos_home.')}
-assert not ({'aresos_home.town', 'aresos_home.paint', 'aresos_home.finder'} & loaded.keys()), sorted(loaded)
+# Package 366: the search's model ranks with the finder; the town and its painter stay the laptop home's alone.
+expected = {'aresos_home', *(f'aresos_home.{name}'
+                            for name in ('finder', 'helper', 'look', 'pictures', 'process', 'search', 'surfaces'))}
+assert loaded.keys() == expected, sorted(loaded)
+assert not ({'aresos_home.town', 'aresos_home.paint'} & loaded.keys()), sorted(loaded)
 for name, module in loaded.items():
     assert Path(module.__file__).resolve().parent == package, (name, module.__file__)
 print('NATIVE_HOME_IMPORTS', *sorted(loaded))
 print('NATIVE_HOME_GTK', gui.Gtk.get_major_version(), gui.Gtk.get_minor_version(), 'cairo',
       'gtk4-layer-shell', gui.layer.get_major_version(), gui.layer.get_minor_version(), gui.layer.get_micro_version())
 NATIVE_HOME_IMPORTS
-pass 'the native home loads its own package, GTK 4 and Gtk4LayerShell as ares with the Cairo renderer'
+pass 'the native home loads its own package with the finder and the search but not the town, GTK 4 and Gtk4LayerShell as ares with the Cairo renderer'
 (
     cd /
     decoy=$(mktemp -d /tmp/laptop-home-decoy.XXXXXX)
@@ -1082,16 +1087,24 @@ for manifest in map(Path, sys.argv[1:]):
 DRIVER_MANIFESTS
 pass 'the Mesa EGL and Intel Vulkan manifests are package-owned and name libraries in the image'
 
-# Super+Ctrl+Escape opens the recovery terminal, then ends the cover through the supervisor (PLAN-GAP 2). The
+# Super+Ctrl+Escape kills the native home, opens the recovery terminal, then ends the cover through the supervisor. The
 # supervisor takes the command as ares; with no supervisor running here it says so and exits 1.
+# A lone left Super, on its release, asks the supervisor for the search (package 366); a lone right Super is unbound.
 python3 - <<'PY'
 import xml.etree.ElementTree as ET
 root = ET.parse('/usr/share/aresos/labwc/rc.xml').getroot()
 binds = [bind for bind in root.iter('keybind') if bind.get('key') == 'W-C-Escape']
 assert len(binds) == 1, binds
 actions = [(action.get('name'), action.get('command')) for action in binds[0]]
-assert actions == [('Execute', '/usr/bin/aresos-terminal --recovery'),
+assert actions == [('Execute', '/usr/bin/systemctl --user kill --signal=SIGKILL aresos-home.scope'),
+                   ('Execute', '/usr/bin/aresos-terminal --recovery'),
                    ('Execute', '/usr/libexec/aresos-desktop hide-cover')], actions
+supers = [bind for bind in root.iter('keybind') if bind.get('key') == 'Super_L']
+assert len(supers) == 1, supers
+assert supers[0].get('onRelease') == 'yes', supers[0].attrib
+actions = [(action.get('name'), action.get('command')) for action in supers[0]]
+assert actions == [('Execute', '/usr/libexec/aresos-desktop search')], actions
+assert not [bind for bind in root.iter('keybind') if bind.get('key') == 'Super_R']
 PY
 install -d -o ares -g ares -m 0700 /tmp/pkg23b-run
 hide_code=0
@@ -1100,7 +1113,7 @@ hide_answer=$(runuser -u ares -- env -i HOME=/tmp XDG_RUNTIME_DIR=/tmp/pkg23b-ru
 test "$hide_code" = 1
 grep -q 'supervisor is not running' <<<"$hide_answer"
 rm -rf /tmp/pkg23b-run
-pass 'Super+Ctrl+Escape opens the recovery terminal and then runs aresos-desktop hide-cover, which ares can run'
+pass 'Super+Ctrl+Escape opens the recovery terminal and then runs aresos-desktop hide-cover, which ares can run; a lone left Super runs aresos-desktop search on release'
 # Provisioning as ares from the image's real inputs: creates the instance,
 # changes nothing on a second run, and reports a changed instance.
 install -d -o ares -g ares -m 0700 /tmp/pkg23-home /tmp/pkg23-run

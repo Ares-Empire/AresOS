@@ -184,6 +184,39 @@ class OpenAppsTest(ViewBase):
         for conn in (mod, view, legacy, legacy_desktop):
             self.assertEqual(conn.events('screens'), [])
 
+    def test_search_view_examples_are_what_the_helper_sends_and_takes(self):
+        # Package 366, step 2a: the native search's examples, read by name.
+        helper = self.start()
+        home, reply = self.hello13(helper, view='home', capabilities=['search_view', 'view_alive', 'notices'])
+        self.assertTrue({'search_view', 'view_alive', 'notices'} <= set(reply['capabilities']))
+        helper.search()
+        self.assertEqual(home.events('search_requested'), [example('search-requested-event')])
+        focus = example('view-focus-search-request')
+        self.assertEqual(self.send(helper, home, focus), dict(protocol=WIRE, id=focus['id'], ok=True))
+        self.assertEqual((home.focused, home.focus_surface), (True, 'search'))
+        self.assertIsNone(helper.native_request)
+        beat = example('view-alive-request')
+        self.assertEqual(self.send(helper, home, beat), dict(protocol=WIRE, id=beat['id'], ok=True))
+        readme = (ROOT / 'mod/src/test/resources/shell-1.3/README.md').read_text()
+        for name in ('search-requested-event', 'view-focus-search-request', 'view-alive-request'):
+            self.assertIn(f'`{name}.json`', readme)
+
+    def test_notice_example_is_what_a_view_holding_notices_gets(self):
+        # Package 366, step 2b: the supervisor's notice, at once and held for a view that connects after it.
+        expected = example('notice-event')
+        for held in (False, True):
+            with self.subTest(held=held):
+                helper = self.start()
+                if held:
+                    helper.notice(expected['text'])
+                home, reply = self.hello13(helper, view='home', capabilities=['notices'])
+                self.assertIn('notices', reply['capabilities'])
+                if not held:
+                    helper.notice(expected['text'])
+                self.assertEqual(home.events('notice'), [expected])
+        readme = (ROOT / 'mod/src/test/resources/shell-1.3/README.md').read_text()
+        self.assertIn('`notice-event.json`', readme)
+
     def test_screens_matches_wire_example_and_sends_changes_since_hello(self):
         helper = self.start(tracked=True)
         windows = helper.windows

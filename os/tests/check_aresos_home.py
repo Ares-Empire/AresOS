@@ -12,11 +12,10 @@ import subprocess
 import sys
 import time
 
-from home_headless import HomeHeadless, PROGRAM, ROOT, session, wait_for
+from home_headless import HomeHeadless, PROGRAM, ROOT, rig_rc, session, wait_for
 from laptop_home_headless import scratch
 
 SHELL = ROOT / 'os/config/usr/libexec/aresos-shell'
-LABWC_CONFIG = ROOT / 'os/config/usr/share/aresos/labwc/rc.xml'
 EVIDENCE = ROOT / 'reviews/365-home-black/evidence'
 SIZE = (1920, 1080)
 BLACK = (13, 13, 16)
@@ -166,7 +165,8 @@ def main():
     with scratch() as directory:
         path = Path(directory)
         gui = HomeCheck(path, path / 'run/aresos/shell.sock')
-        shutil.copyfile(LABWC_CONFIG, gui.config / 'rc.xml')
+        # Every Execute a marker (B366): the image's rc.xml now holds the recovery key's systemctl kill.
+        (gui.config / 'rc.xml').write_text(rig_rc(path))
         (path / 'registry').mkdir()
         with gui:
             assert gui.process.wait(timeout=90) == 0, 'the isolated native-home check failed'

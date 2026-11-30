@@ -182,3 +182,35 @@ class LookKit:
             if not iterator.next_line():
                 break
         return widest
+
+
+# Look A's kit for the native search and its toast (package 366): the look pack's colours (COMPONENTS.md section 2),
+# its font, and its plate and slot cells (section 3) one character per pixel, '.' see-through. Private names only:
+# the old laptop home star-imports this module, and a new public name could shadow one of its own.
+_A_COLOURS = {
+    'outline': '#0d0d10', 'stone-950': '#121117', 'stone-900': '#1a181f', 'stone-800': '#221f28',
+    'stone-700': '#2b2832', 'stone-600': '#3a3644', 'stone-500': '#504b5c', 'stone-400': '#6c6779',
+    'ink': '#f3f1ea', 'ink-quiet': '#a6a39a', 'gold-300': '#edca77', 'gold-500': '#cfa24f',
+}
+_A_PIXELS = {'o': 'outline', 'x': 'stone-950', '9': 'stone-900', '7': 'stone-700', '5': 'stone-500'}
+# (cell, nine-slice inset): the corners are copied, the edges and the middle repeated, never stretched.
+_A_CELLS = {
+    'plate': (('.ooooooo.',
+               'o5555557o',
+               'o5777779o',
+               'o5777779o',
+               'o5777779o',
+               'o5777779o',
+               'o5777779o',
+               'o7999999o',
+               '.ooooooo.'), 3),
+    'slot': (('xxxxxx7',
+              'x999995',
+              'x999995',
+              'x999995',
+              'x999995',
+              'x999995',
+              '7555555'), 2),
+}
+# Jersey 10: 1400 font units per em, drawn in squares of 75; one square is one GUI unit, a capital is 10 units high.
+_A_FONT = ('Jersey 10', 1400 / 75, 10)

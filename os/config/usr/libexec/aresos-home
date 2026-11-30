@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""The desktop's native home, with a black background and a read-only helper view."""
+"""The desktop's native home: a black background, the search over the home output, and its toasts."""
 
 import sys
 
@@ -17,10 +17,12 @@ sys.path[:] = [MODULES, *(p for p in sys.path if p != MODULES)]
 
 from aresos_home.process import Allocator, take_token
 from aresos_home.helper import HomeView
-from aresos_home.surfaces import Picture
+from aresos_home.search import Search
+from aresos_home.surfaces import (Kit, Picture, SearchControl, SearchWindow, ToastControl, ToastWindow,
+                                  home_monitor)
 
 
-Gui = namedtuple('Gui', 'Gdk Gio GLib Gtk layer')
+Gui = namedtuple('Gui', 'Gdk Gio GLib Gtk Pango PangoCairo cairo layer')
 
 
 def load_gui():
@@ -33,13 +35,15 @@ def load_gui():
     os.environ.setdefault('GIO_USE_VFS', 'local')
     import gi
 
-    for name, version in (('Gtk', '4.0'), ('Gdk', '4.0'), ('Gtk4LayerShell', '1.0')):
+    for name, version in (('Gtk', '4.0'), ('Gdk', '4.0'), ('Pango', '1.0'), ('PangoCairo', '1.0'),
+                          ('Gtk4LayerShell', '1.0')):
         gi.require_version(name, version)
-    from gi.repository import Gdk, Gio, GLib, Gtk4LayerShell
+    from gi.repository import Gdk, Gio, GLib, Gtk4LayerShell, Pango, PangoCairo
+    import cairo
     Gdk.set_allowed_backends('wayland')
     from gi.repository import Gtk
 
-    return Gui(Gdk, Gio, GLib, Gtk, Gtk4LayerShell)
+    return Gui(Gdk, Gio, GLib, Gtk, Pango, PangoCairo, cairo, Gtk4LayerShell)
 
 
 def run(token):
@@ -67,8 +71,39 @@ def run(token):
     def activate(app):
         nonlocal helper
         app.hold()
+        GLib = gui.GLib
         picture = Picture(app, gui, display, allocator.trim)
-        helper = HomeView(socket_path, instance, token, picture.publish, gui.GLib.idle_add)
+        kit = Kit(gui, display)
+        monitors = display.get_monitors()
+        screens = None
+
+        def publish(message):
+            nonlocal screens
+            screens = message
+            picture.publish(message)
+
+        def home_output():
+            items = list(monitors)
+            index = home_monitor([monitor.get_connector() for monitor in items], screens)
+            return None if index is None else items[index]
+
+        def search_window(control):
+            monitor = home_output()
+            return None if monitor is None else SearchWindow(control, app, gui, kit, monitor)
+
+        def toast_window(text):
+            monitor = home_output()
+            return None if monitor is None else ToastWindow(app, gui, kit, monitor, text)
+
+        def schedule(callback, *args):
+            # Above redraws, so Super's request is not kept waiting behind a paint.
+            GLib.idle_add(callback, *args, priority=GLib.PRIORITY_DEFAULT)
+
+        toast = ToastControl(toast_window, GLib.timeout_add, GLib.source_remove)
+        search = SearchControl(None, Search(), search_window, GLib.timeout_add, GLib.source_remove, display.sync,
+                               toast.show)
+        helper = search.view = HomeView(socket_path, instance, token, publish, schedule, apps=search.catalogue,
+                                        search_requested=search.requested, notice=toast.show)
         helper.start()
 
     def quit_on_signal():

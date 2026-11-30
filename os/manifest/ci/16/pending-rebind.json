@@ -23,7 +23,10 @@
     "361 (the helper for the session) changes aresos-desktop; its new checkout bytes wait here for the next rehearsal (R30).",
     "365 (the native home with a black picture) changes aresos-desktop again on top of 361; its checkout bytes wait here for the next rehearsal (R30).",
     "367: the signed tool cache",
-    "367: review 1 fixes"
+    "367: review 1 fixes",
+    "366 step 1: Super's route and the recovery key's kill",
+    "366 step 2b: the beat's end and notices",
+    "366 step 5: the VM's Super check and the recovery key's wait"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -40,11 +43,11 @@
       "path": "os/ci/release28_walk.py"
     },
     {
-      "sha256": "b9af8f7a4fe4a43db15f2d27b181ed442a9f86a90b47c0577a6183efb48117c4",
+      "sha256": "01cf9b528c1bfecc2ad8380b9b09ce721af4e55a904d22582ce0fb3718a50e67",
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "33c4c436b847d7dd7e7e74182a7170c13fb4361d7a0d80c64ee11fef9207ce01",
+      "sha256": "c6979aad0515de088b719da16eb221c645629065257162571289f036a7fd6c9a",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {

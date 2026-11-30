@@ -29,9 +29,10 @@ home file path and a two-way SOCK_SEQPACKET status FD from its environment.
 Only a standalone helper takes its nonce and keep-foreground flag from its
 environment. A managed helper exits on status EOF or failure.
 The managed status socket carries one UTF-8 JSON state object per packet.
-  {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting"}
+  {"op": "state", "seq": 4, "launch": {"nonce": "...", "keep_foreground": true}, "world": "starting", "search": "view"}
 Packets are limited to 4096 bytes. The sequence is an integer from 1 to below
-2^53, the launch can be null, and world is starting, awake or off. A change
+2^53, the launch can be null, and world is starting, awake or off. The search
+field is world in IN_WORLD, none in STOPPING and view in the other states. A change
 sends a fresh sequence and the one-second beat repeats the current packet.
 An ack means the helper applied the state and is serving. Readiness requires
 an ack for the current nonce or a later state. Prism and the JVM gate proceed
@@ -80,6 +81,24 @@ the same facts to ~/.local/state/aresos/desktop-exit.json first. The owner's
 commands (`aresos-desktop status|retry|forget-hub|reset-instance`) use status,
 retry and forget_hub; `save`, `stop`, `restart`, `logout` and `use-home
 <folder>` (package 25, below) use the ops of the same names.
+Lone Super runs `aresos-desktop search`: a silent request with a one-second
+deadline. The supervisor sends SIGUSR1 only to its current live helper after
+that child's first state ack, in any supervisor state. The helper child ignores
+SIGUSR1 across exec until it installs its handler.
+
+The beat's end (package 366): the helper's ack may carry "home_silent": k, how
+many times the native search went silent while it held the keyboard. Read
+from the current helper's acks only, as an integer of at least 0 (anything
+else logs one line, and the ack's seq still counts), the highest value since
+that helper started. Each higher value is used once, at the ack that brings
+it: the supervisor ends the home it watches with SIGKILL through what it
+already holds, the launched home's Popen or the adopted home's pidfd, so the
+end lands in home_ended like every end, counted, with HOME_RESTART's waits.
+While a scope query, a scope kill or a rotation runs, or no home is watched,
+it only logs, and that value never ends a later home. No systemctl and no
+wait; in every state. Right after such an end it sends the helper a notice
+for the views on the status socket, {"op": "notice", "text": "..."}, best
+effort, with no seq and no ack. The supervisor sends only fixed texts.
 
 The lifecycle channel (package 25; OS-BASE B1, `save_world`): the game gets
 ARESOS_DESKTOP_LIFECYCLE=1, and its mod then connects to the same socket with
@@ -258,6 +277,8 @@ HOME_CONTROL_WAIT = 2.0
 HOME_SCOPE_WAIT = 10.0
 HOME_KILL_WAIT = 1.0
 HOME_QUERY_LIMIT = 4096
+# The notice the views get after the supervisor ended the native home for a silent search (package 366).
+HOME_SILENT_NOTICE = 'The search stopped responding, so it was restarted.'
 HOME_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
 # The game's memory, from package 41's measurements (reviews/41-home-memory/REPORT.md; brief 23d). The live heap
 # after GC was about 250 to 410 MiB, so a 1024 MiB ceiling leaves about 2.5 times it. MEMORY_HIGH is the game scope's
@@ -1618,6 +1639,8 @@ class Supervisor:
         self.view_token = None
         self.helper_snapshot = None
         self.helper_seq = self.nonce_seq = self.helper_acked = 0
+        # The highest home_silent the current helper has acked (package 366); start_helper resets it.
+        self.helper_silent = 0
         self.helper_sent = set()
         self.helper_started = self.helper_first_ack = self.helper_waiting = self.helper_beat_at = None
         self.helper_failures = []
@@ -2094,15 +2117,16 @@ class Supervisor:
 
     def helper_state(self):
         launch = self.launch
+        search = {IN_WORLD: 'world', STOPPING: 'none'}.get(self.state, 'view')
         if launch is None or launch.failed or (not launch.accepted and launch.prism_exit is not None):
-            return None, 'off'
+            return None, 'off', search
         if launch.jvm_pid is not None and launch.ready:
             world = 'awake'
         elif launch.accepted or self.state == STARTING:
             world = 'starting'
         else:
             world = 'off'
-        return dict(nonce=launch.nonce, keep_foreground=launch.automatic and not self.cover), world
+        return dict(nonce=launch.nonce, keep_foreground=launch.automatic and not self.cover), world, search
 
     def start_helper(self):
         self.helper_restart_at = None
@@ -2117,7 +2141,7 @@ class Supervisor:
             self.helper_failed(f'could not start ({type(error).__name__})')
             return
         self.helper_started = started
-        self.helper_acked = 0
+        self.helper_acked = self.helper_silent = 0
         self.helper_sent.clear()
         self.sync_helper(first=True)
 
@@ -2125,7 +2149,7 @@ class Supervisor:
         snapshot = self.helper_state()
         if not first and snapshot == self.helper_snapshot:
             return
-        launch, _ = snapshot
+        launch = snapshot[0]
         old_launch = self.helper_snapshot[0] if self.helper_snapshot is not None else None
         self.helper_seq += 1
         if self.helper_snapshot is None or (launch and launch['nonce']) != (old_launch and old_launch['nonce']):
@@ -2139,9 +2163,9 @@ class Supervisor:
         self.helper_beat_at = now + HELPER_BEAT
         if self.helper_waiting is None:
             self.helper_waiting = now
-        launch, world = self.helper_snapshot
+        launch, world, search = self.helper_snapshot
         seq = self.helper_seq
-        packet = json.dumps(dict(op='state', seq=seq, launch=launch, world=world)).encode('utf-8')
+        packet = json.dumps(dict(op='state', seq=seq, launch=launch, world=world, search=search)).encode('utf-8')
         # In the unit rig the recipient answers inline. In the loop ack handling is a separate socket event.
         already_sent = seq in self.helper_sent
         self.helper_sent.add(seq)
@@ -2159,6 +2183,18 @@ class Supervisor:
     def helper_has_nonce(self):
         return self.runner.helper_running() and self.nonce_seq > 0 and self.helper_acked >= self.nonce_seq
 
+    def request_search(self):
+        signalled = False
+        if self.helper_acked > 0:
+            # A stop and a search can arrive in the same event loop round, before tick sends the new state.
+            self.sync_helper()
+            signalled = self.runner.signal_helper_search()
+        if signalled:
+            LOG.info('search (Super): signalled the helper')
+        else:
+            LOG.info('search (Super): no live, acknowledged helper could be signalled')
+        return {'ok': True}
+
     def helper_ack(self, seq):
         if type(seq) is not int or seq not in self.helper_sent or not self.runner.helper_running():
             return
@@ -2166,6 +2202,49 @@ class Supervisor:
         self.helper_waiting = None
         if self.helper_first_ack is None:
             self.helper_first_ack = self.clock()
+
+    def helper_home_silent(self, value):
+        """The ack's home_silent (package 366): how many times the native search went silent while it held the
+        keyboard. Each higher value is used once, here: a value seen while the home could not be ended never ends a
+        later one, such as the fresh home after a rotation."""
+        if not self.runner.helper_running():
+            return
+        if type(value) is not int or value < 0:
+            LOG.warning('ignored a malformed home_silent from the app helper')
+            return
+        if value <= self.helper_silent:
+            return
+        self.helper_silent = value
+        self.end_silent_home()
+
+    def end_silent_home(self):
+        """End the home this supervisor watches, through what it already holds: never a second kill path. The end
+        then lands where every end lands (on_home_child, on_home_pidfd) and in home_ended. No systemctl, no wait."""
+        if self.home_step in ('query', 'kill'):
+            busy = f'a scope {self.home_step} runs'
+        elif self.home_rotating:
+            busy = 'a rotation runs'
+        elif self.home_child is None and self.home_pidfd is None:
+            busy = 'no home is watched'
+        else:
+            busy = None
+        if busy is not None:
+            LOG.warning('the native search went silent; the home is not ended (%s)', busy)
+            return
+        done = 'sent the native home SIGKILL'
+        try:
+            if self.home_child is not None:
+                # The launched home: systemd-run --scope and env exec it, so this Popen is the home itself.
+                self.home_child.kill()
+            else:
+                self.runner.signal_home(self.home_pidfd, signal.SIGKILL)
+        except ProcessLookupError:
+            done = 'the native home had ended already'  # Its end lands as every end does.
+        except HOME_ERRORS as error:
+            LOG.warning('the native search went silent; SIGKILL to the home failed (%s)', type(error).__name__)
+            return
+        LOG.warning('the native search went silent; %s', done)
+        self.runner.send_helper(json.dumps(dict(op='notice', text=HOME_SILENT_NOTICE)).encode('utf-8'))
 
     def helper_deadline(self):
         if self.helper_started is None:
@@ -2226,6 +2305,8 @@ class Supervisor:
             return
         if event == 'ack':
             self.helper_ack(status.get('seq'))
+            if 'home_silent' in status:
+                self.helper_home_silent(status['home_silent'])
             return
         launch = self.launch
         if launch is None or launch.jvm_pid is None or not self.helper_has_nonce():
@@ -4245,6 +4326,12 @@ class Runner:
         return self.helper is not None and self.helper.poll() is None
 
     def start_helper(self, instance, env):
+        install_parent_death = die_with_parent(os.getpid())
+
+        def prepare_child():
+            signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+            install_parent_death()
+
         parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         process = None
         try:
@@ -4252,7 +4339,7 @@ class Runner:
                 fd = child.fileno()
                 env = dict(env, ARESOS_DESKTOP_INSTANCE=instance, ARESOS_SHELL_STATUS_FD=str(fd))
                 process = subprocess.Popen([HELPER], env=env, pass_fds=(fd,), stdin=subprocess.DEVNULL,
-                                           preexec_fn=die_with_parent(os.getpid()))
+                                           preexec_fn=prepare_child)
             self.loop.watch_helper(process, parent)
         except OSError:
             if process is not None:
@@ -4263,6 +4350,15 @@ class Runner:
             parent.close()
             raise
         self.helper, self.helper_pipe = process, parent
+
+    def signal_helper_search(self):
+        if not self.helper_running():
+            return False
+        try:
+            self.helper.send_signal(signal.SIGUSR1)
+        except OSError:
+            return False
+        return True
 
     def send_helper(self, packet):
         if self.helper_pipe is None or not self.helper_running():
@@ -4957,6 +5053,8 @@ class Loop:
             return {'ok': ok, 'message': text}
         if op == 'hide_cover':
             return {'ok': True, 'message': supervisor.owner_hides_cover()}
+        if op == 'search':
+            return supervisor.request_search()
         return {'ok': False, 'error': 'unknown_operation', 'message': f'unknown op {op!r}'}
 
     # the lifecycle channel and saves (package 25, brief section 1)
@@ -5390,7 +5488,7 @@ def reset_instance(paths):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='aresos-desktop', description='AresOS desktop supervisor (package 23)')
     parser.add_argument('command', choices=['session', 'supervise', 'status', 'retry', 'forget-hub',
-                                            'reset-instance', 'explain', 'hide-cover', 'save', 'stop',
+                                            'reset-instance', 'explain', 'hide-cover', 'search', 'save', 'stop',
                                             'restart', 'logout', 'use-home'])
     parser.add_argument('folder', nargs='?',
                         help='use-home: the dated folder in ~/.local/share/aresos/worlds that becomes the home, '
@@ -5401,6 +5499,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (args.command == 'use-home') != (args.folder is not None):
         parser.error('use-home takes one folder name, and no other command takes one')
+    if args.command == 'search':
+        try:
+            request(Paths.from_environ(), {'op': 'search'}, timeout=1)
+        except (SystemExit, OSError, ValueError, RecursionError):
+            pass  # Best effort, including when the session has no runtime directory.
+        return 0
     paths = Paths.from_environ()
     if args.command == 'use-home':
         return use_home_command(paths, args.folder)

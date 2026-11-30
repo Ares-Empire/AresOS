@@ -21,6 +21,8 @@ import time
 import types
 import unittest
 
+from home_headless import rig_rc
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 COVER = ROOT / 'os/config/usr/libexec/aresos-cover'
 RC_XML = ROOT / 'os/config/usr/share/aresos/labwc/rc.xml'
@@ -146,8 +148,9 @@ class Headless(unittest.TestCase):
         runtime, config = self.root / 'run', self.root / 'config'
         runtime.mkdir(mode=0o700)
         config.mkdir()
-        # Only rc.xml: no autostart, so nothing but what a test starts runs in this compositor.
-        shutil.copy(RC_XML, config / 'rc.xml')
+        # Only rc.xml: no autostart, so nothing but what a test starts runs in this compositor. Its window rules as the
+        # image has them, every Execute a marker (B366): no copy may hold the recovery key's systemctl kill.
+        (config / 'rc.xml').write_text(rig_rc(self.root))
         # Never the session these tests run in: a clean environment and the headless backend.
         self.env = {'HOME': str(self.root), 'PATH': '/usr/bin:/bin', 'XDG_RUNTIME_DIR': str(runtime)}
         self.labwc = subprocess.Popen(['/usr/bin/labwc', '-C', str(config)],
