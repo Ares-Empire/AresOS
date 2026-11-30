@@ -158,10 +158,11 @@ entry there is the record of how it was.
    [Deskflow discards the first session, lines 293–335](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp#L293-L335) ·
    [Off teardown, lines 757–785](../../os/input-portal/src/portal.rs#L757-L785) ·
    [Release bindings, lines 19–27](../../os/config/usr/share/aresos/labwc/rc.xml#L19-L27)
-2. **The retry also starts without the clipboard, or Deskflow's retry flag is already set.** Input works, but
-   clipboard sharing between the Mac and laptop silently fails for that run. The owner can turn sharing Off and
-   On or reopen Deskflow. The loss is limited to clipboard availability. Deskflow sends Start without waiting
-   for the clipboard reply, then accepts a false grant once it has used its retry. The fix belongs upstream.
+2. **Two clipboard races in one guarded launch.** Each launch starts with fresh state and one retry. Deskflow
+   sends Start without waiting for the clipboard reply. If it loses the race twice during that launch, input
+   can still work while clipboard sharing between the Mac and laptop silently fails. The VM gate fails an
+   armed start without a clipboard grant. The owner can reopen Deskflow to get a fresh retry. The ordering
+   fix belongs upstream.
    [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
    [Deskflow startup, lines 597–623](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp#L597-L623) ·
    [Deskflow retry, lines 293–322](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp#L293-L322) ·
@@ -170,6 +171,8 @@ entry there is the record of how it was.
    ordinary login. The owner can see a start without clipboard sharing or an interrupted share. A lookup can
    refuse the clipboard call, and a frontend handoff can close a session. A restarted backend begins with
    an empty inventory and Deskflow reconnects after EIS disconnects. The effect is limited to loss of service.
+   Reopen Deskflow, or turn sharing Off and On and then reopen it from the hub. A leftover from a refused
+   `RequestClipboard` in the AresOS backend looks the same to the gate as one from the upstream race.
    [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
    [Backend sender check, lines 676–746](../../os/input-portal/src/portal.rs#L676-L746) ·
    [Portal frontend close, lines 193–211](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/xdp-session.c#L193-L211) ·

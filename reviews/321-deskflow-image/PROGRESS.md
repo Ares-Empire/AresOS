@@ -1136,6 +1136,30 @@ What the image gains or changes through this package, for `linux-aresos`'s relea
   (or `--enroll`) it pairs: a dialog shows the connecting peer's fingerprint and saves it only when the owner
   confirms. It makes a server certificate with `openssl` for a profile that has none, and keeps the core's IPC socket
   in its private runtime folder.
+- **Deskflow state in the Review 7 fix.** The same guard gives hub and login launches an empty, owner-only
+  `state/` directory (0700) in each private runtime profile as the core's `XDG_STATE_HOME`. The guard removes
+  the directory with the profile when the core exits normally. Each launch gets one fresh clipboard retry.
+  The saved pairing still comes from the config profile. Upstream puts the certificate setting and screen
+  names in that config and stores peer fingerprints under its `tls/` directory. AresOS InputCapture starts a
+  fresh prompt-free session and omits `restore_data`. The portal route for RemoteDesktop is `none`.
+  [Upstream settings and TLS paths](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/common/Settings.cpp#L429-L457) ·
+  [InputCapture Start response](../../os/input-portal/src/portal.rs#L2188-L2196) ·
+  [Portal routes](../../os/config/usr/share/xdg-desktop-portal/aresos-portals.conf)
+
+  | Deskflow 1.27.0 state key | Read and written by | Effect of a fresh state file |
+  | --- | --- | --- |
+  | `gui/windowGeometry` | `MainWindow` restores and saves the window bounds. | The GUI would use its default bounds. The guarded core opens no Deskflow GUI. |
+  | `client/xdpClipboardRetried` | `PortalRemoteDesktop` checks and sets the client's one-retry flag. | A new client could retry once. The guard runs only the server. |
+  | `client/xdpRestoreToken` | `PortalRemoteDesktop` saves the returned token and submits it on reconnect. It clears the token before retrying. | A client would need a fresh portal grant. The guarded server never uses this token. |
+  | `server/xdpClipboardRetried` | `PortalInputCapture` checks and sets the server's one-retry flag. `ServerConfigDialog` clears it when the clipboard option changes. | The server gets one retry for each launch. |
+  | `server/xdpRestoreToken` | `PortalInputCapture` saves a returned token, supplies it on reconnect and clears it before retrying. `ServerConfigDialog` clears it when the clipboard option changes. | A token from a backend offering persistence would be lost. The AresOS backend issues none and authorizes each fresh session. |
+
+  [Complete state key list](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/common/Settings.h#L381-L388) ·
+  [GUI reads and writes](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/gui/MainWindow.cpp) ·
+  [RemoteDesktop reads and writes](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalRemoteDesktop.cpp) ·
+  [InputCapture reads and writes](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp) ·
+  [Dialog reset](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/gui/dialogs/ServerConfigDialog.cpp#L76-L79)
+
 - **Input portal behaviour (review fixes):** the backend runs on the bus without a Wayland connection. Its worker
   connects only for an authorized session while sharing is On. The backend process exits at Off or when no
   session is left. A confirmed release leaves the guarded server available. The emergency fallback uses the
@@ -1217,19 +1241,40 @@ The OS lead raised the budget from 20 to 22 on 2026-11-30 at 19:52 CET, because 
 
 ### Recurrence round 1: the gate's two-session tolerance
 
-- The daily-use gate still accepts the original single-session shape. For two sessions it requires one armed
+- The inventory check still accepts the original single-session shape. For two sessions it requires one armed
   Deskflow session with a logged clipboard grant and one EIS handover, plus one disabled, noncapturing Deskflow
   session with zero barriers, no clipboard grant and no EIS handover. Both paths must belong to the same D-Bus
   sender, whose PID must match the sole guarded core. The diagnostics and daily result report each tolerated
   leftover path under `leftover_sessions_tolerated`, once per boot. See [RECURRENCE-1.md](RECURRENCE-1.md).
 - The backend and its pin `81bdc5c1abd1e97e1a02c1ec4edd4c37745c022e6670abce1d332508452b0fda` are unchanged.
-  The zero-session checks after Off and server stop, the crossing, clipboard, and release checks, and the
-  regular and custom session counts still use their original assertions.
+  Crossing and release checks that use `backend_session` and `captured()` allow the verified leftover and
+  require it to stay idle for the two-session inventory to match. Off and server stop still require zero
+  sessions. The clipboard transfer assertions and the regular and custom session counts still apply.
+- Review 7's fix requires a logged clipboard grant for the exact path in each daily `armed` check, including a
+  lone armed session. Each `armed` result includes `leftover` and `clipboard_retried`. Diagnostics and the
+  poweroff snapshot also include `clipboard_retried`, read from the sole core's `Deskflow.state`.
+  The flag is null when there is no sole core or the flag is missing or unreadable. The unit test reads the
+  shared snapshot directly, and the test module rejects unexpected host commands.
 - Ran `python3 -m unittest discover -s os/tests -p '<module>'` for each module in its own empty environment
   with a short temporary home and runtime directory. `test_deskflow_vm.py` ran 27 tests, `test_aresos_deskflow.py`
   ran 13, and `test_input_portal_layers.py` ran 3. All printed `OK`. The shape tests use run 24's actual
-  status and log lines and reject each out-of-shape case independently.
-- Next is a fresh Codex review that names the assertion change, then run 25 with `check_build=deskflow`.
+  status and log lines. The Review 7 fix runs each status rejection case in both line orders.
+- For the Review 7 fix, ran the same discovery command once per module with a canonical temporary directory
+  inside the worktree and an isolated environment. The VM test detects both mutations from the review.
+
+  | Module | Ran | Result |
+  | --- | ---: | --- |
+  | `test_deskflow_vm.py` | 28 | `OK` |
+  | `test_aresos_deskflow.py` | 14 | `OK` |
+  | `test_input_portal_layers.py` | 3 | `OK` |
+  | `test_everyday_account.py` | 37 | `OK`, with a Python `load_module` deprecation warning |
+  | `test_aresos_desktop.py` | 233 | `OK (skipped=1)`. The real JVM scope test needs a reachable user systemd manager. |
+
+  The first desktop run used a `/proc` alias for the temporary directory and reported five failures.
+  The Gradle wrapper and the desktop lock cleanup compare canonical paths. The canonical-path rerun passed.
+  Removing the live or leftover `enabled` check in memory made the `live disabled` or `leftover enabled`
+  subtest fail, respectively. `.work/` held no files over 500 MB.
+- Next is review of the fix, then run 25 with `check_build=deskflow`.
   The lead dispatches it within the budget of 25.
 
 ### Dispatch 15 evidence
