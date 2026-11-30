@@ -251,7 +251,7 @@
       "path": "os/ci/grub_bls.py"
     },
     {
-      "sha256": "bea00f4f18d13614ce916bb933dccb5388c9e734283cd0b4555901a593730541",
+      "sha256": "41077ecea36c8e90a367b0ec8ce31141012f17f4dceeafa3091585cf8b8ba763",
       "path": "os/ci/install-tools.sh"
     },
     {
@@ -407,7 +407,7 @@
       "path": "os/ci/toolchain.json"
     },
     {
-      "sha256": "ec35b1ccfdbf8205f2be8dfc1c729eac582375fab8898c1a0dd037edbb29aafa",
+      "sha256": "667a7e74876b607ac83cdbd9f954cd45418612dc4f000422c61b2c9f09fdb937",
       "path": "os/ci/toolchain_mirror.py"
     },
     {
