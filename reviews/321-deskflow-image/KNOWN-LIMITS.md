@@ -144,6 +144,49 @@ entry there is the record of how it was.
 - **Rust dependency notices are pending.** The backend's own MIT license ships. The exact notice and license
   texts for its linked Rust crates still need to be collected and reviewed before publication.
 
+## Upstream: Deskflow's two-session start (recurrence round 1)
+
+1. **The leftover idle session.** The owner can share input and clipboard through the live session. The VM gate
+   accepts a second entry only when both sessions are Deskflow's and their paths encode the same D-Bus sender,
+   which resolves to the sole guarded core. The live session must be enabled with barriers, the requested
+   capture state when specified, a logged clipboard grant and exactly one EIS handover. The leftover must be
+   disabled and idle with zero barriers, a logged false clipboard grant and zero EIS handovers. It cannot
+   capture or exchange clipboard data. Both release chords release across the whole backend. Off closes every
+   session and makes the backend exit. The idle entry can keep the Wayland worker alive after the live session
+   closes, until the idle entry closes or the backend sees Off.
+   [RECURRENCE-1.md, findings 1 and 3](RECURRENCE-1.md#findings) ·
+   [Deskflow discards the first session, lines 293–335](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp#L293-L335) ·
+   [Off teardown, lines 757–785](../../os/input-portal/src/portal.rs#L757-L785) ·
+   [Release bindings, lines 19–27](../../os/config/usr/share/aresos/labwc/rc.xml#L19-L27)
+2. **The retry also starts without the clipboard, or Deskflow's retry flag is already set.** Input works, but
+   clipboard sharing between the Mac and laptop silently fails for that run. The owner can turn sharing Off and
+   On or reopen Deskflow. The loss is limited to clipboard availability. Deskflow sends Start without waiting
+   for the clipboard reply, then accepts a false grant once it has used its retry. The fix belongs upstream.
+   [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
+   [Deskflow startup, lines 597–623](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp#L597-L623) ·
+   [Deskflow retry, lines 293–322](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/PortalInputCapture.cpp#L293-L322) ·
+   [libportal clipboard request, lines 123–140](https://github.com/flatpak/libportal/blob/0.10.0/libportal/clipboard.c#L123-L140)
+3. **A refused or slow sender lookup, or a frontend or backend restart during sharing.** These are rare at
+   ordinary login. The owner can see a start without clipboard sharing or an interrupted share. A lookup can
+   refuse the clipboard call, and a frontend handoff can close a session. A restarted backend begins with
+   an empty inventory and Deskflow reconnects after EIS disconnects. The effect is limited to loss of service.
+   [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
+   [Backend sender check, lines 676–746](../../os/input-portal/src/portal.rs#L676-L746) ·
+   [Portal frontend close, lines 193–211](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/xdp-session.c#L193-L211) ·
+   [Deskflow reconnect, lines 994–1011](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/EiComputer.cpp#L994-L1011)
+4. **A dead guard can leave a second core.** If the guard dies and the owner opens Deskflow again, the next
+   launch can replace the emergency process record while the first core still runs. Emergency release still
+   ends the current capture by releasing or killing the backend, but the unrecorded core can reconnect while
+   sharing is On. Both chords remain available, Super+Ctrl+Escape opens recovery, and switching Off closes
+   every session and blocks a reconnect from arming. This is a known limit for B321's merge only. Board T679
+   requires a fix before R30 is cut. Track every core in the process record or refuse a launch while an
+   unrecorded core lives.
+   [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
+   [Guard launch, lines 285–322](../../os/config/usr/libexec/aresos-deskflow#L285-L322) ·
+   [Emergency release, lines 142–159](../../os/input-portal/src/release.rs#L142-L159) and
+   [220–228](../../os/input-portal/src/release.rs#L220-L228) ·
+   [Deskflow reconnect, lines 994–1011](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/EiComputer.cpp#L994-L1011)
+
 ## Login, release and logging (step 4)
 
 - The autostart hook runs once at login. After switching On during a running login, open Deskflow from the

@@ -1215,6 +1215,23 @@ here too.
 
 The OS lead raised the budget from 20 to 22 on 2026-11-30 at 19:52 CET, because runs 19 and 20 failed on the infrastructure, not on B321. Its conditions: dispatch 21 and 22 only once a cache for this branch's `toolchain.json` holds all nine libraries (the refill above), on the final head, with one pending run at a time. If either run still says `route=network`, the lead stops and tells the OS lead before any further dispatch. Runs 21 and 22 both said `route=mirror`. After main was merged in, the OS lead raised the budget from 22 to 24 (2026-11-30 22:31 CET) and read the merge's `os/` delta clean. Run 23 is green; run 24 failed on the two-session race above, so B321 does not merge on it. The next step is a targeted look at why a `Start` can reach the backend without its `RequestClipboard`, then the OS lead's call on a fix or a known limit.
 
+### Recurrence round 1: the gate's two-session tolerance
+
+- The daily-use gate still accepts the original single-session shape. For two sessions it requires one armed
+  Deskflow session with a logged clipboard grant and one EIS handover, plus one disabled, noncapturing Deskflow
+  session with zero barriers, no clipboard grant and no EIS handover. Both paths must belong to the same D-Bus
+  sender, whose PID must match the sole guarded core. The diagnostics and daily result report each tolerated
+  leftover path under `leftover_sessions_tolerated`, once per boot. See [RECURRENCE-1.md](RECURRENCE-1.md).
+- The backend and its pin `81bdc5c1abd1e97e1a02c1ec4edd4c37745c022e6670abce1d332508452b0fda` are unchanged.
+  The zero-session checks after Off and server stop, the crossing, clipboard, and release checks, and the
+  regular and custom session counts still use their original assertions.
+- Ran `python3 -m unittest discover -s os/tests -p '<module>'` for each module in its own empty environment
+  with a short temporary home and runtime directory. `test_deskflow_vm.py` ran 27 tests, `test_aresos_deskflow.py`
+  ran 13, and `test_input_portal_layers.py` ran 3. All printed `OK`. The shape tests use run 24's actual
+  status and log lines and reject each out-of-shape case independently.
+- Next is a fresh Codex review that names the assertion change, then run 25 with `check_build=deskflow`.
+  The lead dispatches it within the budget of 25.
+
 ### Dispatch 15 evidence
 
 The installed backend matched `d0a7de0bf09f29b43a563bf3769c9e116f735a41bb8d3cfcdfdae8705cc08ab1`.
