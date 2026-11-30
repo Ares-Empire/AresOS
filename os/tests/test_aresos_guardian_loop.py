@@ -49,6 +49,11 @@ HARNESS = textwrap.dedent('''\
     desktop.HELPER, desktop.COVER, desktop.VIEW_COMMAND = config['helper'], config['cover'], [config['view']]
     desktop.SYSTEMD_INHIBIT = config['inhibit']  # always the stand-in: no test takes a real logind inhibitor
     desktop.SYSTEMCTL = config['systemctl']  # always the stand-in: no test asks the laptop's systemd about the guard
+    desktop.SYSTEMD_RUN = config['home-scope']
+    desktop.HOME_PROGRAM = config['home']
+    desktop.HOME_LAYER = config['missing-home-layer']
+    desktop.Runner.home_cgroup_root = config['cgroups']
+    desktop.Runner.home_cmdline = (b'/usr/bin/python3', os.fsencode(config['home']))
     desktop.prism_command = lambda lock, launch_id, world=None: (
         [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
     desktop.game_scope = lambda launch_id: []
@@ -312,8 +317,90 @@ SYSTEMCTL = textwrap.dedent('''\
     case "$1" in
         is-active) cat "$control/guard" 2>/dev/null || echo active ;;
         is-system-running) cat "$control/system" 2>/dev/null || echo running ;;
+        --user) exec "$(dirname "$0")/home-scope" "$@" ;;
     esac
 ''')
+
+# Both stand-ins use this private cgroup file. A fake kernel scope is reported as active only while its home lives.
+# The optional malformed membership has no real PIDs to signal. A held command waits in its own process.
+HOME_SCOPE = textwrap.dedent('''\
+    #!/usr/bin/python3
+    import json, os, select, sys, time
+    from pathlib import Path
+
+    config = json.loads(Path(__file__).with_name('config.json').read_text())
+    control = Path(config['control'])
+    group = '/aresos.slice/aresos-home.scope'
+    members = Path(config['cgroups'] + group) / 'cgroup.procs'
+    bad_scope = control / 'home-bad-scope'
+    step = {'show': 'query', 'kill': 'kill', '--scope': 'launch'}.get(sys.argv[2])
+    if not (control / 'home-enabled').exists():
+        if step == 'query':
+            print('ActiveState=inactive\\nControlGroup=')
+        sys.exit(int(step == 'launch'))
+
+    if step != 'launch' and 'ARESOS_VIEW_TOKEN' in os.environ:
+        (control / 'token-in-systemctl').touch()
+    if 'LD_PRELOAD' in os.environ:
+        (control / 'preload-in-home-command').touch()
+
+    hold = control / f'hold-home-{step}'
+    if step == 'kill':
+        bad_scope.unlink(missing_ok=True)
+    if hold.exists():
+        hold.unlink()
+        (control / f'held-home-{step}').write_text(f'{os.getpid()} {time.monotonic()}')
+        time.sleep(120)
+
+    def active():
+        if bad_scope.exists():
+            members.write_text('2147483646\\n2147483647\\n')
+            return True
+        try:
+            pid, = map(int, members.read_text().split())
+            fd = os.pidfd_open(pid)
+            try:
+                return not select.select([fd], [], [], 0)[0]
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError, ValueError):
+            return False
+
+    if step == 'query':
+        if active():
+            print(f'ActiveState=active\\nControlGroup={group}')
+        else:
+            print('ActiveState=inactive\\nControlGroup=')
+    elif step == 'launch':
+        if active():
+            sys.exit(1)
+        command = sys.argv[sys.argv.index('--') + 1:]
+        os.execv(command[0], command)
+''')
+
+HOME = textwrap.dedent('''\
+    #!/usr/bin/python3
+    import json, os, signal, sys, time
+    from pathlib import Path
+
+    config = json.loads(Path(__file__).with_name('config.json').read_text())
+    control = Path(config['control'])
+    pid = os.getpid()
+
+    def term(*args):
+        (control / f'home-term.{pid}').touch()
+        if not (control / 'home-ignore-term').exists():
+            sys.exit(0)
+
+    signal.signal(signal.SIGTERM, term)
+    members = Path(config['cgroups']) / 'aresos.slice/aresos-home.scope/cgroup.procs'
+    members.write_text(f'{pid}\\n')
+    with (control / 'home-starts').open('a') as output:
+        print(pid, time.monotonic(), file=output)
+    while True:
+        signal.pause()
+''')
+
 # A process named labwc that waits on its standard input, with the supervisor's runtime folder in its environment.
 LABWC = '#!/bin/sh\nread line\n'
 
@@ -326,14 +413,17 @@ class GuardianLoopTest(base.Base):
         self.control = self.root / 'control'
         self.bin.mkdir()
         self.control.mkdir()
+        self.cgroups = self.root / 'cgroups'
+        (self.cgroups / 'aresos.slice/aresos-home.scope').mkdir(parents=True)
         for name, text in (('prism', PRISM), ('java', GAME), ('helper', HELPER), ('cover', RECORDER),
-                           ('view', WINDOW), ('labwc', LABWC), ('inhibit', RECORDER), ('systemctl', SYSTEMCTL)):
+                           ('view', WINDOW), ('labwc', LABWC), ('inhibit', RECORDER), ('systemctl', SYSTEMCTL),
+                           ('home-scope', HOME_SCOPE), ('home', HOME)):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         (self.bin / 'harness.py').write_text(HARNESS)
         (self.bin / 'config.json').write_text(json.dumps({
             'wrapper': str(WRAPPER), 'java': str(self.bin / 'java'), 'instance': self.paths.instance('AresDesktop'),
-            'control': str(self.control)}))
+            'control': str(self.control), 'cgroups': str(self.cgroups)}))
         self.lock['java']['path'] = str(self.bin / 'java')
         pathlib.Path(self.paths.share, desktop.LOCK_NAME).write_text(json.dumps(self.lock))
         desktop.provision(self.paths, self.lock)
@@ -356,9 +446,10 @@ class GuardianLoopTest(base.Base):
         (self.bin / 'self').chmod(0o755)
         (self.root / 'harness.json').write_text(json.dumps({
             'desktop': str(SUPERVISOR), 'share': self.paths.share, 'numbers': numbers,
-            'control': str(self.control),
+            'control': str(self.control), 'cgroups': str(self.cgroups),
+            'missing-home-layer': str(self.root / 'missing-home-layer.so'),
             **{name: str(self.bin / name) for name in ('prism', 'helper', 'cover', 'view', 'self', 'inhibit',
-                                                        'systemctl')}}))
+                                                        'systemctl', 'home-scope', 'home')}}))
         self.output = open(self.root / 'supervisor.log', 'wb')
         environment = dict(item.split('=', 1) for item in self.environment)
         environment['LABWC_PID'] = str(self.labwc.pid)
@@ -371,8 +462,7 @@ class GuardianLoopTest(base.Base):
         # The game runs, its hello is accepted (a hello before jvm_started is refused and tried again), and the
         # helper has reported the hub ready.
         if wait:
-            self.wait(lambda: (lambda status: status.get('lifecycle') is True and status['state'] == 'IN_WORLD')(
-                self.status()))
+            self.wait(self.game_ready)
 
     def mine(self, pid):
         """Only a process whose own environment names this test's runtime folder is ever signalled."""
@@ -435,6 +525,10 @@ class GuardianLoopTest(base.Base):
 
     def status(self):
         return desktop.request(self.paths, {'op': 'status'}, timeout=5)
+
+    def game_ready(self, timeout=5):
+        status = desktop.request(self.paths, {'op': 'status'}, timeout=timeout)
+        return status.get('lifecycle') is True and status['state'] == 'IN_WORLD'
 
     def save(self, reason='manual', timeout=10):
         return desktop.request(self.paths, {'op': 'save', 'reason': reason}, timeout=timeout)
@@ -527,7 +621,131 @@ class GuardianLoopTest(base.Base):
             source.write(b'launch\n')
         return process
 
+    def native_homes(self):
+        try:
+            starts = (self.control / 'home-starts').read_text().splitlines()
+        except FileNotFoundError:
+            return []
+        return [(int(pid), float(at)) for pid, at in (line.split() for line in starts)]
+
+    def hold_native_home_command(self, step):
+        if step == 'kill':
+            (self.control / 'home-bad-scope').touch()
+        (self.control / f'hold-home-{step}').touch()
+
+    def check_held_native_home_step(self, step, restart):
+        (self.control / 'home-enabled').touch()
+        (self.control / 'prism-idle').touch()
+        # Give the ready checks a shorter budget than the command, then let its bound kill the command.
+        bound = 4.0
+        if not restart:
+            self.hold_native_home_command(step)
+        self.start(wait=False, HOME_RESTART=[0.15, 0.30, 0.60, 1.0],
+                   HOME_CONTROL_WAIT=bound, HOME_SCOPE_WAIT=bound)
+        if restart:
+            self.wait(self.native_homes)
+            pid, _ = self.native_homes()[0]
+            self.hold_native_home_command(step)
+            self.assertTrue(self.mine(pid))
+            os.kill(pid, signal.SIGKILL)
+        held = self.control / f'held-home-{step}'
+        self.wait(lambda: held.is_file() and len(held.read_text().split()) == 2)
+        pid, started = held.read_text().split()
+        self.assertTrue(self.mine(int(pid)))
+        status = desktop.request(self.paths, {'op': 'status'}, timeout=0.75)
+        self.assertTrue(status['ok'])
+        self.assertIsNone(status['jvm_pid'])
+        self.external_wrapper()
+        self.wait(lambda: self.game_ready(timeout=0.75), timeout=1.5)
+        self.assertEqual(desktop.request(self.paths, {'op': 'status'}, timeout=0.75)['jvm_pid'], self.game()[0])
+        self.assertTrue(self.mine(int(pid)), 'the game must be ready before the held command ends')
+        self.wait(lambda: not self.mine(int(pid)), timeout=bound + 1)
+        self.assertGreaterEqual(time.monotonic() - float(started), bound - 0.15)
+        reason = 'query timed out' if step == 'query' else (
+            'kill timed out' if step == 'kill' else 'scope start timed out')
+        self.wait(lambda: len(self.native_homes()) == (2 if restart else 1))
+        self.assertEqual(self.log().count(reason), 1)
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
+        for marker in ('preload-in-home-command', 'token-in-systemctl'):
+            self.assertFalse((self.control / marker).exists(), marker)
+
     # -- the tests
+
+    def test_held_initial_home_query_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('query', restart=False)
+
+    def test_held_initial_home_kill_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('kill', restart=False)
+
+    def test_held_initial_home_launch_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('launch', restart=False)
+
+    def test_held_home_restart_query_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('query', restart=True)
+
+    def test_held_home_restart_kill_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('kill', restart=True)
+
+    def test_held_home_restart_launch_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('launch', restart=True)
+
+    def test_the_native_home_restarts_after_two_seconds_with_only_standard_fds(self):
+        (self.control / 'home-enabled').touch()
+        self.start(HOME_SCOPE_WAIT=0.25)
+        self.wait(self.native_homes)
+        first, _ = self.native_homes()[0]
+        killed = time.monotonic()
+        self.assertTrue(self.mine(first))
+        os.kill(first, signal.SIGKILL)
+        self.wait(lambda: len(self.native_homes()) == 2, timeout=5)
+        second, started = self.native_homes()[1]
+        self.assertGreaterEqual(started - killed, 2.0)
+        self.assertNotEqual(first, second)
+        self.wait(lambda: sorted(os.listdir(f'/proc/{second}/fd')) == ['0', '1', '2'])
+        self.assertEqual(os.readlink(f'/proc/{second}/fd/0'), '/dev/null')
+        self.assertEqual(os.readlink(f'/proc/{second}/fd/1'), '/dev/null')
+        self.assertEqual(self.log().count('the native home ended'), 1)
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
+        self.process.terminate()
+        self.process.wait(5)
+        self.assertTrue(self.mine(second), 'closing the supervisor must leave the home running')
+
+    def test_a_replacement_adopts_the_native_home_then_rotates_it_for_a_changed_token(self):
+        (self.control / 'home-enabled').touch()
+        self.start(keeper=True, HOME_SCOPE_WAIT=0.25, HOME_KILL_WAIT=0.25)
+        self.wait(self.native_homes)
+        first, _ = self.native_homes()[0]
+
+        def supervisor_pid():
+            return int((self.control / 'supervisors').read_text().splitlines()[-1])
+
+        initial = supervisor_pid()
+        self.assertTrue(self.mine(initial))
+        os.kill(initial, signal.SIGKILL)
+        self.wait(lambda: supervisor_pid() != initial and 'adopted the native home scope' in self.log())
+        self.assertEqual(len(self.native_homes()), 1)
+        self.assertTrue(self.mine(first))
+
+        replacement = supervisor_pid()
+        self.assertTrue(self.mine(replacement))
+        os.kill(replacement, signal.SIGSTOP)
+        (self.control / 'home-ignore-term').touch()
+        current = self.runtime()
+        current['view_token'] = desktop.secrets.token_urlsafe(32)
+        self.credentials.add(current['view_token'])
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(current), 0o600)
+        os.kill(replacement, signal.SIGKILL)
+        self.wait(lambda: len(self.native_homes()) == 2)
+        second, _ = self.native_homes()[1]
+        self.assertFalse(self.mine(first))
+        self.assertTrue((self.control / f'home-term.{first}').exists())
+        self.assertTrue(self.mine(second))
+        initial_env = pathlib.Path(f'/proc/{second}/environ').read_bytes().split(b'\0')
+        self.assertTrue(f"ARESOS_VIEW_TOKEN={current['view_token']}".encode() in initial_env)
+        self.assertTrue(f"ARESOS_DESKTOP_INSTANCE={current['instance']}".encode() in initial_env)
+        self.assertFalse(any(field.startswith(b'ARESOS_LAUNCH_NONCE=') for field in initial_env))
+        self.assertIn('the native home ended for rotation; retry now', self.log())
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
 
     def test_the_keeper_drops_an_inherited_token_and_the_helper_gets_the_runtime_token(self):
         inherited = desktop.secrets.token_urlsafe(32)
@@ -892,7 +1110,7 @@ class GuardianLoopTest(base.Base):
         self.assertEqual((code, self.status()['reason'], self.games()), (0, 'guard', 0))
         (self.control / 'guard').write_text('active\n')
         self.assertEqual(self.command('retry')[0], 0)
-        self.wait(lambda: self.status()['state'] == 'IN_WORLD')
+        self.wait(self.game_ready)
         self.assertEqual(self.games(), 1)
         self.assertIn('the shutdown guard (aresos-guardian.service) is not active (inactive)', self.log())
 
