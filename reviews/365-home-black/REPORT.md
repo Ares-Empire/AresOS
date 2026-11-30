@@ -89,6 +89,8 @@ The lead watches both runs and records the results.
 
 ## JUDGMENT-CALL
 
+None for the owner. The calls below are recorded for later packages: the first and third follow the brief (the lead's decisions in `69a538ec` and the interim output rule of part A), and the second is a rendering detail with equal measurements.
+
 - The separate native entry keeps the picture free of the legacy town and finder. Reworking the laptop entry would have put its existing users and tests at risk. The two entries share their token and allocator logic, so the legacy entry and its helper app ID can retire together when packages 4 and 6 replace its UI.
 - The measurements tied for CSS and a drawing area. The package uses CSS for its flat fill and avoids a Python Cairo callback. A later picture style can change the rendering in `surfaces.py`.
 - This package follows the world's named output, then eDP, then the first named output. Choosing by screen size or lid state needs data this helper does not carry. Packages 23c and 3b2 can replace that interim rule. When the home lacks a match, it draws on the fallback panel to keep the screen filled at the cost of picture buffers.
@@ -109,7 +111,7 @@ The lead watches both runs and records the results.
 - **Read-only is a client convention.** The home sends only its hello. The shared session view token lets holders claim any view name, and authenticated views can send `open_app` and `view_focus`.
 - **An in-flight `systemd-run` can outlive the supervisor.** Its deadline ends with the supervisor. The replacement can adopt the resulting home, or the attempt exits if the unit name is taken.
 - **Rotation can race scope collection.** If the old scope still exists when the new attempt queries it, that attempt can count as an end and the picture can be absent for the two-second retry.
-- **A hung home can outlive labwc.** Its main loop misses the display loss. The next session can kill its stale scope after the process-age check, and ending the user manager also clears it.
+- **A hung home can outlive labwc.** Its main loop misses the display loss. The next session can kill its stale scope after the process-age check, and ending the user manager also clears it. A hung main loop also misses SIGTERM, so at shutdown the user manager waits its default stop timeout for `aresos-home.scope` before SIGKILL; the scope sets no `TimeoutStopSec`, because the brief fixes the command word for word (review 1, NIT 2). A later package can add `--property=TimeoutStopSec=5s`, as the game scope has. Rare and bounded.
 - **Adopted exit status is unknown.** A pidfd for a process that is not the supervisor's child gives no exit status. Its restart still follows the normal backoff.
 - **Unreadable initial environ triggers rotation.** After confirming the home is alive, the supervisor replaces it through its pidfd when it cannot read the token. This matches the brief and still replaces the home in the case flagged by `linux-aresos`.
 - **The native home adds a resting cost in every style.** It stays alive with no surface when the world is awake. The headless measurements above quantify the cost that HOME-OUTSIDE section 6 estimated at about 60 MiB.

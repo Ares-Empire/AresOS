@@ -85,6 +85,29 @@ def processes():
 
 
 DESKTOP_RUNTIME = pathlib.Path('/run/user/1001/aresos/desktop-runtime.json')
+ARES_STATE = pathlib.Path('/var/home/ares/.local/state/aresos')
+# Package 365, review 1: the home seen once must stay the same process this long, longer than the supervisor's first
+# 2 s restart wait, so a home that keeps failing in the image can't pass by being seen between two restarts.
+HOME_STEADY = 5.0
+
+
+def process_identity(pid):
+    """(command line, start time in clock ticks) of a live process, or None once it is gone."""
+    try:
+        cmdline = pathlib.Path(f'/proc/{pid}/cmdline').read_bytes()
+        started = pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+    return cmdline, started
+
+
+def logged(name, *parts):
+    """How many lines of the everyday account's AresOS log `name` hold all of `parts`."""
+    try:
+        text = (ARES_STATE / name).read_text(errors='replace')
+    except FileNotFoundError:
+        return 0
+    return sum(all(part in line for part in parts) for line in text.splitlines())
 
 
 def read_desktop_runtime():
@@ -156,6 +179,11 @@ def desktop_session():
         assert remaining > 0, ('expected one native home as uid 1001 in aresos-home.scope', process_commands(home))
         time.sleep(min(1, remaining))
 
+    home_seen = time.monotonic()
+    home_identity = process_identity(home[0]['pid'])
+    home_ends = logged('desktop.log', 'the native home ', '; retry in ')
+    home_refusals = logged('shell.log', 'refused a view hello')
+
     prism = prism_processes(rows)
     ours = [r for r in rows if any(name in ' '.join(r['cmdline'][:2]) for name in
                                    ('aresos-desktop', 'aresos-shell', 'aresos-home', 'prismlauncher'))
@@ -199,6 +227,13 @@ def desktop_session():
     checked_excerpt('prism_log', prism_log, credentials)
     assert 'Updates Enabled            : No' in prism_log
     assert 'ID of instance to launch   : "AresDesktop"' in prism_log, prism_log[:3000]
+    # The home must still be the same process after HOME_STEADY, with no end logged by the supervisor and no view
+    # hello refused by the helper since it was seen (review 1, SHOULD-FIX 1).
+    time.sleep(max(0.0, home_seen + HOME_STEADY - time.monotonic()))
+    assert home_identity is not None and process_identity(home[0]['pid']) == home_identity, (
+        'the native home did not stay up', process_commands(home))
+    assert logged('desktop.log', 'the native home ', '; retry in ') == home_ends, 'the supervisor logged a home end'
+    assert logged('shell.log', 'refused a view hello') == home_refusals, 'the helper refused a view hello'
     supervisor_log = pathlib.Path('/var/home/ares/.local/state/aresos/desktop.log').read_text(errors='replace')
     checked_excerpt('supervisor_log', supervisor_log, credentials)
     return dict(state=state, runtime={k: v for k, v in runtime.items() if k not in ('nonce', 'view_token')}, links=links,

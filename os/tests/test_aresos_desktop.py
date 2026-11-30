@@ -2982,6 +2982,14 @@ class NativeHomeTest(Base):
     def assert_no_due(self, sup):
         self.assertNotIn(sup.home_attempt, [action for _, action in sup.pending()])
 
+    def retries_logged(self):
+        """(home ends logged with a retry, home ends logged with the retry held) since the log mock was reset."""
+        promised = sum(call.args[0].startswith('the native home ') and '; retry in ' in call.args[0]
+                       for call in self.log.warning.call_args_list)
+        held = sum(call.args[0].endswith('; no retry while the session stops or ends')
+                   for call in self.log.info.call_args_list)
+        return promised, held
+
     def assert_logs_clean(self, sup):
         logs = str(self.log.mock_calls)
         nonce = sup.launch.nonce if sup.launch is not None else None
@@ -3125,7 +3133,10 @@ class NativeHomeTest(Base):
             sup.request_stop('stop', replies.append)
             sup.tick()
             self.assertEqual(sup.state, desktop.STOPPING)
+            self.log.reset_mock()
             self.answer(sup, 1)
+            # Review 1, NIT 1: no retry is promised while the gate holds it.
+            self.assertEqual(self.retries_logged(), (0, 1))
             due = sup.home_due
             for _ in range(3):
                 self.advance(2)
@@ -3136,7 +3147,9 @@ class NativeHomeTest(Base):
         self.assertEqual((sup.state, sup.reason), (desktop.RECOVERY, 'quit'))
         self.assertEqual(self.steps(), ['query', 'launch', 'query'])
         self.answer(sup)
+        self.log.reset_mock()
         self.answer(sup, 1)
+        self.assertEqual(self.retries_logged(), (1, 0))
         self.advance(10)
         sup.tick()
         self.assertEqual(self.steps()[-2:], ['launch', 'query'])

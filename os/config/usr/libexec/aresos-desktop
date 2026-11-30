@@ -2709,7 +2709,11 @@ class Supervisor:
         delay = HOME_RESTART[min(self.home_ends, len(HOME_RESTART) - 1)]
         self.home_ends += 1
         self.home_due = now + delay
-        LOG.warning('the native home %s; retry in %g s', reason, delay)
+        if self.home_wanted():
+            LOG.warning('the native home %s; retry in %g s', reason, delay)
+        else:
+            # pending() holds the retry until the gate opens again (review 1, NIT 1).
+            LOG.info('the native home %s; no retry while the session stops or ends', reason)
 
     def on_home_child(self, child, code):
         if child is not self.home_child:
