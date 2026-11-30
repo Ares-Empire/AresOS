@@ -131,7 +131,7 @@ def probe(path):
     return program.run(token)
 
 
-def session(path):
+def session(path, check=None):
     """Keep labwc and the home as separate children so we can observe either one's exit."""
     running = True
 
@@ -142,8 +142,8 @@ def session(path):
     signal.signal(signal.SIGTERM, stop)
     children = []
 
-    def spawn(command, env):
-        child = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL)
+    def spawn(command, env, **options):
+        child = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, **options)
         children.append(child)
         return child
 
@@ -155,6 +155,8 @@ def session(path):
         subprocess.run(['/usr/bin/wlr-randr', '--output', 'HEADLESS-1', '--custom-mode', '1920x1080'],
                        env=env, check=True, timeout=5)
         write(path, 'parent', {'pid': os.getpid(), 'display': str(display)})
+        if check is not None:
+            return check(env, spawn)
         home = None
         while running:
             request = path / 'request.json'
