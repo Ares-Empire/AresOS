@@ -23,7 +23,9 @@ config=os/ci/toolchain.json
 
 # Only the fill job sets ARESOS_APT_PATIENCE (minutes): a failed fetch from the snapshot server is then
 # tried again until that time is up, and every install downloads first, so no dpkg call is repeated.
-# apt keeps the files it has, resumes partial ones and verifies them all.
+# apt keeps the files it has, resumes partial ones and verifies them all. Twenty tries bound a failure
+# that is not the server's: it comes back at once every time, while one try against a slow server
+# already holds apt's own retries for every file.
 deadline=
 if [[ -n ${ARESOS_APT_PATIENCE:-} ]]; then
     if [[ ! $ARESOS_APT_PATIENCE =~ ^[0-9]+$ ]]; then echo 'ARESOS_APT_PATIENCE must be a number' >&2; exit 2; fi
@@ -31,8 +33,10 @@ if [[ -n ${ARESOS_APT_PATIENCE:-} ]]; then
 fi
 
 patient() {
+    local attempt=1
     until "$@"; do
-        if [[ -z $deadline || $(date +%s) -ge $deadline ]]; then return 1; fi
+        if [[ -z $deadline || $(date +%s) -ge $deadline || $attempt -ge 20 ]]; then return 1; fi
+        attempt=$((attempt + 1))
         echo 'A fetch from the snapshot server failed; trying again in 30 seconds'
         sleep 30
     done
@@ -57,13 +61,13 @@ prepare() {
     retries=${ARESOS_APT_RETRIES:-3}
     if [[ ! $retries =~ ^[0-9]+$ ]]; then echo 'ARESOS_APT_RETRIES must be a number' >&2; exit 2; fi
     # Isolate apt from the runner's mutable Ubuntu and third-party repositories: the sources, the
-    # preferences, the lists and the package cache are ours, and phased updates always count, whatever a
-    # later runner image configures.
+    # preferences, the lists and the package cache are ours. Phased updates always count and the lists
+    # stay uncompressed (the fill copies them into the mirror), whatever a later runner image configures.
     options=(-o Acquire::Retries="$retries" -o "Dir::Etc::sourcelist=$state/sources.list" -o Dir::Etc::sourceparts=-
              -o "Dir::State::lists=$state/lists" -o "Dir::Etc::preferences=$state/preferences"
              -o Dir::Etc::preferencesparts=- -o "Dir::Cache=$state/cache/"
              -o "Dir::Cache::archives=$state/cache/archives/" -o APT::Keep-Downloaded-Packages=true
-             -o APT::Get::Always-Include-Phased-Updates=true)
+             -o APT::Get::Always-Include-Phased-Updates=true -o Acquire::GzipIndexes=false)
     if [[ -n ${ARESOS_APT_TIMEOUT:-} ]]; then
         if [[ ! $ARESOS_APT_TIMEOUT =~ ^[0-9]+$ ]]; then echo 'ARESOS_APT_TIMEOUT must be a number' >&2; exit 2; fi
         options+=(-o Acquire::http::Timeout="$ARESOS_APT_TIMEOUT" -o Acquire::https::Timeout="$ARESOS_APT_TIMEOUT")

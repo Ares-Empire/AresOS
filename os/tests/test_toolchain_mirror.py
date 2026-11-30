@@ -789,6 +789,18 @@ class RouteTest(StandIns):
         self.assertEqual(installs, [True, False] * 4)
         self.assertNotEqual(self.install(ARESOS_TOOLCHAIN_ROUTE='mirror')[0].returncode, 0)
 
+    def test_patience_repeats_a_failed_fetch_but_not_for_ever_and_only_for_the_fill_job(self):
+        script = ('source os/ci/install-tools.sh; sleep() { :; }; tries=0; fetch() { tries=$((tries + 1)); [[ $tries -ge $1 ]]; }; '
+                  'patient fetch "$1" && echo "fetched after $tries" || echo "gave up after $tries"')
+        run = lambda succeeds_at, **environment: subprocess.run(
+            ['bash', '-c', script, 'bash', str(succeeds_at)], cwd=self.work, capture_output=True, text=True,
+            env={**{key: value for key, value in os.environ.items() if not key.startswith('ARESOS_')}, **environment}).stdout.split('\n')[-2]
+        self.assertEqual(run(3, ARESOS_APT_PATIENCE='5'), 'fetched after 3')
+        self.assertEqual(run(99, ARESOS_APT_PATIENCE='5'), 'gave up after 20')
+        self.assertEqual(run(3, ARESOS_APT_PATIENCE='0'), 'gave up after 1')
+        self.assertEqual(run(3), 'gave up after 1')
+        self.assertEqual(run(1), 'fetched after 1')
+
 
 class FillScriptTest(StandIns):
     """toolchain-fill.sh end to end with the stand-ins: learn, build, prove, refuse damaged copies, pack, renew."""
