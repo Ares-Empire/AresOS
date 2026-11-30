@@ -1698,3 +1698,114 @@ modules ran on the committed state.
 - **Checks 8** ([run 46328720082](https://github.com/Ares-Empire/AresOS/actions/runs/46328720082) on `926dc459`) PASSED, with the full model.
 - **Baseline preflight 5** ([run 46332468136](https://github.com/Ares-Empire/AresOS/actions/runs/46332468136) on `926dc459`) FAILED on runner timing, not on R29's code. During the stock install, the live ISO guest didn't show `login:` within 360 s (`two_disk_vm.py:179`), and the cleanup's shutdown then timed out. The guest's console shows boot stalled for about 357 s before the first message after the initrd. It reached `localhost-live login:` at 361 s. The same message came at 21.8 s in the passing run 46306373733, with the same `-accel kvm -cpu host`. No R29 change touches the live ISO boot. Checks 8 → 9 and release-29-baseline 5 → 6, because the cap commit is a new head that needs same-head checks before the baseline. The minute cap rises from 1405 to 1480: 852 spent plus 100 + 345 + 180 reserved. Both publish caps stay 0.
 
+
+## Step 7c: the B367 port
+
+The R29 cut now fetches the signed tool mirror immediately before installing pinned tools in
+all ten consumer jobs. The fetch step is byte-for-byte from B367 at `4f0532c2`.
+It gets the job token for the five-minute, best-effort artifact lookup. The install step
+verifies the three pinned InRelease hashes and uses apt's Ubuntu keyring and hash chain.
+The artifact name is
+`toolchain-mirror-v2-a6b1d2aa456ec2bb65930b3d60dd42a3b1181731d6f25e705b8f96c98b7a6d4a`.
+The ten fetch steps are the entire workflow diff.
+
+- Copied `os/ci/install-tools.sh`, `toolchain_mirror.py`, `toolchain.json` and
+  `toolchain-fill.sh` byte for byte from `4f0532c2`. The local tests need
+  `toolchain-fill.sh` for the fill, renewal and proof cases with stand-ins.
+  The consumer install uses `toolchain_mirror.py` directly.
+- Ported `test_toolchain_mirror.py` from the same commit. Its workflow checks
+  cover all ten R29 consumers and require the cut to have no fill mode, fill
+  job, mirror upload or renewal workflow. It still tests renewal artifacts
+  as valid fetch candidates and keeps the standalone fill-script tests.
+- Ported B367's API audit, R27 apt-option check and R28 token-scope check.
+  R29's release-job test counts the fetch step, checks its scoped token and
+  tests the dry-run and publish jobs for step equality after their original
+  authorization, publication and evidence differences are accounted for.
+
+### Bindings and allowances
+
+The historical baseline now binds both new scripts, for 75 inputs. The
+synthetic host walk passed with 322 sources. Its receipt was regenerated
+and all rows match the checkout. The existing probe diagnostics were
+restored after the walk because the synthetic Chrome ID varies per run.
+
+`python3 reviews/27-first-update-release/rebind.py pending '331 step 7c: B367 tool mirror port'`
+printed `pending: 26 bound files differ from the active bindings, 0 removed`.
+An independent check matched all 26 rows. This step added the
+`os/tests/test_ci_api_permissions.py` row and refreshed the
+`.github/workflows/os-image.yml` and `os/ci/rehearsal-packages.json` rows.
+[Pending rebind](../../os/manifest/ci/16/pending-rebind.json)
+
+The final caps commit raises checks from 9 to 11, baseline preflights from
+6 to 7, the minute cap from 1,480 to 1,680, and dry runs from 2 to 3 in both
+the caps file and the ledger's `initial_dispatch_limits`. Both publish
+caps are 0. The guard reads the numeric limits directly. The ledger's
+budget note records the lead's reason for the spare dry run. The same
+commit carries the generated binding rows for the ledger and the updated
+limit assertion.
+
+### Local verification
+
+Each module ran separately with `python3 -B -m unittest discover -s os/tests -p '<module>.py'`
+under Python 3.14.8. The module list includes the named checks and the readers located
+with `rg -l` across the OS tests.
+
+| Module | Tests | Result |
+| --- | ---: | --- |
+| `test_toolchain_mirror` | 41 | `OK` |
+| `test_release27` | 41 | `OK` |
+| `test_release28` | 94 | `OK` |
+| `test_release29` | 40 | `OK` |
+| `test_release29_workflow` | 31 | `OK` |
+| `test_release29_rehearsal` | 29 | `OK` |
+| `test_r29_image` | 10 | `OK` |
+| `test_ci_api_permissions` | 4 | `OK` |
+| `test_aresos_desktop` | 189 | `OK (skipped=1)` |
+| `test_aresos_level` | 25 | `OK` |
+| `test_bench_dispatch` | 7 | `OK` |
+| `test_bench_release_layers` | 3 | `OK` |
+| `test_build_tools` | 6 | `OK` |
+| `test_checkout_sources` | 10 | `OK` |
+| `test_ci_step_environment` | 4 | `OK` |
+| `test_installer_webui` | 9 | `OK` |
+| `test_owner_capabilities` | 6 | `OK` |
+| `test_owner_devices_native` | 14 | `OK` |
+| `test_owner_guard` | 12 | `OK` |
+| `test_owner_login` | 18 | `OK` |
+| `test_owner_staged_release` | 7 | `OK` |
+| `test_owner_walk` | 40 | `OK` |
+| `test_probe_native` | 4 | `OK` |
+| `test_rehearsal_auth` | 9 | `OK` |
+| `test_rehearsal_budget` | 6 | `OK` |
+| `test_release28_control` | 15 | `OK` |
+| `test_release28_rehearsal` | 44 | `OK` |
+| `test_release_squash_binding` | 7 | `OK` |
+| `test_tools_local_wiring` | 42 | `OK` |
+| `test_ways_back_model` | 26 | `OK` |
+| `test_ways_back_probe` | 57 | `OK` |
+| `test_job_accounting` | 11 | `OK` |
+| `test_keyboard_release` | 5 | `OK` |
+| `test_organization_budget` | 19 | `OK` |
+| `test_owner_step_limits` | 4 | `OK` |
+| `test_rehearsal_history` | 9 | `OK` |
+| `test_rehearsal_retry` | 7 | `OK` |
+
+Total across 37 modules was 905 tests with 1 skip.
+
+The first `test_ways_back_model` run exhausted the full model at 967,215
+states and 26,519,328 edges. It reported one failure in the separate Git
+discovery case because its scratch repo lived inside this worktree. Once
+that fixture renamed its own `.git`, Git discovered the parent worktree.
+The 26-test rerun above set `GIT_CEILING_DIRECTORIES="$TMPDIR"` and used
+`ARESOS_MODEL_SCOPE=slice`, the hosted regression setting.
+
+`bash -n` passed for both ported shell scripts and all 137 workflow run
+steps with Actions expressions replaced. PyYAML parsed `os-image.yml`.
+The four toolchain files match `4f0532c2` byte for byte. Removing the ten
+exact fetch steps from the workflow recovered the original workflow bytes.
+`git diff --check` and the manual privacy scan of the added lines passed.
+There were no files over 500 MB in `.work/`.
+
+Hosted artifact lookup, apt installation and baseline preflight remain for
+the lead's hosted runs. The local toolchain tests use stand-ins.
+B367b remains a separate follow-up.
