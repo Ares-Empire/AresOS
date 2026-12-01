@@ -2378,3 +2378,106 @@ be observed.
   `minute_cap` 3345 → 3970. The probe files are bound baseline inputs, so baseline 11 comes first. Publish caps
   stay 0.
 - **Order, one head:** `checks_only=true full_model=true` → baseline 11 → `check-receipt` → `rehearsal=release-29`.
+
+## Rehearsal 2 failed: the Terminal's login uid
+
+**Run and stop.** The second qualifying `release-29` run on `f119537b` passed R28's `at check`. It then stopped
+while staging the candidate from R28: `release29_walk.py:669 rehearsal → :472 stage_candidate → :372 install →
+:350 routine('r29-tools','announced') → tools_local.py:520 result`, `STOP: the caller is not ares in his session`.
+The tools themselves verified and installed. The recorded caller (`.work/331-rehearsal-46692312313/two-disk/r29-tools-caller.json`)
+had uid 1001 and login uid `"1000"`, Wayland and `/run/user/1001`, and no terminal.
+[Run 46692312313](https://github.com/Ares-Empire/AresOS/actions/runs/46692312313)
+
+**Cause.** The caller is typed into a foot of ares and inherits that foot's audit login uid. In the R29 walk the
+only foot was the one `open_terminal()` started with `runuser -u ares` from the serial root shell. That shell
+logged in as ares-recovery (uid 1000) and keeps login uid 1000 through sudo and runuser. On the laptop's live R28
+(read-only, 2026-12-01) labwc, both `aresos-desktop` processes and the app helper `aresos-shell` have login uid 1001
+and audit session 1, in `session-1.scope`. The owner's Terminal, opened from the hub, has login uid 1001, audit
+session 1 and `user@1001.service/app.slice/app-aresos-terminal-<16 hex>.scope`, and so has its child. The
+supervisor, the helper and that Terminal hold equal `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`. A
+`systemd-run --user` unit gets login uid 1001 but the user manager's audit session and a `run-*.service` cgroup
+(the lead's live check), so it is not the owner's route either.
+
+**Fix: the hub's own launch path.** R28's and R29's app helper (`aresos-shell`, at 28.json's `source_commit`
+`7d5fbbf2` and in `os/config`) starts an app for the desktop's `open_app` with `systemd-run --user --scope
+--slice=app.slice --unit=app-aresos-<id>-<launch>.scope` from the helper itself, in the home folder. The helper is
+a child of the supervisor in his greetd session. No mod runs in the VM, so the walk stands in for it on the
+helper's socket. As ares (the helper checks only the peer uid), it sends hello with protocol 1.0 and the desktop
+instance and launch nonce read as root from the helper's environment (on stdin, never in argv or evidence), then
+`open_app terminal`. 1.0 keeps the helper's window tracking as it was; the launch code is the same for every
+minor. `open_terminal` keeps tty1, the app's argv and `working_directory`, no earlier foot, one surviving foot,
+exactly one Bash child with cwd = home and the bounded waits. It adds: exactly one helper, no running game
+(the walk never takes over a live desktop connection), the request id per attempt, and the route in the probe
+output. The host then requires foot and its shell to have login uid 1001, labwc's audit session (labwc and the
+supervisor must agree), the cgroup `…/user@1001.service/app.slice/app-aresos-terminal-<launch_id>.scope` from the
+helper's reply, and the supervisor's three session variables. The helper sends foot's output to /dev/null, so
+an early exit can no longer be told from rehearsal 7's late monitor; any early exit is tried again within the
+same five launches. A replaced or second foot still stops at once.
+`tools_local.CALLER` now also records its audit session, cgroup and the three variables. `CandidateWalk.routine`
+checks them after each result (`probes.caller_in_session`): the one foot must be in an app-aresos-terminal scope
+in his session, and the caller must share its login uid, audit session, cgroup and environment.
+
+**Scan: what the R29 walk starts from the serial root shell** (from the R28 boot on; route now taken).
+
+| Step | Route | Relies on |
+| --- | --- | --- |
+| Terminal open (release-28, release-29 after no-foot, previous-28, final-29) | hub `open_app` (fixed) | login uid, audit session, app scope, session env, focus |
+| Tools caller, 4 stages | typed in the hub Terminal; identity checked (fixed) | login uid (tools receipt `login_uid`), session env |
+| Terminal PATH probe (`owner_vm.terminal_path`) | typed in the hub Terminal | PATH only; inherits the checked shell |
+| Password into the ksshaskpass window | keys from the harness | focus; window uid and parent checked |
+| Prism handler (`xdg-mime` via `daily()`) | runuser, harness read | environment; `daily()` does not pass the session's `XDG_DATA_DIRS` (open question) |
+| Chrome C6: Chrome via `systemd-run --user --scope`, `aresos chrome` calls | runuser, not an owner step | uid only (Control `daemon.py:197`). A disposable profile and flags need arguments `open_app` cannot take |
+| fontconfig, desktop status/explain, log tails, home plant/reads | runuser, harness reads | uid and files; the supervisor socket checks uid only (`aresos-desktop:4277`) |
+| Game scope (`r28.game_scope`) | runuser, harness (check-build method) | the user manager places the JVM in the game scope whoever asks; login uid unchecked |
+| Package 21 rules (`sudo -n`, headless Chrome, `aresos-shell --list`) | runuser, harness reads | uid |
+| Stand-in origin and checkout git (`setup`, `advance_origin`, fetch, checkout) | runuser, fixture | files only |
+| polkit sweep | root; subject is labwc's PID | his real session |
+| end_foot, hostname, sites stage/tee, Control checker | root, harness | root |
+| Console `at` commands | ares-recovery login + sudo (recovery route, unchanged) | owner.py requires login uid 1000 and the console's audit session (`owner.py:2080-2106`) |
+
+Not changed: the historical route before R28 (`r28.stage_update`). Its callers are typed into the SETUP message
+window's foot, which the supervisor starts inside his session. They have login uid 1001 and his audit session, and
+their cgroup is the session scope, not an app scope. That route is bound by the baseline and passed. Release-28
+mode's own `r28.open_terminal` (runuser) is not used by the R29 walk.
+
+**Tests.** The fixture models reality: labwc, supervisor and helper share login uid 1001 and session 3; the walk's
+own shell is login uid 1000, session 7. The hub launch writes foot's and Bash's identity. `HubClientTest` runs
+`HUB_CLIENT` against the real `Helper` and `Server` of R28 (its source commit) and R29: hello 1.0, `open_app
+terminal`, a 16-hex `launch_id`, one `systemd-run --user --scope --slice=app.slice --unit=app-aresos-terminal-<id>.scope`
+with the Terminal argv, cwd = home and the three variables, no nonce in the app's environment; a wrong nonce
+opens nothing. New faults: `serial-terminal` (login uid 1000), `user-manager-terminal` (session 2, `run-*.service`),
+`session-env`, `hub-refused`, `no-helper`, and `serial-caller` (rehearsal 2's caller) all stop with clear messages.
+
+**Local verification** (worktree `TMPDIR`):
+
+- `python3 -B reviews/27-first-update-release/rebind.py pending "331 rehearsal fix opens the Terminal through the hub's launch path and checks session identity."`
+  printed `pending: 36 bound files differ from the active bindings, 0 removed`.
+- `python3 -B reviews/331-release-29/walk-host.py` printed `PASS historical R29 baseline through confirmed R28 with tools v5`
+  and `PASS package 331 synthetic baseline and candidate host walk with 324 sources`. The diagnostics gained the
+  hub Terminal rows and the new refusals; the new synthetic CRX ID was replaced by the recorded one.
+- `git diff f119537b --stat` was empty for `os/owner-tools`, `os/manifest/release.json`, `os/manifest/releases`,
+  `control/`, `docs/` and both rehearsal ledgers. `git diff --check f119537b` passed. No file in `.work` is over 500 MB.
+
+`python3 -m unittest discover -s os/tests -p '<module>.py'`, one at a time:
+
+| Module | Result |
+| --- | --- |
+| `test_release29_rehearsal.py` | 37 tests in 53.0s, OK |
+| `test_release29_workflow.py` | 31 tests in 2.9s, OK |
+| `test_checkout_sources.py` | 10 tests in 1.3s, OK |
+| `test_tools_local_wiring.py` | 42 tests in 57.1s, OK |
+| `test_release28_rehearsal.py` | 44 tests in 34.7s, OK |
+| `test_ways_back_compatibility.py` | 21 tests in 69.4s, OK |
+| `test_ways_back_probe.py` | 57 tests in 152.7s, OK |
+| `test_owner_equality.py` | 12 tests in 92.5s, OK |
+| `test_owner_walk.py` | 40 tests in 623.3s, OK |
+
+The fix commit is `38bc1f95`, based on `f119537b`. It changes `release29_probes.py`, `release29_walk.py` and
+`tools_local.py`, which are bound baseline inputs, so a new baseline receipt comes before the next qualifying walk.
+
+**Open questions.**
+- The guest has not yet run the hub route. The fixture and the real R28/R29 helper code agree. It assumes the
+  helper runs in SETUP: the supervisor starts it with every launch, setup included, and keeps it until the next
+  launch or its own stop.
+- `daily()` passes a subset of the session environment; the live session also has `XDG_DATA_DIRS`, which the
+  Prism handler read does not get.
