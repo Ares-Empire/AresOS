@@ -2149,3 +2149,29 @@ The lead owns the caps commit, the rebind and receipt refresh after that
 edit, and the same-head hosted checks with the full model followed by the
 qualifying rehearsal. `INSTALL-STATUS.md` moves after the passing run.
 The live R28 Minecraft close and save still need the owner's manual check.
+
+## Lead: review of steps 9-10 and the rehearsal caps (2026-12-01)
+
+- **REVIEW-17** (Opus, headless on the API credit, read-only; $3.53, 7.9 min): **SAFE for `c304275e`**. Builders were
+  Codex gpt-6.2-sol (other family). Two known limits, three nits, no fix round:
+  - Known limit 1: `test_owner_path` no longer ties `INSTALL-STATUS.md` to the active pin, and INSTALL-STATUS still
+    links R28 as the current manifest. Step 11 moves INSTALL-STATUS (point R28 at `releases/28.json`) and adds a
+    status-page assertion on the `release.json` reference.
+  - Known limit 2: the Terminal test loop doesn't cover the `**Check:**` box or "return to the older AresOS"; both
+    texts are right today (`INSTALL.md:385`, `:435`). A miss would give a refused `at check` that changes nothing.
+    Fold into the next guide or test change (R30 at the latest).
+  - Nits: `INSTALL-PROCEDURES.md:83` and `:114` say "release 28" where others say "28 or 29"; the v5 fingerprint
+    exemption in `test_owner_equality.py:111-114` becomes dead after step 11; `R29-TEST-LIST.md:9` wording, T80.
+  - Its questions, answered: `c304275e` touches only PROGRESS; B321 merged to main as `6dfdb91a` (2026-12-01 02:29)
+    and is not in `6731aafe`; the hosted full-model checks run `test_owner_update`; step 12 must not add
+    `owner_review` to 29.json (verify_release.py requires the record to equal the publish artifact).
+- **Tools version 7, not 6** (lead's decision): package 43's unmerged branch holds a different v6 bundle; the brief
+  lets 43 renumber when it ships after R29.
+- **Baseline rerun needed:** step 10's host receipt and one line of `release29_walk.py` are bound baseline inputs, so
+  `check-receipt` on baseline 9's receipt now says "rerun the historical R29 baseline preflight". The resume plan's
+  caps missed this.
+- **Caps** (reviewed by the lead; mac-capacity OK 08:5x): `release-29` 0 → 1, `checks` 13 → 14,
+  `release-29-baseline` 9 → 10, `minute_cap` 2720 → 3345 (100 checks + 180 baseline + 345 rehearsal). Both publish
+  caps stay 0. The caps file is not bound (not in pending-rebind or the host walk), so no rebind; `test_rehearsal_budget`,
+  `test_release29_workflow` and `test_checkout_sources` pass.
+- **Order, one head:** `checks_only=true full_model=true` → baseline 10 → `check-receipt` → `rehearsal=release-29`.
