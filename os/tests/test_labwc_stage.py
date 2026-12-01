@@ -65,21 +65,29 @@ def nevra_of(path):
 code = 0
 if tool == 'curl':
     # 368: a URL in state['urls'] answers 200 with those bytes, one in state['responses'] answers as it says (status,
-    # a redirect's location, an exit code of a transport error), any other 404. --fail turns 4xx and 5xx into exit 22.
+    # a redirect's location, an exit code of a transport error, a partial body left behind), any other 404. Like real
+    # curl, only -f/--fail turns 4xx and 5xx into exit 22; without it the error body is written and curl exits 0.
     def answer(url):
         if url in state['responses']:
             return state['responses'][url]
         return dict(status='200', body=state['urls'][url]) if url in state['urls'] else dict(status='404')
 
     url, target = args[-1], args[args.index('-o') + 1]
-    follow = any(arg.startswith('-') and not arg.startswith('--') and 'L' in arg for arg in args)
+    short = [arg for arg in args if arg.startswith('-') and not arg.startswith('--')]
+    follow = any('L' in arg for arg in short)
+    fail = any('f' in arg for arg in short) or '--fail' in args
+    state.setdefault('target_existed', []).append([url, pathlib.Path(target).exists()])
     response = answer(url)
     while follow and 'location' in response:
         response = answer(response['location'])
     status = response['status']
-    code = response.get('exit', 22 if int(status) >= 400 else 0)
+    code = response.get('exit', 22 if fail and int(status) >= 400 else 0)
     if code == 0:
-        pathlib.Path(target).write_bytes(bytes.fromhex(response.get('body', b'redirect'.hex())))
+        # A redirect that isn't followed leaves an empty file, as real curl does.
+        default = '' if status.startswith('3') else b'error page'.hex()
+        pathlib.Path(target).write_bytes(bytes.fromhex(response.get('body', default)))
+    elif 'partial' in response:
+        pathlib.Path(target).write_bytes(bytes.fromhex(response['partial']))
     if '--write-out' in args and args[args.index('--write-out') + 1] == '%{http_code}':
         sys.stdout.write(status)
 elif tool == 'dnf5':
@@ -443,6 +451,24 @@ class ArchiveRouteTest(StageCase):
             self.assertFalse([arg for arg in call[1:] if re.fullmatch(r'-[A-Za-z]*L[A-Za-z]*|--location.*', arg)], call)
             self.assertEqual(call[call.index('--write-out') + 1], '%{http_code}')
             self.assertEqual(call[call.index('--proto') + 1], '=https')
+        # Every download, the source's too, starts with -q (no .curlrc) and fails on 4xx and 5xx (-f).
+        for call in self.called('curl'):
+            self.assertEqual(call[1], '-q', call)
+            self.assertTrue([arg for arg in call[2:] if re.fullmatch(r'-[A-Za-z]*f[A-Za-z]*|--fail', arg)], call)
+
+    def test_without_fail_a_404_would_not_reach_the_archive(self):
+        # Guards the fake: without -f, real curl exits 0 on a 404 and writes the error page, which the stage refuses.
+        self.state['responses'][self.dep_url(self.GONE)] = dict(status='404')
+        without_fail = tuple('-sS' if arg == '-fsS' else arg for arg in stage.CURL)
+        with mock.patch.object(stage, 'CURL', without_fail):
+            self.assert_refused_without_archive(r'curl exit 0, HTTP 404')
+
+    def test_a_partial_file_from_koji_is_gone_before_the_archive_writes(self):
+        self.state['responses'][self.dep_url(self.GONE)] = dict(status='404', exit=22, partial=b'half'.hex())
+        self.assertEqual(self.fetch(), 0, self.stderr)
+        self.assertEqual((self.inputs / 'rpms' / f'{self.GONE}.rpm').read_bytes(), self.dependencies[self.GONE])
+        existed = dict((url, seen) for url, seen in self.state['target_existed'])
+        self.assertIs(existed[self.archived(self.GONE)], False, 'the archive download must start with no file')
 
     def test_a_pin_koji_no_longer_has_comes_from_the_archive(self):
         for status in ('404', '410'):

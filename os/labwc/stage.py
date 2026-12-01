@@ -38,7 +38,9 @@ BUILD_ARCH = 'x86_64'
 RELEASE_PACKAGE = 'fedora-release-common'
 # Only these answers of the locked Koji URL itself mean Koji no longer has the file and send a pin to the archive.
 GONE_FROM_KOJI = ('404', '410')
-CURL = ('curl', '-fsS', '--proto', '=https', '--tlsv1.2', '--retry', '3')
+# -q must come first: it keeps a .curlrc (which could turn on --location or change the protocols) out of every
+# download, so the flags below are the only ones that apply.
+CURL = ('curl', '-q', '-fsS', '--proto', '=https', '--tlsv1.2', '--retry', '3')
 BASE_REFERENCE = re.compile(r'registry\.fedoraproject\.org/fedora@sha256:[0-9a-f]{64}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 NEVRA = re.compile(r'[A-Za-z0-9._+-]+-(?:[0-9]+:)?[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\.(?:x86_64|noarch)')
