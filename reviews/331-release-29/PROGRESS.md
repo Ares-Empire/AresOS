@@ -2357,3 +2357,24 @@ R28 `at check` and prove the R29 first boot, Chrome's native connection
 and qualification refresh, and the previous/forward route. The guardian's
 state at the supervisor's first query on that installed boot remains to
 be observed.
+
+## Lead: fix checks and the retry caps (2026-12-01)
+
+- **Fix check 1** (FIXCHECK-REHEARSAL-1.md; Opus, headless on the API credit, targeted round): **SAFE** for the
+  Terminal fix at `b707a722`. It hunted for the same kind of fixture-only assumption and named Chrome first use
+  and the strict login dependency check as risks. $8.28 (it hit the $8 cap with no report; a 1-turn resume wrote it).
+- **Live R28 pass and fixes** (`ad57314b`, `8ac3fa47`; a fresh Codex Sol job): read-only on the laptop's live R28. It
+  found a third fixture-only defect: `systemctl show` quotes escaped unit names, so the login probe saw four real
+  units as missing. Fixed. Also fixed: the Chrome first-use retries and the Terminal wait.
+- **Fix check 2** (FIXCHECK-REHEARSAL-2.md; Opus, API credit, $1.10): **SAFE** for `8ac3fa47`. Known limits:
+  - Chrome retries keep only the last reply, so a Control restart in the wait leaves no trace (R30: record
+    transient codes or `NRestarts`).
+  - The four closed-gate calls aren't retried on `service_busy` (loud if hit).
+  - Decoding now walks escaped units the laptop replay can't fully match (loud if hit).
+  - Nits: escaped-missing-requirement test; record `qualification_fetch_error`.
+  - The lead checked its open points: R28's `/usr/bin/python3` (3.14.8, python3-libs) imports `sqlite3`; R29 has
+    the same base. Control's table is `kv(k, v)` (control/aresos_control/storage.py:189).
+- **Retry caps** (mac-capacity OK 13:46): `release-29` 1 → 2, `checks` 14 → 15, `release-29-baseline` 10 → 11,
+  `minute_cap` 3345 → 3970. The probe files are bound baseline inputs, so baseline 11 comes first. Publish caps
+  stay 0.
+- **Order, one head:** `checks_only=true full_model=true` → baseline 11 → `check-receipt` → `rehearsal=release-29`.
