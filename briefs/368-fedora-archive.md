@@ -1,10 +1,16 @@
-# 368: pinned Fedora inputs survive superseded updates
+# 368: the labwc stage survives superseded Fedora updates
 
-**Goal:** an AresOS image build keeps working when Fedora supersedes an update we pinned. Every input stays exactly
-the bytes we pinned: same sha256, same Fedora signature. Nothing changes in the image itself.
+**Goal:** an AresOS image build keeps working when Fedora supersedes an update that the labwc stage pinned. Every
+input stays exactly the bytes we pinned: same sha256, same Fedora signature. Nothing changes in the image itself.
 
-**Status:** drafted 2026-12-01 by `linux-desktop`. `linux-aresos` owns `os/` and asked for this package (2026-12-01
-14:15). It reads every `os/` diff before the merge. Board brief 368.
+**Status:** drafted 2026-12-01 by `linux-desktop`. `linux-aresos` owns `os/`, asked for this package (2026-12-01
+14:15) and agreed to the archive route (14:20). It reads every `os/` diff before the merge. Board brief 368.
+
+**Scope was cut after the plan check.** The plan check (Codex `gpt-6.2-sol`, 2026-12-01) answered COUNCIL-NEEDED.
+Its reason was the first draft's second part: adding Fedora's whole updates archive to `dnf5 download --resolve` for
+`os/packages.lock.json`. That changes the solver's inputs, and no priority or cost turns it into a pure fallback. It
+found the labwc route byte-equivalent and signature-equivalent. The package-lock part is now its own follow-up (see
+"Out of scope"), and this brief covers only the labwc route, which is what fails today.
 
 ## Why now
 
@@ -15,117 +21,118 @@ Every image build has failed since today, 2026-12-01, between about 10:00 and 13
 LABWC_REFUSED could not download https://kojipkgs.fedoraproject.org/packages/selinux-policy/44.11/1.fc44/data/signed/6d9f90a6/noarch/selinux-policy-44.11-1.fc44.noarch.rpm (curl exit 22)
 ```
 
-The 09:42 UTC run 46619150712 still built. These are facts the lead checked on 2026-12-01 at about 14:10 CET.
+The 09:42 UTC run 46619150712 still built. The lead checked these facts on 2026-12-01 at about 14:10 CET:
 
-- **What Koji removed.** Koji's `data/signed/` folder for `selinux-policy-44.11-1.fc44` is now empty, while the
-  unsigned build is still there. Koji removes the signed copies of an update once it has been superseded.
-  `os/labwc/stage.py:441` ("Koji, which keeps every build's files") is wrong for signed copies.
-- **What else in the lock is affected.** `os/labwc/labwc.lock.json` has 306 signed Koji URLs. A HEAD request each
-  found 304 still there. Two are gone: `selinux-policy-44.11-1.fc44.noarch` and
+- **What Koji removed.** Koji's `data/signed/` folder for `selinux-policy-44.11-1.fc44` is now empty, but the
+  unsigned build is still there. Koji removes the signed copies of an update once it has been superseded, so the
+  comment at `os/labwc/stage.py:441` ("Koji, which keeps every build's files") is wrong for signed copies.
+- **How much of the lock is affected.** `os/labwc/labwc.lock.json` has 306 signed Koji URLs. A HEAD request to each
+  found 304 still there. The two that are gone are `selinux-policy-44.11-1.fc44.noarch` and
   `selinux-policy-targeted-44.11-1.fc44.noarch`.
-- **Fedora's updates archive keeps the same bytes.** It keeps every update's signed RPMs for the release's lifetime,
-  and it is the repo dnf uses to downgrade. Its metadata
-  (`https://fedoraproject-updates-archive.fedoraproject.org/fedora/44/x86_64/repodata/`) lists both packages with
-  the exact sha256 in our lock (`a7bafbe7…` and `b6f9af60…`). Both files download from
-  `https://fedoraproject-updates-archive.fedoraproject.org/fedora/44/x86_64/<file name>` with those digests, and
-  `rpmkeys -K` against `RPM-GPG-KEY-fedora-44-primary` says "digests signatures OK" (header key `6d9f90a6`).
-- **The image's own package lock has the same weakness.** The 32 packages in `os/packages.lock.json` (Deskflow,
-  foot, greetd and the rest) are downloaded with `dnf5 download --resolve` from the live `fedora` and `updates`
-  repos (`os/deskflow-rpm.sh:4`, `os/build.sh:352-377`). `updates` carries only the newest build of each package.
-  So the first locked package Fedora updates breaks every build the same way, even though our lock still names
-  bytes that exist in the archive.
+- **Fedora's updates archive keeps the same bytes.** The archive keeps every update's signed RPMs for the release's
+  lifetime. It is the repo dnf uses to downgrade.
+  - Its metadata (`https://fedoraproject-updates-archive.fedoraproject.org/fedora/44/x86_64/repodata/`) lists both
+    packages with the exact sha256 in our lock (`a7bafbe7…` and `b6f9af60…`).
+  - Both files download from `https://fedoraproject-updates-archive.fedoraproject.org/fedora/44/x86_64/<file name>`
+    with those digests.
+  - `rpmkeys -K` against `RPM-GPG-KEY-fedora-44-primary` says "digests signatures OK" (header key `6d9f90a6`).
 
 ## What to build
 
-1. **The labwc stage tries the archive second.** In `fetch_inputs` (`os/labwc/stage.py:226-240`), each build
-   dependency is fetched from its locked Koji URL first. Only when that download fails is it fetched from Fedora's
-   updates archive for the same release and architecture, under the same file name.
-   - **The release** comes from the NEVRA's `fcNN` dist tag, and must be the release of the locked base.
-   - **The architecture** is the build's architecture: `noarch` packages are in each architecture's folder.
-   - Write the archive address as one constant beside `KOJI`.
-   - **Checks unchanged.** `check_dependency` runs exactly as before: the locked sha256, then the NEVRA. Fetching the
-     same bytes means every later check stays the same, including dnf's `localpkg_gpgcheck` at install.
-   - **No other route.** There is no other fallback, never a live repo, never a newer build.
-   - **The output names the route.** It says which route each package took (for example
-     `LABWC_INPUT_ARCHIVE <nevra>`), so the evidence shows it.
+1. **Fetch from the archive when Koji no longer has the file.** In `fetch_inputs` (`os/labwc/stage.py:226-240`),
+   fetch each build dependency from its locked Koji URL first.
+   - **When the fallback runs.** Only when Koji answers that the file isn't there: HTTP 404 or 410 for that URL.
+     Fetch it again from Fedora's updates archive under the same file name.
+   - **Every other Koji failure stops the build without trying the archive.** That covers a network error, a
+     timeout, any other HTTP status, or a file that downloads but fails `check_dependency` (wrong sha256 or wrong
+     NEVRA). Today `fetch` only sees curl's exit code, so it has to learn the HTTP status, for example from curl's
+     `--write-out '%{http_code}'`.
+   - **The archive address is fixed.** `https://fedoraproject-updates-archive.fedoraproject.org/fedora/<release>/<arch>/<file name>`
+     is one constant beside `KOJI`. The host is never read from the lock, the environment or a flag.
+   - **`<release>`** is the version of the locked base's `fedora-release-common` entry in `lock['base']['packages']`
+     (`fedora-release-common-44-18.noarch` today, so `44`). The NEVRA's `fcNN` dist tag must match it, or the stage
+     refuses. The base reference is a digest and carries no release field, so this entry is the authority.
+   - **`<arch>`** is the build's architecture (`x86_64`). `noarch` packages are in each architecture's folder.
+   - **The archive's file gets the same checks.** `check_dependency` runs unchanged: the locked sha256, then the
+     NEVRA. Install keeps dnf's `localpkg_gpgcheck` with every repo disabled (`os/labwc/install-inputs.sh`).
+   - **A failure names both URLs.** If the archive's file fails a check, or the archive download fails, the stage
+     refuses and names the Koji URL and the archive URL.
+   - **No other route.** No other fallback, never a live repo, never a newer build.
+   - **Every pin's route in the output.** Print the route each pin took: `LABWC_INPUT_KOJI <nevra>` or
+     `LABWC_INPUT_ARCHIVE <nevra>`. The summary line counts both.
    - **The source package is unchanged.** `lock['source']` is an unsigned `.src.rpm` from the Koji build. It is not
      a signed copy and isn't removed this way.
-   - **Fix the wrong comment.** Correct the comment on `koji_url` (`stage.py:441`). `resolve` keeps writing Koji
-     URLs into the lock, because the archive address can be derived and doesn't need to be stored.
-2. **The package lock can be downloaded from the archive too.** The image packages are downloaded with `dnf5
-   download --resolve` in `os/build.sh`'s `packages` step. Add Fedora's updates archive as a third repo there.
-   - **Its setup:** `gpgcheck=True`, the Fedora key the other repos use, and a lower priority, or a cost above
-     `fedora` and `updates`, so that it serves only what they no longer have.
-   - **Check before using a repo file.** If the base image ships Fedora's `fedora-updates-archive` repo file
-     (`fedora-repos-archive`), use it. Otherwise define the repo inline with its URL and key. Say in the report
-     which, and show the repo definition.
-   - **Whatever dnf downloads still has to match the lock.** The existing check "Package resolution differs from
-     reviewed packages.lock.json" (`build.sh:376`) compares every downloaded package's NEVRA and sha256 with the
-     lock.
-   - **Resolving a new lock never reads the archive.** The `resolve` and `resolve-deskflow-stable` modes, and
-     `deskflow_repos`'s candidate check, pick new versions only from `fedora`, `updates` and the existing
-     `updates-testing` rule. Only reproducing an existing lock may read it.
-3. **Tests.**
-   - **`os/tests/test_labwc_stage.py`:** Koji succeeds, so the archive is never asked. Koji fails and the archive
-     serves the pinned bytes. Koji fails and the archive serves other bytes, or fails too, so the stage refuses with
-     both URLs named. A release other than the base's is refused. Stub `fetch`; no network in unit tests.
-   - **The archive repo in `build.sh`:** test it in the existing test module for that path, if there is one
-     (`test_build_tools.py` or `test_check_build.py`). Show that `resolve` modes don't enable it.
-4. **Evidence on a hosted check build.** Dispatch `check_build=deskflow` on the final head. The run must show:
-   - `LABWC_INPUT_ARCHIVE` for the two `selinux-policy` packages and the Koji route for the other 304;
-   - the labwc stage's existing checks passing;
-   - the package-lock step matching the lock.
-
-   Note the run id and head SHA in the report, then stop; the lead watches it. Also dispatch `checks_only=true`. The
-   workflow keeps one pending run per branch, so dispatch one, wait until it shows `in_progress`, then the other.
+   - **Correct the comment on `koji_url`** (`stage.py:441`). `resolve` keeps writing Koji URLs into the lock, since
+     the archive address can be derived and doesn't need storing.
+2. **Tests** (`os/tests/test_labwc_stage.py`). Stub the downloads; unit tests never touch the network.
+   - Koji serves the pinned bytes: the archive is never asked.
+   - Koji answers 404, or 410, and the archive serves the pinned bytes: accepted, and the route is printed.
+   - Koji answers 503, or curl fails with no HTTP status: refused, and the archive is never asked.
+   - Koji answers 200 with the wrong sha256, or a different NEVRA: refused, and the archive is never asked.
+   - Koji answers 404 and the archive serves other bytes, or fails: refused, naming both URLs.
+   - A pin whose `fcNN` differs from the base's `fedora-release-common`: refused.
+   - The archive URL is built only from the fixed host, the release, the architecture and the file name.
+3. **Evidence on a hosted check build.**
+   - **Dispatch:** `check_build=deskflow` on the final head. Its labwc stage needs the archive for the two
+     `selinux-policy` pins, so it exercises the real fallback.
+   - **The log must show:** each pin's route, which today should be `LABWC_INPUT_ARCHIVE` for those two and
+     `LABWC_INPUT_KOJI` for the rest, and every later check in the labwc stage passing.
+   - **Also dispatch `checks_only=true`.** The workflow keeps one pending run per branch: dispatch one, wait until it
+     shows `in_progress`, then dispatch the other.
+   - **Then stop.** Note both run ids and the head SHA in the report. The lead watches the runs and records both
+     conclusions against the tested code SHA.
 
 ## Out of scope
 
-- **No storage of our own.** That means no Actions-cache mirror, artifact or release asset. "Why the archive" below
-  explains why.
+- **`os/packages.lock.json` (follow-up 368b).** Its 32 image packages download from the live `fedora` and `updates`
+  repos (`os/deskflow-rpm.sh:4`, `os/build.sh:352-377`). The first locked package that Fedora updates will break
+  builds the same way.
+  - The plan check's direction: fetch the locked RPMs by exact NEVRA (with epochs and multilib), use the archive
+    only for pins that are missing, keep the full lock comparison and the signature-checked install with every repo
+    disabled, and keep the archive out of `fedora_repos` and every resolve mode, with tests.
+  - That is its own design, and it goes to a council first. The lead leaves it on the board.
+- **Storage of our own for RPMs:** no Actions-cache mirror, RPM artifact or release asset. The workflow's existing
+  evidence artifact stays as it is.
 - **Re-pinning anything.** The lock stays byte for byte as it is. The labwc build root doesn't change, so labwc's
   evidence from 311 and B321 stays valid.
-- Other inputs (Chrome, gh, Minecraft, the mod, the base image) and the Ubuntu tool mirror (B367).
+- Other inputs: Chrome, gh, Minecraft, the mod, the base image, and the Ubuntu tool mirror (B367).
 
 ## Why the archive, not our own copy
 
-`linux-aresos` would have preferred a durable copy of our own, the B367 pattern. The lead weighed it and recommends the
-archive for this package. The plan check and `linux-aresos`'s read can overrule that.
+`linux-aresos` first preferred a durable copy of our own (the B367 pattern) and then agreed with the archive
+(2026-12-01 14:20). The plan check found deferring such a cache reasonable.
 
-- **What breaks us is Fedora's clean-up of superseded updates.** The archive exists to keep exactly those files, run
-  by Fedora, for the release's lifetime. It closes this class with no storage, seeding or renewal workflow of our
-  own. Since it serves the same bytes, verification is trivially equivalent: the same sha256, and the same signed
-  header dnf checks.
-- **What our own copy would add is protection from Fedora outages:** Koji and the archive down at the same time.
-  B367 was built because snapshot.ubuntu.com was failing GitHub runners for days. No Fedora outage has hit us yet.
-- **Seeding our own copy is the hard part.** A workflow can't download bytes Koji no longer has. They would have to
-  come from the archive anyway, or from the laptop's podman storage, where 19 copies matched the pinned sha256 on
-  2026-12-01.
-- **When that changes:** if Fedora outages start failing builds, a B367-style cache in front of both routes is the
-  next step. It would then sit on top of this change, not replace it.
+- **The archive covers this class of failure.** What breaks us is Fedora clearing out superseded updates. The archive
+  exists to keep exactly those files, and Fedora runs it for the release's lifetime. It closes the class with no
+  storage, seeding or renewal of our own, and because it serves the same bytes, verification is identical.
+- **What our own copy would add is outage protection** (Koji and the archive down together). If Fedora outages ever
+  fail builds, a B367-style cache goes in front of both routes.
 
 ## Acceptance
 
-- The unit tests above pass, with the modules run by name, one at a time (`AGENTS.md`).
+- The unit tests above pass. Run modules by name, one at a time (`AGENTS.md`).
 - The hosted check build passes on the final head, with the route evidence above, and `checks_only` is green.
-- After any edit under `os/ci` or `os/manifest`, run `reviews/27-first-update-release/rebind.py pending`. Then run
-  the modules that read the bound files.
-- `reviews/368-fedora-archive/REPORT.md` follows `AGENTS.md`. It includes the repo definition, the route evidence and
-  anything that couldn't be checked.
+- After the last edit to a bound file, run `python3 reviews/27-first-update-release/rebind.py pending '<note>'`. The
+  active binding table decides which files count. Then run the modules that read the bound files.
+- `reviews/368-fedora-archive/REPORT.md` follows `AGENTS.md`. Claude builders leave its text in
+  `reviews/368-fedora-archive/PROGRESS.md` or their last message, and the lead commits it.
 
 ## If unsure
 
-Refuse rather than take a byte that isn't the pinned one. Never fall back to a newer build or a live repo for the labwc
-inputs. Ask through PLAN-GAP.
+Refuse rather than take a byte that isn't the pinned one. Never fall back to a newer build or a live repo. Ask through
+PLAN-GAP.
 
 ## Review
 
-**Plan check first.** This brief gets a plan check from Codex, the other family from the brief's author (Claude). The
-check decides whether a council is needed.
+**Plan check.** A fresh Codex plan check (the other family from this brief's Claude author) runs on this narrowed
+brief before the build.
 
-**Then a full review.** This is a supply-chain input route on the release path. The finders come from both families,
-and the other family than its finder checks each blocking or material finding. The builder is a Claude agent on Opus:
-Codex is at 84% of its week and kept for reviews. So the single-family reviewer is Codex, and both families find.
-`linux-aresos` reads the `os/` diff before the merge.
+**Full review after the build.** This is a supply-chain input route on the release path:
+- Finders from both families, a Codex context and a Claude agent.
+- Each blocking or material finding is checked by a fresh agent of the other family than its finder.
+- The reviewers also check `linux-aresos`'s two conditions: the archive is tried only on Koji 404 or 410, never
+  after a mismatch; and the archive host is fixed.
+- `linux-aresos` reads the `os/` diff before the merge.
 
-**Model:** Claude Opus 5.5, high effort. The brief is tight, and Fable gave no visible gain against a tight brief.
+**Model:** one fresh Claude agent on Opus 5.5, high effort, paid from the Claude week (`mac-capacity`, 14:20). Codex
+is at 84% and kept for reviews.
