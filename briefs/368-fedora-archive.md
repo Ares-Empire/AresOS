@@ -1,7 +1,13 @@
 # 368: the labwc stage survives superseded Fedora updates
 
-**Goal:** an AresOS image build keeps working when Fedora supersedes an update that the labwc stage pinned. Every
-input stays exactly the bytes we pinned: same sha256, same Fedora signature. Nothing changes in the image itself.
+**Goal:** an AresOS image build keeps working when Fedora supersedes an update that the labwc stage pinned. These
+stay identical:
+- the pinned inputs, byte for byte (same sha256, same Fedora signature);
+- the package versions;
+- labwc's binary pins.
+
+The locally built labwc RPM already varies outside those binary pins (`stage.py:44`). This package changes nothing
+there.
 
 **Status:** drafted 2026-12-01 by `linux-desktop`. `linux-aresos` owns `os/`, asked for this package (2026-12-01
 14:15) and agreed to the archive route (14:20). It reads every `os/` diff before the merge. Board brief 368.
@@ -29,6 +35,10 @@ The 09:42 UTC run 46619150712 still built. The lead checked these facts on 2026-
 - **How much of the lock is affected.** `os/labwc/labwc.lock.json` has 306 signed Koji URLs. A HEAD request to each
   found 304 still there. The two that are gone are `selinux-policy-44.11-1.fc44.noarch` and
   `selinux-policy-targeted-44.11-1.fc44.noarch`.
+- **What Koji answers a GET with** (13:18 UTC, curl without `-L`):
+  - **The two missing files:** `404`, with no redirect.
+  - **A pin Koji still has:** `200`, with no redirect.
+  - **The archive, for both files:** `200`, with no redirect.
 - **Fedora's updates archive keeps the same bytes.** The archive keeps every update's signed RPMs for the release's
   lifetime. It is the repo dnf uses to downgrade.
   - Its metadata (`https://fedoraproject-updates-archive.fedoraproject.org/fedora/44/x86_64/repodata/`) lists both
@@ -41,17 +51,23 @@ The 09:42 UTC run 46619150712 still built. The lead checked these facts on 2026-
 
 1. **Fetch from the archive when Koji no longer has the file.** In `fetch_inputs` (`os/labwc/stage.py:226-240`),
    fetch each build dependency from its locked Koji URL first.
-   - **When the fallback runs.** Only when Koji answers that the file isn't there: HTTP 404 or 410 for that URL.
-     Fetch it again from Fedora's updates archive under the same file name.
-   - **Every other Koji failure stops the build without trying the archive.** That covers a network error, a
-     timeout, any other HTTP status, or a file that downloads but fails `check_dependency` (wrong sha256 or wrong
-     NEVRA). Today `fetch` only sees curl's exit code, so it has to learn the HTTP status, for example from curl's
-     `--write-out '%{http_code}'`.
+   - **When the fallback runs.** Only when the download from the locked Koji URL fails with curl exit 22 and that
+     URL itself answers HTTP 404 or 410. Fetch it again from Fedora's updates archive under the same file name.
+   - **No redirects on either fetch.** Read the status from the locked URL itself, without `-L`: a followed redirect
+     would report its target's status. Koji and the archive both serve these files directly (see "Why now").
+   - **Every other Koji failure stops the build without trying the archive.** That covers a network or transport
+     error, even one that carries an HTTP status; a timeout; any other HTTP status; a redirect; and a file that
+     downloads but fails `check_dependency` (wrong sha256 or wrong NEVRA).
+   - **`fetch` must learn the HTTP status.** Today it only sees curl's exit code. Curl's
+     `--write-out '%{http_code}'` is one way.
    - **The archive address is fixed.** `https://fedoraproject-updates-archive.fedoraproject.org/fedora/<release>/<arch>/<file name>`
      is one constant beside `KOJI`. The host is never read from the lock, the environment or a flag.
-   - **`<release>`** is the version of the locked base's `fedora-release-common` entry in `lock['base']['packages']`
-     (`fedora-release-common-44-18.noarch` today, so `44`). The NEVRA's `fcNN` dist tag must match it, or the stage
-     refuses. The base reference is a digest and carries no release field, so this entry is the authority.
+   - **`<release>`** comes from the locked base's `fedora-release-common` entry in `lock['base']['packages']`
+     (`fedora-release-common-44-18.noarch` today, so `44`). The base reference is a digest and carries no release
+     field, so this entry is the authority.
+     - There must be exactly one such entry, with a numeric version. Otherwise the stage refuses.
+     - Before it builds the archive URL, the stage checks the dependency's dist tag (`fcNN`, read from the Release
+       field of its locked NEVRA) against that version, and refuses on a mismatch.
    - **`<arch>`** is the build's architecture (`x86_64`). `noarch` packages are in each architecture's folder.
    - **The archive's file gets the same checks.** `check_dependency` runs unchanged: the locked sha256, then the
      NEVRA. Install keeps dnf's `localpkg_gpgcheck` with every repo disabled (`os/labwc/install-inputs.sh`).
@@ -67,16 +83,26 @@ The 09:42 UTC run 46619150712 still built. The lead checked these facts on 2026-
 2. **Tests** (`os/tests/test_labwc_stage.py`). Stub the downloads; unit tests never touch the network.
    - Koji serves the pinned bytes: the archive is never asked.
    - Koji answers 404, or 410, and the archive serves the pinned bytes: accepted, and the route is printed.
-   - Koji answers 503, or curl fails with no HTTP status: refused, and the archive is never asked.
+   - Koji answers 503, or curl fails with no HTTP status, or with a transport error that carries a status: refused,
+     and the archive is never asked.
+   - Koji redirects to a URL that answers 404: refused, and the archive is never asked.
    - Koji answers 200 with the wrong sha256, or a different NEVRA: refused, and the archive is never asked.
    - Koji answers 404 and the archive serves other bytes, or fails: refused, naming both URLs.
    - A pin whose `fcNN` differs from the base's `fedora-release-common`: refused.
+   - No `fedora-release-common` entry, two of them, or one with a version that isn't a number: refused.
    - The archive URL is built only from the fixed host, the release, the architecture and the file name.
+   - Extend the existing fake curl (`test_labwc_stage.py:65`) to report HTTP statuses and redirects, rather than
+     adding a second stub.
 3. **Evidence on a hosted check build.**
    - **Dispatch:** `check_build=deskflow` on the final head. Its labwc stage needs the archive for the two
      `selinux-policy` pins, so it exercises the real fallback.
-   - **The log must show:** each pin's route, which today should be `LABWC_INPUT_ARCHIVE` for those two and
-     `LABWC_INPUT_KOJI` for the rest, and every later check in the labwc stage passing.
+   - **The log must show:**
+     - a route for every pin;
+     - at least one verified archive hit, which today should be the two `selinux-policy` pins (Koji may have dropped
+       more by the time this runs);
+     - every later check in the labwc stage passing.
+   - **The same stages as release.** `check_build=deskflow` runs the same labwc stages a release does
+     (`os/Containerfile`, `os/ci/check-build.sh`).
    - **Also dispatch `checks_only=true`.** The workflow keeps one pending run per branch: dispatch one, wait until it
      shows `in_progress`, then dispatch the other.
    - **Then stop.** Note both run ids and the head SHA in the report. The lead watches the runs and records both
