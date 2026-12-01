@@ -2268,3 +2268,92 @@ walk and one-module-at-a-time tests.
 check and prove the R29 boot and return/forward route. The Terminal probe and
 host receipt are baseline inputs, so the baseline receipt must cover the new
 bytes. This fix was verified locally.
+
+## Before rehearsal 2: live R28 pass and probe fixes
+
+Live reads ran as the daily user on R28 before editing the probes. Raw
+observations, both login graphs and the list of skipped operations are under
+`.work/331-live-r28/`.
+
+| Probe | Assertion | Live R28 and result |
+| --- | --- | --- |
+| Session, Terminal and PATH | One labwc and one supervisor, active local tty1, Wayland and daily home, R28 theme and fonts, system PATH, exact Terminal argv and cwd | Matched. One labwc 0.9.6 and one supervisor, active seat0/VT1, `Ares-Crown` theme and themerc, both font patterns resolved to Space Grotesk, and the Terminal app specifies Bash with the shipped rcfile from `~`. No foot was running to sample. |
+| Release rules and polkit | Wheel membership, executable shell helper, browser/notepad/terminal available, active local labwc session scope | Matched the permitted reads. All three registry executables were present, Chrome RPM was 157.0.8103.50, and labwc was in the active local session scope. |
+| Control service | Exclusive UID/GID 250, enabled running unit, exact managed Claude Code files and daily/state folder contract | Account, unit and managed-file assertions matched. Installed Control config and tmpfiles declare the asserted owners and modes. The state and daily trees and the service PID's credentials were outside the read scope. |
+| Control login | The graph from greetd and systemd-user-sessions has no hard missing or masked dependency and reaches neither Control nor multi-user.target | Probe mismatch fixed. `systemctl show` quoted names containing backslashes, which the probe passed back as literal names. It reported four loaded units missing. With names decoded, all 256 units pass, including `local-fs.target Wants=systemd-remount-fs.service` (masked) and `nfs-server.service Wants=rpc-svcgssd.service` (missing). The narrower graph passes with 225 units. |
+| Hostname and deployment | The guest keeps its seeded hostname, exact deployments, installed tools and archived outcomes | The laptop's static and transient hostname reads worked and reflect its own settings. The rehearsal hostname, deployment and owner-tools assertions need the guest. |
+| Desktop health, home, save gate and game scope | Healthy supervisor, stable and writable synthetic save, paused JVM in its scope with a 2560 MiB memory high limit | The supervisor, Java 25 lock and executable, and user slices were visible. Runtime health, Prism, saved-world files and per-launch scope need the guest. |
+| R29 session, Chrome and guardian | New theme/fonts, exact shell helper, Prism default, Chrome Control delivery and first-use gate | R28 had no Prism callback, the new guardian, or Chrome Control links. R29 config supplies the theme, fonts, helper, Prism MIME association, and guardian. Isolated `fc-match` and `xdg-mime` reads resolved the R29 fonts and Prism handler from `os/config`. The Chrome packaging declares the closed placeholder and policy links, and the gh lock pins 2.103.3. |
+
+The laptop pass skipped owner tools, deployment and boot reads outside the
+allowed paths, sudo and shadow, the polkit action sweep, VT switches and
+typing, app launches and cleanup, Control runtime files, Prism, saved
+worlds and profiles. The guest still needs to exercise those assertions.
+
+- Login graph collection and validation decode the dependency names the
+  same way. Optional `Wants=` edges already pass. Hard-edge requirements,
+  `After=` traversal and the guard against Control through
+  `multi-user.target` retain their existing rules. The R29 guardian is
+  pulled by graphical.target and ordered after greetd and each login
+  scope. It adds no edge from the login roots to the guardian.
+- Chrome waits up to the existing 150 s to start another poll. It retries
+  `transport_error` and `service_busy` during that wait and allows up to
+  three `tabs` attempts after writing the sites list. Other replies retain
+  their immediate checks. The C6 receipt includes the last
+  `chrome:qualification_fetch` result when the guest can read it from
+  Control's SQLite store in read-only mode.
+- Terminal waits out a transient extra child and still rejects multiple
+  children after the existing poll. The typed PATH probe still depends on
+  the hub Terminal retaining focus after the VT switch. A refreshed SETUP
+  message window can take focus before the command or its retry.
+
+**Local verification**
+
+- The final read-only replay ran `release28_walk.login_graph()` and
+  `validate_login(strict_requirements=True)` with and without `Wants=`.
+  Both passed. The R29 publish guardian receipts from run 46579292436 show
+  the guard active/exited at arming on both boots.
+- `python3 -B reviews/27-first-update-release/rebind.py pending "331 rehearsal fix decodes login dependencies and tolerates transient Chrome first-use replies."`
+  printed `pending: 36 bound files differ from the active bindings, 0 removed`.
+- `python3 -B reviews/331-release-29/walk-host.py` printed
+  `PASS historical R29 baseline through confirmed R28 with tools v5`
+  and `PASS package 331 synthetic baseline and candidate host walk with 324 sources`.
+  Replayed all 324 Git checkout hashes. The generated diagnostics differed
+  only in the synthetic CRX ID, so the recorded copy was retained.
+- Inline `PYTHONPATH=os/ci python3 -B -` ran `prepare_candidate()` and
+  `candidate_equality()`. It returned `equal=True` with v7 fingerprint
+  `4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8`.
+- `git diff --check b707a722` passed. The protected-path diff was empty for
+  owner tools, release manifests, Control, guides, image config and both
+  rehearsal ledgers. `find .work -type f -size +500M` printed no paths.
+
+Ran `python3 -m unittest discover -s os/tests -p '<module>.py'` one module
+at a time with a worktree-local `TMPDIR`. The two initial R29 rehearsal
+test runs surfaced missing hostname and VT setup in the new standalone
+Chrome fixtures. The fixtures now supply both, and the final module
+results follow.
+
+| Module | Result |
+| --- | --- |
+| `test_release29_rehearsal.py` | 33 tests in 47.566s, OK |
+| `test_release29_workflow.py` | 31 tests in 2.649s, OK |
+| `test_checkout_sources.py` | 10 tests in 1.198s, OK |
+| `test_ways_back_probe.py` | 57 tests in 150.110s, OK |
+| `test_release28_rehearsal.py` | 44 tests in 34.935s, OK |
+| `test_release29.py` | 46 tests in 100.756s, OK |
+| `test_owner_equality.py` | 12 tests in 91.582s, OK |
+| `test_owner_step_limits.py` | 4 tests in 0.007s, OK |
+| `test_tools_local_wiring.py` | 42 tests in 57.714s, OK |
+| `test_owner_walk.py` | 40 tests in 628.122s, OK |
+
+The probe and source receipt commit is `ad57314b578bd109ea6f4182db387c26921c10a9`,
+based on `b707a722`. Verification was local. The previous hosted baseline
+receipt (run 46611602636) binds older bytes for `release28_walk.py`,
+`release29_probes.py` and the host-walk receipt. The next qualifying walk
+requires a baseline receipt for the refreshed inputs.
+
+**Open questions.** The next qualifying guest still needs to get past the
+R28 `at check` and prove the R29 first boot, Chrome's native connection
+and qualification refresh, and the previous/forward route. The guardian's
+state at the supervisor's first query on that installed boot remains to
+be observed.
