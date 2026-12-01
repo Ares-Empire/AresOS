@@ -1,6 +1,7 @@
 # What changes from R28 to R29
 
-The R29 cut at `ebc117e8` leaves Deskflow for a later release. The final image digest will come with the signed release announcement.
+The signed R29 candidate is `sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb`, tagged `29-6731aafe4ddda2ff8e6a832e7c089517b4d673c6`.
+Deskflow moves to R30. B321 merged to main after the R29 cut at `ebc117e8`. R29 ships labwc `0.9.6-1.fc44.aresos1` with the pointer-lock fix.
 
 ## The desktop and keys
 

@@ -1211,7 +1211,7 @@ class OwnerPathTest(unittest.TestCase):
         hang = section(texts['INSTALL-REFERENCE.md'], 'hung-shutdown-or-restart')
         self.assertIn('[update route](INSTALL.md#update-aresos-to-a-new-release)', hang)
 
-    def test_release28_checks_keep_the_terminal_open_and_restarts_wait_for_minecraft(self):
+    def test_release29_route_keeps_the_terminal_open_and_restarts_out_of_release28_wait_for_minecraft(self):
         texts = documents()
         guide = texts['INSTALL.md']
         route = section(guide, UPDATE)
@@ -1225,10 +1225,12 @@ class OwnerPathTest(unittest.TestCase):
             self.assertIn('**Terminal** app', text)
             self.assertRegex(text, r'open until the PASS lines')
         for text in (section(guide, 'return-to-the-older-aresos'), card):
-            self.assertIn("release 27's desktop", text)
-            self.assertIn('Your Minecraft home files are there again when you return to release 28.', text)
+            self.assertIn('the older AresOS is release 28.', text)
+            self.assertIn('It opens the Minecraft desktop with your home files.', text)
         self.assertIn('**Alt+F4**', save)
+        self.assertIn('**Alt+Fn+F4**', save)
         self.assertIn('**Minecraft was closed. Nothing is wrong.**', save)
+        self.assertIn('get [Help](INSTALL-REFERENCE.md#help) before restarting', save)
         for box in ('Restart into the new release', 'Check:', 'Forward again'):
             text = route.split(f'- [ ] **{box}', 1)[1].split('- [ ]', 1)[0]
             self.assertLess(text.index(f'(#{SAVE_HOME})'), text.index('sudo /var/lib/ares/at reboot'))

@@ -87,7 +87,7 @@ Import-Module ./docs/install-tools/OwnerTools.psm1 -Force
 Copy-AresOwnerTools -Source ./os/owner-tools/payload -DriveLetter T
 ```
 
-Require `PASS tools manifest SHA256 df89ac336e13db84934505551ba28163cbd60fa5b3b9fb0ec97b9585945896c6` and `PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.` The Windows helper checks both SHA256.json and SHA256SUMS. Safely eject/unplug. Do not use WINDOWS RECOVERY. Run record B **after-bazzite**, both sticks absent; **Return to step 4** here with PASS.
+Require `PASS tools manifest SHA256 4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8` and `PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.` The Windows helper checks both SHA256.json and SHA256SUMS. Safely eject/unplug. Do not use WINDOWS RECOVERY. Run record B **after-bazzite**, both sticks absent; **Return to step 4** here with PASS.
 - [ ] **F12** (or **Fn+F12**) → **Bazzite** (the installer's recorded Linux entry; [step 8 explains Fedora](#8-everyday-boot-and-recovery)) → **ares-recovery** sign-in. [Enter tty3 and become administrator](INSTALL-REFERENCE.md#console); **Return to step 4** here, keeping that session open. Only now insert ARESTOOLS. If text covers the prompt, press Enter. Type this entire 13-line block exactly; the continuation prompt is expected until the final quote:
 
 ```bash
@@ -98,7 +98,7 @@ p=$(mktemp -d /run/ares-bootstrap.XXXXXX); mkdir "$p/m"
 mount -o ro,nodev,nosuid,noexec LABEL=ARESTOOLS "$p/m"; trap "umount $p/m" EXIT
 cd "$p"; cp -R --no-preserve=mode,ownership m/ares-tools .; test ! -L ares-tools; cd ares-tools
 test -z "$(find . ! -type d ! -type f -print -quit)"
-echo "df89ac336e13db84934505551ba28163cbd60fa5b3b9fb0ec97b9585945896c6  SHA256SUMS" | sha256sum -c --strict
+echo "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8  SHA256SUMS" | sha256sum -c --strict
 cmp -s \
   <(find . -type f -printf "%P\n" | sort) \
   <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
@@ -159,7 +159,7 @@ sudo /var/lib/ares/at verify
 ```
 
 Look for **GitHub username:**. Enter your GitHub username. Look for **Read-only token (hidden):**. Enter the approved unexpired **read:packages-only** token. Record its identifying note/expiry privately for retirement, never the secret. Require `PASS login` and `PASS verify` for the exact release/signature:
-`ghcr.io/ares-empire/aresos@sha256:aa97b2d506a4b48e24869902d78adb7700482a068d9bb5dc371e886a76e5f15d`.
+`ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb`.
 Credentials are root-owned mode0600 in `/etc/ostree/auth.json`; no token in commands/photos/chat/records. Failed checks → help, never public-image/signature bypass.
 - [ ] Step 5 marker still valid, verify PASS:
 
@@ -186,7 +186,7 @@ Expect `PASS reboot` / `Reboot requested; Windows stays default; F12 then Linux 
 
 ## 7. Check the first AresOS session
 
-- [ ] On release 28, [open Terminal for the check](INSTALL-REFERENCE.md#terminal-for-at-check). Earlier releases normally open a terminal at sign-in. Stock KDE returning after the switch → **STOP → [Help](INSTALL-REFERENCE.md#help)**, even if a check prints PASS; that does not prove AresOS booted. Enter [tty3 as ares-recovery → sudo -i](INSTALL-REFERENCE.md#console) using German; **Return to step 7** here:
+- [ ] On release 28 or 29, [open Terminal for the check](INSTALL-REFERENCE.md#terminal-for-at-check). Earlier releases normally open a terminal at sign-in. Stock KDE returning after the switch → **STOP → [Help](INSTALL-REFERENCE.md#help)**, even if a check prints PASS; that does not prove AresOS booted. Enter [tty3 as ares-recovery → sudo -i](INSTALL-REFERENCE.md#console) using German; **Return to step 7** here:
 
 ```bash
 sudo /var/lib/ares/at check
@@ -203,7 +203,7 @@ sudo /var/lib/ares/at logs
 ```
 
 Require `PASS logs` (collection only); inspect saved previous logind/full journal for the actual button event and orderly shutdown. Missing evidence leaves the physical gate unmet. After sign-in, [export diagnostics and unplug](EMERGENCY.md#a-tools-command-stopped).
-- [ ] Direct Windows, first with USB absent. The separately supervised USB-present hardware trial uses **WINDOWS RECOVERY**, never ARESTOOLS; select Windows explicitly, then remove recovery without using its repair options. Check files/sound/network and [record B](INSTALL-RECORD.md#b-compare-windows-after-each-stage), **after-aresos**, USBs absent for B; require full PASS. **Return to step 7** here.
+- [ ] Before restarting to Windows from release 28, [save and close the Minecraft home](#save-the-minecraft-home-before-restarting). Direct Windows, first with USB absent. The separately supervised USB-present hardware trial uses **WINDOWS RECOVERY**, never ARESTOOLS; select Windows explicitly, then remove recovery without using its repair options. Check files/sound/network and [record B](INSTALL-RECORD.md#b-compare-windows-after-each-stage), **after-aresos**, USBs absent for B; require full PASS. **Return to step 7** here.
 
 **Record:** final pair/title, console/foot/password results, hardware/button/journal/second-boot and Windows comparisons. **STOP → go to [Help](INSTALL-REFERENCE.md#help)**, return to step 7 after resolution. Minecraft/app/save/restore, battery use and suspend are later milestones. PASS → [step 8](#8-everyday-boot-and-recovery).
 
@@ -235,11 +235,11 @@ If you were already in tty3, use **Ctrl+Alt+F1** (or **Ctrl+Alt+Fn+F1**, Ctrl = 
 
 **Update gate: require STEP 5 COMPLETE and a checked running AresOS before authentication or updating.** Step 7's record is that check; it also covers the last box, **Forward again, or back from plain Bazzite**, and [return to the older AresOS](#return-to-the-older-aresos). These need no announcement, stick, login or network. New tools or a new release need the maintainer's announcement, and this guide must carry their tools fingerprint. For new tools the announcement is the maintainer's board note for you with the full commit hash and the tools fingerprint: the **announced commit**. Claude installs only that commit, never the newest one on GitHub by itself. If the marker, step 7's record or a needed announcement is missing, STOP → [Help](INSTALL-REFERENCE.md#help).
 
-After the first update three systems are installed: the **newer AresOS**, the **older AresOS** and **plain Bazzite** (the corrected stock). An update keeps Windows the firmware default, the **current AresOS as rollback** and the **corrected stock pinned**, and removes the other AresOS when it finishes at shutdown. With the current tools (this guide's fingerprint) each of these commands names where the next start goes, works from every installed system and never creates or deletes one: **forward** the newest installed AresOS (forward again after **previous**, back from plain Bazzite), **previous** the older AresOS, **rollback** (on an AresOS) and **keep-stock** (on plain Bazzite) plain Bazzite. A new release comes only through **update** (the stage box). Layout trials work on an AresOS that starts next. Every title names what runs, what starts next and the boot menu's rows: [rollback, keep-stock and the boot menu](INSTALL-PROCEDURES.md#recovery-menu), [what you notice on each system](INSTALL-PROCEDURES.md#what-you-notice-on-each-system). **Older tools** (before package 22c) STOP these after an update with **Expected exact stock/AresOS pair**: that line means **install the current tools first**: the routine box below, or the stick's Windows box, tools box and tools-only box after it. Run one owner command at a time. Wait for its PASS before typing the next one. A second command STOPs with **Another owner command is running**. Let the first finish.
+This update starts on release 28 and stages release 29. After the first update three systems are installed: the **newer AresOS**, the **older AresOS** and **plain Bazzite** (the corrected stock). An update keeps Windows the firmware default, the **current AresOS as rollback** and the **corrected stock pinned**, and removes the other AresOS when it finishes at shutdown. With the current tools (this guide's fingerprint) each of these commands names where the next start goes, works from every installed system and never creates or deletes one: **forward** the newest installed AresOS (forward again after **previous**, back from plain Bazzite), **previous** the older AresOS, **rollback** (on an AresOS) and **keep-stock** (on plain Bazzite) plain Bazzite. A new release comes only through **update** (the stage box). Layout trials work on an AresOS that starts next. Every title names what runs, what starts next and the boot menu's rows: [rollback, keep-stock and the boot menu](INSTALL-PROCEDURES.md#recovery-menu), [what you notice on each system](INSTALL-PROCEDURES.md#what-you-notice-on-each-system). **Older tools** (before package 22c) STOP these after an update with **Expected exact stock/AresOS pair**: that line means **install the current tools first**: the routine box below, or the stick's Windows box, tools box and tools-only box after it. Run one owner command at a time. Wait for its PASS before typing the next one. A second command STOPs with **Another owner command is running**. Let the first finish.
 
 - [ ] **New tools from Claude's terminal** (the routine way; no stick, no Windows, no console): on the running AresOS, R27 or later (before R27 your daily account `ares` is no administrator), with you at the laptop and signed in to its desktop. Claude runs the lines; you approve the one line that changes the laptop by typing your password into a window. If anything below differs, press **Cancel** and use the stick boxes after this one instead. Only this box's install line and its export line run this way for now: every other owner command stays at the console (the boxes below) until a later release brings it here.
 
-  On release 28, [open the **Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check) first. Keep it open until the PASS lines appear.
+  On release 28 or 29, [open the **Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check) first. Keep it open until the PASS lines appear.
 
   First Claude, in its own terminal as `ares` (no window yet), brings its copy of the repository up to the announced commit only by a fast-forward pull (never a reset, and never a checkout over other sessions' work), and runs this line with the commit's full hash added at the end. From here until the last PASS line no other Claude session runs an owner command: they run one at a time, and two at once make one of them STOP.
 
@@ -252,24 +252,24 @@ cd /var/home/ares/AresOS
 git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
 git merge-base --is-ancestor "$c" refs/remotes/origin/main || { echo "STOP tools folder: $c is not on origin/main"; exit 1; }
 git diff --quiet "$c" -- os/owner-tools || { echo "STOP tools folder: this checkout differs from $c in os/owner-tools"; exit 1; }
-[[ $(git show "$c":os/owner-tools/payload/SHA256SUMS | sha256sum) == "df89ac336e13db84934505551ba28163cbd60fa5b3b9fb0ec97b9585945896c6  -" ]] || { echo "STOP tools folder: $c holds other tools than df89ac33"; exit 1; }
+[[ $(git show "$c":os/owner-tools/payload/SHA256SUMS | sha256sum) == "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8  -" ]] || { echo "STOP tools folder: $c holds other tools than 4b35243c"; exit 1; }
 rm -rf /var/home/ares/ares-tools; mkdir /var/home/ares/ares-tools
 git archive "$c":os/owner-tools/payload | tar -x -C /var/home/ares/ares-tools
-cd /var/home/ares/ares-tools; echo "df89ac336e13db84934505551ba28163cbd60fa5b3b9fb0ec97b9585945896c6  SHA256SUMS" | sha256sum -c --strict' tools-folder
+cd /var/home/ares/ares-tools; echo "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8  SHA256SUMS" | sha256sum -c --strict' tools-folder
 ```
 
   It fetches GitHub's main and refuses unless the announced commit is on it, Claude's copy of the tools equals that commit and the commit's tools have this guide's fingerprint; only then it fills the tools folder from that commit and checks the fingerprint again. Require `SHA256SUMS: OK`. A line starting **STOP tools folder** installed nothing and opened no window: Claude tells you and stops there, with no export.
 
-  Then Claude tells you what it installs (tools version 5, `df89ac33`) and waits for your go. On your go it runs this one line, which it takes from the announced commit itself, never from its working copy: `git -C /var/home/ares/AresOS show <commit>:os/owner-tools/commands.json`, entry **tools-routine** (the export line below is entry **export-routine**):
+  Then Claude tells you what it installs (tools version 7, `4b35243c`) and waits for your go. On your go it runs this one line, which it takes from the announced commit itself, never from its working copy: `git -C /var/home/ares/AresOS show <commit>:os/owner-tools/commands.json`, entry **tools-routine** (the export line below is entry **export-routine**):
 
 ```bash
-SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools df89ac33: install these tools, then check and title' /usr/bin/bash -c 'set -euo pipefail
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 4b35243c: install these tools, then check and title' /usr/bin/bash -c 'set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin; umask 077
 trap "echo STOP bootstrap: verification or install refused" ERR
 p=$(mktemp -d /run/ares-bootstrap.XXXXXX)
 cd "$p"; cp -R --no-preserve=mode,ownership /var/home/ares/ares-tools .; test ! -L ares-tools; cd ares-tools
 test -z "$(find . ! -type d ! -type f -print -quit)"
-echo "df89ac336e13db84934505551ba28163cbd60fa5b3b9fb0ec97b9585945896c6  SHA256SUMS" | sha256sum -c --strict
+echo "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8  SHA256SUMS" | sha256sum -c --strict
 cmp -s \
   <(find . -type f -printf "%P\n" | sort) \
   <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
@@ -280,19 +280,19 @@ trap "echo STOP after install: check or title refused" ERR
 /var/lib/ares/at title'
 ```
 
-  A small window opens on the laptop's screen. Its title bar says **Enter SSH Credentials** (the helper program's fixed title; it cannot be changed). Inside it says **AresOS owner tools df89ac33: install these tools, then check and title**, then **Password:**, **OK** and **Cancel**. **Your rule:** type your password only when all three hold:
+  A small window opens on the laptop's screen. Its title bar says **Enter SSH Credentials** (the helper program's fixed title; it cannot be changed). Inside it says **AresOS owner tools 4b35243c: install these tools, then check and title**, then **Password:**, **OK** and **Cancel**. **Your rule:** type your password only when all three hold:
   - you told Claude to go just now;
   - the line inside starts with **AresOS owner tools**;
-  - its 8 characters, `df89ac33`, are the same as line 1 of `github.com/Ares-Empire/AresOS/blob/main/docs/OWNER-TOOLS.md`, which you open on your phone (not on the laptop) from your own bookmark of that address (type it once into your phone's browser and save it as a bookmark; open it from there): check that it says `main`, and never use a link Claude sends you at that moment.
+  - its 8 characters, `4b35243c`, are the same as line 1 of `github.com/Ares-Empire/AresOS/blob/main/docs/OWNER-TOOLS.md`, which you open on your phone (not on the laptop) from your own bookmark of that address (type it once into your phone's browser and save it as a bookmark; open it from there): check that it says `main`, and never use a link Claude sends you at that moment.
 
   Otherwise press **Cancel**: nothing runs and nothing changes, and Claude asks you before it tries again. **What the window cannot do:** it stops accidents and a Claude that acts without asking. It does not stop a Claude that has been tricked into showing you one thing and running another: once you type your password into such a window, that program can do anything as administrator, now and later, without asking again. If you do not want that, use the stick boxes for new tools instead.
 
   One password runs all three: require `PASS install` with **Tools updated from version** and **manifest SHA256 …** with the same fingerprint (a repeat says **Tools already installed; nothing changed**), then `PASS check` and `PASS title`, read as in the tools-only box below. The title is your saved title; older titles are INVALID. Claude posts the title's lines (which system runs and starts next, and the boot menu's rows, no disk serials) to the board under topic `aresos`, so they reach your phone; it does the same after every later command that changes what starts next. If you do not answer within 10 minutes, Claude closes the window by stopping the password helper it opened, never the administrator command itself: sudo then ends with **sudo: no password was provided**, which shows that nothing ran, and Claude asks you again. If you have already answered, Claude stops nothing and waits for the result.
 
-  **A STOP** (Cancel is not one): Claude copies every STOP line to you word for word and asks for your go; only on your go it runs the export line below, and it tries nothing else ([routine-route card](EMERGENCY.md#a-routine-tools-command-stopped)). After a **STOP tools folder** (Claude's own line; no administrator command ran) there is no export and no window. The export window says **AresOS owner tools df89ac33: export the records**; the same rule holds.
+  **A STOP** (Cancel is not one): Claude copies every STOP line to you word for word and asks for your go; only on your go it runs the export line below, and it tries nothing else ([routine-route card](EMERGENCY.md#a-routine-tools-command-stopped)). After a **STOP tools folder** (Claude's own line; no administrator command ran) there is no export and no window. The export window says **AresOS owner tools 4b35243c: export the records**; the same rule holds.
 
 ```bash
-SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools df89ac33: export the records' /usr/bin/bash -c '/var/lib/ares/at export'
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 4b35243c: export the records' /usr/bin/bash -c '/var/lib/ares/at export'
 ```
 
   - **Without ARESTOOLS**, version 4 and later tools print `Tools stick absent: records copied to /run/ares-records with SHA256 readback`. Require `PASS export` before using the copy. It stays on the laptop and a restart deletes it. Older tools print `Tools stick absent; full records remain internal` if the tools install stopped before it finished.
@@ -300,7 +300,7 @@ SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'Ar
 
   Claude uses the records to help you. Keep them out of the repository, pull requests and the board. Record the announced commit, the fingerprint and the three PASS lines. For a new release, [enter tty3 and become administrator](INSTALL-REFERENCE.md#console) and go on with the stage box. The title and export box after staging works with or without a stick. For tools only, [return to step 8](#8-everyday-boot-and-recovery).
 
-- [ ] **Windows side** (the stick route for new tools, second after the routine box: when the desktop or Claude is unavailable, or when you prefer the stick). The maintainer runs it in PowerShell 7 in the reviewed repository at the announced commit, only ARESTOOLS connected; replace `T` with its actual D–Z letter, never C:. The first line keeps the old bundle under a dated name (skip it on a stick without `ares-tools`):
+- [ ] **Windows side** (the stick route for new tools, second after the routine box: when the desktop or Claude is unavailable, or when you prefer the stick). Before restarting from release 28 to reach Windows, [save and close the Minecraft home](#save-the-minecraft-home-before-restarting). The maintainer runs it in PowerShell 7 in the reviewed repository at the announced commit, only ARESTOOLS connected; replace `T` with its actual D–Z letter, never C:. The first line keeps the old bundle under a dated name (skip it on a stick without `ares-tools`):
 
 ```powershell
 Rename-Item -LiteralPath T:\ares-tools -NewName ('ares-tools-replaced-' + (Get-Date -Format yyyyMMdd-HHmm))
@@ -308,7 +308,7 @@ Import-Module ./docs/install-tools/OwnerTools.psm1 -Force
 Copy-AresOwnerTools -Source ./os/owner-tools/payload -DriveLetter T
 ```
 
-Require `PASS tools manifest SHA256 df89ac336e13db84934505551ba28163cbd60fa5b3b9fb0ec97b9585945896c6` and `PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.` Safely eject and unplug. Another fingerprint or any STOP → **STOP → [Help](INSTALL-REFERENCE.md#help)**; Return to this update route after resolution.
+Require `PASS tools manifest SHA256 4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8` and `PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.` Safely eject and unplug. Another fingerprint or any STOP → **STOP → [Help](INSTALL-REFERENCE.md#help)**; Return to this update route after resolution.
 
 - [ ] **AresOS, tools first:** all sticks absent, **F12** (or **Fn+F12**) → **Bazzite** → AresOS desktop. [Enter tty3 and become administrator](INSTALL-REFERENCE.md#console), then Return to this update route, keeping that session open. Only now insert ARESTOOLS. Type this entire 13-line block exactly, as in step 4; compare **line 8** with this guide before Enter:
 
@@ -320,7 +320,7 @@ p=$(mktemp -d /run/ares-bootstrap.XXXXXX); mkdir "$p/m"
 mount -o ro,nodev,nosuid,noexec LABEL=ARESTOOLS "$p/m"; trap "umount $p/m" EXIT
 cd "$p"; cp -R --no-preserve=mode,ownership m/ares-tools .; test ! -L ares-tools; cd ares-tools
 test -z "$(find . ! -type d ! -type f -print -quit)"
-echo "df89ac336e13db84934505551ba28163cbd60fa5b3b9fb0ec97b9585945896c6  SHA256SUMS" | sha256sum -c --strict
+echo "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8  SHA256SUMS" | sha256sum -c --strict
 cmp -s \
   <(find . -type f -printf "%P\n" | sort) \
   <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
@@ -330,7 +330,7 @@ bash ./at install'
 
 Require `SHA256SUMS: OK`, every listed file's OK and `PASS install` with **Tools updated from version** and **manifest SHA256 …** with the same fingerprint (a repeat says **Tools already installed; nothing changed**). It asks no serials, keeps every record, keeps the replaced tools privately and refuses older tools (a downgrade) with nothing changed. Keep every other console idle: it STOPs while anything uses the installed tools, and for a moment the owner commands are unavailable; a STOP always leaves working tools in place. Any STOP → [A tools command stopped](EMERGENCY.md#a-tools-command-stopped); Return to this update route only after Help.
 
-- [ ] **Tools only** (the announcement brings new tools and no new release): on release 28, [open the **Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check) and keep it open until the PASS lines appear. Finish in the same tty3 root session. If release 27 stops at the keymap check, [recover this boot](INSTALL-REFERENCE.md#release-27-console-keys) before running title:
+- [ ] **Tools only** (the announcement brings new tools and no new release): on release 28 or 29, [open the **Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check) and keep it open until the PASS lines appear. Finish in the same tty3 root session. If release 27 stops at the keymap check, [recover this boot](INSTALL-REFERENCE.md#release-27-console-keys) before running title:
 
 ```bash
 sudo /var/lib/ares/at check
@@ -374,7 +374,7 @@ Require `PASS title` and `PASS export`. Then look for the line that matches your
 
 Save the new title off the laptop as **provisional**, with its state and time. Every older title is INVALID. Save the **Boot menu after the update finishes at shutdown (expected):** line too. Then go to the restart box.
 
-- [ ] **Restart into the new release:** if you are on release 28, [save and close the Minecraft home](#save-the-minecraft-home-before-restarting) first.
+- [ ] **Restart into the new release:** [save and close the Minecraft home](#save-the-minecraft-home-before-restarting) first. Release 28 still handles this restart.
 
 ```bash
 sudo /var/lib/ares/at reboot
@@ -382,7 +382,7 @@ sudo /var/lib/ares/at reboot
 
 Require `PASS reboot` / `Reboot requested; Windows stays default; F12 then Linux for one Linux start` (screen may disappear). The update finishes during shutdown: a hang uses the [10-minute rule](INSTALL-REFERENCE.md#hung-shutdown-or-restart), never an immediate power hold. At power-on **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. If the new AresOS fails to start, or the old one or stock returns, use [Failed or bad update](EMERGENCY.md#failed-or-bad-update). Never repeat the update without Help.
 
-- [ ] **Check:** [run the boot check](#run-at-check). Read the update result only after `PASS check`. If it STOPs, use the recovery steps there.
+- [ ] **Check:** on the first release 29 boot, [open the **Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check) before you [run the boot check](#run-at-check). Keep Terminal open until the PASS lines appear. Read the update result only after `PASS check`. If it STOPs, use the recovery steps there.
 
   - **Update to … confirmed after the restart**. Check **newer AresOS … runs and starts next** and the **Boot menu at the next start:** line for the new release, the prior AresOS and plain Bazzite. Require **pin yes; transaction idle**. [Save the checked title and records](#save-the-checked-title-and-records).
   - **Update to … was not applied: the deployments are as before it, and nothing is waiting**. Do **not** run previous (it would go one release further back). Go to the [failed-update card](EMERGENCY.md#failed-or-bad-update) with this check's result (it shows only once).
@@ -403,10 +403,12 @@ sudo /var/lib/ares/at title
 
 Require `PASS forward` and `PASS title`. Save the title. Export and unplug ARESTOOLS if attached. Older titles are INVALID.
 
+  On release 28 or 29, open the [**Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check) on the boot you are about to check. Keep it open until the PASS lines appear.
+
   - **Newest installed AresOS starts next**. If the title says **… runs and now starts next; no restart is waiting**, check this boot. If it says **… starts next, after the restart**, [save and close the Minecraft home](#save-the-minecraft-home-before-restarting) on release 28 before `sudo /var/lib/ares/at reboot`. Expect `PASS reboot` and `Reboot requested; Windows stays default; F12 then Linux for one Linux start`. Press **F12** (or **Fn+F12**) → **Bazzite**, then leave GRUB alone. [Run the boot check](#run-at-check). Require `PASS check` with **Forward to … confirmed after the restart** after a restart. On the same boot require `PASS check` with **… runs and now starts next; no restart is waiting**.
   - **… already starts next; nothing changed**. With **It runs now**, check this boot. With **It does not run yet: it starts at the next restart**, restart as above. Require `PASS check` with the newest AresOS running and starting next. This command wrote no new confirmation.
 
-  On release 28, open the [**Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check) before the check. Keep it open until the PASS lines appear. [Save the checked title and records](#save-the-checked-title-and-records).
+  [Save the checked title and records](#save-the-checked-title-and-records).
 
 From plain Bazzite, choose [return to the older AresOS](#return-to-the-older-aresos) if you want the older release. Any STOP → [A tools command stopped](EMERGENCY.md#a-tools-command-stopped). Return to this update route after Help.
 
@@ -428,9 +430,9 @@ Require `PASS previous` and `PASS title`. Save the title. Older titles are INVAL
 
 If restarting, unplug ARESTOOLS after export if attached. On release 28, [save and close the Minecraft home](#save-the-minecraft-home-before-restarting). Run `sudo /var/lib/ares/at reboot`. Expect `PASS reboot` and `Reboot requested; Windows stays default; F12 then Linux for one Linux start`. Press **F12** (or **Fn+F12**) → **Bazzite**, then leave GRUB alone.
 
-For this update, the older AresOS is release 27's desktop. Your Minecraft home files are there again when you return to release 28.
+For this update, the older AresOS is release 28. It opens the Minecraft desktop with your home files.
 
-[Run the boot check](#run-at-check). For the exact German keymap STOP on release 27, [recover this boot](INSTALL-REFERENCE.md#release-27-console-keys), then continue here. Require `PASS check` before acting on any result.
+On the older release 28, [open the **Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check) before you [run the boot check](#run-at-check). Keep Terminal open until the PASS lines appear. For the exact German keymap STOP on release 27, [recover this boot](INSTALL-REFERENCE.md#release-27-console-keys), then continue here. Require `PASS check` before acting on any result.
 
 - After a queued return and a restart, require **Return to … confirmed after the restart** and **older AresOS … runs and starts next**.
 - After a selection that made the running older AresOS first, require **older AresOS … runs and now starts next; no restart is waiting**.
@@ -440,7 +442,7 @@ For this update, the older AresOS is release 27's desktop. Your Minecraft home f
 
 ### Run at check
 
-On release 28, [open the **Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check). Keep it open until the PASS lines appear. Then enter [tty3 as ares-recovery → sudo -i](INSTALL-REFERENCE.md#console):
+On release 28 or 29, [open the **Terminal** app or recovery terminal](INSTALL-REFERENCE.md#terminal-for-at-check). Keep it open until the PASS lines appear. Then enter [tty3 as ares-recovery → sudo -i](INSTALL-REFERENCE.md#console):
 
 ```bash
 sudo /var/lib/ares/at check

@@ -4,6 +4,8 @@
 
 Use this after the owner has installed R29. Work alongside normal use. Start with the quiet checks and collect the visible ones together when the owner is free. The owner's own observations and this pass both feed R30.
 
+The signed R29 candidate is `sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb`, tagged `29-6731aafe4ddda2ff8e6a832e7c089517b4d673c6`.
+
 The main cut at `ebc117e8` is the fallback build with `labwc-0.9.6-1.fc44.aresos1.x86_64`. Its signed announcement supplies the image digest when available.
 
 - Keep findings only in `~/AresOS-R29-FINDINGS.md`, local and uncommitted. Fix nothing. Use one line per test with **pass**, **fail**, **skipped (why)** or **needs the owner**. Add one entry per finding: test ID, what you did, what you expected, what you saw, **blocks / annoying / cosmetic**, and an evidence path or a few lines of output. Link an observation from a second test rather than counting it twice.
@@ -17,7 +19,7 @@ The main cut at `ebc117e8` is the fallback build with `labwc-0.9.6-1.fc44.aresos
   | 4 | Windows, keys and indicators | R29-T43–T58 |
   | 5 | The home, apps and the R28 findings | R29-T59–T71 |
   | 6 | Look modes, the guardian and the world-off toggle | R29-T72–T79 |
-  | 7 | Deskflow and the Mac (without Deskflow in R29, run T80 and mark T81–T90 skipped) | R29-T80–T90 |
+  | 7 | Deskflow and the Mac (R30, skip for R29) | R29-T80–T90 |
 
   Batch 1 goes first: if R29 isn't the running image, the pass stops there. Within a batch, keep output bounded and read logs with `grep` or `tail`. Use no further subagents except the two disposable sessions of the messaging tests. Stop a failed test after recording the evidence. Mark tests awaiting a normal login, shutdown or the owner’s time and finish the handoff in this sitting. A config match is evidence for a config test. A visual or hardware test needs an observation.
 - **must** covers an R29 change or release promise. **should** covers everyday use. **could** is optional. **the owner** means wait for the indicated action or OK. **outside** means an external service, account or device is involved. Use Bash as the daily user with `set -o pipefail`. Mark missing evidence explicitly. For grouped checks, record each case and count the ID once. An observed mismatch fails. Pass only when all required cases were observed. Paths starting with `~` refer to that user's home.
@@ -41,7 +43,7 @@ The main cut at `ebc117e8` is the fallback build with `labwc-0.9.6-1.fc44.aresos
 - **R29-T06 · must.** Run `systemctl is-active aresos-guardian.service && systemctl is-enabled aresos-guardian.service`. Expect `active` and `enabled`.
 - **R29-T07 · must.** Run `grep -Fx 'Before=aresos-guardian.service' /usr/lib/systemd/system/session-.scope.d/50-aresos-guardian.conf`. Expect the matching line. It keeps the login session available while the guard saves.
 - **R29-T08 · should.** Run `systemctl --user list-timers --all --no-pager '*aresync*'`. Expect the aresync timer, a next run and its service. For a first login a previous run may still be blank. Don't start a sync.
-- **R29-T09 · must.** Run `rpm -q labwc && jq -r .result.nevra /usr/share/aresos/manifest/labwc.lock.json`. Expect matching builds (the lock includes the architecture). R29 uses `0.9.6-1.fc44.aresos2` with Deskflow, `0.9.6-1.fc44.aresos1` without.
+- **R29-T09 · must.** Run `rpm -q labwc && jq -r .result.nevra /usr/share/aresos/manifest/labwc.lock.json`. Expect matching builds at `0.9.6-1.fc44.aresos1` (the lock includes the architecture).
 - **R29-T10 · must.** Run `rpm -V labwc`. Expect exit 0 and no changed files.
 - **R29-T11 · must.** `readlink -f ~/.local/share/PrismLauncher/instances/AresDesktop/minecraft/mods/aresos.jar` must resolve to `/usr/share/aresos/minecraft/mods/aresos.jar`. Compare its `sha256sum` with `.sha256` and `.pinned_sha256` in `/usr/share/aresos/manifest/aresos-mod.json` and the `aresos.jar` row in `/usr/share/aresos/minecraft/desktop.lock.json`. All must equal the verified cut pin `4846c24fbdd5fd69000bd68a4bac26a011aba6e3c6c8f8324852978aba00ab5f`. The installed `.source_revision` must equal `.source_commit` in T01’s release record.
 - **R29-T12 · must.** Run `for f in 'Jersey 10' 'JetBrains Mono'; do fc-match -f '%{family}\n' "$f"; done`. Each must select the named family.
@@ -178,9 +180,11 @@ Use Terminal and blank test windows. For Chrome use only owner-approved harmless
 - **R29-T78 · must · the owner.** Check `restart()` in `/usr/share/aresos/desktop-view.bashrc` calls `/usr/libexec/aresos-desktop restart`. When the owner initiates that restart with the world running, check T77’s sequence for `stop (restart)` and the same home returning. For either stop, mark **needs the owner** while waiting. After a witnessed stop, missing or unconfirmed evidence fails. Use signed rehearsal evidence for lid inhibition and hung saves.
 - **R29-T79 · must · the owner.** The world-off toggle for building (the owner wants it to save memory). With the owner's OK, the world running and work saved, record the available memory `free -m | awk '/^Mem:/{print $7}'` and `ps -u "$(id -u)" -o pid=,rss=,comm= | grep -E 'java|prismlauncher'`. Run `/usr/libexec/aresos-desktop stop`. Expect exit 0, the “Minecraft was closed. Nothing is wrong.” window over a black screen, a `stop (stop)` sequence in `~/.local/state/aresos/desktop.log` with `the save is confirmed (saved)` before `SIGTERM sent to Java`, and no java process. After about 30 seconds record both again, including whether `prismlauncher` still runs and its RSS: a launcher left running is a finding for the later world-off package, not a failure here. Then run `/usr/libexec/aresos-desktop retry`. Expect the same home back and the message window gone. A stop refused because the save was not confirmed leaves the game running: record its message.
 
-## Deskflow and the Mac, conditional on the cut
+## Deskflow and the Mac for R30
 
-- **R29-T80 · must.** Follow the signed cut. Use `rpm -q --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' deskflow` and `test -x /usr/bin/aresos-input-sharing`. Expect `deskflow-0:1.27.0-1.fc44.x86_64` (or the superseding signed pin) and the executable. On the fallback require an uninstalled RPM and an absent image path (`test ! -e /usr/bin/aresos-input-sharing && test ! -L /usr/bin/aresos-input-sharing`), then skip T81–T90 as deferred. Missing promised parts fail.
+B321 merged to main after the R29 cut. Mark T80–T90 **skipped (Deskflow deferred to R30)** for R29. Keep these cases for R30 and use its signed pins.
+
+- **R29-T80 · must.** Follow the signed cut. Use `rpm -q --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' deskflow` and `test -x /usr/bin/aresos-input-sharing`. Expect `deskflow-0:1.27.0-1.fc44.x86_64` (or the superseding signed pin) and the executable. Missing promised parts fail.
 - **R29-T81 · must.** Require `Exec=/usr/libexec/aresos-input-portal` in `/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aresos-input.service` and `org.deskflow.deskflow` as the sole ID in `/usr/share/aresos/input-portal/allowed-apps`. Expect on-demand activation.
 - **R29-T82 · must.** Run `/usr/bin/aresos-input-sharing status`. Expect `off` at first use or the owner’s last choice. Record it. Schedule T88’s Off hotplug while already Off, before enabling if possible.
 - **R29-T83 · must · the owner · outside.** Get OK for the specific Mac and both clipboard changes. Save work and put harmless text on both clipboards before enabling. Turn on **Mouse and keyboard sharing** with the password and open Deskflow from the hub. Use the Mac’s exact screen name and TLS. Compare the Mac’s own fingerprint in the laptop dialog and the laptop’s on the Mac if prompted. Accept only matches. Preserve existing pairings.

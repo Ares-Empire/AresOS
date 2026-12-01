@@ -1224,7 +1224,9 @@ class CandidateRouteTest(unittest.TestCase):
     def test_host_receipt_rejects_changed_settings_or_each_omitted_source(self):
         receipt = walk.read_json(ROOT / walk.HOST_WALK_RECEIPT)
         walk.check_host_receipt(receipt)
-        self.assertIn('os/ci/release29_walk.py', {row['path'] for row in receipt['sources']})
+        paths = {row['path'] for row in receipt['sources']}
+        self.assertTrue({'os/ci/release29_walk.py', 'docs/INSTALL.md', 'docs/EMERGENCY.md',
+                         'docs/INSTALL-REFERENCE.md', 'docs/INSTALL-PROCEDURES.md'} <= paths)
         for index, row in enumerate(receipt['sources']):
             with self.subTest(path=row['path']), self.assertRaisesRegex(AssertionError, 'missing sources: ' + row['path']):
                 walk.check_host_receipt(dict(receipt, sources=receipt['sources'][:index] + receipt['sources'][index + 1:]))
