@@ -1919,3 +1919,44 @@ into its job, so a lifetime limit is ruled out. Baseline 8 passed on the same he
 checks passed".
 
 **Allowances spent:** checks 11 of 11, baselines 8 of 8, dry runs 3 of 3. Publish caps are still 0.
+
+## Published (the lead, 2026-12-01)
+
+**R29 is published privately and signed.**
+- Reference: `ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb`.
+- Tag: `29-6731aafe4ddda2ff8e6a832e7c089517b4d673c6`.
+- Source: `6731aafe`.
+- Signature: cosign keyless, identity `os-image.yml@refs/heads/pkg/331-release-29`.
+- Run: [46579292436](https://github.com/Ares-Empire/AresOS/actions/runs/46579292436), 05:56–06:32 CET.
+- Image diff: passed against R28 `aa97b2d5…`; 199 changed paths, all classified.
+- Evidence artifact `os-image-evidence`: 62,232,349 bytes, expires 2026-12-31 (REVIEW-16 item 8: 30 days, as asked). A copy is at `.work/331-publish-46579292436/` on the laptop.
+
+**The runs that led to it:**
+
+| Run | Head | Result |
+|---|---|---|
+| Publish attempt 1, 46550380423 | 5ded2776 | **Failed in its build step.** Maven Central answered 429 to the mod's Gradle resolution. The publish step was skipped, so nothing reached publishing. |
+| Spare publish, 7884ca28 | | The ledger's publish-29 1→2 was reviewed by Codex: SAFE. |
+| Checks 12, 46552150187 | 7884ca28 | **Failed.** That commit lacked the ledger's rebind row (`test_checkout_sources`, `test_ways_back_probe`). The row was fixed in 6731aafe, and a Codex fix check said SAFE for 6731aafe. |
+| Checks 13, 46561208261 | 6731aafe | Passed. |
+| Baseline 9, 46567708016 | 6731aafe | Passed, receipt PASS. |
+| Publish 2, 46579292436 | 6731aafe | **Passed.** |
+
+**The publish caps are now closed:** `publish_cap` 0 and `publish-29` 0. The ledger keeps the spent dispatches.
+
+## Resume here (for the next session)
+
+The branch is `pkg/331-release-29`, at this commit. Read the lead's notes in `~/AresOS-331-reads/R29-CUT-NOTES.md` (laptop only) for tonight's details. Left, in order, from brief 331's steps:
+
+1. **Step 9, the rest.** Reconcile the Chrome ledger with the artifact and the published commit, using `chrome-shipment.json` and `chrome-builds.json` in the publish evidence. Leave the active pin for step 12.
+2. **Step 10.**
+   - First the candidate tools and guides: the branch-only payload, the guide edits and the final host receipt. Refresh R29-CHANGES and R29-TEST-LIST for "Deskflow in R30" and the final digest.
+   - Then a caps commit for the qualifying rehearsal: `release-29` above 0, one more `checks` (13 of 13 are spent), and minutes (345 plus 100). After any ledger edit, run `rebind.py pending` and `walk-host.py` (the lesson of 2026-12-01).
+   - Then `checks_only=true full_model=true`, then `rehearsal=release-29`, on the same head.
+3. **Step 11: the final laptop-facing review.** It runs as a **Fable** review, headless on the API credit (`claude-api --bare -p … --model claude-fable-5-2`, read-only tools, `--max-budget-usd`). The owner confirmed December's credit. Tell mac-capacity when it starts and ends, and report `total_cost_usd`.
+4. **Step 12:** the pinning PR and `reviews/331-release-29/REPORT.md`. Its known limits include the mid-logout limit T645, and its R30 items are listed in the lead's notes. The owner installs.
+
+**Rules from tonight:**
+- Never chain publish retries after a 429; wait 1–2 hours and tell mac-capacity before raising caps.
+- A Codex SAFE must cover the exact head published.
+- Every fix check comes from the other model family than the code's author.

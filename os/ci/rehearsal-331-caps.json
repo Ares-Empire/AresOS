@@ -4,11 +4,11 @@
   "part_b_cap": 0,
   "dispatch_caps": {
     "dry-run-29": 3,
-    "publish-29": 2,
+    "publish-29": 0,
     "resolve": 1,
     "checks": 13,
     "release-29-baseline": 9,
     "release-29": 0
   },
-  "publish_cap": 1
+  "publish_cap": 0
 }
