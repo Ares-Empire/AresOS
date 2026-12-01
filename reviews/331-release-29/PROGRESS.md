@@ -2481,3 +2481,93 @@ The fix commit is `38bc1f95`, based on `f119537b`. It changes `release29_probes.
   launch or its own stop.
 - `daily()` passes a subset of the session environment; the live session also has `XDG_DATA_DIRS`, which the
   Prism handler read does not get.
+
+## Fix check 3: readiness and the Chrome tab
+
+**Findings.** The Codex fix check of `22bc296b` (`AresOS-331-fixcheck-r3.last.md`, outside the repo) found the hub
+launch route correct on both images and said **NOT SAFE** for two blocking problems:
+1. **Terminal readiness race.** The seat turns active before the supervisor has run its preflight and started the
+   app helper. The walk ended the SETUP foot and then looked for the helper and its socket once, so a healthy late
+   helper stopped the walk. A foot that came up after the 10 s look but before the 3 s survival sample failed as
+   "did not survive".
+2. **C6 passed with zero tabs.** Chrome started on `about:blank`, and any `ok` reply to `tabs` after the write
+   passed; the fixture answered `total: 0`. The original C6 (`os/ci/control/chrome_actions.py`, `tabs_listed`)
+   requires a populated list.
+
+**Fixes** (`7cd88f81, based on 22bc296b`):
+- **Wait for the desktop first** (`probes.hub_ready`: `HUB_READY`, `HUB_PING`). Before the walk ends the SETUP
+  foot, in `terminal()` and in the no-foot route of `boot_console`, it waits up to 300 s (one poll a second) for
+  `aresos-desktop status` = `SETUP`, exactly one app helper with its desktop credentials, and a connection as ares
+  to the helper's socket (connect and close; nothing is asked or opened). Each poll's observation is kept; the
+  helper's identity is recorded, and recovery evidence if the last state was a recovery. A desktop that never
+  gets ready stops with its last observation before anything is ended or opened. Order in the supervisor (R28's
+  `7d5fbbf2` and R29): start the helper, enter SETUP, open the SETUP foot, so SETUP plus a listening helper means
+  the SETUP foot is up too.
+- **Watch a late foot from when it appears** (`TERMINAL`). After the helper's reply it waits up to 30 s for the
+  foot; the 3 s survival sample starts at its first appearance. Before every launch no foot may run, so a foot that
+  turns up after its launch's wait cannot pass as the next launch's. A second or replaced foot stops at once and
+  says what it saw ("expected one Terminal foot that stays; started …, after 3 s …"). Every earlier check is kept:
+  tty1, the app's argv and cwd, no game, one helper, a request id per attempt, five tries only for an early exit,
+  one Bash child with cwd = home; on the host login uid 1001, labwc's audit session, the
+  `app-aresos-terminal-<launch_id>.scope` from the reply and the three session variables.
+- **A known tab for C6** (`release29_chrome_probe.py`). A second root page server (`page_server()`, same `Page`)
+  serves `/r29-start`, and the disposable Chrome starts on it instead of `about:blank`. The gate's own page
+  server is separate and must still see no request at all. After the write, the transient replies
+  (`transport_error`, `service_busy`) are retried as before (two retries); then, within 60 s, the `tabs` reply
+  must have `seen`, a total of at least 1 and a row showing that address (the row format C6 parses). The host
+  also requires `start_tab`; `start_page_hits` is recorded. Control lists every tab of normal windows, and its
+  network rules apply only to tabs Claude controls, so the owner's start tab is listed and loads.
+- **Fixture buses** (known limit 4 of the fix check). The desktop's session bus is now a `/tmp/dbus-…` address, as
+  on the laptop's R28 (2026-12-01, read-only: labwc, the supervisor and the helper hold
+  `unix:path=/tmp/dbus-…`, the user manager `unix:path=/run/user/1001/bus`). The user-manager fault gets the
+  manager's bus.
+
+Not changed: what the probes require of the images. Every Terminal stage already needed SETUP with the helper
+running (rehearsal 2's R28 reported `SETUP`/`setup` at `r29-starting-28`), and the original C6 already requires
+the same image to list the owner's tabs. Only the walk's timing and the strength of its checks change.
+
+**Tests** (`test_release29_rehearsal.py`, 37 → 42):
+- `late-helper`: the supervisor answers after 5 s, the helper starts after 10 s and listens after 20 s; every stage
+  passes after 21 polls, and `-hub-ready` comes before `-end-foot` and `-terminal`.
+- `no-helper` and `helper-never-listens`: STOP within the bound (301 polls), with the last observation in the
+  message, no `-end-foot` and no launch.
+- `late-foot`: the foot shows 12 s after the reply (beyond the old 10 s look); it passes in one attempt.
+- Chrome: the start tab listed passes (one call); listed on the second call passes; `total: 0` and a different tab
+  only (`about:blank` and `/other`) both stop after the 60 s wait, with the staged list kept. The fixture lists
+  tabs with Control's own `tablist.render`.
+- `HubClientTest`: the readiness ping connects to the real R28 and R29 helpers, which then still open the Terminal;
+  it fails on a missing socket and on a bound socket that is not listening.
+- `replacement-pid` now expects the new message. Against `22bc296b`'s probes, `late-helper` and `late-foot` fail
+  exactly as the fix check described ("expected the hub's one app helper … found 0"; started `[]`, survived
+  `['50']`, "did not survive").
+
+**Local verification** (worktree `TMPDIR`):
+- `python3 -B reviews/27-first-update-release/rebind.py pending "331 rehearsal fix waits for SETUP and a listening app helper, watches a late foot from its first appearance, and requires the Chrome start tab in C6."`
+  printed `pending: 36 bound files differ from the active bindings, 0 removed`.
+- `python3 -B reviews/331-release-29/walk-host.py` printed `PASS historical R29 baseline through confirmed R28 with tools v5`
+  and `PASS package 331 synthetic baseline and candidate host walk with 324 sources` (probe count 68 → 72). The
+  diagnostics gained the readiness rows, the start page and the new refusals; the new synthetic CRX ID was
+  replaced by the recorded one.
+- `git diff 22bc296b --stat` was empty for `os/owner-tools`, `os/manifest/release.json`, `os/manifest/releases`,
+  `control`, `docs` and both rehearsal ledgers. `git diff --check 22bc296b` passed. No file in `.work` is over 500 MB.
+
+`python3 -m unittest discover -s os/tests -p '<module>.py'`, one at a time:
+
+| Module | Result |
+| --- | --- |
+| `test_release29_rehearsal.py` | 42 tests in 85.3s, OK |
+| `test_release29_workflow.py` | 31 tests in 2.8s, OK |
+| `test_checkout_sources.py` | 10 tests in 1.5s, OK |
+| `test_tools_local_wiring.py` | 42 tests in 61.7s, OK |
+| `test_ways_back_compatibility.py` | 21 tests in 62.7s, OK |
+| `test_owner_equality.py` | 12 tests in 99.1s, OK |
+| `test_ways_back_probe.py` | 57 tests in 163.5s, OK |
+| `test_owner_walk.py` | 40 tests in 621.8s, OK |
+
+**Known limits** (fix check 3, items 3 and 4, not changed):
+- `daily()` drops the session's XDG lookup variables, so `xdg-mime` can resolve the Prism handler through fallback
+  directories while the desktop resolves another; the fixture reads the packaged MIME file directly.
+- Before the password goes in, the walk checks the active VT and a changed screen, not the focused window.
+
+The fix changes `release29_probes.py`, `release29_walk.py` and `release29_chrome_probe.py`, bound baseline
+inputs, so a new baseline receipt comes before the third qualifying walk.
