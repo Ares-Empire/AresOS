@@ -2175,3 +2175,96 @@ The live R28 Minecraft close and save still need the owner's manual check.
   caps stay 0. The caps file is not bound (not in pending-rebind or the host walk), so no rebind; `test_rehearsal_budget`,
   `test_release29_workflow` and `test_checkout_sources` pass.
 - **Order, one head:** `checks_only=true full_model=true` → baseline 10 → `check-receipt` → `rehearsal=release-29`.
+
+## Rehearsal 1 failed: the Terminal probe
+
+The first qualifying `release-29` run on `18e16353` stopped after 116 minutes
+on R28 just before `at check`. The Terminal receipt shows exit 0, the same
+foot PID (13837) at start and after the survival wait, `tty1`, cwd `/`, and
+`Terminal did not start in the daily home`. All 13 protected-disk receipts
+in `.work/331-rehearsal-46629629442/two-disk/` are identical.
+[Run 46629629442](https://github.com/Ares-Empire/AresOS/actions/runs/46629629442)
+
+In foot 1.27.0, `slave_spawn()` calls `chdir(cwd)` in the child at
+`slave.c:393–402` and execs the shell at lines 526–528. The parent calls
+`(void)!!chdir("/");` at line 539. Its comment at line 535 reads
+“Don't stay in CWD, since it may be an ephemeral path”.
+[foot 1.27.0 slave.c](https://codeberg.org/dnkl/foot/src/tag/1.27.0/slave.c#L393)
+
+Commit `27d574f4812a6ca81a09072fb9931c6fead856cf` preserves the app argv,
+`working_directory: "~"`, the single surviving foot PID, and the `tty1`
+checks. It allows about five seconds for foot's direct child to appear and
+exec Bash, requires exactly one child with the app's shell executable,
+and checks the shell's working directory. The receipt records both working
+directories. The fixture now models foot at `/` and Bash at the daily
+home, including a delayed child. It refuses Bash at `/`, a missing child,
+two children, and the wrong executable.
+
+**First-contact scan.** The Terminal cwd mismatch was the only confirmed probe defect.
+
+- **Boot, hostname, confirmations, previous and forward.** The model supplies
+  deployment slots and identities, hostname persistence, installed tools
+  files and exact confirmation text. The failed run's staged and booted R28
+  evidence supports the slot format and hostname checks, and the v7 owner
+  tools define the journal, receipt and confirmation text. R29's real
+  first boot and both reorders remain to be exercised.
+- **Session.** The model supplies labwc's process name, argv, session cgroup
+  and fontconfig answers, and the desktop keeper's Python argv and
+  environment. The R28 Terminal launch reached its live supervisor and
+  Wayland session. The published R29 session, autostart, theme, helper and
+  Prism MIME files support the remaining assumptions. Real font selection,
+  MIME precedence, local VT focus and polkit results still depend on the
+  booted session.
+- **Home and save gate.** The model pre-populates the Prism instance and
+  supplies its SETUP or normal-close status. The shipped provisioner creates
+  the required paths and links, and the walk itself plants the app config
+  and save data. A real Prism start can affect timing and file comparisons.
+- **Game.** The model supplies the wrapper-reported PID, runtime JSON and
+  cgroup path. The shipped wrapper and supervisor own those interfaces, and
+  the overlay's real-JVM check uses the same paused startup and scope.
+  It remains to be exercised at the end of the deployment walk.
+- **Control and Chrome.** The submitted checker runs against synthetic
+  systemd, `/proc`, policy, package and state data in the model. The real
+  image supplies those files and creates the first-use list with tmpfiles.
+  The broader login dependency graph including Wants, Chrome's disposable
+  profile and scope, and the policy-installed native host's connection and
+  settings gate still depend on the real guest.
+
+**Local verification.** The worktree-local `TMPDIR` was used for the host
+walk and one-module-at-a-time tests.
+
+- `python3 -B reviews/27-first-update-release/rebind.py pending "331 rehearsal fix checks the Terminal shell working directory."`
+  printed `pending: 36 bound files differ from the active bindings, 0 removed`.
+- `python3 -B reviews/331-release-29/walk-host.py` printed
+  `PASS historical R29 baseline through confirmed R28 with tools v5` and
+  `PASS package 331 synthetic baseline and candidate host walk with 324 sources`.
+  All 324 hashes matched. The diagnostics changed only in Terminal rows
+  after retaining the recorded synthetic Chrome extension ID.
+- Inline `python3 -B -` checked a disposable parent and Bash child via
+  `pgrep -P` and real Linux `/proc`. After correcting the inline script's
+  quoting, it reported one direct Bash child in the launch directory and
+  the parent's cwd at `/`.
+- `PYTHONPATH=os/ci python3 -B -` ran `prepare_candidate()` and
+  `candidate_equality()` on the fix commit. It returned `equal=True` with
+  v7 fingerprint `4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8`.
+- `git diff --check 18e16353` passed. The diff against that head was empty
+  for owner tools, the release manifests, Control, the guides and both
+  rehearsal ledgers. `find .work -type f -size +500M` returned no paths.
+
+`python3 -m unittest discover -s os/tests -p '<module>.py'` results follow.
+
+| Module | Result |
+| --- | --- |
+| `test_release29_rehearsal.py` with `-k terminal` | 2 tests, OK |
+| `test_release29_rehearsal.py` | 30 tests, OK |
+| `test_release29_workflow.py` | 31 tests, OK |
+| `test_checkout_sources.py` | 10 tests, OK |
+| `test_ways_back_probe.py` | 57 tests, OK |
+| `test_owner_equality.py` | 12 tests, OK |
+| `test_owner_step_limits.py` | 4 tests, OK |
+| `test_owner_walk.py` | 40 tests, OK |
+
+**Open question.** The real qualifying walk still needs to get past the R28
+check and prove the R29 boot and return/forward route. The Terminal probe and
+host receipt are baseline inputs, so the baseline receipt must cover the new
+bytes. This fix was verified locally.
