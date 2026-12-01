@@ -122,3 +122,37 @@ Local runs used `TMPDIR=/proc/self/cwd/.work/t`, `XDG_RUNTIME_DIR=/proc/self/cwd
 
 The hosted VM still needs to show whether the pinned Deskflow core survives to the hub sample. The physical
 keyboard, pointer and Mac rehearsal remains pending.
+
+## Fix round 2
+
+### Done
+
+- The Deskflow DRM output gate in run `46597885255` on `1f2228bf` found core `5008` alive both after its
+  guard died and just before the hub launch. `armed` returned the old core's still-armed session before the
+  new guard could take over. `recorded-pair` then failed with `the old core survived the hub relaunch`, and
+  the fixture restart timed out waiting for the server and profile to stop. See [FIXES-2.md](FIXES-2.md).
+- The VM now waits up to 15 seconds for the old core's pidfd after launching from the hub. `armed` waits for
+  a different session because the backend can still be closing the old one after its process exits. The gate
+  still checks that the armed core and its replacement guard match the record and reports both survival samples.
+- The guard logs the stopped core's PID to stderr. The gate saves the hub probe's filtered `server.log` tail
+  in the operation evidence and requires the exact line for the old PID before reporting a pass. A timeout,
+  an `armed` failure, or a `recorded-pair` failure includes the filtered tail in its error.
+
+### Verified
+
+The two named modules ran sequentially with `TMPDIR=/proc/self/cwd/.work/t`,
+`XDG_RUNTIME_DIR=/proc/self/cwd/.work/t`, and `QT_QPA_PLATFORM=offscreen`. `DISPLAY`, `WAYLAND_DISPLAY`,
+and `DBUS_SESSION_BUS_ADDRESS` were unset.
+
+- `python3 -m unittest discover -s os/tests -p 'test_aresos_deskflow.py'` printed two takeover notices from
+  the stand-in cores, `Ran 23 tests in 32.870s`, and `OK`. The new test checks the exact stderr line against
+  the PID of a real stand-in process.
+- `python3 -m unittest discover -s os/tests -p 'test_deskflow_vm.py'` printed `Ran 33 tests in 0.030s` and
+  `OK`. The tests cover the wait order, the stale session, the missing and wrong-PID notices, and the log
+  tail on timeout, `armed` failure, and `recorded-pair` failure. The timeout fixture verifies log filtering.
+- `git diff --check` and `git diff 3349daed..HEAD --check` exited 0 with no output. After removing the empty
+  test scratch directory, `find .work -type f -size +500000000c -print` printed no files.
+
+### Not verified
+
+The updated gate still needs a hosted image run on the final head. The lead handles that run.
