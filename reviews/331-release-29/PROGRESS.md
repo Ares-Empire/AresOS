@@ -1878,3 +1878,44 @@ four account files contained a Control row or a collision. The shipped
 shadow and gshadow files and backups were unreadable without elevated
 permissions, so their contents were verified only through fixtures.
 `git diff --check` passed. `.work/` contained no files over 500 MB.
+
+## The runs to dry run 3 (the lead, 2026-11-30 to 2026-12-01)
+
+All on `pkg/331-release-29`. Every install step took `route=mirror` (B367's signed tool mirror, v2 artifact
+`toolchain-mirror-v2-a6b1d2aa…`), while snapshot.ubuntu.com was refusing runners.
+
+| Run | Head | Result |
+|---|---|---|
+| Checks 9, 46336656274 | 94eb5a35 | Passed. |
+| Baseline 6, 46340228277 | 94eb5a35 | Passed, receipt PASS. Its install took 26 min on the network route. |
+| Checks 10, 46479802112 | 6fbaf0e5 (step 7c) | Passed. |
+| Baseline 7, 46486760229 | 6fbaf0e5 | **Failed, transient.** See below. |
+| Baseline 8, 46502226331 | 6fbaf0e5 | Passed, receipt `PASS recorded historical R29 baseline matches the current inputs`. |
+| Dry run 2, 46518609072 | 6fbaf0e5 | **Failed at the R28 image diff.** The build and both VM passes were fine (step 7d). |
+| Checks 11, 46533514875 | 049542f1 (step 7d) | Passed. |
+| Dry run 3, 46539124776 | 049542f1 | **Passed** (23:43–00:58 UTC). |
+
+**Baseline 7's failure.** The walk's R27→R28 update failed once at the owner tool's registry check: "Registry login
+missing, expired or unreachable". The same job-token login had passed the R13→R27 update minutes before, and
+githubstatus showed no Packages incident. Baseline 6 had passed that same update 95 minutes into its walk and 2 hours
+into its job, so a lifetime limit is ruled out. Baseline 8 passed on the same head.
+
+**Dry run 3, checked against REVIEW-16:**
+1. `image-diff/result.json`: passed, 0 problems, 0 unexplained. It survives `jq -c .` unchanged, with no surrogate
+   escapes.
+2. The prospective step ended at 00:58:24 UTC, 105 minutes before the 180-minute limit.
+3. Permissions as reviewed.
+4. **Freeze from the publish dispatch.**
+5. `7d5fbbf2` is reachable through `origin/pkg/42-release-28` (`merge-base --is-ancestor`, 2026-12-01).
+6. The evidence artifact measures 62,154,949 bytes. It expires 2026-12-04, and it is downloaded to
+   `.work/331-dryrun-46539124776/`.
+7. As reviewed.
+8. Read `expires_at` after publishing.
+9. The `Id` in `image-inspect.json` equals the config digest in `image-oci-manifest.json`:
+   `sha256:165ef4af98ae9b74db5421bbdf3ff5c3a4544b460ed4496b7b8ffb7a68960b9e`.
+10. The gate tests passed in checks 11 on the dispatched head.
+
+`release-29-prospective.json` and `release-29-guardian-receipts.json` show `passed`, and both VM passes print "UEFI VM
+checks passed".
+
+**Allowances spent:** checks 11 of 11, baselines 8 of 8, dry runs 3 of 3. Publish caps are still 0.
