@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -484,6 +485,9 @@ class Release29Session(Release28Session):
         }.get(fault, ()))
         self.bundle, self.fault, self.release = bundle, fault, '28'
         self.wants_target = 'aresos-toold.service' if fault == 'wanted-control' else None
+        self.chrome_wait_codes = ['chrome_unavailable']
+        self.chrome_after_write_codes = []
+        self.chrome_tab_calls = dict(closed=0, opened=0)
         self.control_fixture()
         self.Path('/run/user/1001').mkdir(exist_ok=True)
         labwc = self.Path('/proc/42/environ')
@@ -596,7 +600,7 @@ class Release29Session(Release28Session):
         modules['time'].sleep = lambda seconds: setattr(self, 'now', self.now + seconds)
         modules['tempfile'] = SimpleNamespace(mkdtemp=mkdtemp, TemporaryDirectory=lambda **kw:
                                               tempfile.TemporaryDirectory(dir=self.root, **kw))
-        allowed.update(('http.server', 'urllib.request', 'shutil', 'struct', 'threading'))
+        allowed.update(('contextlib', 'http.server', 'sqlite3', 'urllib.request', 'shutil', 'struct', 'threading'))
 
     @staticmethod
     def expect(condition):
@@ -678,13 +682,18 @@ class Release29Session(Release28Session):
                     direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                     with direct.open(json.loads(words[-1])['url'], timeout=5):
                         pass
-                if words[2] == 'tabs' and getattr(self, 'waiting_for_chrome', True):
-                    code = 'chrome_unavailable'
-                    self.waiting_for_chrome = False
+                if words[2] == 'tabs':
+                    self.chrome_tab_calls['closed'] += 1
+                    if self.chrome_wait_codes:
+                        code = self.chrome_wait_codes.pop(0)
                 status, stdout = 1, json.dumps(dict(ok=False, error=dict(code=code)))
             else:
                 self.expect(words[2] == 'tabs')
-                stdout = '{"ok":true,"data":{"seen":"fixture","total":0,"untrusted_content":{"list":""}}}'
+                self.chrome_tab_calls['opened'] += 1
+                if self.chrome_after_write_codes:
+                    status, stdout = 1, json.dumps(dict(ok=False, error=dict(code=self.chrome_after_write_codes.pop(0))))
+                else:
+                    stdout = '{"ok":true,"data":{"seen":"fixture","total":0,"untrusted_content":{"list":""}}}'
         elif words[:3] == ['/usr/bin/systemctl', '--user', 'stop']:
             self.expect(words[3:] == ['app-aresos-browser-r29-probe.scope'])
         elif pathlib.Path(words[0]) == self.Path('/usr/bin/openssl'):
@@ -713,7 +722,8 @@ class Release29Session(Release28Session):
             if self.fault == 'missing-shell' or (self.fault == 'late-shell' and self.shell_reads == 1):
                 status = 1
             else:
-                stdout = '52\n53\n' if self.fault == 'extra-shell' else '52\n'
+                extra = self.fault == 'extra-shell' or (self.fault == 'temporary-extra-shell' and self.shell_reads == 1)
+                stdout = '52\n53\n' if extra else '52\n'
         elif words[0] == 'setsid' and self.fault == 'no-monitor':
             self.expect(words[1:] == ['-f', *vm.HUB_TERMINAL])
             self.launches += 1
@@ -723,6 +733,12 @@ class Release29Session(Release28Session):
             if self.wants_target and words[:2] == ['systemctl', 'show'] \
                     and words[-1] == 'greetd.service' and 'Wants' in words[2:-1]:
                 done.stdout += 'Wants=' + self.wants_target + '\n'
+            if self.fault == 'escaped-login-unit' and words[:2] == ['systemctl', 'show']:
+                shown = r'"system-systemd\\x2dzram\\x2dsetup.slice"'
+                if words[-1] == 'greetd.service':
+                    done.stdout = done.stdout.replace('Requires=\n', 'Requires=' + shown + '\n')
+                if words[-1] == shown:
+                    done.stdout = done.stdout.replace('LoadState=loaded', 'LoadState=not-found')
             if words[0] == 'pgrep' and words[-1] == 'foot' and done.stdout and self.launches and self.fault == 'replacement-pid':
                 self.foot_reads = getattr(self, 'foot_reads', 0) + 1
                 if self.foot_reads >= 2:
@@ -1166,6 +1182,25 @@ class CandidateRouteTest(unittest.TestCase):
             self.assertNotIn('Wants', graph['greetd.service']['properties'])
             self.assertNotIn('aresos-toold.service', graph)
 
+    def test_login_accepts_a_wanted_mask_and_decodes_escaped_unit_names(self):
+        for fault in ('masked-ordering', 'escaped-login-unit'):
+            with self.subTest(fault=fault), self.model(fault) as model:
+                session = model.session
+                if fault == 'masked-ordering':
+                    session.wants_target = 'masked.service'
+
+                def capture(_stage, command):
+                    words = shlex.split(command)
+                    return json.loads(session.execute(words[words.index('python3') + 2]))
+
+                probes.control(SimpleNamespace(capture_json=capture), 'r29-starting-28', model.vm)
+                graph = model.saved['r29-starting-28-control-login']['graph']
+                if fault == 'masked-ordering':
+                    self.assertEqual(graph['greetd.service']['properties']['Wants'], 'masked.service')
+                    self.assertEqual(graph['masked.service']['properties']['LoadState'], 'masked')
+                else:
+                    self.assertIn(r'system-systemd\x2dzram\x2dsetup.slice', graph)
+
     def test_terminal_uses_same_pid_and_retries_only_for_a_missing_monitor(self):
         with self.model('late-monitor') as model:
             model.run_route()
@@ -1185,9 +1220,11 @@ class CandidateRouteTest(unittest.TestCase):
                 if fault == 'cwd':
                     row, = model.saved['release-28-terminal']['attempts']
                     self.assertEqual((row['foot_cwd'], row['shell_cwd']), ('/', '/'))
+                if fault == 'extra-shell':
+                    self.assertEqual(model.session.shell_reads, 20)
 
     def test_terminal_checks_the_shell_cwd_even_when_foot_moves_to_root(self):
-        for fault, reads in ((None, 4), ('late-shell', 5)):
+        for fault, reads in ((None, 4), ('late-shell', 5), ('temporary-extra-shell', 5)):
             with self.subTest(fault=fault), self.model(fault) as model:
                 model.run_route()
                 self.assertEqual(model.session.shell_reads, reads)
@@ -1196,6 +1233,51 @@ class CandidateRouteTest(unittest.TestCase):
                     self.assertEqual(row['children'], ['52'])
                     self.assertEqual(row['shell_exe'], '/usr/bin/bash')
                     self.assertEqual((row['foot_cwd'], row['shell_cwd']), ('/', '/var/home/ares'))
+
+    def chrome_first_use(self, session):
+        session.write('/etc/hostname', 'aresos-rehearsal\n')
+        session.start('29', 'release-29')
+        session.write('/sys/class/tty/tty0/active', 'tty1\n')
+        session.write(probes.STAGED_SITES, probes.SYNTHETIC_SITES.decode())
+        source = probes.DESKTOP_ENV + (ROOT / probes.CHROME_FIRST_USE).read_text()
+        args = (probes.SITES, probes.STAGED_SITES, walk.sha256(probes.SYNTHETIC_SITES),
+                probes.REFUSALS, probes.PLACEHOLDER, probes.SYNTHETIC_SITES)
+        return json.loads(session.execute(source + '\nmain' + repr(args)))
+
+    def test_chrome_first_use_retries_only_the_transient_tab_replies(self):
+        for code in ('transport_error', 'service_busy'):
+            with self.subTest(code=code), self.model() as model:
+                session = model.session
+                session.chrome_wait_codes.append(code)
+                session.chrome_after_write_codes.append(code)
+                state = session.Path('/var/lib/aresos-tools/control.sqlite')
+                with contextlib.closing(sqlite3.connect(state)) as db, db:
+                    db.execute('CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
+                    db.execute('INSERT INTO kv VALUES (?, ?)', ('chrome:qualification_fetch', json.dumps(
+                        dict(time=1, result='Verified record accepted.'))))
+                result = self.chrome_first_use(session)
+                self.assertTrue(result['opened'], result)
+                self.assertEqual(result['qualification_fetch'], 'Verified record accepted.')
+                self.assertEqual(result['refusals'], probes.REFUSALS)
+                self.assertEqual(session.chrome_tab_calls, dict(closed=4, opened=2))
+
+    def test_chrome_first_use_stops_on_other_codes_or_exhausted_retries(self):
+        for phase, codes, calls, message in (
+            ('wait', ['qualification_failed'], dict(closed=1, opened=0), 'did not reach the closed settings gate'),
+            ('wait', ['service_busy'] * 151, dict(closed=150, opened=0), 'did not reach the closed settings gate'),
+            ('after_write', ['qualification_failed'], dict(closed=3, opened=1), 'tabs did not open'),
+            ('after_write', ['transport_error'] * 4, dict(closed=3, opened=3), 'tabs did not open'),
+        ):
+            with self.subTest(phase=phase, codes=codes[:1]), self.model() as model:
+                session = model.session
+                if phase == 'wait':
+                    session.chrome_wait_codes = codes
+                else:
+                    session.chrome_after_write_codes = codes
+                result = self.chrome_first_use(session)
+                self.assertIn(message, result['error'])
+                self.assertNotIn('qualification_fetch', result)
+                self.assertEqual(session.chrome_tab_calls, calls)
 
     def test_control_stops_on_bad_state_and_saves_its_actual_results(self):
         for fault, (error, stage, diagnostic) in CONTROL_FAILURES.items():

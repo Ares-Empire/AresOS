@@ -46,7 +46,8 @@
     "331 step 10a generates the exact R29 candidate tools payload.",
     "331 step 10a scopes the hash manifest check to preserve the signed R29 record.",
     "331 step 10b binds the R29 candidate guides and exact route checks.",
-    "331 rehearsal fix checks the Terminal shell working directory."
+    "331 rehearsal fix checks the Terminal shell working directory.",
+    "331 rehearsal fix decodes login dependencies and tolerates transient Chrome first-use replies."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -103,7 +104,7 @@
       "path": "os/ci/rehearsal_guard.py"
     },
     {
-      "sha256": "e5d3332e7da0f6a7860db3e8e9f196e4e4a8ec8437114f0100d322df4c8c6e61",
+      "sha256": "3b3f30ac343f9d30d41a4dec4a72afdd7e94d698fa00be3f20354c1977092d92",
       "path": "os/ci/release28_walk.py"
     },
     {
@@ -187,7 +188,7 @@
       "path": "os/tests/test_owner_update.py"
     },
     {
-      "sha256": "032db83c45a4e31c9f76272953278781a318a181acd6bca2d55af80dc4d98023",
+      "sha256": "b3844a2a44651436e5766021e894fa887b51463b8be0245df7800e47ad1b15b6",
       "path": "os/tests/test_owner_walk.py"
     },
     {

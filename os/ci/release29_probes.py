@@ -281,8 +281,7 @@ try:
                 assert children.returncode in (0,1), 'Terminal child lookup failed: '+children.stderr.strip()
                 row['children']=children.stdout.split()
                 row['shell_exe']=None
-                assert len(row['children'])<=1, f"Terminal foot has {len(row['children'])} children; expected one shell"
-                if row['children']:
+                if len(row['children'])==1:
                     child='/proc/'+row['children'][0]
                     try:
                         row['shell_exe']=os.readlink(child+'/exe')
@@ -293,6 +292,7 @@ try:
                         pass
                 time.sleep(.25)
             assert row['children'], 'Terminal foot has no shell child'
+            assert len(row['children'])==1, f"Terminal foot has {len(row['children'])} children; expected one shell"
             assert 'shell_cwd' in row, 'Terminal foot child did not run the app shell '+shell
             assert row['shell_cwd']==HOME, 'Terminal shell did not start in the daily home'
             assert active_vt()=='tty1', 'Terminal did not survive on tty1'

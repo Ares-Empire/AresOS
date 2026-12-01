@@ -643,7 +643,7 @@ class Release28Session:
             grp=SimpleNamespace(getgrnam=lambda _: SimpleNamespace(gr_gid=250),getgrall=lambda: [SimpleNamespace(gr_name='aresos-tools',gr_gid=250)]),
             xml=SimpleNamespace(etree=SimpleNamespace(ElementTree=SimpleNamespace(
                 parse=lambda p: ET.ElementTree(ET.fromstring(p.read_text()))))))
-        allowed = {'hashlib', 'json', 'stat', 're'}
+        allowed = {'hashlib', 'json', 'stat', 're', 'shlex'}
         self.probe_modules(modules, allowed)
 
         def imports(name, globals=None, locals=None, fromlist=(), level=0):

@@ -1,13 +1,18 @@
 """C6 first use in the R29 guest. Submitted after release29_probes.DESKTOP_ENV."""
 
+import contextlib
 import hashlib
 import json
 import shutil
+import sqlite3
 import stat
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+RETRYABLE_TABS = ('transport_error', 'service_busy')
 
 
 class Page(BaseHTTPRequestHandler):
@@ -42,6 +47,18 @@ def error_code(result):
     return reply.get('error', {}).get('code') if result['status'] != 0 and reply.get('ok') is False else None
 
 
+def qualification_fetch():
+    # The guest probe already runs as root. Read only the service's stored result.
+    state = pathlib.Path('/var/lib/aresos-tools/control.sqlite')
+    try:
+        with contextlib.closing(sqlite3.connect(state.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+            row = db.execute("SELECT json_extract(v, '$.result') FROM kv WHERE k = ?",
+                             ('chrome:qualification_fetch',)).fetchone()
+    except sqlite3.Error:
+        return None
+    return row[0] if row and isinstance(row[0], str) else None
+
+
 def run(out, live, staged, expected, refusals, placeholder, contents):
     assert os.getuid() == 0 and active_vt() == 'tty1', 'C6 requires root and the daily desktop on tty1'
     info = live.lstat()
@@ -63,18 +80,20 @@ def run(out, live, staged, expected, refusals, placeholder, contents):
                 *definition['argv'], '--no-first-run', '--no-default-browser-check', '--password-store=basic',
                 '--user-data-dir=' + profile, 'about:blank'],
                 cwd=HOME, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
-        # Until the policy-installed native host connects, tabs reports chrome_unavailable.
+        # A first connection can refresh qualification before the service answers tabs.
         # The settings refusal is the readiness signal from the shipped service.
         deadline = time.monotonic() + 150
-        while True:
+        while time.monotonic() < deadline:
             assert browser.poll() is None, 'Chrome left the daily session before connecting'
             result = cli(daily_command, 'tabs', {})
             out['connection'] = result
             code = error_code(result)
             if code == refusals['tabs']:
                 break
-            assert code == 'chrome_unavailable' and time.monotonic() < deadline, 'Chrome did not reach the closed settings gate'
+            assert code == 'chrome_unavailable' or code in RETRYABLE_TABS, 'Chrome did not reach the closed settings gate'
             time.sleep(1)
+        else:
+            raise AssertionError('Chrome did not reach the closed settings gate')
 
         with ThreadingHTTPServer(('127.0.0.1', 0), Page) as pages:
             pages.arrivals = []
@@ -107,8 +126,13 @@ def run(out, live, staged, expected, refusals, placeholder, contents):
                 assert live.read_bytes() == placeholder, 'the closed placeholder changed during C6'
                 subprocess.run(['/usr/bin/tee', str(live)], input=data, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, timeout=20, check=True)
-                result = cli(daily_command, 'tabs', {})
-                out['after_write'] = result
+                for retry in range(3):
+                    if retry:
+                        time.sleep(1)
+                    result = cli(daily_command, 'tabs', {})
+                    out['after_write'] = result
+                    if error_code(result) not in RETRYABLE_TABS:
+                        break
                 out['opened'] = result['status'] == 0 and (result['reply'] or {}).get('ok') is True
                 assert out['opened'], 'Chrome tabs did not open after writing the format-1 list'
                 staged.unlink()
@@ -136,4 +160,6 @@ def main(live, staged, expected, refusals, placeholder, contents):
         run(result, pathlib.Path(live), pathlib.Path(staged), expected, refusals, placeholder, contents)
     except Exception as error:
         result['error'] = f'{type(error).__name__}: {error}'
+    if observation := qualification_fetch():
+        result['qualification_fetch'] = observation
     print(json.dumps(result))

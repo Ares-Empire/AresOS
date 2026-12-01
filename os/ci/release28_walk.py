@@ -555,6 +555,8 @@ def receipt_setting(receipt):
 
 LOGIN_REQUIREMENTS = ('Requires', 'Requisite', 'BindsTo')
 LOGIN_GRAPH = '''
+import shlex
+
 roots=['greetd.service','systemd-user-sessions.service']
 graph={}
 pending=list(roots)
@@ -566,7 +568,8 @@ while pending:
     shown=subprocess.run(['systemctl','show',*properties,'--',name],capture_output=True,text=True,timeout=30)
     row=dict(line.split('=',1) for line in shown.stdout.splitlines() if '=' in line)
     graph[name]=dict(status=shown.returncode,properties=row,stderr=shown.stderr)
-    pending.extend(dep for key in edges for dep in row.get(key,'').split() if dep not in graph)
+    # systemctl quotes and escapes unit names containing backslashes.
+    pending.extend(dep for key in edges for dep in shlex.split(row.get(key,'')) if dep not in graph)
 login=dict(roots=roots,graph=graph)
 '''
 
@@ -643,7 +646,7 @@ def validate_login(login, *, strict_requirements=False, include_wants=False):
         row = graph[name]
         properties = row['properties']
         assert properties.get('Id') and properties['Id'] != 'aresos-toold.service', 'STOP: login dependency query failed or names Control'
-        dependencies = [dep for key in edges for dep in properties.get(key, '').split()]
+        dependencies = [dep for key in edges for dep in shlex.split(properties.get(key, ''))]
         # Optional After= or Wants= units can be absent. They cannot delay
         # login; a missing root or an unreadable graph still stops the walk.
         absent = properties.get('LoadState') == 'not-found' and name not in login['roots'] and not dependencies
@@ -654,7 +657,7 @@ def validate_login(login, *, strict_requirements=False, include_wants=False):
         masked = properties.get('LoadState') == 'masked' and name not in login['roots']
         if masked:
             masked_units.add(name)
-        required.update(dep for key in LOGIN_REQUIREMENTS for dep in properties.get(key, '').split())
+        required.update(dep for key in LOGIN_REQUIREMENTS for dep in shlex.split(properties.get(key, '')))
         assert (row['status'] == 0 and (properties.get('LoadState') == 'loaded' or masked)) \
             or (absent and row['status'] in (0, 1)), 'STOP: login dependency query failed: ' + name
         pending.extend(dependencies)
