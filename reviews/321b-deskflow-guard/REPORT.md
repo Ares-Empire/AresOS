@@ -77,3 +77,48 @@ which the brief puts out of scope. [Known limits](../321-deskflow-image/KNOWN-LI
   false, the guest still checks the hub replacement and emergency release, and the real-process stand-in
   exercises takeover of a surviving core.
 - Does R30 also require the emergency release to cover overlapping launches?
+
+## Fix round 1
+
+### Done
+
+- The guard treats `ENOENT` from `pidfd_open` as a gone core. The regression records a live non-leader
+  thread with its own start time and verifies the replacement starts without signalling the thread.
+- The guard checks that `XDG_RUNTIME_DIR` is absolute, private, owned by the user, and a real directory
+  before taking the launch lock. Takeover refusals tell the owner to log out and in again, then open
+  Deskflow. The original error remains attached as the cause.
+- The ordering test now checks the old core's pidfd at the replacement's two-line record write. The
+  fixture defers delivery of the final signal until the guard starts its blocking poll, so an exit that
+  happens to run ahead of startup cannot hide a missing wait.
+- The VM keeps the old core's pidfd through the hub launch. The replacement check reports both
+  `core_outlived_guard` and `old_core_alive_before_hub`, and requires the old pidfd to show exit. Both
+  values of the pre-hub sample can pass when the old core is gone and the replacement meets the existing checks.
+- The known limits now cover all four release interleavings, the cursor left on the barrier strip, the
+  same-user trust boundary, a second login keeping the runtime directory, reserved profile names, and
+  PID identity. [Known limits](../321-deskflow-image/KNOWN-LIMITS.md#login-release-and-logging-step-4)
+
+### Verified
+
+Local runs used `TMPDIR=/proc/self/cwd/.work/t`, `XDG_RUNTIME_DIR=/proc/self/cwd/.work/t`, and
+`QT_QPA_PLATFORM=offscreen`, with `DISPLAY` and `WAYLAND_DISPLAY` unset. The test modules ran sequentially.
+
+- Before fix 1, `python3 -m unittest discover -s os/tests -p 'test_aresos_deskflow.py' -k
+  test_pid_reused_as_thread_allows_launch_without_signalling -v` on the `f01656db` guard printed
+  `FileNotFoundError: [Errno 2] No such file or directory` at `os.pidfd_open(pid)`, followed by
+  `Ran 1 test in 0.026s` and `FAILED (errors=1)`. It exited 1.
+- A `python3 -` driver ran `test_aresos_deskflow.TakeoverTest.test_dead_guard_core_ends_before_next_core_starts`
+  against a scratch copy of the guard with the post-SIGKILL wait bypassed. It printed
+  `AssertionError: [] is not true : the replacement published its core before the old core exited`,
+  `Ran 1 test in 2.215s`, and `FAILED (failures=1)`. It exited 1. The scratch copy was removed.
+- `python3 -m unittest discover -s os/tests -p 'test_aresos_deskflow.py'` printed
+  `Ran 22 tests in 32.114s` and `OK`, including the thread reuse and ordering regressions.
+- `python3 -m unittest discover -s os/tests -p 'test_deskflow_vm.py'` printed `Ran 30 tests in 0.027s`
+  and `OK`. The new case checks the two pre-hub outcomes and rejects a surviving old core.
+- `python3 -S -m unittest discover -s os/tests -p 'test_aresos_deskflow.py' -v` printed
+  `Ran 22 tests in 0.005s` and `OK (skipped=19)`. Each of the three `LoginTest` cases printed `ok`.
+- `git diff --check` exited 0 with no output. `find .work -type f -size +500000000c -print` printed no files.
+
+### Not verified
+
+The hosted VM still needs to show whether the pinned Deskflow core survives to the hub sample. The physical
+keyboard, pointer and Mac rehearsal remains pending.
