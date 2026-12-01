@@ -81,8 +81,8 @@ class Checks:
             {'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': key}}} for key in keys
         ]})
 
-    def server(self, op):
-        return self.ask('server', op=op)
+    def server(self, op, **kwargs):
+        return self.ask('server', op=op, **kwargs)
 
     def peer(self, op, **kwargs):
         return self.ask('peer', op=op, **kwargs)
@@ -347,6 +347,31 @@ class Checks:
         self.peer('start', peer='approved', connected=True)
         self.input('prepare')
 
+    def takeover(self):
+        previous = self.server('kill-guard')
+        self.check(5, 'killed the guard of the armed Deskflow core', **previous)
+        self.peer('stop')
+        before_hub = self.server('hub')
+        self.server('wait-takeover')
+        try:
+            armed = self.server('armed', previous_session=previous['session'])
+            replacement = self.server('recorded-pair')
+            assert replacement['core'] == armed['pid'] and replacement['core'] != previous['core'], (
+                'the recorded core must be the armed replacement')
+            assert replacement['guard'] != previous['guard'], 'the recorded guard must be the replacement'
+        except Exception as error:
+            tail = self.server('takeover-log')['server_log_tail']
+            raise AssertionError(f'{error}\nHub server.log tail:\n{tail[-1200:]}') from error
+
+        pid = previous['core']
+        takeover_line = f'aresos-deskflow: stopped an earlier Deskflow server (pid {pid}) left by a guard that ended'
+        log = self.server('takeover-log', takeover_line=takeover_line)
+        assert log['takeover_seen'], (
+            f'missing takeover message for old core {pid}\nHub server.log tail:\n{log["server_log_tail"][-1200:]}')
+        self.check(5, 'hub launch armed one replacement core and recorded it with its guard', **replacement,
+                   core_outlived_guard=previous['core_outlived_guard'],
+                   old_core_alive_before_hub=before_hub['old_core_alive_before_hub'], takeover_line=takeover_line)
+
     def idle_and_restart(self):
         self.capture()
         self.input('mark')
@@ -354,6 +379,9 @@ class Checks:
         self.keys('b')
         self.input('still')
         self.check(5, 'capture still held and next key reached the client after 60 seconds idle')
+        self.takeover()
+        self.peer('start', peer='approved', connected=True)
+        self.capture()
         self.server('freeze')
         self.keys(*RELEASE)
         stopped = self.server('frozen-exited')

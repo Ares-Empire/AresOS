@@ -179,18 +179,13 @@ entry there is the record of how it was.
    [Backend sender check, lines 676–746](../../os/input-portal/src/portal.rs#L676-L746) ·
    [Portal frontend close, lines 193–211](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/xdp-session.c#L193-L211) ·
    [Deskflow reconnect, lines 994–1011](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/EiComputer.cpp#L994-L1011)
-4. **A dead guard can leave a second core.** If the guard dies and the owner opens Deskflow again, the next
-   launch can replace the emergency process record while the first core still runs. Emergency release still
-   ends the current capture by releasing or killing the backend, but the unrecorded core can reconnect while
-   sharing is On. Both chords remain available, Super+Ctrl+Escape opens recovery, and switching Off closes
-   every session and blocks a reconnect from arming. This is a known limit for B321's merge only. Board T679
-   requires a fix before R30 is cut. Track every core in the process record or refuse a launch while an
-   unrecorded core lives.
-   [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
-   [Guard launch, lines 285–322](../../os/config/usr/libexec/aresos-deskflow#L285-L322) ·
-   [Emergency release, lines 142–159](../../os/input-portal/src/release.rs#L142-L159) and
-   [220–228](../../os/input-portal/src/release.rs#L220-L228) ·
-   [Deskflow reconnect, lines 994–1011](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/EiComputer.cpp#L994-L1011)
+
+## Closed in 321b
+
+- **A dead guard could leave a second core (former entry 4, T679).** The next guard holds the launch lock,
+  verifies the previous core by PID, start time and user, and waits for its exit through a pidfd before
+  publishing a replacement record. It refuses to start if the record is invalid or the previous core
+  cannot be stopped. [321b report](../321b-deskflow-guard/REPORT.md)
 
 ## Login, release and logging (step 4)
 
@@ -224,8 +219,41 @@ entry there is the record of how it was.
 - A program running as the same user can delete the once-per-login marker and open the sharing window again.
 - After Off closes a live session, Deskflow can retry once before it exits. In a fresh login this refusal can
   open the once-per-login sharing dialog and take focus. The keyboard and pointer are local and sharing is Off.
-- If the launcher exits unexpectedly, its lock is released while the Deskflow core may still be running.
-  A subsequent launch can then start a second core.
+- **A Deskflow launch can overlap the frozen-backend release.** Release reads one snapshot of the process
+  record about two seconds after the chord. Four paths can leave a core running.
+
+  1. Release reads the old record and a takeover starts a replacement before release kills the backend.
+     When release stops the old guard itself, the gap is at most about 200 ms.
+  2. Release reads a guard-only record, then kills the guard after it registers the core and sends the start
+     token. The measured guard-only window was 9–16 ms with an existing pairing. First pairing can take longer.
+  3. Release reads both lines while the recorded core is still the `deskflow-start` shell. The shell fails
+     release's executable check and can still exec the core if the guard sent the start token. The measured
+     record-to-exec window was 0.19–0.25 ms.
+  4. The pinned backend exits on its own during the two-second wait. Release skips Deskflow cleanup. This can
+     happen if the backend crashes, labwc dies, or sharing goes Off. Off already blocks re-arming.
+
+  The first three paths require a launch to hit one of the short windows around the record read while the
+  backend is frozen. In practice that takes a program running as the same user, or the owner opening Deskflow
+  from the hub within about two seconds of a chord pressed while the owner still has local input. A takeover
+  already waiting on a slow core could also coincide with capture and a freeze. With sharing On, a surviving
+  core can re-arm a fresh backend. An emergency kill leaves the cursor on the barrier strip, so a re-armed
+  barrier mapped under the cursor might capture again without pointer motion. The surviving core is always
+  recorded. The next release can reach it, and the next launch's takeover can stop it if its guard has exited.
+  The chords, the recovery terminal and switching sharing Off still work. Keys and clipboard stay within the
+  verified peer connection. [Verification, claim A](../321b-deskflow-guard/VERIFY-1.md#claim-a-frozen-backend-release-can-overlap-a-deskflow-launch)
+- **Same-user changes to the lock or record.** A program running as the same user can delete the launch lock
+  while the guard holds it, which can let another launch take over the live guard's core. It can also write a
+  forged record that makes takeover stop a different process belonging to the owner, or lose track of the old
+  core. Programs running as the same user are outside the trust model.
+- **Another session can keep a failed takeover's record.** A second login, such as SSH, keeps the user's runtime
+  directory alive after the desktop logs out. If a takeover refuses because of a bad record, logging out and in
+  again clears it only after the last session ends.
+- **The `aresos-deskflow-*` runtime names are reserved.** When takeover finds a previous record, it removes
+  real directories with that prefix owned by the user. Other programs that use those names can lose their files.
+- **Takeover identifies the core by PID, start time and user.** A reused PID could name the wrong process only
+  if it returned for the same user within the same 10 ms start-time tick. With cyclic allocation and
+  `pid_max` set to 4194304, the PID cannot cycle back within one tick on this system. A pidfs inode could add a
+  stronger identity later. [Verification, claim C](../321b-deskflow-guard/VERIFY-1.md#claim-c-start-time-is-not-a-unique-process-identity)
 - Hosted dispatch 14 passed the full daily-use gate and both reboot checks. The physical display, keyboard
   and Mac rehearsal remains for the owner. See `PROGRESS.md` under “CI dispatches” and “Laptop test for the owner”.
 - **The emergency release trusts a record the owner's own programs can change.** When `--release` has to kill a

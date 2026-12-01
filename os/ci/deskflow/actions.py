@@ -640,6 +640,23 @@ def core_pids():
     return matches
 
 
+def guarded_processes():
+    record = session['runtime'] / 'aresos-deskflow.pid'
+    guard, core = (tuple(map(int, line.split())) for line in record.read_text().splitlines())
+    guard_pid, core_pid = guard[0], core[0]
+    assert core_pids() == [core_pid] and GUARD in (PROC / str(guard_pid) / 'cmdline').read_text().split('\0')
+
+    def verified_parent(pid, start):
+        process = PROC / str(pid)
+        fields = (process / 'stat').read_bytes().rpartition(b') ')[2].split()
+        assert process.stat().st_uid == session['uid'] and int(fields[19]) == start, (pid, start)
+        return int(fields[1])
+
+    verified_parent(*guard)
+    assert verified_parent(*core) == guard_pid, 'the recorded guard is not the core parent'
+    return guard_pid, core_pid
+
+
 def off_refusals(log):
     return sum(OFF_REFUSAL in line and f'app_id="{DESKTOP_ID}"' in line for line in log.splitlines())
 
@@ -753,6 +770,10 @@ def probe_log(name):
     return path.read_text(errors='replace') if path.exists() else ''
 
 
+def takeover_log_tail(lines):
+    return '\n'.join(line for line in lines[-24:] if not LOG_DATA.search(line))
+
+
 def portal_events():
     lines = probe_log('portal-profile').splitlines()
     return {event: sum(line.endswith('\t' + event) or line.endswith(' ' + event) for line in lines)
@@ -817,13 +838,18 @@ def daily_prepare(request):
 
 def daily_server(request):
     action = request['op']
+    result = dict(returncode=0)
     if action in ('hub', 'hook') and 'server' in daily_state['processes']:
         daily_state.setdefault('server_logs', []).append(probe_log('server'))
         stop_probe('server')
     if action == 'hub':
         suffix = os.urandom(8).hex()
         unit = f'app-aresos-{DESKTOP_ID}-{suffix}.scope'
-        start_probe('server', ['python3', '-B', '-c', hub_launch(suffix, unit)])
+        command = ['python3', '-B', '-c', hub_launch(suffix, unit)]
+        if 'takeover_core_fd' in daily_state:
+            pidfd = daily_state['takeover_core_fd']
+            result['old_core_alive_before_hub'] = not select.select([pidfd], [], [], 0)[0]
+        start_probe('server', command)
     elif action == 'hook':
         start_probe('server', [LOGIN_HOOK])
     elif action == 'stop':
@@ -833,7 +859,14 @@ def daily_server(request):
                  'server and guarded profile stopped')
         wait_for(lambda: status() == 'no sessions', 'portal session closed after server stop')
     elif action == 'armed':
-        path, leftover = wait_for(backend_session_inventory, 'one armed Deskflow session')
+        previous_session = request.get('previous_session')
+
+        def armed_inventory():
+            match = backend_session_inventory()
+            # The old session can still be closing after its core's pidfd turns readable.
+            return match if match and match[0] != previous_session else None
+
+        path, leftover = wait_for(armed_inventory, 'one armed Deskflow session')
         assert session_clipboard_grants(session_log())[path] == {'true'}, (
             f'armed Deskflow session lacks a confirmed clipboard grant: {path}')
         pid, = core_pids()
@@ -864,14 +897,45 @@ def daily_server(request):
         return dict(returncode=0, previous=previous)
     elif action == 'frontend':
         return dict(returncode=0, owner=current_owner(FRONTEND))
+    elif action == 'kill-guard':
+        path = backend_session()
+        assert path, 'Deskflow was not armed before killing its guard'
+        guard, core = guarded_processes()
+        pidfd = os.pidfd_open(core)
+        try:
+            stop_pid(guard, signal.SIGKILL)
+            outlived = not select.select([pidfd], [], [], 0)[0]
+            # Let runuser reap its child. Stopping the whole probe group could kill the orphan under test.
+            probe = daily_state['processes'].get('server')
+            if probe is not None:
+                probe.wait(timeout=5)
+        except BaseException:
+            os.close(pidfd)
+            raise
+        daily_state['takeover_core_fd'] = pidfd
+        return dict(returncode=0, guard=guard, core=core, core_outlived_guard=outlived, session=path)
+    elif action == 'wait-takeover':
+        pidfd = daily_state.pop('takeover_core_fd')
+        try:
+            # Allow for the hub to start the guard and for its two 2 s waits after TERM and KILL.
+            if not select.select([pidfd], [], [], 15)[0]:
+                tail = takeover_log_tail(probe_log('server').splitlines())
+                raise TimeoutError(f'the old core survived the hub relaunch\nHub server.log tail:\n'
+                                   f'{tail[-1200:]}')
+        finally:
+            os.close(pidfd)
+    elif action == 'recorded-pair':
+        guard, core = guarded_processes()
+        return dict(returncode=0, guard=guard, core=core)
+    elif action == 'takeover-log':
+        lines = probe_log('server').splitlines()
+        expected = request.get('takeover_line')
+        seen = expected in lines and not LOG_DATA.search(expected)
+        return dict(returncode=0, server_log_tail=takeover_log_tail(lines), takeover_seen=seen)
     elif action == 'freeze':
         pid = backend_pid(backend_owner())
         daily_state['frozen'] = pid
-        record = session['runtime'] / 'aresos-deskflow.pid'
-        launch, core = (int(line.split()[0]) for line in record.read_text().splitlines())
-        assert core_pids() == [core] and GUARD in (
-            PROC / str(launch) / 'cmdline').read_text().split('\0')
-        daily_state['frozen_guard'] = (launch, core)
+        daily_state['frozen_guard'] = guarded_processes()
         os.kill(pid, signal.SIGSTOP)
     elif action == 'frozen-exited':
         pid = daily_state['frozen']
@@ -886,7 +950,7 @@ def daily_server(request):
         return dict(returncode=0, connections=backend_connections())
     else:
         raise ValueError(action)
-    return dict(returncode=0)
+    return result
 
 
 def daily_switch(request):
