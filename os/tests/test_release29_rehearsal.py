@@ -35,7 +35,10 @@ ENV = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_
 
 TERMINAL_FAILURES = {
     'display': ('no Wayland display', 0),
-    'cwd': ('did not start in the daily home', 1),
+    'cwd': ('Terminal shell did not start in the daily home', 1),
+    'missing-shell': ('Terminal foot has no shell child', 1),
+    'extra-shell': ('Terminal foot has 2 children; expected one shell', 1),
+    'wrong-shell': ('Terminal foot child did not run the app shell', 1),
     'vt': ('requires tty1', 0),
     'replacement-pid': ('did not survive', 1),
     'no-monitor': ('could not find a monitor in five attempts', 5),
@@ -491,6 +494,13 @@ class Release29Session(Release28Session):
         for app in ('terminal', 'browser'):
             rel = f'usr/share/aresos/apps/{app}.json'
             self.write('/' + rel, (ROOT / 'os/config' / rel).read_text())
+        self.shell_reads = 0
+        for path, target in (('/proc/50/cwd', '/'),
+                             ('/proc/52/cwd', '/' if fault == 'cwd' else '/var/home/ares'),
+                             ('/proc/52/exe', '/usr/bin/sleep' if fault == 'wrong-shell' else '/usr/bin/bash')):
+            link = self.Path(path)
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(target)
         self.tee_calls = 0
         self.hostname_sets = []
         self.transient = 'initial-network-name'
@@ -562,11 +572,6 @@ class Release29Session(Release28Session):
 
     def probe_modules(self, modules, allowed):
         modules['subprocess'].SubprocessError = subprocess.SubprocessError
-        def readlink(path):
-            if path == '/proc/50/cwd':
-                return '/var/home/recovery' if self.fault == 'cwd' else '/var/home/ares'
-            return self.readlink(path)
-
         def get_group(name):
             if name == 'wheel':
                 return SimpleNamespace(gr_mem=[] if self.fault == 'wheel' else ['ares'])
@@ -581,7 +586,8 @@ class Release29Session(Release28Session):
         def mkdtemp(*, prefix, dir):
             return tempfile.mkdtemp(prefix=prefix, dir=self.Path(dir))
 
-        modules['os'].readlink = readlink
+        modules['os'].readlink = lambda path: self.readlink(self.Path(path))
+        modules['os'].path = SimpleNamespace(realpath=lambda path: '/' + str(self.Path(path).resolve().relative_to(self.root)))
         modules['os'].fchmod = os.fchmod
         modules['os'].chown = chown
         modules['os'].chdir = lambda path: self.expect(path == '/')
@@ -701,6 +707,13 @@ class Release29Session(Release28Session):
             stdout = 'Chrome fixture'
         elif words == ['/usr/libexec/aresos-shell', '--list']:
             stdout = json.dumps(dict(apps=[dict(id=id, available=True) for id in ('browser', 'notepad', 'terminal')]))
+        elif words[:2] == ['pgrep', '-P']:
+            self.expect(words[2:] == ['50'] and self.foot == 1)
+            self.shell_reads += 1
+            if self.fault == 'missing-shell' or (self.fault == 'late-shell' and self.shell_reads == 1):
+                status = 1
+            else:
+                stdout = '52\n53\n' if self.fault == 'extra-shell' else '52\n'
         elif words[0] == 'setsid' and self.fault == 'no-monitor':
             self.expect(words[1:] == ['-f', *vm.HUB_TERMINAL])
             self.launches += 1
@@ -710,8 +723,6 @@ class Release29Session(Release28Session):
             if self.wants_target and words[:2] == ['systemctl', 'show'] \
                     and words[-1] == 'greetd.service' and 'Wants' in words[2:-1]:
                 done.stdout += 'Wants=' + self.wants_target + '\n'
-            if words[0] == 'setsid':
-                self.write('/proc/50/cwd', '')
             if words[0] == 'pgrep' and words[-1] == 'foot' and done.stdout and self.launches and self.fault == 'replacement-pid':
                 self.foot_reads = getattr(self, 'foot_reads', 0) + 1
                 if self.foot_reads >= 2:
@@ -1171,6 +1182,20 @@ class CandidateRouteTest(unittest.TestCase):
                 self.assertEqual(model.session.launches, launches)
                 self.assertEqual(len(model.saved['release-28-terminal']['attempts']), launches)
                 self.assertEqual(model.events[-1], ('release-28', 'audit'))
+                if fault == 'cwd':
+                    row, = model.saved['release-28-terminal']['attempts']
+                    self.assertEqual((row['foot_cwd'], row['shell_cwd']), ('/', '/'))
+
+    def test_terminal_checks_the_shell_cwd_even_when_foot_moves_to_root(self):
+        for fault, reads in ((None, 4), ('late-shell', 5)):
+            with self.subTest(fault=fault), self.model(fault) as model:
+                model.run_route()
+                self.assertEqual(model.session.shell_reads, reads)
+                for stage in ('release-28', 'release-29', 'previous-28', 'final-29'):
+                    row, = model.saved[stage + '-terminal']['attempts']
+                    self.assertEqual(row['children'], ['52'])
+                    self.assertEqual(row['shell_exe'], '/usr/bin/bash')
+                    self.assertEqual((row['foot_cwd'], row['shell_cwd']), ('/', '/var/home/ares'))
 
     def test_control_stops_on_bad_state_and_saves_its_actual_results(self):
         for fault, (error, stage, diagnostic) in CONTROL_FAILURES.items():

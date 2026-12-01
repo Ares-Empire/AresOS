@@ -379,7 +379,7 @@
       "path": "os/ci/release29_chrome_probe.py"
     },
     {
-      "sha256": "2206587e5c27724ee00c74e092bb3d1358b0778acd603e2b962396c423b59a17",
+      "sha256": "6676ad30a8efc60dc0c7451a7581b09abe66f862ac73bf28c779debfced8dffd",
       "path": "os/ci/release29_probes.py"
     },
     {
@@ -1343,7 +1343,7 @@
       "path": "os/tests/test_release28_rehearsal.py"
     },
     {
-      "sha256": "624d7be4d543bd781c3b734c73f3e2db15f2913be4daaf146d63a7489fd696be",
+      "sha256": "29f80ab80bc5f7231841b2970331db6ed99cedc09f7cc16511492abff9c10edf",
       "path": "os/tests/test_release29_rehearsal.py"
     },
     {

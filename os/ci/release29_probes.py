@@ -273,8 +273,28 @@ try:
         assert result.returncode==0, 'Terminal launcher failed'
         if len(found)==1 and found==row['survived']:
             pid=found[0]
-            row['cwd']=os.readlink('/proc/'+pid+'/cwd')
-            assert row['cwd']==HOME, 'Terminal did not start in the daily home'
+            # foot drops its own cwd after spawning the shell.
+            row['foot_cwd']=os.readlink('/proc/'+pid+'/cwd')
+            shell=os.path.realpath(app['argv'][2])
+            for _ in range(20):
+                children=subprocess.run(['pgrep','-P',pid],capture_output=True,text=True)
+                assert children.returncode in (0,1), 'Terminal child lookup failed: '+children.stderr.strip()
+                row['children']=children.stdout.split()
+                row['shell_exe']=None
+                assert len(row['children'])<=1, f"Terminal foot has {len(row['children'])} children; expected one shell"
+                if row['children']:
+                    child='/proc/'+row['children'][0]
+                    try:
+                        row['shell_exe']=os.readlink(child+'/exe')
+                        if row['shell_exe']==shell:
+                            row['shell_cwd']=os.readlink(child+'/cwd')
+                            break
+                    except FileNotFoundError:
+                        pass
+                time.sleep(.25)
+            assert row['children'], 'Terminal foot has no shell child'
+            assert 'shell_cwd' in row, 'Terminal foot child did not run the app shell '+shell
+            assert row['shell_cwd']==HOME, 'Terminal shell did not start in the daily home'
             assert active_vt()=='tty1', 'Terminal did not survive on tty1'
             out['pid']=int(pid)
             break

@@ -25,7 +25,12 @@
             "50"
           ],
           "log": "",
-          "cwd": "/var/home/ares"
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares"
         }
       ],
       "pid": 50,
@@ -181,7 +186,12 @@
             "50"
           ],
           "log": "",
-          "cwd": "/var/home/ares"
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares"
         }
       ],
       "pid": 50,
@@ -449,7 +459,12 @@
             "50"
           ],
           "log": "",
-          "cwd": "/var/home/ares"
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares"
         }
       ],
       "pid": 50,
@@ -605,7 +620,12 @@
             "50"
           ],
           "log": "",
-          "cwd": "/var/home/ares"
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares"
         }
       ],
       "pid": 50,
@@ -888,7 +908,12 @@
             "50"
           ],
           "log": "",
-          "cwd": "/var/home/ares"
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares"
         }
       ],
       "pid": 50,
@@ -914,12 +939,85 @@
             "50"
           ],
           "log": "",
-          "cwd": "/var/home/recovery"
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/"
         }
       ],
       "pid": null,
       "vt": "tty1",
-      "error": "AssertionError: Terminal did not start in the daily home"
+      "error": "AssertionError: Terminal shell did not start in the daily home"
+    },
+    "missing-shell": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "exit": 0,
+          "started": [
+            "50"
+          ],
+          "survived": [
+            "50"
+          ],
+          "log": "",
+          "foot_cwd": "/",
+          "children": [],
+          "shell_exe": null
+        }
+      ],
+      "pid": null,
+      "vt": "tty1",
+      "error": "AssertionError: Terminal foot has no shell child"
+    },
+    "extra-shell": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "exit": 0,
+          "started": [
+            "50"
+          ],
+          "survived": [
+            "50"
+          ],
+          "log": "",
+          "foot_cwd": "/",
+          "children": [
+            "52",
+            "53"
+          ],
+          "shell_exe": null
+        }
+      ],
+      "pid": null,
+      "vt": "tty1",
+      "error": "AssertionError: Terminal foot has 2 children; expected one shell"
+    },
+    "wrong-shell": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "exit": 0,
+          "started": [
+            "50"
+          ],
+          "survived": [
+            "50"
+          ],
+          "log": "",
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/sleep"
+        }
+      ],
+      "pid": null,
+      "vt": "tty1",
+      "error": "AssertionError: Terminal foot child did not run the app shell /usr/bin/bash"
     },
     "vt": {
       "attempts": [],
