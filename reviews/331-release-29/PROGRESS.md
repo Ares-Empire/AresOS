@@ -1960,3 +1960,35 @@ The branch is `pkg/331-release-29`, at this commit. Read the lead's notes in `~/
 - Never chain publish retries after a 429; wait 1–2 hours and tell mac-capacity before raising caps.
 - A Codex SAFE must cover the exact head published.
 - Every fix check comes from the other model family than the code's author.
+
+## Step 9: release record
+
+Commit `9d8aa34c51686b7ef9c5f8e63e3502c146f5298f` copies the signed R29 record and
+the single Chrome shipment row from run [46579292436](https://github.com/Ares-Empire/AresOS/actions/runs/46579292436)
+on `6731aafe4ddda2ff8e6a832e7c089517b4d673c6`. R28 remains active. The publish
+gate tests use a fresh fixture ledger so the real shipment does not alter
+their first-shipment and rejection cases.
+
+- The Python preflight passed `release29_gates.check_record` and matched all
+  `expected_record` fields. The registry manifest matched the signed digest
+  `c00eda36…`, the local manifest matched `0fd61fe0…`, and their config
+  descriptors matched at `3c75dc96…`.
+- `record_build.py add` with the published commit, build and shipment time
+  printed `record_build: recorded` on a temporary ledger.
+  `cmp` confirmed byte equality with both published JSON artifacts.
+  `python3 -B control/chrome/record_build.py check` passed on R28 and
+  `release29_gates.record_check` passed with R29 active in a temporary root.
+  `git diff 6731aafe -- control/` showed only the new shipment row.
+- `python3 -B reviews/27-first-update-release/rebind.py pending "331 step 9 records the published R29 image and Chrome shipment."`
+  reported 26 differing bound files and 0 removed. `python3 -B reviews/331-release-29/walk-host.py`
+  passed with 322 sources and reproduced the receipt. The existing diagnostic
+  copy was kept after confirming the only difference was a synthetic extension ID.
+- Local discovery ran one module at a time with
+  `python3 -m unittest discover -s os/tests -p '<module>.py'`.
+  `test_checkout_sources` ran 10 tests, `test_ways_back_probe` ran 57, and
+  `test_release29_workflow` ran 31. All printed `OK`.
+  `python3 -m unittest discover -s control/chrome/ci/records -p 'test_record_build.py'`
+  ran 23 tests, `OK`. `git diff --check` passed.
+
+Step 10 prepares the candidate tools and guides and runs the qualifying
+rehearsal. Step 12 carries the active pin and owner review.
