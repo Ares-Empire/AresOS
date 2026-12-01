@@ -32,11 +32,22 @@ the takeover itself worked. The unit tests show it does with the stand-in core.
 2. **Show the guard's output when the step fails.** Also put the tail of the hub probe's log into the failure detail
    when `armed` or `recorded-pair` fails in this step. Keep the logs' privacy filters as they are: the gate already
    checks that no log carries input or clipboard markers.
-3. **Tests.** Update `os/tests/test_deskflow_vm.py` for the new order, including a timeout case whose error carries
+3. **A pass must prove the takeover happened in the image** (mac-capacity, 2026-12-01). A pass shouldn't only
+   mean that nothing failed.
+   - **The guard says what it did.** When the guard stops an earlier core, it writes one line to stderr, for
+     example `aresos-deskflow: stopped an earlier Deskflow server (pid N) left by a guard that ended`. It goes to
+     stderr only, with no input or clipboard content, so the journal shows it too.
+   - **The step always keeps the guard's output.** It saves the hub probe's output (the tail of `server.log`, filtered
+     the same way the other logs are) into the evidence on every run, not only on failure. The step's operation
+     result is enough, since `operations.jsonl` goes into the evidence.
+   - **A pass needs that line.** The step asserts that the line names the old core's PID, and reports it in the
+     check.
+   - Add a unit test for the guard's line in `test_aresos_deskflow.py`.
+4. **Tests.** Update `os/tests/test_deskflow_vm.py` for the new order, including a timeout case whose error carries
    the probe log.
-4. **Report.** Add a "Fix round 2" section to `REPORT.md`: the failed run, the cause, the change, and what you ran.
+5. **Report.** Add a "Fix round 2" section to `REPORT.md`: the failed run, the cause, the change, and what you ran.
 
-Nothing else changes. The guard and `release.rs` stay as they are.
+Nothing else changes. The guard changes only by the line in fix 3, and `release.rs` stays as it is.
 
 ## Hosted runs
 
