@@ -138,9 +138,19 @@ class EqualityTest(unittest.TestCase):
                 self.assertFalse(value and all(isinstance(v, str) and re.fullmatch('[0-9a-f]{64}', v)
                                                for v in value.values()), 'Old path-to-hash map')
                 for child in value.values(): check(child)
+        release_payload = ROOT / 'os/owner-tools/payload/release.json'
         for folder in ('os/manifest/ci/14', 'os/tests/fixtures/owner-tools', 'os/owner-tools/payload'):
             for path in (ROOT/folder).rglob('*.json'):
-                if not path.name.startswith('qapi_'): check(json.loads(path.read_text()))
+                if path.name.startswith('qapi_'):
+                    continue
+                raw = path.read_bytes()
+                value = json.loads(raw)
+                if path == release_payload:
+                    # The signed release's image-diff evidence has its own schema.
+                    self.assertEqual(raw, (ROOT / 'os/manifest/releases/29.json').read_bytes(),
+                                     'The payload must carry the exact R29 release record')
+                    del value['image_diff']
+                check(value)
 
     def test_reviewed_windows_payload_is_exact_generated_ci_payload(self):
         fingerprint = common.bundle.check(ROOT/'os/owner-tools/payload')
