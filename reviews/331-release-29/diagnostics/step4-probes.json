@@ -17,24 +17,110 @@
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-0ba38839-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [
             "52"
           ],
           "shell_exe": "/usr/bin/bash",
-          "shell_cwd": "/var/home/ares"
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          }
         }
       ],
       "pid": 50,
-      "vt": "tty1"
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
     },
     "r29-starting-28-desktop-status": {
       "state": "SETUP",
@@ -168,6 +254,154 @@
       "mode": "0600",
       "sha256": "673486749b60050004d1c31e7cd99976b19a67e2ac67b5f45f90f20b75f3dee1"
     },
+    "r29-tools-caller-session": {
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "terminal": {
+        "pid": "50",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
+    },
+    "r29-tools-identical-caller-session": {
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "terminal": {
+        "pid": "50",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
+    },
+    "r29-tools-mismatch-caller-session": {
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "terminal": {
+        "pid": "50",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
+    },
+    "r29-tools-v5-caller-session": {
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "terminal": {
+        "pid": "50",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
+    },
     "release-29-hostname": {
       "initialized": false,
       "static": "aresos-rehearsal",
@@ -178,24 +412,110 @@
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-29-baa76813-1",
+              "launch_id": "0000000000000002",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000002.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000002.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [
             "52"
           ],
           "shell_exe": "/usr/bin/bash",
-          "shell_cwd": "/var/home/ares"
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000002.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          }
         }
       ],
       "pid": 50,
-      "vt": "tty1"
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
     },
     "release-29-desktop-status": {
       "state": "SETUP",
@@ -451,24 +771,110 @@
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-previous-28-98bd2a1e-1",
+              "launch_id": "0000000000000003",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000003.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000003.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [
             "52"
           ],
           "shell_exe": "/usr/bin/bash",
-          "shell_cwd": "/var/home/ares"
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000003.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          }
         }
       ],
       "pid": 50,
-      "vt": "tty1"
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
     },
     "previous-28-desktop-status": {
       "state": "SETUP",
@@ -612,24 +1018,110 @@
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-final-29-3bf31db7-1",
+              "launch_id": "0000000000000004",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000004.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000004.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [
             "52"
           ],
           "shell_exe": "/usr/bin/bash",
-          "shell_cwd": "/var/home/ares"
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000004.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          }
         }
       ],
       "pid": 50,
-      "vt": "tty1"
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
     },
     "final-29-desktop-status": {
       "state": "SETUP",
@@ -891,39 +1383,143 @@
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-0c75418d-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
           "started": [
             "50"
           ],
-          "survived": [],
-          "log": " err: wayland.c:1827: no monitors available\n"
+          "survived": []
         },
         {
           "attempt": 2,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-0c75418d-2",
+              "launch_id": "0000000000000002",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000002.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000002.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [
             "52"
           ],
           "shell_exe": "/usr/bin/bash",
-          "shell_cwd": "/var/home/ares"
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000002.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          }
         }
       ],
       "pid": 50,
-      "vt": "tty1"
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
     }
   },
   "refused": {
     "display": {
       "attempts": [],
       "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
       "vt": "tty1",
       "error": "AssertionError: desktop supervisor has no Wayland display"
     },
@@ -931,59 +1527,248 @@
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-0fa06fd7-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [
             "52"
           ],
           "shell_exe": "/usr/bin/bash",
-          "shell_cwd": "/"
+          "shell_cwd": "/",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          }
         }
       ],
       "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
       "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      },
       "error": "AssertionError: Terminal shell did not start in the daily home"
     },
     "missing-shell": {
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-f43d456b-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [],
           "shell_exe": null
         }
       ],
       "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
       "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      },
       "error": "AssertionError: Terminal foot has no shell child"
     },
     "extra-shell": {
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-34c62022-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [
             "52",
@@ -993,21 +1778,96 @@
         }
       ],
       "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
       "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      },
       "error": "AssertionError: Terminal foot has 2 children; expected one shell"
     },
     "wrong-shell": {
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-0b9431dc-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
           "started": [
             "50"
           ],
           "survived": [
             "50"
           ],
-          "log": "",
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
           "foot_cwd": "/",
           "children": [
             "52"
@@ -1016,12 +1876,60 @@
         }
       ],
       "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
       "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      },
       "error": "AssertionError: Terminal foot child did not run the app shell /usr/bin/bash"
     },
     "vt": {
       "attempts": [],
       "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
       "vt": "tty3",
       "error": "AssertionError: Terminal requires tty1"
     },
@@ -1029,61 +1937,713 @@
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-e308723f-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
           "started": [
             "50"
           ],
           "survived": [
             "51"
-          ],
-          "log": ""
+          ]
         }
       ],
       "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
       "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      },
       "error": "AssertionError: Terminal foot did not survive"
     },
     "no-monitor": {
       "attempts": [
         {
           "attempt": 1,
-          "exit": 0,
-          "started": [],
-          "survived": [],
-          "log": "err: no monitors available\n"
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-020760e3-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
+          "started": [
+            "50"
+          ],
+          "survived": []
         },
         {
           "attempt": 2,
-          "exit": 0,
-          "started": [],
-          "survived": [],
-          "log": "err: no monitors available\n"
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-020760e3-2",
+              "launch_id": "0000000000000002",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000002.scope",
+          "started": [
+            "50"
+          ],
+          "survived": []
         },
         {
           "attempt": 3,
-          "exit": 0,
-          "started": [],
-          "survived": [],
-          "log": "err: no monitors available\n"
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-020760e3-3",
+              "launch_id": "0000000000000003",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000003.scope",
+          "started": [
+            "50"
+          ],
+          "survived": []
         },
         {
           "attempt": 4,
-          "exit": 0,
-          "started": [],
-          "survived": [],
-          "log": "err: no monitors available\n"
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-020760e3-4",
+              "launch_id": "0000000000000004",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000004.scope",
+          "started": [
+            "50"
+          ],
+          "survived": []
         },
         {
           "attempt": 5,
-          "exit": 0,
-          "started": [],
-          "survived": [],
-          "log": "err: no monitors available\n"
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-020760e3-5",
+              "launch_id": "0000000000000005",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000005.scope",
+          "started": [
+            "50"
+          ],
+          "survived": []
         }
       ],
       "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
       "vt": "tty1",
-      "error": "AssertionError: Terminal could not find a monitor in five attempts"
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      },
+      "error": "AssertionError: Terminal foot exited at once in five hub launches"
+    },
+    "no-helper": {
+      "attempts": [],
+      "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "error": "AssertionError: expected the hub's one app helper (aresos-shell), found 0"
+    },
+    "hub-refused": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": false,
+              "request_id": "aresos-walk-release-28-134de8f2-1",
+              "launch_id": null,
+              "app_id": "terminal",
+              "state": "failed",
+              "error": "unavailable",
+              "message": "not_installed"
+            }
+          },
+          "stderr": ""
+        }
+      ],
+      "pid": null,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      },
+      "error": "AssertionError: the hub did not open the Terminal"
+    },
+    "serial-terminal": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-98b0347d-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
+          "started": [
+            "50"
+          ],
+          "survived": [
+            "50"
+          ],
+          "foot": {
+            "pid": "50",
+            "loginuid": "1000",
+            "sessionid": "7",
+            "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1000",
+            "sessionid": "7",
+            "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          }
+        }
+      ],
+      "pid": 50,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
+    },
+    "user-manager-terminal": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-7c6a5b07-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
+          "started": [
+            "50"
+          ],
+          "survived": [
+            "50"
+          ],
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "2",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/run-p4300-i4301.service",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          },
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "2",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/run-p4300-i4301.service",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            }
+          }
+        }
+      ],
+      "pid": 50,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
+    },
+    "session-env": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-57814c79-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
+          "started": [
+            "50"
+          ],
+          "survived": [
+            "50"
+          ],
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": null
+            }
+          },
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": null
+            }
+          }
+        }
+      ],
+      "pid": 50,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+        }
+      }
     },
     "rewrite-sites": {
       "regular": true,

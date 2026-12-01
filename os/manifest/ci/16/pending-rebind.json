@@ -47,7 +47,8 @@
     "331 step 10a scopes the hash manifest check to preserve the signed R29 record.",
     "331 step 10b binds the R29 candidate guides and exact route checks.",
     "331 rehearsal fix checks the Terminal shell working directory.",
-    "331 rehearsal fix decodes login dependencies and tolerates transient Chrome first-use replies."
+    "331 rehearsal fix decodes login dependencies and tolerates transient Chrome first-use replies.",
+    "331 rehearsal fix opens the Terminal through the hub's launch path and checks session identity."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -108,7 +109,7 @@
       "path": "os/ci/release28_walk.py"
     },
     {
-      "sha256": "51a956e82522d2a0c4ef8bd526a83546bd22094e15741766d4a994ea78a67d15",
+      "sha256": "7047b0e8aad087a5008873eb55ea3feacae935f0f2828e61aeafaf0fd09b2bba",
       "path": "os/ci/tools_local.py"
     },
     {

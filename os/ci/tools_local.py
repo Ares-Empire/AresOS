@@ -161,6 +161,10 @@ def save(name,value):
     temporary=out/(name+'.new'); temporary.write_text(json.dumps(value)); temporary.replace(out/(name+'.json'))
 ''' + PROC + r'''result=dict(uid=os.getuid(),loginuid=pathlib.Path('/proc/self/loginuid').read_text().strip(),stdin_terminal=os.isatty(0),
     wayland=bool(os.environ.get('WAYLAND_DISPLAY')),runtime=os.environ.get('XDG_RUNTIME_DIR'))
+# What it inherited from the terminal it was typed in, for the walk to compare with his session (package 331).
+result['identity']=dict(loginuid=result['loginuid'],sessionid=pathlib.Path('/proc/self/sessionid').read_text().strip(),
+    cgroup=next((line[3:] for line in pathlib.Path('/proc/self/cgroup').read_text().splitlines() if line.startswith('0::')),None),
+    env={key:os.environ.get(key) for key in ('WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS')})
 try:
     os.close(os.open('/dev/tty',os.O_RDWR)); result['terminal']=True
 except OSError as error:

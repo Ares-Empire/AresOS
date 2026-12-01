@@ -42,7 +42,14 @@ TERMINAL_FAILURES = {
     'wrong-shell': ('Terminal foot child did not run the app shell', 1),
     'vt': ('requires tty1', 0),
     'replacement-pid': ('did not survive', 1),
-    'no-monitor': ('could not find a monitor in five attempts', 5),
+    'no-monitor': ('Terminal foot exited at once in five hub launches', 5),
+    'no-helper': ("expected the hub's one app helper", 0),
+    'hub-refused': ('the hub did not open the Terminal', 1),
+    # Rehearsal 2 (run 46692312313): foot started from the serial root shell kept ares-recovery's login uid.
+    'serial-terminal': ("Terminal is not in his session at release-28 \\(foot: login uid 1000 is not ares's 1001", 1),
+    # A transient unit in his user manager: login uid 1001, but the manager's audit session and a service cgroup.
+    'user-manager-terminal': ("foot: audit session 2 is not his graphical session's 3", 1),
+    'session-env': ('foot: DBUS_SESSION_BUS_ADDRESS differs from his session', 1),
 }
 CONTROL_FAILURES = {
     'rewrite-sites': ('sites hash or metadata changed', 'previous-28', 'previous-28-sites-hash'),
@@ -493,7 +500,17 @@ class Release29Session(Release28Session):
         labwc = self.Path('/proc/42/environ')
         labwc.write_text(labwc.read_text() + 'PATH=' + vm.SYSTEM_PATH + '\0')
         supervisor = self.Path('/proc/43/environ')
-        supervisor.write_text(supervisor.read_text() + 'XDG_CURRENT_DESKTOP=AresOS\0')
+        supervisor.write_text(supervisor.read_text() + 'XDG_CURRENT_DESKTOP=AresOS\0DBUS_SESSION_BUS_ADDRESS=' + self.BUS + '\0')
+        # As on the laptop's R28 (2026-12-01): labwc, the supervisor and the app helper share his greetd login (1001)
+        # and its audit session; the walk's own probes run in the serial console's recovery login (1000).
+        self.session_env = self.environ('43')
+        for pid in ('42', '43'):
+            self.identity_files(pid, **self.SESSION)
+        self.write('/proc/45/cmdline', '/usr/bin/python3\0/usr/libexec/aresos-shell\0')
+        self.identity_files('45', **self.SESSION, environ=dict(self.session_env, PATH=vm.SYSTEM_PATH,
+                            ARESOS_DESKTOP_INSTANCE=self.INSTANCE, ARESOS_LAUNCH_NONCE=self.NONCE))
+        self.identity_files('self', **self.WALK_SHELL, environ=dict(HOME='/root'))
+        self.hub_requests = []
         self.write(probes.SHELL_HELPER, 'fixture')
         for app in ('terminal', 'browser'):
             rel = f'usr/share/aresos/apps/{app}.json'
@@ -513,6 +530,67 @@ class Release29Session(Release28Session):
         self.owners[str(self.Path(probes.STAGED_SITES))] = (0, 0)
         self.passwordless = {'org.aresos.rehearsal.unreviewed'} if fault == 'polkit' else set()
         self.actions = sorted(self.passwordless | {'org.aresos.rehearsal.authentication'})
+
+    SESSION = dict(loginuid='1001', sessionid='3', cgroup='/user.slice/user-1001.slice/session-3.scope')
+    WALK_SHELL = dict(loginuid='1000', sessionid='7', cgroup='/user.slice/user-1000.slice/session-7.scope')
+    BUS = 'unix:path=/run/user/1001/bus'
+    INSTANCE, NONCE = 'aresdesktop-fixture', 'fixture-launch-nonce-0123456789'
+
+    def environ(self, pid):
+        return dict(item.split('=', 1) for item in self.Path(f'/proc/{pid}/environ').read_text().split('\0') if '=' in item)
+
+    def identity_files(self, pid, loginuid, sessionid, cgroup, environ=None):
+        self.write(f'/proc/{pid}/loginuid', loginuid)
+        self.write(f'/proc/{pid}/sessionid', sessionid)
+        self.write(f'/proc/{pid}/cgroup', '0::' + cgroup + '\n')
+        if environ is not None:
+            self.write(f'/proc/{pid}/environ', ''.join(key + '=' + value + '\0' for key, value in environ.items()))
+
+    def launched(self, unit):
+        """What foot and its shell inherit from whoever started them (the fault names the starter)."""
+        env = dict(self.session_env, PATH=vm.SYSTEM_PATH)
+        if self.fault == 'serial-terminal':
+            return dict(self.WALK_SHELL, environ=env)
+        if self.fault == 'user-manager-terminal':
+            return dict(loginuid='1001', sessionid='2', cgroup=probes.APP_SLICE + 'run-p4300-i4301.service', environ=env)
+        if self.fault == 'session-env':
+            del env['DBUS_SESSION_BUS_ADDRESS']
+        return dict(self.SESSION, cgroup=probes.APP_SLICE + unit, environ=env)
+
+    def caller_identity(self):
+        """The caller typed in the Terminal inherits its shell's identity; 'serial-caller' models rehearsal 2's."""
+        if self.fault == 'serial-caller':
+            seen = dict(self.WALK_SHELL, env={key: self.session_env.get(key) for key in probes.SESSION_KEYS})
+            seen['env']['DBUS_SESSION_BUS_ADDRESS'] = None
+            return seen
+        env = self.environ('52')
+        return dict(loginuid=self.Path('/proc/52/loginuid').read_text(), sessionid=self.Path('/proc/52/sessionid').read_text(),
+                    cgroup=self.Path('/proc/52/cgroup').read_text().strip()[3:], env={key: env.get(key) for key in probes.SESSION_KEYS})
+
+    def hub_launch(self, command, kw):
+        """The app helper's open_app: foot in its own scope of his user manager, started by the helper."""
+        self.expect(command[:4] == ['runuser', '-u', 'ares', '--'] and kw['cwd'] == '/' and kw['timeout'] == 30)
+        request = json.loads(kw['input'])
+        self.expect(request['socket'] == '/run/user/1001/aresos/shell.sock' and request['app'] == 'terminal'
+                    and (request['instance'], request['nonce']) == (self.INSTANCE, self.NONCE)
+                    and request['id'] not in self.hub_requests)
+        self.hub_requests.append(request['id'])
+        self.launches += 1
+        hello = dict(ok=True, minor=0, error=None, message=None)
+        if self.fault == 'hub-refused':
+            opened = dict(ok=False, request_id=request['id'], launch_id=None, app_id='terminal', state='failed',
+                          error='unavailable', message='not_installed')
+            return json.dumps(dict(hello=hello, opened=opened))
+        launch = f'{self.launches:016x}'
+        # labwc has a monitor only while its tty1 is in front, and after the switch a moment late (rehearsal 7).
+        monitor = self.vt == 'tty1' and self.fault != 'no-monitor' and not (self.fault == 'late-monitor' and self.launches == 1)
+        self.foot += 1
+        self.doomed_foot = not monitor
+        identity = self.launched('app-aresos-terminal-' + launch + '.scope')
+        for pid in ('50', '52'):
+            self.identity_files(pid, **identity)
+        opened = dict(ok=True, request_id=request['id'], launch_id=launch, app_id='terminal', state='starting')
+        return json.dumps(dict(hello=hello, opened=opened))
 
     def start(self, release, stage):
         self.release = release
@@ -724,10 +802,11 @@ class Release29Session(Release28Session):
             else:
                 extra = self.fault == 'extra-shell' or (self.fault == 'temporary-extra-shell' and self.shell_reads == 1)
                 stdout = '52\n53\n' if extra else '52\n'
-        elif words[0] == 'setsid' and self.fault == 'no-monitor':
-            self.expect(words[1:] == ['-f', *vm.HUB_TERMINAL])
-            self.launches += 1
-            kw['stdout'].write(b'err: no monitors available\n')
+        elif words[0] == 'pgrep' and words[-1] in ('aresos-shell', 'java'):
+            stdout = '45\n' if words[-1] == 'aresos-shell' and self.fault != 'no-helper' else ''
+            status = 0 if stdout else 1
+        elif words[:3] == ['/usr/bin/python3', '-I', '-c'] and words[3] == probes.HUB_CLIENT:
+            stdout = self.hub_launch(command, kw)
         else:
             done = super().run(argv, **kw)
             if self.wants_target and words[:2] == ['systemctl', 'show'] \
@@ -829,6 +908,7 @@ class RouteModel:
     def result(self, driver, stage, out):
         before = self.local.machine['tools']
         done = self.local.run(stage)
+        done['identity'] = self.session.caller_identity()
         fingerprint = self.local.machine['tools']
         if done['routine']['status'] == 0 and fingerprint != before:
             done['routine']['stdout'] += 'manifest SHA256 ' + fingerprint + '\n'
@@ -1035,6 +1115,96 @@ class RouteModel:
         self.events.append((stage, 'Windows marker'))
 
 
+class HubClientTest(unittest.TestCase):
+    """The walk's stand-in for the mod against the real app helper of R28 (its release source) and of R29."""
+
+    def helper_module(self, source):
+        import importlib.machinery
+        import types
+        folder = pathlib.Path(self.folder.name)
+        path = folder / 'aresos-shell'
+        path.write_bytes(source)
+        loader = importlib.machinery.SourceFileLoader('aresos_shell_hub_fixture', str(path))
+        module = types.ModuleType(loader.name)
+        with patch.dict(sys.modules, {loader.name: module}):
+            loader.exec_module(module)
+        module.LOG.disabled = True
+        return module
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+
+    def open(self, shell, nonce):
+        import threading
+        # Each helper gets its own runtime folder: a journal left by another helper would answer this request ID.
+        folder = pathlib.Path(tempfile.mkdtemp(dir=self.folder.name))
+        started = []
+        environ = dict(HOME=str(folder), PATH=vm.SYSTEM_PATH, WAYLAND_DISPLAY='wayland-1', XDG_RUNTIME_DIR=str(folder),
+                       DBUS_SESSION_BUS_ADDRESS='unix:path=' + str(folder / 'bus'), ARESOS_LAUNCH_NONCE='x' * 20)
+
+        def popen(argv, **kw):
+            started.append((argv, kw))
+            return SimpleNamespace(poll=lambda: None, pid=4300, returncode=None)
+
+        launcher = shell.ScopeLauncher(popen=popen, run=lambda *a, **k: subprocess.CompletedProcess(a, 0, '', ''),
+                                       environ=environ)
+        helper = shell.Helper(str(ROOT / 'os/config/usr/share/aresos/apps'), 'aresdesktop-hub', 'right-nonce-0123456789',
+                              str(folder / 'journal.json'), launcher=launcher, executable=lambda path: True)
+        self.addCleanup(helper.watcher.stop)
+        path = str(folder / 'aresos' / 'shell.sock')
+        server = shell.Server(path, helper)
+        stop = threading.Event()
+
+        def serve():
+            while not stop.is_set():
+                server.step(0.05)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            done = subprocess.run([sys.executable, '-I', '-c', probes.HUB_CLIENT], input=json.dumps(dict(
+                socket=path, instance='aresdesktop-hub', nonce=nonce, id='aresos-walk-release-28-0a1b2c3d-1', app='terminal')),
+                capture_output=True, text=True, timeout=30)
+        finally:
+            stop.set()
+            thread.join(timeout=5)
+            server.close()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout), started, environ
+
+    def test_both_helpers_open_the_terminal_in_its_own_app_scope_from_home(self):
+        record = json.loads((ROOT / 'os/manifest/releases/28.json').read_text())
+        sources = {'28': vm.git_blob(record['source_commit'], 'os/config/usr/libexec/aresos-shell'),
+                   '29': (ROOT / 'os/config/usr/libexec/aresos-shell').read_bytes()}
+        for release, source in sources.items():
+            with self.subTest(release=release):
+                shell = self.helper_module(source)
+                reply, started, environ = self.open(shell, 'right-nonce-0123456789')
+                self.assertEqual(reply['hello'], dict(ok=True, minor=0, error=None, message=None))
+                opened = reply['opened']
+                self.assertEqual((opened['ok'], opened['app_id'], opened['state'], opened['request_id']),
+                                 (True, 'terminal', 'starting', 'aresos-walk-release-28-0a1b2c3d-1'))
+                self.assertRegex(opened['launch_id'], '^[0-9a-f]{16}$')
+                (argv, kw), = started
+                unit = 'app-aresos-terminal-' + opened['launch_id'] + '.scope'
+                self.assertRegex(probes.APP_SLICE + unit, probes.TERMINAL_SCOPE)
+                self.assertEqual(argv[:8], ['/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect',
+                                            '--slice=app.slice', '--unit=' + unit, '--description=AresOS app: Terminal'])
+                self.assertEqual(argv[-len(vm.HUB_TERMINAL):], vm.HUB_TERMINAL)
+                self.assertEqual(kw['cwd'], environ['HOME'])
+                for key in probes.SESSION_KEYS:
+                    self.assertEqual(kw['env'][key], environ[key])
+                self.assertNotIn('ARESOS_LAUNCH_NONCE', kw['env'])
+
+    def test_a_wrong_nonce_opens_nothing(self):
+        shell = self.helper_module((ROOT / 'os/config/usr/libexec/aresos-shell').read_bytes())
+        reply, started, _ = self.open(shell, 'wrong-nonce-0123456789')
+        self.assertEqual((reply['hello']['ok'], reply['hello']['error']), (False, 'not_authorized'))
+        self.assertNotIn('opened', reply)
+        self.assertEqual(started, [])
+
+
 class CandidateRouteTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1201,15 +1371,16 @@ class CandidateRouteTest(unittest.TestCase):
                 else:
                     self.assertIn(r'system-systemd\x2dzram\x2dsetup.slice', graph)
 
-    def test_terminal_uses_same_pid_and_retries_only_for_a_missing_monitor(self):
+    def test_terminal_uses_same_pid_and_retries_only_an_early_exit(self):
         with self.model('late-monitor') as model:
             model.run_route()
             terminal = model.saved['release-28-terminal']
             first, second = terminal['attempts']
-            self.assertIn('no monitors available', first['log'])
-            self.assertEqual(first['survived'], [])
+            self.assertEqual((first['started'], first['survived']), (['50'], []))
+            self.assertNotIn('foot', first)
             self.assertEqual(second['started'], second['survived'])
             self.assertEqual(terminal['pid'], int(second['survived'][0]))
+            self.assertEqual(len(set(model.session.hub_requests)), model.session.launches)
         for fault, (message, launches) in TERMINAL_FAILURES.items():
             with self.subTest(fault=fault), self.model(fault) as model:
                 with self.assertRaisesRegex(AssertionError, message):
@@ -1233,6 +1404,41 @@ class CandidateRouteTest(unittest.TestCase):
                     self.assertEqual(row['children'], ['52'])
                     self.assertEqual(row['shell_exe'], '/usr/bin/bash')
                     self.assertEqual((row['foot_cwd'], row['shell_cwd']), ('/', '/var/home/ares'))
+
+    def test_terminal_opens_through_the_hub_in_his_session(self):
+        with self.model() as model:
+            model.run_route()
+            saved = model.saved
+            for stage in ('release-28', 'release-29', 'previous-28', 'final-29'):
+                with self.subTest(stage=stage):
+                    terminal = saved[stage + '-terminal']
+                    row, = terminal['attempts']
+                    self.assertEqual(terminal['route'], "the hub's launch path: aresos-shell open_app terminal")
+                    self.assertEqual(row['reply']['hello'], dict(ok=True, minor=0, error=None, message=None))
+                    self.assertEqual(row['socket'], '/run/user/1001/aresos/shell.sock')
+                    self.assertRegex(probes.APP_SLICE + row['unit'], probes.TERMINAL_SCOPE)
+                    self.assertEqual(terminal['walk_shell']['loginuid'], '1000')
+                    for name in ('foot', 'shell'):
+                        self.assertEqual((row[name]['loginuid'], row[name]['sessionid'], row[name]['cgroup']),
+                                         ('1001', '3', probes.APP_SLICE + row['unit']))
+                        self.assertEqual(row[name]['env']['DBUS_SESSION_BUS_ADDRESS'], model.session.BUS)
+                    self.assertNotIn(model.session.NONCE, json.dumps(terminal))
+            for stage in ('r29-tools', 'r29-tools-identical', 'r29-tools-mismatch', 'r29-tools-v5'):
+                with self.subTest(stage=stage):
+                    seen = saved[stage + '-caller-session']
+                    self.assertEqual(seen['terminal']['cgroup'], probes.APP_SLICE + saved['release-28-terminal']['attempts'][0]['unit'])
+            self.assertEqual(len(set(model.session.hub_requests)), 4)
+
+    def test_a_caller_outside_his_session_stops_before_its_result_is_used(self):
+        with self.model('serial-caller') as model:
+            with self.assertRaisesRegex(AssertionError, "the caller did not run in his session at r29-tools "
+                                        "\\(caller: login uid 1000 is not ares's 1001; caller: audit session 7 is not "
+                                        "his graphical session's 3; caller: cgroup /user.slice/user-1000.slice/session-7.scope "
+                                        "is not /user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-"):
+                model.run_route()
+            self.assertIn('r29-tools-caller-session', model.saved)
+            self.assertNotIn('r29-tools-receipt', model.saved)
+            self.assertEqual(model.events[-1], ('release-28', 'audit'))
 
     def chrome_first_use(self, session):
         session.write('/etc/hostname', 'aresos-rehearsal\n')

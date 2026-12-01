@@ -4,6 +4,7 @@ import hashlib
 import json
 import pathlib
 import re
+import secrets
 import shlex
 import time
 
@@ -203,30 +204,54 @@ def checked_sites(guest, stage, vm, expected):
     return value
 
 
-# Both probes start from the supervisor's environment. The compositor sets its
+# Guest probes read the supervisor's environment. The compositor sets its
 # display name after startup, so its own initial /proc environ cannot supply it.
+# daily() runs a harness command as ares from the serial root shell: it keeps the
+# recovery login's audit identity (login uid 1000), so it never stands in for
+# something the owner starts in his session. That goes through the hub (TERMINAL).
 DESKTOP_ENV = r'''import os, pathlib, subprocess
 HOME='/var/home/ares'
 RUNTIME='/run/user/1001'
 SUPERVISOR=b'/usr/bin/python3\0/usr/libexec/aresos-desktop\0session\0'
+SESSION_KEYS=('WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS')
 
 def pids(name):
     return subprocess.run(['pgrep','-u','ares','-x',name],capture_output=True,text=True).stdout.split()
 
-def supervisor():
+def environ(pid):
+    return dict(item.split('=',1) for item in pathlib.Path('/proc',str(pid),'environ').read_text().split('\0') if '=' in item)
+
+def identity(pid):
+    # What a process inherits from whoever started it: the kernel's audit login and session, its cgroup, and the
+    # session variables of its initial environment.
+    folder=pathlib.Path('/proc',str(pid))
+    cgroup=[line[3:] for line in (folder/'cgroup').read_text().splitlines() if line.startswith('0::')]
+    env=environ(pid)
+    return dict(pid=pid,loginuid=(folder/'loginuid').read_text().strip(),sessionid=(folder/'sessionid').read_text().strip(),
+                cgroup=cgroup[0] if len(cgroup)==1 else None,env={key:env.get(key) for key in SESSION_KEYS})
+
+def supervisor_pid():
     found=[]
     for pid in pids('aresos-desktop'):
-        folder=pathlib.Path('/proc',pid)
         try:
-            if (folder/'cmdline').read_bytes()==SUPERVISOR:
-                found.append((folder/'environ').read_text())
+            if pathlib.Path('/proc',pid,'cmdline').read_bytes()==SUPERVISOR:
+                found.append(pid)
         except FileNotFoundError:
             continue
     assert len(found)==1, f'expected one desktop supervisor, found {len(found)}'
-    env=dict(item.split('=',1) for item in found[0].split('\0') if '=' in item)
+    return found[0]
+
+def supervisor():
+    env=environ(supervisor_pid())
     assert env.get('HOME')==HOME, 'desktop supervisor HOME differs from the daily home'
     assert env.get('WAYLAND_DISPLAY') and env.get('XDG_RUNTIME_DIR')==RUNTIME, 'desktop supervisor has no Wayland display'
     return env
+
+def graphical_session():
+    # labwc and the supervisor its autostart runs: the audit session and environment his own programs carry.
+    labwc=pids('labwc')
+    assert len(labwc)==1, f'expected one labwc, found {len(labwc)}'
+    return dict(labwc=identity(labwc[0]),supervisor=identity(supervisor_pid()))
 
 def daily(env):
     keep=('HOME','USER','LOGNAME','LANG','XDG_RUNTIME_DIR','WAYLAND_DISPLAY','DBUS_SESSION_BUS_ADDRESS',
@@ -238,9 +263,74 @@ def active_vt():
     return pathlib.Path('/sys/class/tty/tty0/active').read_text().strip()
 '''
 
-TERMINAL = r'''import json,time
-logfile=pathlib.Path('/run/aresos-r29-terminal.log')
-out=dict(attempts=[],pid=None)
+# The owner opens the Terminal from the hub: the mod asks the app helper (aresos-shell) over its socket, and the
+# helper, a child of the desktop supervisor in his greetd session, starts the app with `systemd-run --user --scope`
+# in app.slice. So foot inherits his login uid (1001) and audit session, as on the laptop (2026-12-01:
+# app-aresos-terminal-<id>.scope, login uid 1001, the session's audit id). Rehearsal 2 (run 46692312313) started
+# foot with runuser from the serial root shell instead; it kept ares-recovery's login uid 1000, and so did every
+# command typed in it, which stopped the tools caller. In the VM no mod runs, so the walk stands in for it on the
+# same socket: as ares (the helper checks only the peer uid), with the desktop instance and launch nonce from the
+# helper's environment, then open_app. The client's own audit identity never reaches the app.
+HUB_CLIENT = r'''import json,socket,sys
+p=json.load(sys.stdin)
+pending=[b'']
+def send(connection,message):
+    connection.sendall((json.dumps(dict(protocol='aresos-shell/1.0',**message))+'\n').encode())
+def answer(connection,wanted):
+    while True:
+        while b'\n' in pending[0]:
+            line,pending[0]=pending[0].split(b'\n',1)
+            message=json.loads(line)
+            if message.get('id')==wanted:
+                return message
+        data=connection.recv(65536)
+        if not data:
+            raise SystemExit('the app helper closed the connection')
+        pending[0]+=data
+with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
+    connection.settimeout(20)
+    connection.connect(p['socket'])
+    # 1.0: the reviewed registry only, and the helper's window tracking stays as it was before this connection.
+    send(connection,dict(id=p['id']+'-hello',op='hello',major=1,minor=0,instance=p['instance'],nonce=p['nonce']))
+    hello=answer(connection,p['id']+'-hello')
+    out=dict(hello={key:hello.get(key) for key in ('ok','minor','error','message')})
+    if hello.get('ok') is True:
+        send(connection,dict(id=p['id'],op='open_app',app_id=p['app']))
+        out['opened']=answer(connection,p['id'])
+print(json.dumps(out))
+'''
+
+HUB_OPEN = r'''HELPER=b'/usr/bin/python3\0/usr/libexec/aresos-shell\0'
+
+def hub_helper():
+    helpers=[]
+    for pid in pids('aresos-shell'):
+        try:
+            if pathlib.Path('/proc',pid,'cmdline').read_bytes()==HELPER:
+                helpers.append(pid)
+        except FileNotFoundError:
+            continue
+    assert len(helpers)==1, f"expected the hub's one app helper (aresos-shell), found {len(helpers)}"
+    return helpers[0]
+
+def hub_open(helper,app_id,request):
+    env=environ(helper)
+    credentials=dict(instance=env.get('ARESOS_DESKTOP_INSTANCE'),nonce=env.get('ARESOS_LAUNCH_NONCE'))
+    assert all(credentials.values()) and env.get('XDG_RUNTIME_DIR')==RUNTIME, "the hub's app helper has no desktop credentials"
+    path=env.get('ARESOS_SHELL_SOCKET') or RUNTIME+'/aresos/shell.sock'
+    # The instance and nonce go on stdin, never into an argument list or the evidence.
+    done=subprocess.run(['runuser','-u','ares','--','/usr/bin/env','-i','HOME='+HOME,'PATH=/usr/bin:/usr/sbin',
+                         '/usr/bin/python3','-I','-c',@CLIENT@],input=json.dumps(dict(credentials,socket=path,id=request,app=app_id)),
+                        cwd='/',capture_output=True,text=True,timeout=30)
+    try:
+        reply=json.loads(done.stdout)
+    except ValueError:
+        reply=None
+    return dict(socket=path,status=done.returncode,reply=reply,stderr=done.stderr[-500:])
+'''
+
+TERMINAL = r'''import json,re,time
+out=dict(attempts=[],pid=None,route="the hub's launch path: aresos-shell open_app terminal")
 try:
     for _ in range(60):
         out['vt']=active_vt()
@@ -249,30 +339,37 @@ try:
         time.sleep(1)
     assert out['vt']=='tty1', 'Terminal requires tty1'
     env=supervisor()
+    out['session']=graphical_session()
+    # The walk's own shell, for the record: the serial console's recovery login.
+    out['walk_shell']=identity('self')
     app=json.loads(pathlib.Path('/usr/share/aresos/apps/terminal.json').read_text())
     assert app['argv']==@ARGV@ and app['working_directory']=='~', 'Terminal app command or cwd differs'
     assert not pids('foot'), 'an earlier foot is still running'
+    assert not pids('java'), "the hub's game runs; the walk does not take over its desktop connection"
+    helper=hub_helper()
+    out['helper']=identity(helper)
     for attempt in range(1,6):
         assert active_vt()=='tty1', 'Terminal requires tty1'
         row=dict(attempt=attempt)
         out['attempts'].append(row)
-        with logfile.open('wb') as log:
-            result=subprocess.run(daily(env)+['setsid','-f']+app['argv'],cwd=env['HOME'],stdin=subprocess.DEVNULL,
-                                  stdout=log,stderr=subprocess.STDOUT,timeout=15)
-        row['exit']=result.returncode
-        if result.returncode==0:
-            for _ in range(40):
-                found=pids('foot')
-                if found or logfile.stat().st_size and 'no monitors available' in logfile.read_text(errors='replace'):
-                    break
-                time.sleep(.25)
-            row['started']=found
-            time.sleep(3)
-            row['survived']=pids('foot')
-        row['log']=logfile.read_text(errors='replace')[-2000:]
-        assert result.returncode==0, 'Terminal launcher failed'
+        opened=hub_open(helper,'terminal',@REQUEST@+'-'+str(attempt))
+        row.update(opened)
+        reply=(opened['reply'] or {}).get('opened') or {}
+        assert opened['status']==0 and reply.get('ok') is True and reply.get('state') in ('starting','running') \
+            and re.fullmatch('[0-9a-f]{16}',str(reply.get('launch_id'))), 'the hub did not open the Terminal'
+        row['unit']='app-aresos-terminal-'+reply['launch_id']+'.scope'
+        found=[]
+        for _ in range(40):
+            found=pids('foot')
+            if found:
+                break
+            time.sleep(.25)
+        row['started']=found
+        time.sleep(3)
+        row['survived']=pids('foot')
         if len(found)==1 and found==row['survived']:
             pid=found[0]
+            row['foot']=identity(pid)
             # foot drops its own cwd after spawning the shell.
             row['foot_cwd']=os.readlink('/proc/'+pid+'/cwd')
             shell=os.path.realpath(app['argv'][2])
@@ -287,6 +384,7 @@ try:
                         row['shell_exe']=os.readlink(child+'/exe')
                         if row['shell_exe']==shell:
                             row['shell_cwd']=os.readlink(child+'/cwd')
+                            row['shell']=identity(row['children'][0])
                             break
                     except FileNotFoundError:
                         pass
@@ -298,25 +396,86 @@ try:
             assert active_vt()=='tty1', 'Terminal did not survive on tty1'
             out['pid']=int(pid)
             break
-        assert not row['survived'] and 'no monitors available' in row['log'], 'Terminal foot did not survive'
+        # The helper sends foot's messages to /dev/null, so an early exit cannot be told from a missing monitor
+        # (labwc's output a moment late after the VT switch). Only that is tried again, within the same five tries.
+        assert not row['survived'], 'Terminal foot did not survive'
         if attempt<5:
             time.sleep(2)
-    assert out['pid'] is not None, 'Terminal could not find a monitor in five attempts'
+    assert out['pid'] is not None, 'Terminal foot exited at once in five hub launches'
 except Exception as error:
     out['error']=f'{type(error).__name__}: {error}'
-    if logfile.exists() and out['attempts']:
-        out['attempts'][-1]['log']=logfile.read_text(errors='replace')[-2000:]
 print(json.dumps(out))
 '''
+
+# What every program the walk starts for the owner must share with his own Terminal (the laptop's R28, 2026-12-01).
+APP_SLICE = '/user.slice/user-1001.slice/user@1001.service/app.slice/'
+TERMINAL_SCOPE = re.compile(re.escape(APP_SLICE) + r'app-aresos-terminal-[0-9a-f]{16}\.scope')
+SESSION_KEYS = ('WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS')
+
+
+def graphical(seen, stage):
+    """His graphical session as labwc and the supervisor carry it: one audit login of ares and its environment."""
+    labwc, keeper = seen['labwc'], seen['supervisor']
+    assert labwc['loginuid'] == keeper['loginuid'] == '1001' and labwc['sessionid'] == keeper['sessionid'] \
+        and labwc['sessionid'] not in ('', '4294967295'), \
+        'STOP: labwc and the desktop supervisor do not share his audit session at ' + stage + ': ' + json.dumps(seen)
+    missing = [key for key in SESSION_KEYS if not keeper['env'].get(key)]
+    assert not missing, 'STOP: the desktop supervisor has no ' + ', '.join(missing) + ' at ' + stage
+    return dict(sessionid=labwc['sessionid'], env={key: keeper['env'][key] for key in SESSION_KEYS})
+
+
+def session_problems(seen, session, cgroup):
+    """Why a process does not run the way his own Terminal does; empty when it does."""
+    problems = []
+    if seen.get('loginuid') != '1001':
+        problems.append(f"login uid {seen.get('loginuid')} is not ares's 1001")
+    if seen.get('sessionid') != session['sessionid']:
+        problems.append(f"audit session {seen.get('sessionid')} is not his graphical session's {session['sessionid']}")
+    if seen.get('cgroup') != cgroup:
+        problems.append(f"cgroup {seen.get('cgroup')} is not {cgroup}")
+    env = seen.get('env') or {}
+    problems.extend(key + ' differs from his session' for key in SESSION_KEYS if env.get(key) != session['env'][key])
+    return problems
 
 
 def open_terminal(guest, stage, vm):
     guest.keys(['ctrl', 'alt', 'f1'])
     guest.command(stage + '-terminal-session', vm.ACTIVE_DESKTOP)
     time.sleep(1)
-    value = capture(guest, stage + '-terminal', vm, DESKTOP_ENV + r28.program(TERMINAL, argv=vm.HUB_TERMINAL))
+    request = 'aresos-walk-' + stage + '-' + secrets.token_hex(4)
+    source = DESKTOP_ENV + r28.program(HUB_OPEN, client=HUB_CLIENT) + r28.program(TERMINAL, argv=vm.HUB_TERMINAL, request=request)
+    value = capture(guest, stage + '-terminal', vm, source)
     assert value['pid'] and 'error' not in value, 'STOP: Terminal probe failed: ' + json.dumps(value)
+    session = graphical(value['session'], stage)
+    row = value['attempts'][-1]
+    scope = APP_SLICE + row['unit']
+    assert TERMINAL_SCOPE.fullmatch(scope), 'STOP: unexpected Terminal unit ' + row['unit']
+    problems = [name + ': ' + problem for name in ('foot', 'shell') for problem in session_problems(row[name], session, scope)]
+    assert not problems, 'STOP: the Terminal is not in his session at ' + stage + ' (' + '; '.join(problems) + ')'
     return value
+
+
+# Before trusting a caller typed in the Terminal: his session and the one Terminal it ran in, read again.
+CALLER_SESSION = r'''import json
+feet=pids('foot')
+assert len(feet)==1, f'expected the one Terminal foot, found {len(feet)}'
+print(json.dumps(dict(session=graphical_session(),terminal=identity(feet[0]))))
+'''
+
+
+def caller_in_session(guest, stage, vm, done):
+    """The caller typed in the hub's Terminal inherited his login uid, audit session, the Terminal's scope and his
+    session's environment (CALLER records its own)."""
+    seen = capture(guest, stage + '-caller-session', vm, DESKTOP_ENV + CALLER_SESSION)
+    session = graphical(seen['session'], stage)
+    terminal = seen['terminal']
+    scope = terminal['cgroup'] or ''
+    problems = ['Terminal: ' + problem for problem in session_problems(terminal, session, scope)]
+    if not TERMINAL_SCOPE.fullmatch(scope):
+        problems.append(f'Terminal: cgroup {scope} is not an app-aresos-terminal scope in his app.slice')
+    problems.extend('caller: ' + problem for problem in session_problems(done.get('identity') or {}, session, scope))
+    assert not problems, 'STOP: the caller did not run in his session at ' + stage + ' (' + '; '.join(problems) + ')'
+    return seen
 
 
 SHELL_HELPER_PROBE = '''import hashlib, json, pathlib, stat

@@ -108,7 +108,7 @@
       "previous-28-check",
       "final-29-check"
     ],
-    "probe_count": 64,
+    "probe_count": 68,
     "result": "passed"
   },
   "inherited_from": "os/manifest/ci/42/host-walk.json",
@@ -379,11 +379,11 @@
       "path": "os/ci/release29_chrome_probe.py"
     },
     {
-      "sha256": "499287b8f23e7730349757f758410cecdd54f9f09d830d265476912786cd5f4d",
+      "sha256": "d59184f2ed2c8dacb8807fd3fa8bba65a7e9fce5b8882319002fa8addfed669d",
       "path": "os/ci/release29_probes.py"
     },
     {
-      "sha256": "d0e7fe53bf75825e8c0b97367beb2807c625c88559269622ecc966b23abe419e",
+      "sha256": "2cec8da39706f92ee66581a377a96ade7181670b4d267f2f740c489bfe16675c",
       "path": "os/ci/release29_walk.py"
     },
     {
@@ -419,7 +419,7 @@
       "path": "os/ci/toolchain_mirror.py"
     },
     {
-      "sha256": "51a956e82522d2a0c4ef8bd526a83546bd22094e15741766d4a994ea78a67d15",
+      "sha256": "7047b0e8aad087a5008873eb55ea3feacae935f0f2828e61aeafaf0fd09b2bba",
       "path": "os/ci/tools_local.py"
     },
     {
@@ -1343,7 +1343,7 @@
       "path": "os/tests/test_release28_rehearsal.py"
     },
     {
-      "sha256": "9b3a6406de98219f06507024b2d8765839fd1b528e5a91e571edf96ced1076b9",
+      "sha256": "d52adc31da27bf06ac098731020131c8702a7c05cc8e87c5a173fdfa4417ae84",
       "path": "os/tests/test_release29_rehearsal.py"
     },
     {

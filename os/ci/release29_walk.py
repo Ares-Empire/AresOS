@@ -348,6 +348,7 @@ class CandidateWalk(r28.Walk):
                           entries=dict(folder='tools-folder', routine='tools-routine'))
         self.window(stage, out, fingerprint, action, 'password')
         done = self.result(stage, out)
+        probes.caller_in_session(self.guest, stage, self.vm, done)
         self.lines_are(done, dict(folder=self.bootstrap.tools_folder(fingerprint), routine=self.bootstrap.tools_routine(fingerprint)))
         assert done['folder']['status'] == 0, 'STOP: the candidate folder route failed'
         response = done['routine']
