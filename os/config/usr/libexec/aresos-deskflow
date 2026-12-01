@@ -28,6 +28,8 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 CORE = '/usr/bin/deskflow-core'
+BACKEND = '/usr/libexec/aresos-input-portal'
+PROC = Path('/proc')
 KDIALOG = '/usr/bin/kdialog'
 OPENSSL = '/usr/bin/openssl'
 SHARING_HELPER = '/usr/libexec/aresos-input-sharing-set'
@@ -42,6 +44,8 @@ CROSSING = re.compile(rb'(\b(?:switch|jump) from "[^"\r\n]*" to "[^"\r\n]*") at 
 PROCESS_RECORD = re.compile(rb'[0-9]+ [0-9]+(?:\r?\n[0-9]+ [0-9]+)?(?:\r?\n)?')
 RECORD_LIMIT = 128
 REOPEN_ADVICE = 'Log out and in again, then open Deskflow.'
+# The portal gives labwc 1 s (CONFIRM_TIMEOUT) to confirm teardown. Allow time for it to exit too.
+BACKEND_EXIT_TIMEOUT = 3.0
 
 
 def trust_line(hex_digest):
@@ -317,7 +321,7 @@ def stop_recorded_core(pid, start):
         pidfd = os.pidfd_open(pid)
     except (ProcessLookupError, FileNotFoundError):
         # A PID reused by a non-leader thread can return ENOENT. The core was a group leader.
-        return
+        return False
     try:
         exited = select.poll()
         exited.register(pidfd, select.POLLIN)
@@ -325,25 +329,69 @@ def stop_recorded_core(pid, start):
             same_process = process_start(pid) == start and Path(f'/proc/{pid}').stat().st_uid == os.getuid()
         except (FileNotFoundError, ProcessLookupError):
             if exited.poll(0):
-                return
+                return False
             raise
         # A live pidfd still owns the PID, so the preceding /proc reads were of that process.
         if not same_process or exited.poll(0):
-            return
+            return False
         for signum in (signal.SIGTERM, signal.SIGKILL):
             try:
                 signal.pidfd_send_signal(pidfd, signum)
             except ProcessLookupError:
-                return
+                return False
             if exited.poll(2000):
-                print(f'aresos-deskflow: stopped an earlier Deskflow server (pid {pid}) left by a guard that ended', file=sys.stderr)
-                return
+                try:
+                    print(f'aresos-deskflow: stopped an earlier Deskflow server (pid {pid}) left by a guard that ended',
+                          file=sys.stderr)
+                except OSError:
+                    pass
+                return True
         raise OSError('An earlier Deskflow server is still running and could not be stopped.')
     finally:
         os.close(pidfd)
 
 
-def take_over(record):
+def wait_for_backend_exit(backend):
+    backend = Path(backend)
+    uid = os.getuid()
+    exited = select.poll()
+    pending = set()
+    try:
+        for proc in PROC.iterdir():
+            if not proc.name.isdecimal():
+                continue
+            try:
+                pidfd = os.pidfd_open(int(proc.name))
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                continue
+            try:
+                if proc.stat().st_uid == uid and (proc / 'exe').readlink() == backend:
+                    exited.register(pidfd, select.POLLIN)
+                    pending.add(pidfd)
+            except (FileNotFoundError, ProcessLookupError, PermissionError):
+                pass
+            finally:
+                if pidfd not in pending:
+                    os.close(pidfd)
+
+        deadline = time.monotonic() + BACKEND_EXIT_TIMEOUT
+        # Check liveness after the /proc reads so a reused PID cannot make us wait on the wrong process.
+        timeout_ms = 0
+        while pending:
+            for pidfd, _ in exited.poll(timeout_ms):
+                exited.unregister(pidfd)
+                pending.remove(pidfd)
+                os.close(pidfd)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            timeout_ms = remaining * 1000
+    finally:
+        for pidfd in pending:
+            os.close(pidfd)
+
+
+def take_over(record, backend):
     contents = read_process_record(record)
     if contents is None:
         return
@@ -352,13 +400,15 @@ def take_over(record):
     if not processes or any(not 0 < pid < 2**31 or start >= 2**64 for pid, start in processes):
         raise ValueError('The earlier Deskflow process record is invalid.')
     # Only the core can outlive a guard that released its lock.
-    if len(processes) == 2:
-        stop_recorded_core(*processes[1])
+    stopped = len(processes) == 2 and stop_recorded_core(*processes[1])
     with os.scandir(record.parent) as entries:
         for entry in entries:
             if (entry.name.startswith('aresos-deskflow-') and entry.is_dir(follow_symlinks=False)
                     and entry.stat(follow_symlinks=False).st_uid == os.getuid()):
                 shutil.rmtree(entry.path)
+    if stopped:
+        # The old core's disconnect can leave the portal refusing new sessions until it exits.
+        wait_for_backend_exit(backend)
 
 
 def private_runtime_dir():
@@ -390,7 +440,7 @@ def core_start(core, env, publish):
             yield process
 
 
-def main(argv=None, core=CORE, prompt=None, openssl=OPENSSL, pairing_within=10.0, sharing_on=None):
+def main(argv=None, core=CORE, prompt=None, openssl=OPENSSL, pairing_within=10.0, sharing_on=None, backend=BACKEND):
     argv = sys.argv[1:] if argv is None else argv
     if argv not in ([], ['--enroll']):
         raise ValueError('Usage: aresos-deskflow [--enroll]')
@@ -408,7 +458,7 @@ def main(argv=None, core=CORE, prompt=None, openssl=OPENSSL, pairing_within=10.0
             return 0
         record = runtime_dir / 'aresos-deskflow.pid'
         try:
-            take_over(record)
+            take_over(record, backend)
         except (OSError, ValueError) as error:
             raise type(error)(f'{error} {REOPEN_ADVICE}') from error
         launcher = process_identity(os.getpid())

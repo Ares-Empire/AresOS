@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import runpy
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -314,6 +315,11 @@ class TakeoverTest(GuardTestCase):
         (self.source / 'tls/trusted-clients').write_text(OLD + '\n')
         self.record = self.runtime / 'aresos-deskflow.pid'
         self.started = self.root / 'core-started'
+        # /proc/PID/exe reports the real path even when TMPDIR uses /proc/self/cwd.
+        self.backend = (self.root / 'portal').resolve()
+        self.proc = self.root / 'proc'
+        self.proc.mkdir()
+        self.enterContext(patch.dict(self.launcher['main'].__globals__, PROC=self.proc))
 
     def write_record(self, contents):
         self.launcher['write_private'](self.record, contents)
@@ -324,7 +330,7 @@ class TakeoverTest(GuardTestCase):
     def launch(self, **plan):
         self.plan.write_text(json.dumps(dict(peers=[], wait_for_trust=False, accept_within=0.1,
                                              started=str(self.started), **plan)))
-        return self.launcher['main']([], core=str(self.core), sharing_on=lambda: True)
+        return self.launcher['main']([], core=str(self.core), sharing_on=lambda: True, backend=self.backend)
 
     def stop_child(self, process):
         if process.poll() is None:
@@ -338,6 +344,19 @@ class TakeoverTest(GuardTestCase):
             except ProcessLookupError:
                 pass
         self.assertTrue(select.select([pidfd], [], [], 5)[0], 'the test core did not exit')
+
+    def show_process(self, pid):
+        (self.proc / str(pid)).symlink_to(Path('/proc') / str(pid), target_is_directory=True)
+
+    def start_backend(self):
+        # A separate executable makes /proc/PID/exe identify the stand-in until its input closes.
+        shutil.copyfile('/usr/bin/cat', self.backend)
+        self.backend.chmod(0o700)
+        process = subprocess.Popen([self.backend], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        self.addCleanup(self.stop_child, process)
+        self.addCleanup(process.stdin.close)
+        self.show_process(process.pid)
+        return process
 
     def orphan_core(self, *, ignore_term=False):
         self.plan.write_text(json.dumps(dict(peers=[], wait_for_trust=False, accept_within=60,
@@ -409,6 +428,72 @@ class TakeoverTest(GuardTestCase):
             self.assertEqual(self.launch(), 0)
         self.assertEqual(stderr.getvalue(),
                          f'aresos-deskflow: stopped an earlier Deskflow server (pid {pid}) left by a guard that ended\n')
+
+    def test_broken_takeover_stderr_does_not_prevent_launch(self):
+        self.orphan_core()
+        stderr = Mock(spec=io.TextIOBase)
+        stderr.write.side_effect = BrokenPipeError
+        with patch.object(sys, 'stderr', stderr):
+            self.assertEqual(self.launch(), 0)
+        stderr.write.assert_called_once()
+        self.assertTrue(self.started.exists())
+
+    def test_takeover_waits_for_backend_to_exit_before_publishing_new_core(self):
+        _, old_core_fd = self.orphan_core()
+        backend = self.start_backend()
+        backend_fd = os.pidfd_open(backend.pid)
+        self.addCleanup(os.close, backend_fd)
+        write_private = self.launcher['write_private']
+        backend_poll = select.poll()
+
+        def finish_teardown(timeout):
+            # Keep the backend alive until the guard starts the blocking wait after the core exits.
+            if timeout > 0:
+                self.assertTrue(select.select([old_core_fd], [], [], 0)[0])
+                backend.stdin.close()
+            return backend_poll.poll(timeout)
+
+        def check_publication(path, contents):
+            if path == self.record and len(contents.splitlines()) == 2:
+                self.assertTrue(select.select([backend_fd], [], [], 0)[0],
+                                'the replacement published its core before the backend exited')
+            write_private(path, contents)
+
+        waiter = Mock(wraps=backend_poll)
+        waiter.poll.side_effect = finish_teardown
+        with (patch.dict(write_private.__globals__, write_private=check_publication),
+              patch.object(select, 'poll', side_effect=[select.poll(), waiter])):
+            self.assertEqual(self.launch(), 0)
+        self.assertTrue(self.started.exists())
+        self.assertEqual(backend.wait(timeout=5), 0)
+
+    def test_takeover_starts_after_bound_without_signalling_live_backend(self):
+        self.orphan_core()
+        backend = self.start_backend()
+        begin = time.monotonic()
+        with patch.object(signal, 'pidfd_send_signal', wraps=signal.pidfd_send_signal) as send:
+            self.assertEqual(self.launch(), 0)
+        self.assertGreaterEqual(time.monotonic() - begin, self.launcher['BACKEND_EXIT_TIMEOUT'])
+        self.assertEqual([call.args[1] for call in send.call_args_list], [signal.SIGTERM])
+        self.assertIsNone(backend.poll())
+        self.assertTrue(self.started.exists())
+
+    def test_takeover_without_backend_does_not_wait(self):
+        self.orphan_core()
+        self.show_process(os.getpid())
+        waiter = Mock(wraps=select.poll())
+        with patch.object(select, 'poll', side_effect=[select.poll(), waiter]):
+            self.assertEqual(self.launch(), 0)
+        self.assertFalse(any(call.args[0] > 0 for call in waiter.poll.call_args_list))
+        self.assertTrue(self.started.exists())
+
+    def test_launch_without_takeover_does_not_wait_for_backend(self):
+        backend = self.start_backend()
+        with patch.object(select, 'poll', wraps=select.poll) as poll:
+            self.assertEqual(self.launch(), 0)
+        poll.assert_not_called()
+        self.assertIsNone(backend.poll())
+        self.assertTrue(self.started.exists())
 
     def test_ended_core_and_reused_pid_allow_launch_without_signalling(self):
         other = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(60)'])
