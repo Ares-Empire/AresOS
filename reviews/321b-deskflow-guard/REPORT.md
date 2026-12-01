@@ -156,3 +156,44 @@ and `DBUS_SESSION_BUS_ADDRESS` were unset.
 ### Not verified
 
 The updated gate still needs a hosted image run on the final head. The lead handles that run.
+
+## Fix round 3
+
+### Done
+
+- The Deskflow VM gate on `1a07ceb5` stopped the old core, then the replacement exited 20 ms after startup
+  with `AccessDenied` and “sharing is off.” The old core's disconnect closed its last portal session and
+  began backend teardown. The replacement reached that backend while it was refusing new sessions and before
+  D-Bus could activate a fresh one. [Failed run 46619150712](https://github.com/Ares-Empire/AresOS/actions/runs/46619150712)
+- After stopping a recorded core, the guard pins candidates with pidfds and checks the user's UID and the
+  executable path `/usr/libexec/aresos-input-portal`. It waits for the matching processes to exit without
+  signalling them, using a shared three-second budget to allow for labwc's one-second confirmation and
+  process exit. The guard proceeds immediately when no backend matches or no old core was stopped. A
+  backend that survives the wait and a broken stderr pipe both allow startup to proceed.
+- The VM requires the exact notice for the old PID anywhere in the filtered `server.log`. Failure details
+  still use the filtered tail of the last 24 lines. The guard and VM code are at `424d1057`.
+
+### Verified
+
+Both named modules ran sequentially with `TMPDIR=/proc/self/cwd/.work/t`,
+`XDG_RUNTIME_DIR=/proc/self/cwd/.work/t`, `XDG_CONFIG_HOME=/proc/self/cwd/.work/t/config`, and
+`QT_QPA_PLATFORM=offscreen`. `DISPLAY`, `WAYLAND_DISPLAY`, `DBUS_SESSION_BUS_ADDRESS`, and `XAUTHORITY`
+were unset. The guard tests limited backend discovery to their own fixture processes.
+
+- The first `python3 -m unittest discover -s os/tests -p 'test_aresos_deskflow.py'` printed
+  `Ran 28 tests in 33.839s` and `FAILED (failures=2)`. The fixture supplied a `/proc/self/cwd` alias for
+  the stand-in executable, while `/proc/PID/exe` reported the resolved path. The fixture now supplies the
+  resolved path.
+- The rerun of `python3 -m unittest discover -s os/tests -p 'test_aresos_deskflow.py'` printed five takeover
+  notices, `Ran 28 tests in 37.307s`, and `OK`. The new cases cover backend exit before core startup, startup
+  after the timeout with the backend still alive and unsignalled, no matching backend, a launch without
+  takeover, and broken stderr.
+- `python3 -m unittest discover -s os/tests -p 'test_deskflow_vm.py'` printed `Ran 34 tests in 0.030s`
+  and `OK`. The new case finds a notice older than the tail and rejects a different PID, an inexact line,
+  and a line removed by the privacy filter.
+- `git diff --check` and `git diff 59bc1776..HEAD --check` exited 0 with no output.
+  `find .work -type f -size +500000000c -print` printed no files.
+
+### Not verified
+
+The final head still needs the hosted Deskflow VM gate. The lead handles the hosted runs.
