@@ -29,6 +29,18 @@ LABWC_STAGE = re.compile(r'^[ \t]*FROM[ \t]+(.+?)[ \t]+AS[ \t]+labwc[ \t]*$', re
 SOURCE_FILE = 'source.src.rpm'
 MANIFEST = pathlib.Path('/usr/share/aresos/manifest')
 KOJI = 'https://kojipkgs.fedoraproject.org/packages/'
+# 368: Koji removes the signed copies of an update once it is superseded. Fedora's updates archive keeps them, the
+# same bytes, for the release's lifetime. The host is fixed here: never read from the lock, the environment or a flag.
+ARCHIVE = 'https://fedoraproject-updates-archive.fedoraproject.org/fedora/'
+# The archive keeps noarch packages in each architecture's folder; the stage builds for this one.
+BUILD_ARCH = 'x86_64'
+# The locked base's package whose version is its Fedora release: the base reference is a digest and names none.
+RELEASE_PACKAGE = 'fedora-release-common'
+# Only these answers of the locked Koji URL itself mean Koji no longer has the file and send a pin to the archive.
+GONE_FROM_KOJI = ('404', '410')
+# -q must come first: it keeps a .curlrc (which could turn on --location or change the protocols) out of every
+# download, so the flags below are the only ones that apply.
+CURL = ('curl', '-q', '-fsS', '--proto', '=https', '--tlsv1.2', '--retry', '3')
 BASE_REFERENCE = re.compile(r'registry\.fedoraproject\.org/fedora@sha256:[0-9a-f]{64}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 NEVRA = re.compile(r'[A-Za-z0-9._+-]+-(?:[0-9]+:)?[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\.(?:x86_64|noarch)')
@@ -80,9 +92,18 @@ def query(*command):
 
 
 def fetch(url, target):
-    result = subprocess.run(['curl', '-fsSL', '--proto', '=https', '--tlsv1.2', '--retry', '3', '-o', str(target), url])
+    result = subprocess.run([*CURL, '-L', '-o', str(target), url])
     if result.returncode != 0:
         raise Refusal(f'could not download {url} (curl exit {result.returncode})')
+
+
+def download(url, target):
+    """curl's exit code and the HTTP status url itself answered. No redirect is followed: a followed one would report
+    its target's status, and a redirect is a status other than 200 here. curl says 000 when no answer came."""
+    result = subprocess.run([*CURL, '--write-out', '%{http_code}', '-o', str(target), url], stdout=subprocess.PIPE,
+                            text=True)
+    status = result.stdout.strip()
+    return result.returncode, status if re.fullmatch(r'[0-9]{3}', status) else 'unknown'
 
 
 def file_nevra(path):
@@ -223,6 +244,53 @@ def check_patches(lock, lock_folder):
     return found
 
 
+def fedora_release(lock):
+    """The Fedora release of the locked base: the version of its one fedora-release-common."""
+    found = [nevra for nevra in lock['base']['packages'] if split_nevra(nevra)[0] == RELEASE_PACKAGE]
+    if len(found) != 1:
+        raise Refusal(f'base.packages must hold exactly one {RELEASE_PACKAGE}, it holds {found}')
+    release = split_nevra(found[0])[1]
+    if not re.fullmatch(r'[1-9][0-9]*', release):
+        raise Refusal(f'the locked {found[0]} does not name a Fedora release by number')
+    return release
+
+
+def archive_url(nevra, release):
+    """The archive's copy of a pin: only the fixed host, the release, the build's architecture and the file name."""
+    _, _, rpm_release, arch = split_nevra(nevra)
+    tags = re.findall(r'(?:^|\.)fc([0-9]+)(?=\.|$)', rpm_release)
+    if tags != [release]:
+        raise Refusal(f'{nevra} is not a package of the base\'s Fedora {release}: its release {rpm_release!r} '
+                      f'carries {["fc" + tag for tag in tags]}')
+    if arch not in (BUILD_ARCH, 'noarch'):
+        raise Refusal(f'{nevra} is neither {BUILD_ARCH} nor noarch')
+    return f'{ARCHIVE}{release}/{BUILD_ARCH}/{file_name(nevra)}'
+
+
+def fetch_dependency(entry, target, release):
+    """A build dependency from its locked Koji URL, checked. Only when that URL itself answers 404 or 410 does the
+    same file come from the archive, with the same checks. Returns the route the pin took: KOJI or ARCHIVE."""
+    url = entry['url']
+    code, status = download(url, target)
+    if code == 0 and status == '200':
+        # A wrong file from Koji is refused here: the archive is for files Koji no longer has, never a second try.
+        check_dependency(target, entry)
+        return 'KOJI'
+    if code != 22 or status not in GONE_FROM_KOJI:
+        raise Refusal(f'could not download {url} (curl exit {code}, HTTP {status})')
+    archived = archive_url(entry['nevra'], release)
+    target.unlink(missing_ok=True)
+    gone = f'Koji answered HTTP {status} for {url}'
+    code, archive_status = download(archived, target)
+    if code != 0 or archive_status != '200':
+        raise Refusal(f'{gone}, and could not download {archived} (curl exit {code}, HTTP {archive_status})')
+    try:
+        check_dependency(target, entry)
+    except Refusal as refusal:
+        raise Refusal(f'{gone}, and {archived} is not the pinned file: {refusal}') from refusal
+    return 'ARCHIVE'
+
+
 def fetch_inputs(lock_folder, inputs):
     """Every input, checked against the lock, for the labwc stage (which has no Python until they are installed)."""
     lock_folder, inputs = pathlib.Path(lock_folder), pathlib.Path(inputs)
@@ -230,14 +298,17 @@ def fetch_inputs(lock_folder, inputs):
     require_locked_base(lock, lock_folder)
     check_patches(lock, lock_folder)
     require_same_wlroots(lock, image_wlroots(lock_folder))
+    release = fedora_release(lock)
     (inputs / 'rpms').mkdir(parents=True)
     fetch(lock['source']['url'], inputs / SOURCE_FILE)
     require_sha256(inputs / SOURCE_FILE, lock['source']['sha256'], 'the source package')
+    routes = {'KOJI': 0, 'ARCHIVE': 0}
     for entry in lock['build_dependencies']:
-        target = inputs / 'rpms' / file_name(entry['nevra'])
-        fetch(entry['url'], target)
-        check_dependency(target, entry)
-    print(f'LABWC_INPUTS {len(lock["build_dependencies"])} build dependencies')
+        route = fetch_dependency(entry, inputs / 'rpms' / file_name(entry['nevra']), release)
+        routes[route] += 1
+        print(f'LABWC_INPUT_{route} {entry["nevra"]}', flush=True)
+    print(f'LABWC_INPUTS {len(lock["build_dependencies"])} build dependencies: {routes["KOJI"]} from Koji, '
+          f'{routes["ARCHIVE"]} from the archive')
 
 
 def check_dependency(path, entry):
@@ -438,7 +509,12 @@ def install(rpm_folder, lock_folder):
 
 
 def koji_url(path):
-    """Fedora's signed copy of a downloaded package on Koji, which keeps every build's files."""
+    """Fedora's signed copy of a downloaded package on Koji.
+
+    Koji keeps every build's unsigned files, but removes the signed copies of an update once it is superseded (368).
+    fetch_inputs then takes the same file from the archive. The lock keeps the Koji URL only: the archive's address
+    follows from the release and the file name (archive_url).
+    """
     fields = query('rpm', '-qp', '--nosignature', '--qf', '%{SOURCERPM}\\t%{ARCH}\\t%{NEVRA}\\t%{RSAHEADER:pgpsig}',
                    str(path)).split('\t')
     source, arch, nevra, signature = fields
