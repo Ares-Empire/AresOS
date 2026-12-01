@@ -627,7 +627,7 @@ class LedgerTest(unittest.TestCase):
 
     def test_separate_baseline_budget_and_same_head_checks(self):
         baseline, qualify = guard.R29_WALKS
-        self.assertEqual(LEDGER['initial_dispatch_limits'], {'dry-run-29': 3, 'publish-29': 1, qualify: 3})
+        self.assertEqual(LEDGER['initial_dispatch_limits'], {'dry-run-29': 3, 'publish-29': 2, qualify: 3})
         with patch.dict(LEDGER['dispatch_caps'], {'checks': 1, baseline: 1}), patch.dict(LEDGER, minute_cap=447):
             with self.assertRaisesRegex(AssertionError, 'same-head regressions'):
                 self.authorize(baseline)

@@ -351,7 +351,7 @@
       "path": "os/ci/registry_auth.py"
     },
     {
-      "sha256": "924c17d77d77bd07e9e47add15415716e871f11a5ac343a7873060796f6af8bc",
+      "sha256": "4db9d2c2d34dbe8e3155a6bb228d2e42b5beb8db6d41d329d8dc0be8708648d6",
       "path": "os/ci/rehearsal-packages.json"
     },
     {

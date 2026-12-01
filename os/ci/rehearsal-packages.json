@@ -216,7 +216,7 @@
     "caps_file": "rehearsal-331-caps.json",
     "initial_dispatch_limits": {
       "dry-run-29": 3,
-      "publish-29": 1,
+      "publish-29": 2,
       "release-29": 3
     },
     "reservations": {
@@ -247,6 +247,6 @@
       "release-29-baseline": "Two-disk rehearsal (release-29-baseline)",
       "release-29": "Two-disk rehearsal (release-29)"
     },
-    "budget": "briefs/331-release-29.md, Decided: two dry runs, one publish, up to three qualifying rehearsals. In step 7c the lead allowed one spare dry run because the B367 port changes the install path. The lead reviews and opens baseline, same-head checks, resolve and retry allowances separately. Start the VM jobs at 345 minutes each and measure the longer route before setting a VM step limit. The ledger retains spent publish dispatches and upload attempts after the lead closes the publish caps."
+    "budget": "briefs/331-release-29.md, Decided: two dry runs, one publish, up to three qualifying rehearsals. In step 7c the lead allowed one spare dry run because the B367 port changes the install path. On 2026-12-01 the lead allowed one spare publish: attempt 1 (run 46550380423) stopped in its build step when Maven Central answered 429 to the mod build, and its publish step was skipped, so nothing reached publishing. The lead reviews and opens baseline, same-head checks, resolve and retry allowances separately. Start the VM jobs at 345 minutes each and measure the longer route before setting a VM step limit. The ledger retains spent publish dispatches and upload attempts after the lead closes the publish caps."
   }
 }
