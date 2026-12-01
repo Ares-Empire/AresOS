@@ -119,7 +119,7 @@ finder (`REVIEW-1-CODEX.md`) answered CHANGES-NEEDED. The lead made the small fi
   - The fake can leave a partial file and records whether a download found its target already there.
     `test_a_partial_file_from_koji_is_gone_before_the_archive_writes` checks that the archive download starts with
     no file.
-- **Claude nit 2:** an unfollowed redirect now leaves an empty file in the fake, as it does in real curl.
+- **Claude nit 2:** an unfollowed redirect now leaves an empty file in the fake by default, as real curl does for a redirect without a body. A fixture can still supply a body.
 - **Mutation checks.** On `c87d3db0`, removing `-q` failed
   `test_no_dependency_download_follows_a_redirect_and_each_reads_the_status`. Removing the `unlink` before the archive
   download failed `test_a_partial_file_from_koji_is_gone_before_the_archive_writes`. The code was restored both
