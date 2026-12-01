@@ -402,6 +402,14 @@ class TakeoverTest(GuardTestCase):
         self.assertNotEqual(report['processes'][1], int(first.split()[0]))
         self.assertFalse(self.record.exists())
 
+    def test_takeover_reports_the_stopped_core_on_stderr(self):
+        first, _ = self.orphan_core()
+        pid = first.split()[0]
+        with patch.object(sys, 'stderr', new_callable=io.StringIO) as stderr:
+            self.assertEqual(self.launch(), 0)
+        self.assertEqual(stderr.getvalue(),
+                         f'aresos-deskflow: stopped an earlier Deskflow server (pid {pid}) left by a guard that ended\n')
+
     def test_ended_core_and_reused_pid_allow_launch_without_signalling(self):
         other = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(60)'])
         self.addCleanup(self.stop_child, other)

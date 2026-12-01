@@ -336,6 +336,7 @@ def stop_recorded_core(pid, start):
             except ProcessLookupError:
                 return
             if exited.poll(2000):
+                print(f'aresos-deskflow: stopped an earlier Deskflow server (pid {pid}) left by a guard that ended', file=sys.stderr)
                 return
         raise OSError('An earlier Deskflow server is still running and could not be stopped.')
     finally:
