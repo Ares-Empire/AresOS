@@ -2094,3 +2094,58 @@ Rerun the strict owner-equality and owner-path suites with the guide edits.
 Slice B also has the emergency guide, the INSTALL-STATUS summary and
 signed-update row, the final host receipt, R29-CHANGES and R29-TEST-LIST.
 `test_owner_update` remains hosted-only.
+
+## Step 10b: guides and receipt
+
+- `88e032c1ebb2ca78ec9a86e165fe1eb4bb612e7b` moves `INSTALL.md` and
+  `EMERGENCY.md` to the exact v7 quotes and signed R29 target. The update,
+  forward and recovery routes use the R28 save gate. R28 returns to its
+  Minecraft desktop. The guides keep Terminal open through PASS on R28
+  and R29. The host walk also binds the changed `INSTALL-REFERENCE.md`
+  and `INSTALL-PROCEDURES.md` because those pages carry route instructions.
+  `R29-CHANGES.md` and `R29-TEST-LIST.md` record the full signed digest
+  and tag, Deskflow's move to R30, and R29's labwc `0.9.6-1.fc44.aresos1`.
+- `8caa326912127a672acf767289cc28f431b33de4` refreshes
+  `os/manifest/ci/16/pending-rebind.json` and `os/manifest/ci/331/host-walk.json`.
+  The synthetic probe refresh changed only the generated Chrome extension
+  ID, so the existing diagnostic copy was retained.
+
+The first equality rerun still compared the v7 folder and routine quotes
+to the historical R28 caller and rejected the v5 fingerprint in the
+package 42 status row. The test now runs the committed R29 candidate
+in the caller model. It accepts v5 only in that exact R28 evidence row
+and still rejects stale copies elsewhere. Owner path now expects the R28
+desktop after `previous`. The R27 console keymap recovery remains available
+if a failed update leaves R27 bootable. The first path rerun caught an
+omitted return instruction in the Terminal reference. It is restored.
+
+`python3 -B reviews/27-first-update-release/rebind.py pending "331 step 10b binds the R29 candidate guides and exact route checks."`
+reported 36 differing bound files and 0 removed.
+`python3 -B reviews/331-release-29/walk-host.py` printed
+`PASS package 331 synthetic baseline and candidate host walk with 324 sources`.
+
+Local discovery used `python3 -m unittest discover -s os/tests -p '<module>.py'`
+one module at a time with a worktree-local `TMPDIR`.
+
+| Module | Result |
+| --- | --- |
+| test_owner_equality.py | 12 tests, OK after rebind |
+| test_owner_path.py | 51 tests, OK |
+| test_owner_guide_output.py | 2 tests, OK |
+| test_owner_walk.py | 40 tests, OK |
+| test_release29_rehearsal.py | 29 tests, OK |
+| test_release29_workflow.py | 31 tests, OK |
+| test_checkout_sources.py | 10 tests, OK |
+| test_ways_back_probe.py | 57 tests, OK |
+| test_owner_step_limits.py | 4 tests, OK |
+| test_owner_walk.py with `-k Release29BaselineTest` | 2 tests, OK after rebind |
+
+`PYTHONPATH=os/ci python3 -B -` ran `prepare_candidate()` and
+`candidate_equality()` on the receipt commit. It returned `equal=True`
+for v7 fingerprint `4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8`.
+All 324 host receipt hashes matched. `git diff --check` passed.
+
+The lead owns the caps commit, the rebind and receipt refresh after that
+edit, and the same-head hosted checks with the full model followed by the
+qualifying rehearsal. `INSTALL-STATUS.md` moves after the passing run.
+The live R28 Minecraft close and save still need the owner's manual check.
