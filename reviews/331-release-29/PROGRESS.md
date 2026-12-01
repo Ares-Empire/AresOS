@@ -1992,3 +1992,81 @@ their first-shipment and rejection cases.
 
 Step 10 prepares the candidate tools and guides and runs the qualifying
 rehearsal. Step 12 carries the active pin and owner review.
+
+## Step 10a: candidate payload
+
+Commit `59ba346c08951a2d519867ee30af9da64cc1281f` carries tools version **7**,
+fingerprint `4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8`.
+The published R28 tools are v5. The unmerged package 43 branch already has a
+distinct v6 bundle (`f66fd694…` at `f86fdd2b`), so v7 was the next free
+version. The executable tools come from v5.
+
+`release29_walk.announced()` wrote the two history files, the payload's release
+record and two checksum manifests, `commands.json`, the branch's active release
+pin and lines 1 and 3 of `docs/OWNER-TOOLS.md`. Both release copies match the
+committed R29 record byte for byte. Main still pins R28.
+
+Commit `0f67678314d5c978b933b42e0dd5676daba1bdf4` refreshes the pending hashes
+and 331 host receipt and moves these test pins:
+
+- `test_owner_update.py` checks current v7 lineage and the complete ordered
+  receipt, including R28 as a historical row.
+- `test_owner_sources.py` checks the current bundle's version in install,
+  receipt and resume assertions. Its older installed bundles stay pinned.
+- `test_ways_back_compatibility.py` checks the R29 target, append-only lineage
+  and current install and recovery outputs. The staged-state tests also
+  reconstruct and verify the exact v5 fingerprint.
+- `test_owner_walk.py` takes the R28 fixture's head from the published v5 commit.
+- `test_owner_path.py` takes the laptop's R28 reference from its historical
+  record, independently of the active pin.
+
+**Baseline limit.** With R27 already staged, the v5 installer refuses with
+`Unexpected staged switch` or `Unexpected staged update`. The two staged-state
+tests in `test_ways_back_compatibility.py` compare both deployment views, the
+installed entry, bundles, journal and records and require zero host mutations.
+
+**Local verification.** `PYTHONPATH=os/ci python3 -B -` called
+`announced(record, 7)` against the committed record. `python3 -B
+os/owner-tools/bundle.py --refresh` printed the fingerprint above and
+`cmp` confirmed an identical binary diff before and after the refresh.
+The same inline Python command ran `prepare_candidate()` on both commits.
+Its `candidate_equality()` returned `equal=True` without deferral for the
+tools tree, active pin and owner-tools guide. Every generated file also matched
+the default `announced()` bytes. `git diff --check` passed.
+
+`python3 -B reviews/27-first-update-release/rebind.py pending "331 step 10a
+generates the exact R29 candidate tools payload."` reported 34 differing bound
+files and 0 removed. `python3 -B reviews/331-release-29/walk-host.py` reported
+`PASS package 331 synthetic baseline and candidate host walk with 322 sources`.
+The existing synthetic diagnostic copy was retained after checking that the
+refresh changed only the generated extension ID.
+
+Local discovery used `python3 -m unittest discover -s os/tests -p '<module>.py'`
+one module at a time with a worktree-local `TMPDIR`.
+
+| Module | Result |
+| --- | --- |
+| test_checkout_sources | 10 tests, OK |
+| test_ways_back_probe | 57 tests, OK |
+| test_release29_rehearsal | 29 tests, OK |
+| test_release29_workflow | 31 tests, OK |
+| test_owner_guide_output | 2 tests, OK |
+| test_owner_sources | 13 tests, OK |
+| test_ways_back_compatibility | 21 tests, OK |
+| test_owner_walk | 40 tests, OK |
+| test_release28_rehearsal | 44 tests, OK |
+| test_owner_path -k historical_results_cannot_be_read_as_current_release_qualification | 1 test, OK |
+| test_owner_equality | 12 tests, 5 failures |
+
+**Stop.** The owner-equality suite reported `Trusted bootstrap differs from
+the tested 13-line block` twice, and rejected the missing v7 command and
+fingerprint in `INSTALL.md`. It also reported `Old path-to-hash map` for the
+signed record's Labwc evidence shape. The exact payload contains
+`image_diff.labwc.normalized_sha256` and `image_diff.labwc.loaded_sha256`, both
+path-to-hash maps copied verbatim. Full `test_owner_path` and the push were
+held at this stop. `test_owner_update` remains hosted-only.
+
+Slice B still has the install and emergency guides, the INSTALL-STATUS
+summary and signed-update row, the final host receipt, R29-CHANGES and
+R29-TEST-LIST. It also needs the strict guide checks rerun and a reviewed
+resolution for the manifest shape check that preserves the signed record.
