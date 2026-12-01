@@ -41,6 +41,7 @@ IPC_NAME = 'deskflow-core'
 CROSSING = re.compile(rb'(\b(?:switch|jump) from "[^"\r\n]*" to "[^"\r\n]*") at -?\d+,-?\d+')
 PROCESS_RECORD = re.compile(rb'[0-9]+ [0-9]+(?:\r?\n[0-9]+ [0-9]+)?(?:\r?\n)?')
 RECORD_LIMIT = 128
+REOPEN_ADVICE = 'Log out and in again, then open Deskflow.'
 
 
 def trust_line(hex_digest):
@@ -314,7 +315,8 @@ def read_process_record(record):
 def stop_recorded_core(pid, start):
     try:
         pidfd = os.pidfd_open(pid)
-    except ProcessLookupError:
+    except (ProcessLookupError, FileNotFoundError):
+        # A PID reused by a non-leader thread can return ENOENT. The core was a group leader.
         return
     try:
         exited = select.poll()
@@ -335,8 +337,7 @@ def stop_recorded_core(pid, start):
                 return
             if exited.poll(2000):
                 return
-        raise OSError('An earlier Deskflow server is still running and could not be stopped. '
-                      'Log out and in again, then open Deskflow.')
+        raise OSError('An earlier Deskflow server is still running and could not be stopped.')
     finally:
         os.close(pidfd)
 
@@ -348,7 +349,7 @@ def take_over(record):
     processes = ([tuple(map(int, line.split())) for line in contents.splitlines()]
                  if PROCESS_RECORD.fullmatch(contents) else [])
     if not processes or any(not 0 < pid < 2**31 or start >= 2**64 for pid, start in processes):
-        raise ValueError('The earlier Deskflow process record is invalid. Log out and in again, then open Deskflow.')
+        raise ValueError('The earlier Deskflow process record is invalid.')
     # Only the core can outlive a guard that released its lock.
     if len(processes) == 2:
         stop_recorded_core(*processes[1])
@@ -357,6 +358,20 @@ def take_over(record):
             if (entry.name.startswith('aresos-deskflow-') and entry.is_dir(follow_symlinks=False)
                     and entry.stat(follow_symlinks=False).st_uid == os.getuid()):
                 shutil.rmtree(entry.path)
+
+
+def private_runtime_dir():
+    runtime = Path(os.environ.get('XDG_RUNTIME_DIR', ''))
+    message = f'Deskflow needs a private runtime directory. {REOPEN_ADVICE}'
+    if not runtime.is_absolute():
+        raise ValueError(message)
+    try:
+        info = runtime.lstat()
+    except OSError as error:
+        raise OSError(message) from error
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError(message)
+    return runtime
 
 
 @contextmanager
@@ -378,9 +393,9 @@ def main(argv=None, core=CORE, prompt=None, openssl=OPENSSL, pairing_within=10.0
     argv = sys.argv[1:] if argv is None else argv
     if argv not in ([], ['--enroll']):
         raise ValueError('Usage: aresos-deskflow [--enroll]')
+    runtime_dir = private_runtime_dir()
     if sharing_on is None:
         sharing_on = runpy.run_path(SHARING_HELPER)['sharing_on']
-    runtime_dir = Path(os.environ['XDG_RUNTIME_DIR'])
     # Hub launches and login may overlap, and trust enrollment is a single-writer operation.
     fd = os.open(runtime_dir / 'aresos-deskflow.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'rb') as lock:
@@ -391,7 +406,10 @@ def main(argv=None, core=CORE, prompt=None, openssl=OPENSSL, pairing_within=10.0
                 raise ValueError('Deskflow is already running. Turn sharing off, then on, before pairing again.')
             return 0
         record = runtime_dir / 'aresos-deskflow.pid'
-        take_over(record)
+        try:
+            take_over(record)
+        except (OSError, ValueError) as error:
+            raise type(error)(f'{error} {REOPEN_ADVICE}') from error
         launcher = process_identity(os.getpid())
         latest = None
 

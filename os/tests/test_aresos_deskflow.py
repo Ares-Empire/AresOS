@@ -42,14 +42,6 @@ CORE = r'''#!/usr/bin/python3 -I
 import json, os, signal, socket, sys, time
 from pathlib import Path
 plan = json.loads(Path(os.environ['STANDIN_PLAN']).read_text())
-previous_alive = None
-if 'previous_core' in plan:
-    pid, start = plan['previous_core'].split()
-    try:
-        fields = Path(f'/proc/{pid}/stat').read_bytes().rpartition(b') ')[2].split()
-        previous_alive = fields[19] == start.encode() and fields[0] not in (b'Z', b'X')
-    except FileNotFoundError:
-        previous_alive = False
 if plan.get('ignore_term'):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if 'started' in plan:
@@ -63,7 +55,7 @@ state_file = state_home / 'Deskflow.state'
 state_existed = state_file.exists()
 state_file.write_text('[server]\nxdpClipboardRetried=true\n')
 report = {'argv': sys.argv[1:], 'tmpdir': os.environ['TMPDIR'], 'config': os.environ['XDG_CONFIG_HOME'],
-          'state_dir_existed': state_dir_existed, 'previous_core_alive_at_start': previous_alive,
+          'state_dir_existed': state_dir_existed,
           'state_home': str(state_home), 'state_existed': state_existed,
           'state_mode': state_home.stat().st_mode & 0o777, 'state_uid': state_home.stat().st_uid,
           'platform': os.environ.get('QT_QPA_PLATFORM'), 'display': os.environ.get('DISPLAY'),
@@ -375,10 +367,36 @@ class TakeoverTest(GuardTestCase):
 
     def test_dead_guard_core_ends_before_next_core_starts(self):
         first, pidfd = self.orphan_core(ignore_term=True)
-        self.assertEqual(self.launch(previous_core=first), 0)
+        write_private = self.launcher['write_private']
+        real_send = signal.pidfd_send_signal
+        real_poll = select.poll()
+        pending_kill = []
+
+        def send(fd, signum):
+            # Keep the old core alive until the guard starts waiting for its SIGKILL exit.
+            if signum == signal.SIGKILL:
+                pending_kill.append(fd)
+            else:
+                real_send(fd, signum)
+
+        def poll(timeout):
+            if timeout > 0 and pending_kill:
+                real_send(pending_kill.pop(), signal.SIGKILL)
+            return real_poll.poll(timeout)
+
+        def check_publication(path, contents):
+            if path == self.record and len(contents.splitlines()) == 2:
+                self.assertTrue(select.select([pidfd], [], [], 0)[0],
+                                'the replacement published its core before the old core exited')
+            write_private(path, contents)
+
+        waiter = Mock(wraps=real_poll)
+        waiter.poll.side_effect = poll
+        with (patch.dict(write_private.__globals__, write_private=check_publication),
+              patch.object(signal, 'pidfd_send_signal', side_effect=send),
+              patch.object(select, 'poll', return_value=waiter)):
+            self.assertEqual(self.launch(), 0)
         report = json.loads(self.report.read_text())
-        self.assertFalse(report['previous_core_alive_at_start'], 'the second core started while the first ran')
-        self.assertTrue(select.select([pidfd], [], [], 0)[0])
         self.assertEqual(report['processes'], report['actual_processes'])
         self.assertEqual(report['processes'][0], os.getpid())
         self.assertNotEqual(report['processes'][1], int(first.split()[0]))
@@ -397,6 +415,56 @@ class TakeoverTest(GuardTestCase):
             self.write_record(self.identity(os.getpid()) + f'{pid} {start}\n')
             self.assertEqual(self.launch(), 0)
             send.assert_not_called()
+
+    def test_pid_reused_as_thread_allows_launch_without_signalling(self):
+        other = subprocess.Popen(
+            [sys.executable, '-I', '-c', 'from threading import Event, Thread, get_native_id\n'
+             'def run():\n'
+             '    print(get_native_id(), flush=True)\n'
+             '    Event().wait()\n'
+             'Thread(target=run).start()'], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop_child, other)
+        with other.stdout:
+            self.assertTrue(select.select([other.stdout], [], [], 5)[0], 'the thread did not report its ID')
+            tid = int(other.stdout.readline())
+        self.assertNotEqual(tid, other.pid)
+        thread = self.identity(tid)
+        self.write_record(self.identity(os.getpid()) + thread)
+
+        with patch.object(signal, 'pidfd_send_signal') as send:
+            self.assertEqual(self.launch(), 0)
+            send.assert_not_called()
+        self.assertTrue(self.started.exists())
+        self.assertIsNone(other.poll())
+        self.assertEqual(self.identity(tid), thread)
+
+    def test_bad_runtime_directory_refuses_before_locking(self):
+        link = self.root / 'linked-run'
+        link.symlink_to(self.runtime, target_is_directory=True)
+        public = self.root / 'public-run'
+        public.mkdir()
+        public.chmod(0o755)
+        regular = self.root / 'file-run'
+        regular.touch()
+        for runtime, uid in (
+            ('', os.getuid()),
+            (os.path.relpath(self.runtime), os.getuid()),
+            (link, os.getuid()),
+            (public, os.getuid()),
+            (regular, os.getuid()),
+            (self.root / 'missing-run', os.getuid()),
+            (self.runtime, os.getuid() + 1),
+        ):
+            with (self.subTest(runtime=runtime, uid=uid),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=str(runtime)),
+                  patch.object(os, 'getuid', return_value=uid),
+                  patch.object(fcntl, 'flock') as flock):
+                with self.assertRaisesRegex((OSError, ValueError), 'Deskflow needs a private runtime directory'):
+                    self.launch()
+                flock.assert_not_called()
+                self.assertFalse(self.started.exists())
+        self.assertFalse((self.runtime / 'aresos-deskflow.lock').exists())
+        self.assertFalse((public / 'aresos-deskflow.lock').exists())
 
     def test_non_private_or_malformed_record_refuses_launch(self):
         line = self.identity(os.getpid())
@@ -417,8 +485,10 @@ class TakeoverTest(GuardTestCase):
                     self.record.symlink_to(target)
                 before = self.record.lstat()
                 try:
-                    with self.assertRaises((OSError, ValueError)):
+                    with self.assertRaisesRegex((OSError, ValueError),
+                                                r'Log out and in again, then open Deskflow\.$') as refusal:
                         self.launch()
+                    self.assertIsInstance(refusal.exception.__cause__, (OSError, ValueError))
                     self.assertFalse(self.started.exists())
                     self.assertEqual(target.read_text(), body)
                     self.assertEqual(self.record.lstat().st_ino, before.st_ino)
@@ -432,7 +502,7 @@ class TakeoverTest(GuardTestCase):
         self.orphan_core()
         before = self.record.read_bytes()
         with patch.object(signal, 'pidfd_send_signal') as send:
-            with self.assertRaisesRegex(OSError, 'could not be stopped'):
+            with self.assertRaisesRegex(OSError, 'could not be stopped.*Log out and in again, then open Deskflow'):
                 self.launch()
         self.assertEqual([call.args[1] for call in send.call_args_list], [signal.SIGTERM, signal.SIGKILL])
         self.assertFalse(self.started.exists())
