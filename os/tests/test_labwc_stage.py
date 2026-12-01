@@ -400,6 +400,223 @@ class FetchTest(StageCase):
         self.assert_refused(self.fetch(), 'must hold exactly one wlroots0.19')
 
 
+class ArchiveRouteTest(StageCase):
+    """368: a pin Koji no longer has comes from Fedora's updates archive, with the same checks. Nothing else does."""
+    # Written out here, not taken from the stage: the host is fixed, and this is where a change would show.
+    ARCHIVE = 'https://fedoraproject-updates-archive.fedoraproject.org/fedora/'
+    GONE = 'bbb-2.0-3.fc44.noarch'
+
+    def archived(self, nevra):
+        return f'{self.ARCHIVE}44/x86_64/{nevra}.rpm'
+
+    def setUp(self):
+        super().setUp()
+        # The archive holds the pinned bytes of every pin: a test that refuses shows the archive was not the way out.
+        for nevra, data in self.dependencies.items():
+            self.state['urls'][self.archived(nevra)] = data.hex()
+
+    def archive_calls(self):
+        return [call for call in self.called('curl') if call[-1].startswith(self.ARCHIVE)]
+
+    def dependency_calls(self):
+        return [call for call in self.called('curl') if call[-1] != self.source_url]
+
+    def routes(self):
+        return [line for line in self.stdout.splitlines() if line.startswith('LABWC_INPUT_')]
+
+    def assert_refused_without_archive(self, pattern):
+        self.assert_refused(self.fetch(), pattern)
+        self.assertFalse(self.archive_calls(), 'only a 404 or 410 of the locked Koji URL sends a pin to the archive')
+
+    def test_koji_serves_the_pin_and_the_archive_is_never_asked(self):
+        self.assertEqual(self.fetch(), 0, self.stderr)
+        self.assertFalse(self.archive_calls())
+        self.assertEqual(self.routes(), [f'LABWC_INPUT_KOJI {nevra}' for nevra in sorted(self.dependencies)])
+        self.assertIn('LABWC_INPUTS 3 build dependencies: 3 from Koji, 0 from the archive', self.stdout)
+
+    def test_no_dependency_download_follows_a_redirect_and_each_reads_the_status(self):
+        self.state['responses'][self.dep_url(self.GONE)] = dict(status='404')
+        self.assertEqual(self.fetch(), 0, self.stderr)
+        calls = self.dependency_calls()
+        self.assertEqual(len(calls), 4)
+        for call in calls:
+            self.assertFalse([arg for arg in call[1:] if re.fullmatch(r'-[A-Za-z]*L[A-Za-z]*|--location.*', arg)], call)
+            self.assertEqual(call[call.index('--write-out') + 1], '%{http_code}')
+            self.assertEqual(call[call.index('--proto') + 1], '=https')
+
+    def test_a_pin_koji_no_longer_has_comes_from_the_archive(self):
+        for status in ('404', '410'):
+            with self.subTest(status):
+                shutil.rmtree(self.inputs, ignore_errors=True)
+                self.state['calls'] = []
+                self.state['responses'][self.dep_url(self.GONE)] = dict(status=status)
+                self.assertEqual(self.fetch(), 0, self.stderr)
+                self.assertEqual((self.inputs / 'rpms' / f'{self.GONE}.rpm').read_bytes(), self.dependencies[self.GONE])
+                self.assertEqual([call[-1] for call in self.archive_calls()], [self.archived(self.GONE)])
+                self.assertEqual(self.routes(), ['LABWC_INPUT_KOJI aaa-devel-1.0-1.fc44.x86_64',
+                                                 f'LABWC_INPUT_ARCHIVE {self.GONE}',
+                                                 f'LABWC_INPUT_KOJI {WLROOTS_DEVEL}'])
+                self.assertIn('LABWC_INPUTS 3 build dependencies: 2 from Koji, 1 from the archive', self.stdout)
+
+    def test_a_noarch_and_an_x86_64_pin_both_come_from_the_build_architectures_folder(self):
+        for nevra in self.dependencies:
+            self.state['responses'][self.dep_url(nevra)] = dict(status='410')
+        self.assertEqual(self.fetch(), 0, self.stderr)
+        self.assertEqual(sorted(call[-1] for call in self.archive_calls()),
+                         sorted(self.archived(nevra) for nevra in self.dependencies))
+        self.assertIn('LABWC_INPUTS 3 build dependencies: 0 from Koji, 3 from the archive', self.stdout)
+
+    def test_any_other_koji_failure_stops_the_build(self):
+        cases = {
+            'service unavailable': dict(status='503'),
+            'server error': dict(status='500'),
+            'forbidden': dict(status='403'),
+            'no answer': dict(status='000', exit=7),
+            'a timeout': dict(status='000', exit=28),
+            'a transport error that carries 404': dict(status='404', exit=56),
+            'a transport error that carries 410': dict(status='410', exit=18),
+            'a transport error that carries 200': dict(status='200', exit=18),
+            'exit 22 without a status': dict(status='000', exit=22),
+            'a status that is not 200 with exit 0': dict(status='204'),
+        }
+        url = self.dep_url(self.GONE)
+        for name, response in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.inputs, ignore_errors=True)
+                self.state['calls'] = []
+                self.state['responses'][url] = response
+                self.assert_refused_without_archive(re.escape(f'could not download {url} (curl exit '))
+
+    def test_a_redirect_is_refused_even_to_a_missing_file_or_the_archive(self):
+        url = self.dep_url(self.GONE)
+        missing = f'{stage.KOJI}moved/{self.GONE}.rpm'
+        for location in (missing, self.archived(self.GONE)):
+            for status in ('301', '302', '307'):
+                with self.subTest(location=location, status=status):
+                    shutil.rmtree(self.inputs, ignore_errors=True)
+                    self.state['calls'] = []
+                    self.state['responses'][url] = dict(status=status, location=location)
+                    self.assert_refused_without_archive(re.escape(f'could not download {url} (curl exit 0, HTTP '
+                                                                  f'{status})'))
+                    self.assertEqual([call[-1] for call in self.dependency_calls()][-1], url)
+
+    def test_a_wrong_file_from_koji_stops_the_build(self):
+        self.state['urls'][self.dep_url(self.GONE)] = b'newer build'.hex()
+        self.assert_refused_without_archive(f'build dependency {self.GONE} has SHA-256')
+        self.state.update(urls={**self.state['urls'], self.dep_url(self.GONE): self.dependencies[self.GONE].hex()},
+                          nevra_of={f'{self.GONE}.rpm': 'bbb-2.0-4.fc44.noarch'}, calls=[])
+        shutil.rmtree(self.inputs)
+        self.assert_refused_without_archive(f'build dependency {self.GONE} is really bbb-2.0-4.fc44.noarch')
+
+    def test_the_archives_file_gets_the_same_checks_and_a_refusal_names_both_urls(self):
+        koji, archive = self.dep_url(self.GONE), self.archived(self.GONE)
+        both = re.escape(f'Koji answered HTTP 404 for {koji}, and ')
+        cases = {
+            'other bytes': (dict(urls={archive: b'newer build'.hex()}),
+                            both + re.escape(f'{archive} is not the pinned file: build dependency {self.GONE} '
+                                             'has SHA-256')),
+            'another package': (dict(nevra_of={f'{self.GONE}.rpm': 'bbb-2.0-4.fc44.noarch'}),
+                                both + re.escape(f'{archive} is not the pinned file: ') + '.* is really '),
+            'missing there too': (dict(responses={archive: dict(status='404')}),
+                                  both + re.escape(f'could not download {archive} (curl exit 22, HTTP 404)')),
+            'unavailable': (dict(responses={archive: dict(status='503')}),
+                            both + re.escape(f'could not download {archive} (curl exit 22, HTTP 503)')),
+            'no answer': (dict(responses={archive: dict(status='000', exit=7)}),
+                          both + re.escape(f'could not download {archive} (curl exit 7, HTTP 000)')),
+            'a redirect': (dict(responses={archive: dict(status='302', location=koji)}),
+                           both + re.escape(f'could not download {archive} (curl exit 0, HTTP 302)')),
+        }
+        pristine = copy.deepcopy(self.state)
+        for name, (change, pattern) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.inputs, ignore_errors=True)
+                self.state = copy.deepcopy(pristine)
+                self.state['responses'][koji] = dict(status='404')
+                for key, value in change.items():
+                    self.state[key].update(value)
+                self.assert_refused(self.fetch(), pattern)
+                self.assertEqual([call[-1] for call in self.archive_calls()], [archive])
+
+    def add_pin(self, nevra, data=b'fourth'):
+        self.dependencies[nevra] = data
+        self.lock['build_dependencies'] = sorted([*self.lock['build_dependencies'], dict(
+            nevra=nevra, url=self.dep_url(nevra), sha256=digest(data))], key=lambda entry: entry['nevra'])
+        self.write_lock()
+        self.state['responses'][self.dep_url(nevra)] = dict(status='404')
+        # Where a release-blind address would look: the right bytes are there, and still not taken.
+        self.state['urls'][self.archived(nevra)] = data.hex()
+
+    def test_a_pin_of_another_release_is_refused_before_the_archive_is_asked(self):
+        for nevra, tags in (('ccc-1.0-1.fc43.x86_64', "['fc43']"), ('ccc-1.0-1.x86_64', '[]'),
+                            ('ccc-1.0-1.fc44.fc43.x86_64', "['fc44', 'fc43']"), ('ccc-1.0-1.fc440.x86_64', "['fc440']")):
+            with self.subTest(nevra):
+                self.setUp()
+                self.add_pin(nevra)
+                self.assert_refused_without_archive(re.escape(f"{nevra} is not a package of the base's Fedora 44: ") +
+                                                    '.*' + re.escape(tags))
+
+    def test_the_base_names_the_release_the_pins_are_checked_against(self):
+        self.lock['base']['packages'] = sorted([*BUILD_BASE, 'fedora-release-common-45-1.noarch'])
+        self.lock['base']['packages'].remove(RELEASE_COMMON)
+        self.write_lock()
+        self.state['responses'][self.dep_url(self.GONE)] = dict(status='404')
+        self.assert_refused_without_archive(re.escape(f"{self.GONE} is not a package of the base's Fedora 45"))
+
+    def test_the_base_must_name_exactly_one_numbered_release(self):
+        others = [nevra for nevra in BUILD_BASE if nevra != RELEASE_COMMON]
+        cases = {
+            'none': (others, r"exactly one fedora-release-common, it holds \[\]"),
+            'two': (sorted([*BUILD_BASE, 'fedora-release-common-45-1.noarch']), 'exactly one fedora-release-common'),
+            'a word': (sorted([*others, 'fedora-release-common-rawhide-1.noarch']), 'does not name a Fedora release'),
+            'a dotted version': (sorted([*others, 'fedora-release-common-44.1-18.noarch']),
+                                 'does not name a Fedora release'),
+            'a leading zero': (sorted([*others, 'fedora-release-common-044-18.noarch']),
+                               'does not name a Fedora release'),
+        }
+        for name, (packages, pattern) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.inputs, ignore_errors=True)
+                self.state['calls'] = []
+                self.lock['base']['packages'] = packages
+                self.write_lock()
+                # Refused on every build, not only once Koji drops a pin: no download starts.
+                self.assert_refused(self.fetch(), pattern)
+                self.assertFalse(self.called('curl'))
+
+    def test_the_archive_address_is_the_fixed_host_release_architecture_and_file_name(self):
+        self.assertEqual(stage.ARCHIVE, self.ARCHIVE)
+        self.assertEqual(stage.archive_url('selinux-policy-44.11-1.fc44.noarch', '44'),
+                         'https://fedoraproject-updates-archive.fedoraproject.org/fedora/44/x86_64/'
+                         'selinux-policy-44.11-1.fc44.noarch.rpm')
+        self.assertEqual(stage.archive_url('xz-devel-1:5.8.2-2.fc44.x86_64', '44'),
+                         self.ARCHIVE + '44/x86_64/xz-devel-5.8.2-2.fc44.x86_64.rpm')
+        source = (ROOT / 'labwc/stage.py').read_text()
+        self.assertEqual(source.count('fedoraproject-updates-archive'), 1)
+        # Nothing in the stage reads the environment.
+        self.assertNotRegex(source, r'(?m)^import os|^from os|os\.environ|getenv')
+
+    def test_the_lock_the_environment_and_the_koji_path_do_not_move_the_archive(self):
+        koji = f'{stage.KOJI}elsewhere/9/9.fc44/data/signed/76543210/noarch/{self.GONE}.rpm'
+        self.lock['build_dependencies'] = [dict(entry, url=koji) if entry['nevra'] == self.GONE else entry
+                                           for entry in self.lock['build_dependencies']]
+        self.write_lock()
+        self.state['urls'][koji] = 'ignored'
+        self.state['responses'][koji] = dict(status='404')
+        with mock.patch.dict(os.environ, dict(ARCHIVE='https://example.com/', ARESOS_ARCHIVE='https://example.com/')):
+            self.assertEqual(self.fetch(), 0, self.stderr)
+        self.assertEqual([call[-1] for call in self.archive_calls()], [self.archived(self.GONE)])
+        self.assertEqual(len(self.dependency_calls()), 4)
+
+    def test_the_reviewed_lock_has_an_archive_address_for_every_pin(self):
+        lock = stage.load_lock(ROOT / 'labwc')
+        self.assertEqual(stage.fedora_release(lock), '44')
+        addresses = {entry['nevra']: stage.archive_url(entry['nevra'], '44') for entry in lock['build_dependencies']}
+        self.assertEqual(len(addresses), len(lock['build_dependencies']))
+        # The two pins Koji dropped on 2026-12-01, where the archive serves their locked bytes.
+        for nevra in ('selinux-policy-44.11-1.fc44.noarch', 'selinux-policy-targeted-44.11-1.fc44.noarch'):
+            self.assertEqual(addresses[nevra], f'{self.ARCHIVE}44/x86_64/{nevra}.rpm')
+
+
 class LockedBaseTest(StageCase):
     """311c: the Fedora image the labwc stage is built from is the one the lock records."""
     OTHER = 'registry.fedoraproject.org/fedora@sha256:' + 'c' * 64
