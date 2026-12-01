@@ -396,6 +396,7 @@ class CandidateWalk(r28.Walk):
 
 
 def terminal(guest, stage, vm):
+    probes.hub_ready(guest, stage, vm)
     r28.end_foot(guest, stage, vm)
     return probes.open_terminal(guest, stage, vm)
 
@@ -505,6 +506,8 @@ def boot_console(vm, guest, password, stage, commands, *, no_foot=False):
     console.login(password, stage)
     console.become_root(password, stage)
     if no_foot:
+        # The no-foot check ends the SETUP foot too: only once the desktop is ready, as in terminal().
+        probes.hub_ready(guest, stage, vm)
         r28.no_foot(console, guest, stage, vm, reopen=probes.open_terminal)
     else:
         terminal(guest, stage, vm)

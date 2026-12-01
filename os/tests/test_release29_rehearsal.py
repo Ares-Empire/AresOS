@@ -41,15 +41,19 @@ TERMINAL_FAILURES = {
     'extra-shell': ('Terminal foot has 2 children; expected one shell', 1),
     'wrong-shell': ('Terminal foot child did not run the app shell', 1),
     'vt': ('requires tty1', 0),
-    'replacement-pid': ('did not survive', 1),
+    'replacement-pid': (r"expected one Terminal foot that stays; started \['50'\], after 3 s \['51'\]", 1),
     'no-monitor': ('Terminal foot exited at once in five hub launches', 5),
-    'no-helper': ("expected the hub's one app helper", 0),
     'hub-refused': ('the hub did not open the Terminal', 1),
     # Rehearsal 2 (run 46692312313): foot started from the serial root shell kept ares-recovery's login uid.
     'serial-terminal': ("Terminal is not in his session at release-28 \\(foot: login uid 1000 is not ares's 1001", 1),
     # A transient unit in his user manager: login uid 1001, but the manager's audit session and a service cgroup.
     'user-manager-terminal': ("foot: audit session 2 is not his graphical session's 3", 1),
     'session-env': ('foot: DBUS_SESSION_BUS_ADDRESS differs from his session', 1),
+}
+# The desktop never gets ready for the walk's Terminal: no app helper, or a helper that never takes connections.
+READY_FAILURES = {
+    'no-helper': '"helpers": 0',
+    'helper-never-listens': 'Connection refused',
 }
 CONTROL_FAILURES = {
     'rewrite-sites': ('sites hash or metadata changed', 'previous-28', 'previous-28-sites-hash'),
@@ -58,6 +62,9 @@ CONTROL_FAILURES = {
     'missing-check': ('Control checks missing or failed', 'release-29', 'release-29-control'),
     'gh-version': ('shipped gh version differs', 'release-29', 'release-29-control'),
     'gate-reached-page': ('first-use gate failed', 'release-29', 'release-29-chrome-first-use'),
+    # Control answers tabs once the list is written, but without the tab Chrome started on (fix check 3).
+    'chrome-no-tabs': ('did not list the tab Chrome started on', 'release-29', 'release-29-chrome-first-use'),
+    'chrome-other-tab': ('did not list the tab Chrome started on', 'release-29', 'release-29-chrome-first-use'),
     'masked-requirement': ('requires masked', 'release-28', 'r29-starting-28-control-login'),
     'masked-control': ('Control service delays login', 'release-28', 'r29-starting-28-control-login'),
     'wanted-control': ('Control service delays login', 'release-28', 'r29-starting-28-control-login'),
@@ -495,6 +502,10 @@ class Release29Session(Release28Session):
         self.chrome_wait_codes = ['chrome_unavailable']
         self.chrome_after_write_codes = []
         self.chrome_tab_calls = dict(closed=0, opened=0)
+        self.chrome_start = None
+        # When the desktop is ready for the walk (set at each start) and when a launched foot shows up.
+        self.hub_ready_at = self.foot_visible_at = 0
+        self.pings = 0
         self.control_fixture()
         self.Path('/run/user/1001').mkdir(exist_ok=True)
         labwc = self.Path('/proc/42/environ')
@@ -533,7 +544,9 @@ class Release29Session(Release28Session):
 
     SESSION = dict(loginuid='1001', sessionid='3', cgroup='/user.slice/user-1001.slice/session-3.scope')
     WALK_SHELL = dict(loginuid='1000', sessionid='7', cgroup='/user.slice/user-1000.slice/session-7.scope')
-    BUS = 'unix:path=/run/user/1001/bus'
+    # As on the laptop's R28 (2026-12-01): his desktop's own session bus, not the user manager's bus.
+    BUS = 'unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff'
+    USER_MANAGER_BUS = 'unix:path=/run/user/1001/bus'
     INSTANCE, NONCE = 'aresdesktop-fixture', 'fixture-launch-nonce-0123456789'
 
     def environ(self, pid):
@@ -552,7 +565,9 @@ class Release29Session(Release28Session):
         if self.fault == 'serial-terminal':
             return dict(self.WALK_SHELL, environ=env)
         if self.fault == 'user-manager-terminal':
-            return dict(loginuid='1001', sessionid='2', cgroup=probes.APP_SLICE + 'run-p4300-i4301.service', environ=env)
+            # A unit of his user manager gets the manager's environment, its bus among it.
+            return dict(loginuid='1001', sessionid='2', cgroup=probes.APP_SLICE + 'run-p4300-i4301.service',
+                        environ=dict(env, DBUS_SESSION_BUS_ADDRESS=self.USER_MANAGER_BUS))
         if self.fault == 'session-env':
             del env['DBUS_SESSION_BUS_ADDRESS']
         return dict(self.SESSION, cgroup=probes.APP_SLICE + unit, environ=env)
@@ -582,6 +597,10 @@ class Release29Session(Release28Session):
                           error='unavailable', message='not_installed')
             return json.dumps(dict(hello=hello, opened=opened))
         launch = f'{self.launches:016x}'
+        if self.fault == 'late-foot' and self.launches == 1:
+            # systemd-run makes the scope and starts foot after the helper's reply: here 12 s later, beyond the
+            # earlier probe's 10 s look, so its 3 s survival sample saw a foot its first look had missed.
+            self.foot_visible_at = self.now + 12
         # labwc has a monitor only while its tty1 is in front, and after the switch a moment late (rehearsal 7).
         monitor = self.vt == 'tty1' and self.fault != 'no-monitor' and not (self.fault == 'late-monitor' and self.launches == 1)
         self.foot += 1
@@ -592,6 +611,17 @@ class Release29Session(Release28Session):
         opened = dict(ok=True, request_id=request['id'], launch_id=launch, app_id='terminal', state='starting')
         return json.dumps(dict(hello=hello, opened=opened))
 
+    def tab_list(self):
+        """Control's tabs answer once the list is written: the tab Chrome started on, unless a fault says else."""
+        urls = [self.chrome_start]
+        if self.fault == 'chrome-no-tabs' or (self.fault == 'chrome-late-tab' and self.chrome_tab_calls['opened'] == 1):
+            urls = []
+        elif self.fault == 'chrome-other-tab':
+            urls = ['about:blank', self.chrome_start.rsplit('/', 1)[0] + '/other']
+        rows = [dict(tab=tab, window=1, front=True, active=tab == 1, title='R29 rehearsal', url=url,
+                     marks=['*'] if tab == 1 else [], whose='his') for tab, url in enumerate(urls, 1)]
+        return dict(seen='fixture', total=len(rows), cursor=None, untrusted_content=dict(list=tablist().render(rows)))
+
     def start(self, release, stage):
         self.release = release
         self.transient = 'changed-by-network' if (stage, self.fault) == ('final-29', 'transient-hostname-drift') \
@@ -599,6 +629,8 @@ class Release29Session(Release28Session):
         if (stage, self.fault) == ('previous-28', 'static-hostname-drift'):
             self.write('/etc/hostname', 'wrong-static\n')
         self.foot, self.vt = 1, 'tty3'
+        # 'late-helper': the supervisor answers after 5 s, starts the helper after 10 s, which listens after 20 s.
+        self.hub_ready_at = self.now + (20 if self.fault == 'late-helper' else 0)
         self.write('/usr/share/aresos/labwc/rc.xml', f'<labwc_config><theme><name>{probes.THEMES[release]}</name></theme></labwc_config>')
         if release == '29':
             helper = self.Path(probes.SHELL_HELPER)
@@ -771,7 +803,7 @@ class Release29Session(Release28Session):
                 if self.chrome_after_write_codes:
                     status, stdout = 1, json.dumps(dict(ok=False, error=dict(code=self.chrome_after_write_codes.pop(0))))
                 else:
-                    stdout = '{"ok":true,"data":{"seen":"fixture","total":0,"untrusted_content":{"list":""}}}'
+                    stdout = json.dumps(dict(ok=True, data=self.tab_list()))
         elif words[:3] == ['/usr/bin/systemctl', '--user', 'stop']:
             self.expect(words[3:] == ['app-aresos-browser-r29-probe.scope'])
         elif pathlib.Path(words[0]) == self.Path('/usr/bin/openssl'):
@@ -803,10 +835,19 @@ class Release29Session(Release28Session):
                 extra = self.fault == 'extra-shell' or (self.fault == 'temporary-extra-shell' and self.shell_reads == 1)
                 stdout = '52\n53\n' if extra else '52\n'
         elif words[0] == 'pgrep' and words[-1] in ('aresos-shell', 'java'):
-            stdout = '45\n' if words[-1] == 'aresos-shell' and self.fault != 'no-helper' else ''
+            helper = words[-1] == 'aresos-shell' and self.fault != 'no-helper' and self.now >= self.hub_ready_at - 10
+            stdout = '45\n' if helper else ''
             status = 0 if stdout else 1
+        elif words[0] == 'pgrep' and words[-1] == 'foot' and self.now < self.foot_visible_at:
+            status = 1
         elif words[:3] == ['/usr/bin/python3', '-I', '-c'] and words[3] == probes.HUB_CLIENT:
             stdout = self.hub_launch(command, kw)
+        elif words[:3] == ['/usr/bin/python3', '-I', '-c'] and words[3] == probes.HUB_PING:
+            self.expect(command[:4] == ['runuser', '-u', 'ares', '--'] and kw['cwd'] == '/'
+                        and words[4:] == ['/run/user/1001/aresos/shell.sock'])
+            self.pings += 1
+            if self.fault == 'helper-never-listens' or self.now < self.hub_ready_at:
+                status, stderr = 1, 'ConnectionRefusedError: [Errno 111] Connection refused\n'
         else:
             done = super().run(argv, **kw)
             if self.wants_target and words[:2] == ['systemctl', 'show'] \
@@ -833,12 +874,24 @@ class Release29Session(Release28Session):
             self.expect(argv[:4] == ['runuser', '-u', 'ares', '--'] and kw['cwd'] == '/var/home/ares')
             self.expect('/usr/bin/google-chrome' in argv and '--slice=app.slice' in argv)
             kw['stdout'].write(b'fixture Chrome started\n')
+            # Chrome opens the page it was started on.
+            self.chrome_start = argv[-1]
+            import urllib.request
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(self.chrome_start, timeout=5):
+                pass
             def wait(**_kw):
                 browser.returncode = 0
 
             browser = SimpleNamespace(returncode=None, poll=lambda: browser.returncode, wait=wait)
             return browser
         return super().popen(argv, **kw)
+
+
+def tablist():
+    """Control's own tab list code, so the fixture lists tabs exactly as the service writes them."""
+    with patch.object(sys, 'path', [str(ROOT / 'control'), *sys.path]):
+        from aresos_control.chrome import tablist as module
+    return module
 
 
 class RouteModel:
@@ -1019,6 +1072,9 @@ class RouteModel:
                     state.update(state='IN_WORLD', ready=True)
 
         def run(argv, **kw):
+            if argv == [*walk.r28.AS_ARES, '/usr/libexec/aresos-desktop', 'status'] and name.endswith('-hub-ready') \
+                    and self.session.now < self.session.hub_ready_at - 15:
+                return subprocess.CompletedProcess(argv, 1, '', 'The AresOS desktop supervisor is not running (fixture).\n')
             if argv == [*walk.r28.AS_ARES, '/usr/libexec/aresos-desktop', 'status']:
                 if (name, self.fault) == ('r29-update-reboot-save-gate', 'recovery-save-gate'):
                     state.update(state='RECOVERY', reason='jvm_failed')
@@ -1163,6 +1219,9 @@ class HubClientTest(unittest.TestCase):
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
         try:
+            pinged = subprocess.run([sys.executable, '-I', '-c', probes.HUB_PING, path], capture_output=True, text=True,
+                                    timeout=30)
+            self.assertEqual(pinged.returncode, 0, pinged.stderr)
             done = subprocess.run([sys.executable, '-I', '-c', probes.HUB_CLIENT], input=json.dumps(dict(
                 socket=path, instance='aresdesktop-hub', nonce=nonce, id='aresos-walk-release-28-0a1b2c3d-1', app='terminal')),
                 capture_output=True, text=True, timeout=30)
@@ -1196,6 +1255,18 @@ class HubClientTest(unittest.TestCase):
                 for key in probes.SESSION_KEYS:
                     self.assertEqual(kw['env'][key], environ[key])
                 self.assertNotIn('ARESOS_LAUNCH_NONCE', kw['env'])
+
+    def test_the_readiness_ping_fails_while_nothing_listens(self):
+        import socket
+        folder = pathlib.Path(self.folder.name)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as bound:
+            bound.bind(str(folder / 'bound.sock'))  # bound, not listening: the helper before Server() is done
+            for path in (folder / 'missing.sock', folder / 'bound.sock'):
+                with self.subTest(path=path.name):
+                    pinged = subprocess.run([sys.executable, '-I', '-c', probes.HUB_PING, str(path)],
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertNotEqual(pinged.returncode, 0)
+                    self.assertRegex(pinged.stderr, 'FileNotFoundError|ConnectionRefusedError')
 
     def test_a_wrong_nonce_opens_nothing(self):
         shell = self.helper_module((ROOT / 'os/config/usr/libexec/aresos-shell').read_bytes())
@@ -1394,6 +1465,46 @@ class CandidateRouteTest(unittest.TestCase):
                 if fault == 'extra-shell':
                     self.assertEqual(model.session.shell_reads, 20)
 
+    def test_the_walk_waits_for_setup_and_a_listening_helper_before_ending_the_setup_foot(self):
+        with self.model('late-helper') as model:
+            model.run_route()
+            probed = [name for name, event in model.events if event == 'probe']
+            for stage in ('release-28', 'release-29', 'previous-28', 'final-29'):
+                with self.subTest(stage=stage):
+                    ready = model.saved[stage + '-hub-ready']
+                    # 5 s no supervisor, 5 s no helper, 10 s refused, then ready.
+                    self.assertEqual((ready['ready'], ready['polls']), (True, 21))
+                    self.assertEqual(ready['last']['status']['state'], 'SETUP')
+                    self.assertEqual(ready['last']['connect'], dict(socket='/run/user/1001/aresos/shell.sock', status=0, stderr=''))
+                    self.assertEqual((ready['helper']['pid'], ready['helper']['loginuid']), ('45', '1001'))
+                    self.assertLess(probed.index(stage + '-hub-ready'), probed.index(stage + '-end-foot'))
+                    self.assertLess(probed.index(stage + '-end-foot'), probed.index(stage + '-terminal'))
+                    row, = model.saved[stage + '-terminal']['attempts']
+                    self.assertEqual(row['started'], row['survived'])
+            self.assertEqual(model.session.launches, 4)
+
+    def test_a_desktop_that_never_gets_ready_stops_within_the_bound(self):
+        for fault, seen in READY_FAILURES.items():
+            with self.subTest(fault=fault), self.model(fault) as model:
+                with self.assertRaisesRegex(AssertionError, 'STOP: the desktop did not reach SETUP with a connectable app '
+                                            'helper within 300 s at release-28: .*' + seen):
+                    model.run_route()
+                ready = model.saved['release-28-hub-ready']
+                self.assertEqual((ready['ready'], ready['polls']), (False, probes.HUB_READY_SECONDS + 1))
+                self.assertNotIn('error', ready)
+                # Nothing ended the SETUP foot or asked the helper to open anything.
+                self.assertNotIn(('release-28-end-foot', 'probe'), model.events)
+                self.assertEqual(model.session.launches, 0)
+                self.assertEqual(model.events[-1], ('release-28', 'audit'))
+
+    def test_a_late_foot_is_watched_from_when_it_appears(self):
+        with self.model('late-foot') as model:
+            model.run_route()
+            row, = model.saved['release-28-terminal']['attempts']
+            self.assertEqual((row['started'], row['survived']), (['50'], ['50']))
+            self.assertEqual(model.saved['release-28-terminal']['pid'], 50)
+            self.assertEqual(model.session.launches, 4)
+
     def test_terminal_checks_the_shell_cwd_even_when_foot_moves_to_root(self):
         for fault, reads in ((None, 4), ('late-shell', 5), ('temporary-extra-shell', 5)):
             with self.subTest(fault=fault), self.model(fault) as model:
@@ -1466,6 +1577,29 @@ class CandidateRouteTest(unittest.TestCase):
                 self.assertEqual(result['qualification_fetch'], 'Verified record accepted.')
                 self.assertEqual(result['refusals'], probes.REFUSALS)
                 self.assertEqual(session.chrome_tab_calls, dict(closed=4, opened=2))
+
+    def test_chrome_first_use_requires_the_tab_chrome_started_on(self):
+        for fault, error, calls in ((None, None, 1), ('chrome-late-tab', None, 2),
+                                    ('chrome-no-tabs', 'did not list the tab Chrome started on', 61),
+                                    ('chrome-other-tab', 'did not list the tab Chrome started on', 61)):
+            with self.subTest(fault=fault), self.model(fault) as model:
+                session = model.session
+                result = self.chrome_first_use(session)
+                start = result['start_page']
+                self.assertRegex(start, r'^http://127\.0\.0\.1:[0-9]+/r29-start$')
+                self.assertEqual(session.chrome_start, start)
+                self.assertEqual(result['start_page_hits'], 1)
+                self.assertEqual(result['refusals'], probes.REFUSALS)
+                self.assertEqual(result['page_server_hits'], 0)
+                self.assertEqual(session.chrome_tab_calls['opened'], calls)
+                if error:
+                    self.assertIn(error, result['error'])
+                    self.assertIsNone(result['start_tab'])
+                    self.assertTrue(session.Path(probes.STAGED_SITES).exists())
+                else:
+                    self.assertNotIn('error', result)
+                    self.assertEqual(result['start_tab'], dict(tab=1, address=start))
+                    self.assertIn('  1 his * "R29 rehearsal" ' + start, result['after_write']['reply']['data']['untrusted_content']['list'])
 
     def test_chrome_first_use_stops_on_other_codes_or_exhausted_retries(self):
         for phase, codes, calls, message in (

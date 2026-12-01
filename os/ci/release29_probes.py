@@ -302,7 +302,7 @@ print(json.dumps(out))
 
 HUB_OPEN = r'''HELPER=b'/usr/bin/python3\0/usr/libexec/aresos-shell\0'
 
-def hub_helper():
+def hub_helpers():
     helpers=[]
     for pid in pids('aresos-shell'):
         try:
@@ -310,17 +310,28 @@ def hub_helper():
                 helpers.append(pid)
         except FileNotFoundError:
             continue
+    return helpers
+
+def hub_helper():
+    helpers=hub_helpers()
     assert len(helpers)==1, f"expected the hub's one app helper (aresos-shell), found {len(helpers)}"
     return helpers[0]
 
-def hub_open(helper,app_id,request):
+def hub_credentials(helper):
+    """The desktop instance and launch nonce the supervisor gave the helper, and the helper's socket."""
     env=environ(helper)
     credentials=dict(instance=env.get('ARESOS_DESKTOP_INSTANCE'),nonce=env.get('ARESOS_LAUNCH_NONCE'))
     assert all(credentials.values()) and env.get('XDG_RUNTIME_DIR')==RUNTIME, "the hub's app helper has no desktop credentials"
-    path=env.get('ARESOS_SHELL_SOCKET') or RUNTIME+'/aresos/shell.sock'
+    return credentials,env.get('ARESOS_SHELL_SOCKET') or RUNTIME+'/aresos/shell.sock'
+
+def as_ares_python(source,*args):
+    return ['runuser','-u','ares','--','/usr/bin/env','-i','HOME='+HOME,'PATH=/usr/bin:/usr/sbin',
+            '/usr/bin/python3','-I','-c',source,*args]
+
+def hub_open(helper,app_id,request):
+    credentials,path=hub_credentials(helper)
     # The instance and nonce go on stdin, never into an argument list or the evidence.
-    done=subprocess.run(['runuser','-u','ares','--','/usr/bin/env','-i','HOME='+HOME,'PATH=/usr/bin:/usr/sbin',
-                         '/usr/bin/python3','-I','-c',@CLIENT@],input=json.dumps(dict(credentials,socket=path,id=request,app=app_id)),
+    done=subprocess.run(as_ares_python(@CLIENT@),input=json.dumps(dict(credentials,socket=path,id=request,app=app_id)),
                         cwd='/',capture_output=True,text=True,timeout=30)
     try:
         reply=json.loads(done.stdout)
@@ -328,6 +339,56 @@ def hub_open(helper,app_id,request):
         reply=None
     return dict(socket=path,status=done.returncode,reply=reply,stderr=done.stderr[-500:])
 '''
+
+# Readiness only: connect to the helper's socket as ares and close again. The helper accepts a connection of its
+# own uid and forgets it when it closes; nothing is asked or opened.
+HUB_PING = r'''import socket,sys
+with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as connection:
+    connection.settimeout(5)
+    connection.connect(sys.argv[1])
+'''
+
+# The seat turns active before the supervisor has run its preflight and started the helper (it starts the helper,
+# then enters SETUP and opens the SETUP foot). Ending the SETUP foot or asking the helper before then raced it (fix
+# check 3 of rehearsal 2's fix). So the walk first waits, bounded, for SETUP and a helper that takes connections.
+HUB_READY = r'''import json,time
+out=dict(polls=0,ready=False)
+state=None
+try:
+    deadline=time.monotonic()+@SECONDS@
+    while True:
+        out['polls']+=1
+        seen=out['last']=dict()
+        try:
+            state=None
+            done=subprocess.run(DESKTOP+['status'],capture_output=True,text=True,timeout=20)
+            if done.returncode==0 and isinstance(answer:=json.loads(done.stdout),dict):
+                state=answer
+                seen['status']={key:state.get(key) for key in ('state','reason','launch','helper')}
+            else:
+                seen['status']=(done.stderr or done.stdout).strip()[-300:]
+            if isinstance(state,dict) and state.get('state')=='SETUP':
+                helpers=hub_helpers()
+                seen['helpers']=len(helpers)
+                if len(helpers)==1:
+                    _,path=hub_credentials(helpers[0])
+                    ping=subprocess.run(as_ares_python(@PING@,path),cwd='/',capture_output=True,text=True,timeout=20)
+                    seen['connect']=dict(socket=path,status=ping.returncode,stderr=ping.stderr.strip()[-300:])
+                    if ping.returncode==0:
+                        out.update(ready=True,helper=identity(helpers[0]))
+                        break
+        except (AssertionError,OSError,ValueError,subprocess.SubprocessError) as error:
+            seen['problem']=f'{type(error).__name__}: {error}'
+        if time.monotonic()>=deadline:
+            break
+        time.sleep(1)
+    if not out['ready'] and isinstance(state,dict) and (evidence:=recovery_evidence(state)):
+        out['recovery']=evidence
+except Exception as error:
+    out['error']=f'{type(error).__name__}: {error}'
+print(json.dumps(out))
+'''
+HUB_READY_SECONDS = 300
 
 TERMINAL = r'''import json,re,time
 out=dict(attempts=[],pid=None,route="the hub's launch path: aresos-shell open_app terminal")
@@ -344,12 +405,13 @@ try:
     out['walk_shell']=identity('self')
     app=json.loads(pathlib.Path('/usr/share/aresos/apps/terminal.json').read_text())
     assert app['argv']==@ARGV@ and app['working_directory']=='~', 'Terminal app command or cwd differs'
-    assert not pids('foot'), 'an earlier foot is still running'
     assert not pids('java'), "the hub's game runs; the walk does not take over its desktop connection"
     helper=hub_helper()
     out['helper']=identity(helper)
     for attempt in range(1,6):
         assert active_vt()=='tty1', 'Terminal requires tty1'
+        # Before every launch: a foot that came up after an earlier launch's wait would be a second Terminal.
+        assert not pids('foot'), 'an earlier foot is still running'
         row=dict(attempt=attempt)
         out['attempts'].append(row)
         opened=hub_open(helper,'terminal',@REQUEST@+'-'+str(attempt))
@@ -358,15 +420,21 @@ try:
         assert opened['status']==0 and reply.get('ok') is True and reply.get('state') in ('starting','running') \
             and re.fullmatch('[0-9a-f]{16}',str(reply.get('launch_id'))), 'the hub did not open the Terminal'
         row['unit']='app-aresos-terminal-'+reply['launch_id']+'.scope'
+        # The helper's reply comes before systemd-run has made the scope and started foot. The survival interval
+        # starts when the requested foot first appears, however late within 30 s (fix check 3).
         found=[]
-        for _ in range(40):
+        deadline=time.monotonic()+30
+        while True:
             found=pids('foot')
-            if found:
+            if found or time.monotonic()>=deadline:
                 break
             time.sleep(.25)
         row['started']=found
-        time.sleep(3)
-        row['survived']=pids('foot')
+        if found:
+            time.sleep(3)
+            row['survived']=pids('foot')
+        else:
+            row['survived']=[]
         if len(found)==1 and found==row['survived']:
             pid=found[0]
             row['foot']=identity(pid)
@@ -397,8 +465,9 @@ try:
             out['pid']=int(pid)
             break
         # The helper sends foot's messages to /dev/null, so an early exit cannot be told from a missing monitor
-        # (labwc's output a moment late after the VT switch). Only that is tried again, within the same five tries.
-        assert not row['survived'], 'Terminal foot did not survive'
+        # (labwc's output a moment late after the VT switch). Only that is tried again, within the same five tries;
+        # a second or replaced foot stops at once.
+        assert not row['survived'], f"expected one Terminal foot that stays; started {found}, after 3 s {row['survived']}"
         if attempt<5:
             time.sleep(2)
     assert out['pid'] is not None, 'Terminal foot exited at once in five hub launches'
@@ -436,6 +505,17 @@ def session_problems(seen, session, cgroup):
     env = seen.get('env') or {}
     problems.extend(key + ' differs from his session' for key in SESSION_KEYS if env.get(key) != session['env'][key])
     return problems
+
+
+def hub_ready(guest, stage, vm):
+    """Before the walk ends the SETUP foot: the desktop in SETUP and its one app helper taking connections."""
+    source = (recovery_source() + DESKTOP_ENV + r28.program(HUB_OPEN, client=HUB_CLIENT)
+              + r28.program(HUB_READY, ping=HUB_PING, seconds=HUB_READY_SECONDS))
+    value = capture(guest, stage + '-hub-ready', vm, source)
+    assert value.get('ready') is True and 'error' not in value, \
+        f'STOP: the desktop did not reach SETUP with a connectable app helper within {HUB_READY_SECONDS} s at {stage}: ' \
+        + json.dumps({key: value.get(key) for key in ('polls', 'last', 'error')})
+    return value
 
 
 def open_terminal(guest, stage, vm):
@@ -529,6 +609,7 @@ def first_use(guest, stage, vm, expected):
         and value.get('first_use') == 'CONTROL_CHROME_SITES_FIRST_USE_PASS', \
         'STOP: Chrome first-use gate failed: ' + json.dumps(value)
     print('CONTROL_CHROME_SITES_FIRST_USE_PASS')
-    assert value.get('opened') is True and 'error' not in value, 'STOP: Chrome setup failed: ' + json.dumps(value)
+    assert value.get('opened') is True and value.get('start_tab') and 'error' not in value, \
+        'STOP: Chrome setup failed: ' + json.dumps(value)
     checked_sites(guest, stage, vm, expected)
     return value

@@ -13,7 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'os/tests'))
 
 from test_owner_walk import walk as historical_walk
-from test_release29_rehearsal import CONTROL_FAILURES, TERMINAL_FAILURES, CandidateRouteTest
+from test_release29_rehearsal import CONTROL_FAILURES, READY_FAILURES, TERMINAL_FAILURES, CandidateRouteTest
 from release29_walk import HOST_WALK_RECEIPT, PARENT_HOST_WALK, check_host_receipt, host_walk_paths, probes
 import checkout_sources
 
@@ -38,7 +38,7 @@ def diagnostics():
                 '-control', '-control-login', '-session', '-terminal', '-terminal-path', '-package21-rules',
                 '-polkit-sweep', '-sites-stage', '-sites-placeholder', '-sites-hash', '-game-scope',
                 '-chrome-first-use', '-prism-handler', '-deployment-walk', '-hostname', '-desktop-status',
-                '-shell-helper'))}
+                '-shell-helper', '-hub-ready'))}
             candidate = dict(stages=[stage for stage, event in model.events if event == 'F12 Bazzite'],
                              audits=[stage for stage, event in model.events if event == 'audit'],
                              checks=[stage for stage, event in model.events if event == 'check'],
@@ -46,6 +46,7 @@ def diagnostics():
                              result=model.saved['release-29-deployment-walk']['status'])
         negative = {}
         cases = {fault: (message, 'release-28-terminal') for fault, (message, _) in TERMINAL_FAILURES.items()}
+        cases.update({fault: ('did not reach SETUP.*' + seen, 'release-28-hub-ready') for fault, seen in READY_FAILURES.items()})
         cases.update({fault: (message, name) for fault, (message, _, name) in CONTROL_FAILURES.items()})
         cases['shell-helper-bytes'] = ('R29 shell helper differs', 'release-29-shell-helper')
         cases['prism-default'] = ('Prism callback handler differs', 'release-29-prism-handler')
@@ -66,6 +67,12 @@ def diagnostics():
         with test.model('late-monitor') as model:
             model.run_route()
             successful['late-monitor-terminal'] = guest_paths(model, model.saved['release-28-terminal'])
+        with test.model('late-helper') as model:
+            model.run_route()
+            successful['late-helper-hub-ready'] = guest_paths(model, model.saved['release-28-hub-ready'])
+        with test.model('late-foot') as model:
+            model.run_route()
+            successful['late-foot-terminal'] = guest_paths(model, model.saved['release-28-terminal'])
     finally:
         CandidateRouteTest.doClassCleanups()
     return candidate, dict(evidence='synthetic guest fixture', passed=successful, refused=negative)

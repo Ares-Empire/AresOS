@@ -13,6 +13,35 @@
       "transient": "aresos-rehearsal",
       "file": "aresos-rehearsal\n"
     },
+    "release-28-hub-ready": {
+      "polls": 1,
+      "ready": true,
+      "last": {
+        "status": {
+          "state": "SETUP",
+          "reason": "setup",
+          "launch": null,
+          "helper": null
+        },
+        "helpers": 1,
+        "connect": {
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "stderr": ""
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+        }
+      }
+    },
     "release-28-terminal": {
       "attempts": [
         {
@@ -28,7 +57,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-0ba38839-1",
+              "request_id": "aresos-walk-release-28-9b9b21eb-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -50,7 +79,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -67,7 +96,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           }
         }
@@ -95,7 +124,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -118,7 +147,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -275,7 +304,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -287,7 +316,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -312,7 +341,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -324,7 +353,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -349,7 +378,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -361,7 +390,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -386,7 +415,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -398,7 +427,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -407,6 +436,35 @@
       "static": "aresos-rehearsal",
       "transient": "aresos-rehearsal",
       "file": "aresos-rehearsal\n"
+    },
+    "release-29-hub-ready": {
+      "polls": 1,
+      "ready": true,
+      "last": {
+        "status": {
+          "state": "SETUP",
+          "reason": "setup",
+          "launch": null,
+          "helper": null
+        },
+        "helpers": 1,
+        "connect": {
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "stderr": ""
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+        }
+      }
     },
     "release-29-terminal": {
       "attempts": [
@@ -423,7 +481,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-29-baa76813-1",
+              "request_id": "aresos-walk-release-29-0d4a9efa-1",
               "launch_id": "0000000000000002",
               "app_id": "terminal",
               "state": "starting"
@@ -445,7 +503,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -462,7 +520,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           }
         }
@@ -490,7 +548,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -513,7 +571,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -655,6 +713,7 @@
         "take": "chrome_settings_unavailable"
       },
       "opened": true,
+      "start_page": "http://127.0.0.1:42105/r29-start",
       "connection": {
         "status": 1,
         "reply": {
@@ -673,18 +732,24 @@
           "ok": true,
           "data": {
             "seen": "fixture",
-            "total": 0,
+            "total": 1,
+            "cursor": null,
             "untrusted_content": {
-              "list": ""
+              "list": "window 1 (in front)\n  1 his * \"R29 rehearsal\" http://127.0.0.1:42105/r29-start"
             }
           }
         },
         "stderr": ""
       },
+      "start_tab": {
+        "tab": 1,
+        "address": "http://127.0.0.1:42105/r29-start"
+      },
       "cleanup": {
         "status": 0,
         "stderr": ""
       },
+      "start_page_hits": 1,
       "chrome_log": "fixture Chrome started\n"
     },
     "release-29-sites-hash": {
@@ -767,6 +832,35 @@
       "transient": "aresos-rehearsal",
       "file": "aresos-rehearsal\n"
     },
+    "previous-28-hub-ready": {
+      "polls": 1,
+      "ready": true,
+      "last": {
+        "status": {
+          "state": "SETUP",
+          "reason": "setup",
+          "launch": null,
+          "helper": null
+        },
+        "helpers": 1,
+        "connect": {
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "stderr": ""
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+        }
+      }
+    },
     "previous-28-terminal": {
       "attempts": [
         {
@@ -782,7 +876,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-previous-28-98bd2a1e-1",
+              "request_id": "aresos-walk-previous-28-c54ae5c1-1",
               "launch_id": "0000000000000003",
               "app_id": "terminal",
               "state": "starting"
@@ -804,7 +898,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -821,7 +915,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           }
         }
@@ -849,7 +943,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -872,7 +966,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -1014,6 +1108,35 @@
       "transient": "aresos-rehearsal",
       "file": "aresos-rehearsal\n"
     },
+    "final-29-hub-ready": {
+      "polls": 1,
+      "ready": true,
+      "last": {
+        "status": {
+          "state": "SETUP",
+          "reason": "setup",
+          "launch": null,
+          "helper": null
+        },
+        "helpers": 1,
+        "connect": {
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "stderr": ""
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+        }
+      }
+    },
     "final-29-terminal": {
       "attempts": [
         {
@@ -1029,7 +1152,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-final-29-3bf31db7-1",
+              "request_id": "aresos-walk-final-29-f6bf2a7e-1",
               "launch_id": "0000000000000004",
               "app_id": "terminal",
               "state": "starting"
@@ -1051,7 +1174,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -1068,7 +1191,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           }
         }
@@ -1096,7 +1219,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -1119,7 +1242,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -1394,7 +1517,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-0c75418d-1",
+              "request_id": "aresos-walk-release-28-d93b5b94-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -1420,7 +1543,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-0c75418d-2",
+              "request_id": "aresos-walk-release-28-d93b5b94-2",
               "launch_id": "0000000000000002",
               "app_id": "terminal",
               "state": "starting"
@@ -1442,7 +1565,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -1459,7 +1582,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           }
         }
@@ -1487,7 +1610,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -1510,7 +1633,145 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+        }
+      }
+    },
+    "late-helper-hub-ready": {
+      "polls": 21,
+      "ready": true,
+      "last": {
+        "status": {
+          "state": "SETUP",
+          "reason": "setup",
+          "launch": null,
+          "helper": null
+        },
+        "helpers": 1,
+        "connect": {
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "stderr": ""
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+        }
+      }
+    },
+    "late-foot-terminal": {
+      "attempts": [
+        {
+          "attempt": 1,
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 0,
+          "reply": {
+            "hello": {
+              "ok": true,
+              "minor": 0,
+              "error": null,
+              "message": null
+            },
+            "opened": {
+              "ok": true,
+              "request_id": "aresos-walk-release-28-0e5e4598-1",
+              "launch_id": "0000000000000001",
+              "app_id": "terminal",
+              "state": "starting"
+            }
+          },
+          "stderr": "",
+          "unit": "app-aresos-terminal-0000000000000001.scope",
+          "started": [
+            "50"
+          ],
+          "survived": [
+            "50"
+          ],
+          "foot": {
+            "pid": "50",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+            }
+          },
+          "foot_cwd": "/",
+          "children": [
+            "52"
+          ],
+          "shell_exe": "/usr/bin/bash",
+          "shell_cwd": "/var/home/ares",
+          "shell": {
+            "pid": "52",
+            "loginuid": "1001",
+            "sessionid": "3",
+            "cgroup": "/user.slice/user-1001.slice/user@1001.service/app.slice/app-aresos-terminal-0000000000000001.scope",
+            "env": {
+              "WAYLAND_DISPLAY": "wayland-0",
+              "XDG_RUNTIME_DIR": "/run/user/1001",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+            }
+          }
+        }
+      ],
+      "pid": 50,
+      "route": "the hub's launch path: aresos-shell open_app terminal",
+      "vt": "tty1",
+      "session": {
+        "labwc": {
+          "pid": "42",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": null,
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": null
+          }
+        },
+        "supervisor": {
+          "pid": "43",
+          "loginuid": "1001",
+          "sessionid": "3",
+          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+          "env": {
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XDG_RUNTIME_DIR": "/run/user/1001",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+          }
+        }
+      },
+      "walk_shell": {
+        "pid": "self",
+        "loginuid": "1000",
+        "sessionid": "7",
+        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
+        "env": {
+          "WAYLAND_DISPLAY": null,
+          "XDG_RUNTIME_DIR": null,
+          "DBUS_SESSION_BUS_ADDRESS": null
+        }
+      },
+      "helper": {
+        "pid": "45",
+        "loginuid": "1001",
+        "sessionid": "3",
+        "cgroup": "/user.slice/user-1001.slice/session-3.scope",
+        "env": {
+          "WAYLAND_DISPLAY": "wayland-0",
+          "XDG_RUNTIME_DIR": "/run/user/1001",
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     }
@@ -1538,7 +1799,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-0fa06fd7-1",
+              "request_id": "aresos-walk-release-28-90e0db9f-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -1560,7 +1821,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -1577,7 +1838,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           }
         }
@@ -1605,7 +1866,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -1628,7 +1889,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       },
       "error": "AssertionError: Terminal shell did not start in the daily home"
@@ -1648,7 +1909,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-f43d456b-1",
+              "request_id": "aresos-walk-release-28-bada3046-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -1670,7 +1931,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -1701,7 +1962,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -1724,7 +1985,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       },
       "error": "AssertionError: Terminal foot has no shell child"
@@ -1744,7 +2005,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-34c62022-1",
+              "request_id": "aresos-walk-release-28-8e809c73-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -1766,7 +2027,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -1800,7 +2061,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -1823,7 +2084,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       },
       "error": "AssertionError: Terminal foot has 2 children; expected one shell"
@@ -1843,7 +2104,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-0b9431dc-1",
+              "request_id": "aresos-walk-release-28-fbf29349-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -1865,7 +2126,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -1898,7 +2159,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -1921,7 +2182,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       },
       "error": "AssertionError: Terminal foot child did not run the app shell /usr/bin/bash"
@@ -1948,7 +2209,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-e308723f-1",
+              "request_id": "aresos-walk-release-28-7d0d500e-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -1987,7 +2248,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -2010,10 +2271,10 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       },
-      "error": "AssertionError: Terminal foot did not survive"
+      "error": "AssertionError: expected one Terminal foot that stays; started ['50'], after 3 s ['51']"
     },
     "no-monitor": {
       "attempts": [
@@ -2030,7 +2291,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-020760e3-1",
+              "request_id": "aresos-walk-release-28-e3a8d690-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -2056,7 +2317,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-020760e3-2",
+              "request_id": "aresos-walk-release-28-e3a8d690-2",
               "launch_id": "0000000000000002",
               "app_id": "terminal",
               "state": "starting"
@@ -2082,7 +2343,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-020760e3-3",
+              "request_id": "aresos-walk-release-28-e3a8d690-3",
               "launch_id": "0000000000000003",
               "app_id": "terminal",
               "state": "starting"
@@ -2108,7 +2369,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-020760e3-4",
+              "request_id": "aresos-walk-release-28-e3a8d690-4",
               "launch_id": "0000000000000004",
               "app_id": "terminal",
               "state": "starting"
@@ -2134,7 +2395,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-020760e3-5",
+              "request_id": "aresos-walk-release-28-e3a8d690-5",
               "launch_id": "0000000000000005",
               "app_id": "terminal",
               "state": "starting"
@@ -2171,7 +2432,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -2194,52 +2455,10 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       },
       "error": "AssertionError: Terminal foot exited at once in five hub launches"
-    },
-    "no-helper": {
-      "attempts": [],
-      "pid": null,
-      "route": "the hub's launch path: aresos-shell open_app terminal",
-      "vt": "tty1",
-      "session": {
-        "labwc": {
-          "pid": "42",
-          "loginuid": "1001",
-          "sessionid": "3",
-          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
-          "env": {
-            "WAYLAND_DISPLAY": null,
-            "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": null
-          }
-        },
-        "supervisor": {
-          "pid": "43",
-          "loginuid": "1001",
-          "sessionid": "3",
-          "cgroup": "/user.slice/user-1001.slice/session-3.scope",
-          "env": {
-            "WAYLAND_DISPLAY": "wayland-0",
-            "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
-          }
-        }
-      },
-      "walk_shell": {
-        "pid": "self",
-        "loginuid": "1000",
-        "sessionid": "7",
-        "cgroup": "/user.slice/user-1000.slice/session-7.scope",
-        "env": {
-          "WAYLAND_DISPLAY": null,
-          "XDG_RUNTIME_DIR": null,
-          "DBUS_SESSION_BUS_ADDRESS": null
-        }
-      },
-      "error": "AssertionError: expected the hub's one app helper (aresos-shell), found 0"
     },
     "hub-refused": {
       "attempts": [
@@ -2256,7 +2475,7 @@
             },
             "opened": {
               "ok": false,
-              "request_id": "aresos-walk-release-28-134de8f2-1",
+              "request_id": "aresos-walk-release-28-62a0a2e8-1",
               "launch_id": null,
               "app_id": "terminal",
               "state": "failed",
@@ -2290,7 +2509,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -2313,7 +2532,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       },
       "error": "AssertionError: the hub did not open the Terminal"
@@ -2333,7 +2552,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-98b0347d-1",
+              "request_id": "aresos-walk-release-28-0e0580a4-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -2355,7 +2574,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           },
           "foot_cwd": "/",
@@ -2372,7 +2591,7 @@
             "env": {
               "WAYLAND_DISPLAY": "wayland-0",
               "XDG_RUNTIME_DIR": "/run/user/1001",
-              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
             }
           }
         }
@@ -2400,7 +2619,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -2423,7 +2642,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -2442,7 +2661,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-7c6a5b07-1",
+              "request_id": "aresos-walk-release-28-81078405-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -2509,7 +2728,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -2532,7 +2751,7 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
         }
       }
     },
@@ -2551,7 +2770,7 @@
             },
             "opened": {
               "ok": true,
-              "request_id": "aresos-walk-release-28-57814c79-1",
+              "request_id": "aresos-walk-release-28-78145b00-1",
               "launch_id": "0000000000000001",
               "app_id": "terminal",
               "state": "starting"
@@ -2618,7 +2837,7 @@
           "env": {
             "WAYLAND_DISPLAY": "wayland-0",
             "XDG_RUNTIME_DIR": "/run/user/1001",
-            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
           }
         }
       },
@@ -2641,7 +2860,38 @@
         "env": {
           "WAYLAND_DISPLAY": "wayland-0",
           "XDG_RUNTIME_DIR": "/run/user/1001",
-          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1001/bus"
+          "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/dbus-Fixture0123,guid=00112233445566778899aabbccddeeff"
+        }
+      }
+    },
+    "no-helper": {
+      "polls": 301,
+      "ready": false,
+      "last": {
+        "status": {
+          "state": "SETUP",
+          "reason": "setup",
+          "launch": null,
+          "helper": null
+        },
+        "helpers": 0
+      }
+    },
+    "helper-never-listens": {
+      "polls": 301,
+      "ready": false,
+      "last": {
+        "status": {
+          "state": "SETUP",
+          "reason": "setup",
+          "launch": null,
+          "helper": null
+        },
+        "helpers": 1,
+        "connect": {
+          "socket": "/run/user/1001/aresos/shell.sock",
+          "status": 1,
+          "stderr": "ConnectionRefusedError: [Errno 111] Connection refused"
         }
       }
     },
@@ -2722,6 +2972,7 @@
         "take": "chrome_settings_unavailable"
       },
       "opened": false,
+      "start_page": "http://127.0.0.1:35807/r29-start",
       "connection": {
         "status": 1,
         "reply": {
@@ -2737,8 +2988,183 @@
         "status": 0,
         "stderr": ""
       },
+      "start_page_hits": 1,
       "chrome_log": "fixture Chrome started\n",
       "error": "AssertionError: C6 closed-gate refusals or zero-request check failed"
+    },
+    "chrome-no-tabs": {
+      "calls": {
+        "tabs": {
+          "status": 1,
+          "reply": {
+            "ok": false,
+            "error": {
+              "code": "chrome_settings_unavailable"
+            }
+          },
+          "stderr": ""
+        },
+        "read": {
+          "status": 1,
+          "reply": {
+            "ok": false,
+            "error": {
+              "code": "chrome_settings_unavailable"
+            }
+          },
+          "stderr": ""
+        },
+        "open": {
+          "status": 1,
+          "reply": {
+            "ok": false,
+            "error": {
+              "code": "chrome_settings_unavailable"
+            }
+          },
+          "stderr": ""
+        },
+        "take": {
+          "status": 1,
+          "reply": {
+            "ok": false,
+            "error": {
+              "code": "chrome_settings_unavailable"
+            }
+          },
+          "stderr": ""
+        }
+      },
+      "refusals": {
+        "tabs": "chrome_settings_unavailable",
+        "read": "chrome_settings_unavailable",
+        "open": "chrome_settings_unavailable",
+        "take": "chrome_settings_unavailable"
+      },
+      "opened": true,
+      "start_page": "http://127.0.0.1:35397/r29-start",
+      "connection": {
+        "status": 1,
+        "reply": {
+          "ok": false,
+          "error": {
+            "code": "chrome_settings_unavailable"
+          }
+        },
+        "stderr": ""
+      },
+      "page_server_hits": 0,
+      "first_use": "CONTROL_CHROME_SITES_FIRST_USE_PASS",
+      "after_write": {
+        "status": 0,
+        "reply": {
+          "ok": true,
+          "data": {
+            "seen": "fixture",
+            "total": 0,
+            "cursor": null,
+            "untrusted_content": {
+              "list": ""
+            }
+          }
+        },
+        "stderr": ""
+      },
+      "start_tab": null,
+      "cleanup": {
+        "status": 0,
+        "stderr": ""
+      },
+      "start_page_hits": 1,
+      "chrome_log": "fixture Chrome started\n",
+      "error": "AssertionError: Chrome tabs did not list the tab Chrome started on (http://127.0.0.1:35397/r29-start) within 60 s"
+    },
+    "chrome-other-tab": {
+      "calls": {
+        "tabs": {
+          "status": 1,
+          "reply": {
+            "ok": false,
+            "error": {
+              "code": "chrome_settings_unavailable"
+            }
+          },
+          "stderr": ""
+        },
+        "read": {
+          "status": 1,
+          "reply": {
+            "ok": false,
+            "error": {
+              "code": "chrome_settings_unavailable"
+            }
+          },
+          "stderr": ""
+        },
+        "open": {
+          "status": 1,
+          "reply": {
+            "ok": false,
+            "error": {
+              "code": "chrome_settings_unavailable"
+            }
+          },
+          "stderr": ""
+        },
+        "take": {
+          "status": 1,
+          "reply": {
+            "ok": false,
+            "error": {
+              "code": "chrome_settings_unavailable"
+            }
+          },
+          "stderr": ""
+        }
+      },
+      "refusals": {
+        "tabs": "chrome_settings_unavailable",
+        "read": "chrome_settings_unavailable",
+        "open": "chrome_settings_unavailable",
+        "take": "chrome_settings_unavailable"
+      },
+      "opened": true,
+      "start_page": "http://127.0.0.1:40925/r29-start",
+      "connection": {
+        "status": 1,
+        "reply": {
+          "ok": false,
+          "error": {
+            "code": "chrome_settings_unavailable"
+          }
+        },
+        "stderr": ""
+      },
+      "page_server_hits": 0,
+      "first_use": "CONTROL_CHROME_SITES_FIRST_USE_PASS",
+      "after_write": {
+        "status": 0,
+        "reply": {
+          "ok": true,
+          "data": {
+            "seen": "fixture",
+            "total": 2,
+            "cursor": null,
+            "untrusted_content": {
+              "list": "window 1 (in front)\n  1 his * \"R29 rehearsal\" about:\u2026\n  2 his \"R29 rehearsal\" http://127.0.0.1:40925/other"
+            }
+          }
+        },
+        "stderr": ""
+      },
+      "start_tab": null,
+      "cleanup": {
+        "status": 0,
+        "stderr": ""
+      },
+      "start_page_hits": 1,
+      "chrome_log": "fixture Chrome started\n",
+      "error": "AssertionError: Chrome tabs did not list the tab Chrome started on (http://127.0.0.1:40925/r29-start) within 60 s"
     },
     "masked-requirement": {
       "roots": [
