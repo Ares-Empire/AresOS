@@ -357,12 +357,14 @@ class Checks:
         previous = self.server('kill-guard')
         self.check(5, 'killed the guard of the armed Deskflow core', **previous)
         self.peer('stop')
-        self.server('hub')
+        before_hub = self.server('hub')
         armed = self.server('armed')
         replacement = self.server('recorded-pair')
         assert replacement['core'] == armed['pid'] and replacement['core'] != previous['core']
         assert replacement['guard'] != previous['guard']
-        self.check(5, 'hub launch armed one replacement core and recorded it with its guard', **replacement)
+        self.check(5, 'hub launch armed one replacement core and recorded it with its guard', **replacement,
+                   core_outlived_guard=previous['core_outlived_guard'],
+                   old_core_alive_before_hub=before_hub['old_core_alive_before_hub'])
         self.peer('start', peer='approved', connected=True)
         self.capture()
         self.server('freeze')

@@ -8,7 +8,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'ci/deskflow'))
 import actions  # noqa: E402
@@ -68,6 +68,41 @@ class DeskflowVMTest(unittest.TestCase):
                 record.write_text(f'{guard} 199\n{core} 201\n')
                 with self.assertRaises(AssertionError):
                     actions.guarded_processes()
+
+    def test_takeover_samples_old_core_before_hub_and_requires_its_exit(self):
+        for alive_before_hub, exited_after_hub in ((True, True), (False, True), (True, False)):
+            with self.subTest(alive_before_hub=alive_before_hub, exited_after_hub=exited_after_hub):
+                pidfd = 10
+                ready = [[], [] if alive_before_hub else [pidfd], [pidfd] if exited_after_hub else []]
+                poll = Mock(side_effect=[(fds, [], []) for fds in ready])
+                os_api = Mock(wraps=actions.os)
+                os_api.pidfd_open.return_value = pidfd
+                os_api.close.return_value = None
+                with (
+                    patch.object(actions, 'daily_state', {'processes': {}}) as state,
+                    patch.object(actions, 'guarded_processes', side_effect=[(42, 43), (44, 45)]),
+                    patch.object(actions, 'backend_session', return_value=True),
+                    patch.object(actions, 'stop_pid'),
+                    patch.object(actions, 'os', os_api),
+                    patch.object(actions, 'select', Mock(select=poll)),
+                    patch.object(actions, 'hub_launch'),
+                    patch.object(actions, 'start_probe', side_effect=lambda *_: self.assertEqual(poll.call_count, 2)),
+                ):
+                    killed = actions.daily_server({'op': 'kill-guard'})
+                    self.assertTrue(killed['core_outlived_guard'])
+                    os_api.pidfd_open.assert_called_once_with(43)
+                    hub = actions.daily_server({'op': 'hub'})
+                    self.assertEqual(hub['old_core_alive_before_hub'], alive_before_hub)
+                    os_api.close.assert_not_called()
+                    if exited_after_hub:
+                        self.assertEqual(actions.daily_server({'op': 'recorded-pair'}),
+                                         {'returncode': 0, 'guard': 44, 'core': 45})
+                    else:
+                        with self.assertRaisesRegex(AssertionError, 'the old core survived the hub relaunch'):
+                            actions.daily_server({'op': 'recorded-pair'})
+                    self.assertEqual(poll.call_args_list, [call([pidfd], [], [], 0)] * 3)
+                    self.assertNotIn('takeover_core_fd', state)
+                    os_api.close.assert_called_once_with(pidfd)
 
     def test_daily_diagnostics_keep_only_current_server_and_redact_session_tail(self):
         log = 'old line\n' * 40 + (

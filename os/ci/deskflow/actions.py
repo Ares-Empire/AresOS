@@ -834,13 +834,18 @@ def daily_prepare(request):
 
 def daily_server(request):
     action = request['op']
+    result = dict(returncode=0)
     if action in ('hub', 'hook') and 'server' in daily_state['processes']:
         daily_state.setdefault('server_logs', []).append(probe_log('server'))
         stop_probe('server')
     if action == 'hub':
         suffix = os.urandom(8).hex()
         unit = f'app-aresos-{DESKTOP_ID}-{suffix}.scope'
-        start_probe('server', ['python3', '-B', '-c', hub_launch(suffix, unit)])
+        command = ['python3', '-B', '-c', hub_launch(suffix, unit)]
+        if 'takeover_core_fd' in daily_state:
+            pidfd = daily_state['takeover_core_fd']
+            result['old_core_alive_before_hub'] = not select.select([pidfd], [], [], 0)[0]
+        start_probe('server', command)
     elif action == 'hook':
         start_probe('server', [LOGIN_HOOK])
     elif action == 'stop':
@@ -888,15 +893,22 @@ def daily_server(request):
         try:
             stop_pid(guard, signal.SIGKILL)
             outlived = not select.select([pidfd], [], [], 0)[0]
-        finally:
+            # Let runuser reap its child. Stopping the whole probe group could kill the orphan under test.
+            probe = daily_state['processes'].get('server')
+            if probe is not None:
+                probe.wait(timeout=5)
+        except BaseException:
             os.close(pidfd)
-        # Let runuser reap its child. Stopping the whole probe group could kill the orphan under test.
-        probe = daily_state['processes'].get('server')
-        if probe is not None:
-            probe.wait(timeout=5)
+            raise
+        daily_state['takeover_core_fd'] = pidfd
         return dict(returncode=0, guard=guard, core=core, core_outlived_guard=outlived)
     elif action == 'recorded-pair':
-        guard, core = guarded_processes()
+        pidfd = daily_state.pop('takeover_core_fd')
+        try:
+            assert select.select([pidfd], [], [], 0)[0], 'the old core survived the hub relaunch'
+            guard, core = guarded_processes()
+        finally:
+            os.close(pidfd)
         return dict(returncode=0, guard=guard, core=core)
     elif action == 'freeze':
         pid = backend_pid(backend_owner())
@@ -916,7 +928,7 @@ def daily_server(request):
         return dict(returncode=0, connections=backend_connections())
     else:
         raise ValueError(action)
-    return dict(returncode=0)
+    return result
 
 
 def daily_switch(request):
