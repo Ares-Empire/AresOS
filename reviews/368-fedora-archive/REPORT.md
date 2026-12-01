@@ -103,3 +103,35 @@ None.
 
 - `resolve` still reports a pin as `NOT_ON_KOJI` when Koji has dropped its signed copy. A later package could have resolve also check the archive, so a candidate lock isn't marked differing only for that reason.
 - 368b (os/packages.lock.json) stays on the board as the brief says.
+
+## Fix round 1 (the lead, after review 1)
+
+Review 1 was a full review with two finders. The Claude finder (`REVIEW-1-OPUS.md`) answered SAFE, with nits. The Codex
+finder (`REVIEW-1-CODEX.md`) answered CHANGES-NEEDED. The lead made the small fixes itself in `c87d3db0`.
+
+- **Codex 1, blocking: a `.curlrc` could turn on redirects.** `CURL` now starts with `-q`, so curl reads no config
+  file and the flags in the code are the only ones that apply. That covers every labwc download, the source
+  package's included. A test asserts that every curl call has `-q` first and `-f` among its flags.
+- **Codex 3 and Claude nit 1, should-fix: the fake curl failed even without `-f`.** Like real curl, it now gives exit
+  22 only under `-f`/`--fail`. Without it, it writes the error page and exits 0.
+  - `test_without_fail_a_404_would_not_reach_the_archive` shows that dropping `-f` makes the stage refuse rather
+    than fall back.
+  - The fake can leave a partial file and records whether a download found its target already there.
+    `test_a_partial_file_from_koji_is_gone_before_the_archive_writes` checks that the archive download starts with
+    no file.
+- **Claude nit 2:** an unfollowed redirect now leaves an empty file in the fake, as it does in real curl.
+- **Mutation checks.** On `c87d3db0`, removing `-q` failed
+  `test_no_dependency_download_follows_a_redirect_and_each_reads_the_status`. Removing the `unlink` before the archive
+  download failed `test_a_partial_file_from_koji_is_gone_before_the_archive_writes`. The code was restored both
+  times.
+- **Run:** `python3 -m unittest discover -s os/tests -p 'test_labwc_stage.py'` ran 147 tests, OK.
+- **Known limits that both finders accept:**
+  - With `--retry 3`, a transient 503 or timeout followed by a 404 from the same locked URL goes to the archive.
+    That 404 is Koji's own final answer, and the bytes are verified anyway.
+  - An empty 200 that leaves no file ends in a traceback, not a `LABWC_REFUSED` line. That fails closed, as before.
+  - Pins only ever in the release's GA repo aren't in the updates archive, and an archive redirect isn't followed.
+    Both fail closed.
+  - A Release that isn't a plain `fcNN` is refused for the archive route.
+  - `resolve` still marks a pin `NOT_ON_KOJI` when its signed copy is gone (a follow-up).
+- **Codex 2:** the hosted runs on `7ec1cb43` were cancelled, because the code changed. The lead dispatches both on
+  the new head and records the results.
