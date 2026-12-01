@@ -1997,9 +1997,10 @@ rehearsal. Step 12 carries the active pin and owner review.
 
 Commit `59ba346c08951a2d519867ee30af9da64cc1281f` carries tools version **7**,
 fingerprint `4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8`.
-The published R28 tools are v5. The unmerged package 43 branch already has a
-distinct v6 bundle (`f66fd694…` at `f86fdd2b`), so v7 was the next free
-version. The executable tools come from v5.
+The published R28 tools are v5. The lead confirmed v7 because the unmerged
+package 43 branch already has a distinct v6 bundle (`f66fd694…` at `f86fdd2b`).
+The brief lets package 43 renumber when it ships after R29. The executable
+tools come from v5.
 
 `release29_walk.announced()` wrote the two history files, the payload's release
 record and two checksum manifests, `commands.json`, the branch's active release
@@ -2056,17 +2057,40 @@ one module at a time with a worktree-local `TMPDIR`.
 | test_owner_walk | 40 tests, OK |
 | test_release28_rehearsal | 44 tests, OK |
 | test_owner_path -k historical_results_cannot_be_read_as_current_release_qualification | 1 test, OK |
-| test_owner_equality | 12 tests, 5 failures |
+| test_owner_equality (initial run) | 12 tests, 5 failures |
 
-**Stop.** The owner-equality suite reported `Trusted bootstrap differs from
-the tested 13-line block` twice, and rejected the missing v7 command and
-fingerprint in `INSTALL.md`. It also reported `Old path-to-hash map` for the
-signed record's Labwc evidence shape. The exact payload contains
-`image_diff.labwc.normalized_sha256` and `image_diff.labwc.loaded_sha256`, both
-path-to-hash maps copied verbatim. Full `test_owner_path` and the push were
-held at this stop. `test_owner_update` remains hosted-only.
+The initial owner-equality run reported `Old path-to-hash map` for the
+signed record's Labwc evidence and four guide failures. The lead confirmed
+that the Labwc evidence must retain the published shape. Commit
+`c9525cc440548fbbc7083df08bdcea0e000f4362` requires the payload's
+`release.json` to equal `os/manifest/releases/29.json` byte for byte before
+excluding only its `image_diff` subtree from the hash-manifest test.
+The same test still checks every other key and file. `verify_release.py`
+requires the candidate record to equal the publish artifact.
 
-Slice B still has the install and emergency guides, the INSTALL-STATUS
-summary and signed-update row, the final host receipt, R29-CHANGES and
-R29-TEST-LIST. It also needs the strict guide checks rerun and a reviewed
-resolution for the manifest shape check that preserves the signed record.
+The follow-up ran `python3 -B reviews/27-first-update-release/rebind.py pending
+"331 step 10a scopes the hash manifest check to preserve the signed R29 record."`
+and `python3 -B reviews/331-release-29/walk-host.py`. The rebind reported
+34 differing files and 0 removed. The host walk passed with 322 sources.
+The synthetic diagnostic copy differed only in an extension ID and was retained.
+
+| Follow-up module | Result |
+| --- | --- |
+| test_owner_equality -k package_hash_manifests_put_hashes_before_paths | 1 test, OK |
+| test_owner_path | 51 tests, 2 failures for the missing v7 folder command and Windows checksum line in `INSTALL.md` |
+| test_checkout_sources | 10 tests, OK |
+| test_ways_back_probe | 57 tests, OK |
+| test_release29_rehearsal | 29 tests, OK |
+| test_owner_equality | 12 tests, only the four slice B guide failures below |
+
+**Slice B starts with these four owner-equality failures in `INSTALL.md`:**
+
+1. `test_bootstrap_is_byte_equal_to_the_block_exercised_by_package_14_tamper_tests` rejects the v5 stick bootstrap blocks.
+2. `test_every_generated_line_is_quoted_once_byte_equal_and_any_changed_copy_refuses` requires the v7 bootstrap, folder and routine quotes.
+3. `test_every_owner_command_equals_the_command_physically_typed_by_ci` is missing the current v7 install command in the guide.
+4. `test_reviewed_windows_payload_is_exact_generated_ci_payload` is missing the full v7 fingerprint in the guide.
+
+Rerun the strict owner-equality and owner-path suites with the guide edits.
+Slice B also has the emergency guide, the INSTALL-STATUS summary and
+signed-update row, the final host receipt, R29-CHANGES and R29-TEST-LIST.
+`test_owner_update` remains hosted-only.
