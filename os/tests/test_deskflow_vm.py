@@ -46,6 +46,29 @@ class DeskflowVMTest(unittest.TestCase):
                ' app_id="org.aresos.other"\n')
         self.assertEqual(actions.off_refusals(log), 1)
 
+    def test_guarded_record_must_name_the_only_core_and_its_live_parent(self):
+        guard, core = 120, 121
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for pid, ppid, start in ((guard, 1, 200), (core, guard, 201)):
+                proc = root / str(pid)
+                proc.mkdir()
+                (proc / 'stat').write_text(f'{pid} (process) S {ppid} ' + '0 ' * 17 + f'{start}\n')
+            (root / str(guard) / 'cmdline').write_text(f'/usr/bin/python3\0-I\0{actions.GUARD}\0')
+            record = root / 'aresos-deskflow.pid'
+            record.write_text(f'{guard} 200\n{core} 201\n')
+            with (patch.object(actions, 'PROC', root),
+                  patch.object(actions, 'session', {'runtime': root, 'uid': os.getuid()}),
+                  patch.object(actions, 'core_pids', return_value=[core]) as pids):
+                self.assertEqual(actions.guarded_processes(), (guard, core))
+                pids.return_value = [core, 122]
+                with self.assertRaises(AssertionError):
+                    actions.guarded_processes()
+                pids.return_value = [core]
+                record.write_text(f'{guard} 199\n{core} 201\n')
+                with self.assertRaises(AssertionError):
+                    actions.guarded_processes()
+
     def test_daily_diagnostics_keep_only_current_server_and_redact_session_tail(self):
         log = 'old line\n' * 40 + (
             'WARN refused: the caller is not the portal frontend method="Enable"\n'

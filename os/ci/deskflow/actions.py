@@ -640,6 +640,23 @@ def core_pids():
     return matches
 
 
+def guarded_processes():
+    record = session['runtime'] / 'aresos-deskflow.pid'
+    guard, core = (tuple(map(int, line.split())) for line in record.read_text().splitlines())
+    guard_pid, core_pid = guard[0], core[0]
+    assert core_pids() == [core_pid] and GUARD in (PROC / str(guard_pid) / 'cmdline').read_text().split('\0')
+
+    def verified_parent(pid, start):
+        process = PROC / str(pid)
+        fields = (process / 'stat').read_bytes().rpartition(b') ')[2].split()
+        assert process.stat().st_uid == session['uid'] and int(fields[19]) == start, (pid, start)
+        return int(fields[1])
+
+    verified_parent(*guard)
+    assert verified_parent(*core) == guard_pid, 'the recorded guard is not the core parent'
+    return guard_pid, core_pid
+
+
 def off_refusals(log):
     return sum(OFF_REFUSAL in line and f'app_id="{DESKTOP_ID}"' in line for line in log.splitlines())
 
@@ -864,14 +881,27 @@ def daily_server(request):
         return dict(returncode=0, previous=previous)
     elif action == 'frontend':
         return dict(returncode=0, owner=current_owner(FRONTEND))
+    elif action == 'kill-guard':
+        assert backend_session(), 'Deskflow was not armed before killing its guard'
+        guard, core = guarded_processes()
+        pidfd = os.pidfd_open(core)
+        try:
+            stop_pid(guard, signal.SIGKILL)
+            outlived = not select.select([pidfd], [], [], 0)[0]
+        finally:
+            os.close(pidfd)
+        # Let runuser reap its child. Stopping the whole probe group could kill the orphan under test.
+        probe = daily_state['processes'].get('server')
+        if probe is not None:
+            probe.wait(timeout=5)
+        return dict(returncode=0, guard=guard, core=core, core_outlived_guard=outlived)
+    elif action == 'recorded-pair':
+        guard, core = guarded_processes()
+        return dict(returncode=0, guard=guard, core=core)
     elif action == 'freeze':
         pid = backend_pid(backend_owner())
         daily_state['frozen'] = pid
-        record = session['runtime'] / 'aresos-deskflow.pid'
-        launch, core = (int(line.split()[0]) for line in record.read_text().splitlines())
-        assert core_pids() == [core] and GUARD in (
-            PROC / str(launch) / 'cmdline').read_text().split('\0')
-        daily_state['frozen_guard'] = (launch, core)
+        daily_state['frozen_guard'] = guarded_processes()
         os.kill(pid, signal.SIGSTOP)
     elif action == 'frozen-exited':
         pid = daily_state['frozen']
