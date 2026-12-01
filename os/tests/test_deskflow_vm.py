@@ -124,17 +124,33 @@ class DeskflowVMTest(unittest.TestCase):
                 close.assert_called_once_with(10)
                 self.assertNotIn('takeover_core_fd', state)
 
+    def test_takeover_log_finds_exact_filtered_line_before_the_tail(self):
+        line = 'aresos-deskflow: stopped an earlier Deskflow server (pid 43) left by a guard that ended'
+        hidden = 'DEBUG keycode=15'
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            (root / 'server.log').write_text(f'{line}\n' + 'new core output\n' * 24 + f'{hidden}\n')
+            with patch.object(actions, 'daily_state', {'root': root}):
+                result = actions.daily_server({'op': 'takeover-log', 'takeover_line': line})
+                self.assertTrue(result['takeover_seen'])
+                self.assertEqual(result['server_log_tail'].splitlines(), ['new core output'] * 23)
+                for missing in (line.replace('(pid 43)', '(pid 4)'), line + ' extra', hidden):
+                    with self.subTest(line=missing):
+                        result = actions.daily_server({'op': 'takeover-log', 'takeover_line': missing})
+                        self.assertFalse(result['takeover_seen'])
+
     def test_daily_takeover_waits_before_arming_and_requires_the_old_core_in_guard_output(self):
         line = 'aresos-deskflow: stopped an earlier Deskflow server (pid 43) left by a guard that ended'
-        for tail in (line + '\nDeskflow is running', line.replace('(pid 43)', '(pid 430)'), ''):
-            with self.subTest(tail=tail):
+        for seen, tail in ((True, 'Deskflow is running'), (False, line.replace('(pid 43)', '(pid 430)')),
+                           (False, '')):
+            with self.subTest(seen=seen, tail=tail):
                 checks = daily.Checks(None, None)
                 results = [dict(guard=42, core=43, core_outlived_guard=True, session='/session/old'),
                            dict(old_core_alive_before_hub=True), {}, dict(pid=45), dict(guard=44, core=45),
-                           dict(server_log_tail=tail)]
+                           dict(server_log_tail=tail, takeover_seen=seen)]
                 with (patch.object(checks, 'server', side_effect=results) as server,
                       patch.object(checks, 'peer'), patch.object(checks, 'check') as check):
-                    if line in tail.splitlines():
+                    if seen:
                         checks.takeover()
                         self.assertEqual(check.call_args.kwargs,
                                          dict(guard=44, core=45, core_outlived_guard=True,
@@ -145,7 +161,8 @@ class DeskflowVMTest(unittest.TestCase):
                         self.assertEqual(check.call_count, 1)
                     self.assertEqual(server.call_args_list, [
                         call('kill-guard'), call('hub'), call('wait-takeover'),
-                        call('armed', previous_session='/session/old'), call('recorded-pair'), call('takeover-log'),
+                        call('armed', previous_session='/session/old'), call('recorded-pair'),
+                        call('takeover-log', takeover_line=line),
                     ])
 
     def test_daily_takeover_keeps_the_hub_log_when_armed_or_recorded_pair_fails(self):

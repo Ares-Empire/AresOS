@@ -770,8 +770,7 @@ def probe_log(name):
     return path.read_text(errors='replace') if path.exists() else ''
 
 
-def takeover_log_tail():
-    lines = probe_log('server').splitlines()
+def takeover_log_tail(lines):
     return '\n'.join(line for line in lines[-24:] if not LOG_DATA.search(line))
 
 
@@ -920,15 +919,19 @@ def daily_server(request):
         try:
             # Allow for the hub to start the guard and for its two 2 s waits after TERM and KILL.
             if not select.select([pidfd], [], [], 15)[0]:
+                tail = takeover_log_tail(probe_log('server').splitlines())
                 raise TimeoutError(f'the old core survived the hub relaunch\nHub server.log tail:\n'
-                                   f'{takeover_log_tail()[-1200:]}')
+                                   f'{tail[-1200:]}')
         finally:
             os.close(pidfd)
     elif action == 'recorded-pair':
         guard, core = guarded_processes()
         return dict(returncode=0, guard=guard, core=core)
     elif action == 'takeover-log':
-        return dict(returncode=0, server_log_tail=takeover_log_tail())
+        lines = probe_log('server').splitlines()
+        expected = request.get('takeover_line')
+        seen = expected in lines and not LOG_DATA.search(expected)
+        return dict(returncode=0, server_log_tail=takeover_log_tail(lines), takeover_seen=seen)
     elif action == 'freeze':
         pid = backend_pid(backend_owner())
         daily_state['frozen'] = pid

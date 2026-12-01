@@ -363,11 +363,11 @@ class Checks:
             tail = self.server('takeover-log')['server_log_tail']
             raise AssertionError(f'{error}\nHub server.log tail:\n{tail[-1200:]}') from error
 
-        tail = self.server('takeover-log')['server_log_tail']
         pid = previous['core']
         takeover_line = f'aresos-deskflow: stopped an earlier Deskflow server (pid {pid}) left by a guard that ended'
-        assert takeover_line in tail.splitlines(), (
-            f'missing takeover message for old core {pid}\nHub server.log tail:\n{tail[-1200:]}')
+        log = self.server('takeover-log', takeover_line=takeover_line)
+        assert log['takeover_seen'], (
+            f'missing takeover message for old core {pid}\nHub server.log tail:\n{log["server_log_tail"][-1200:]}')
         self.check(5, 'hub launch armed one replacement core and recorded it with its guard', **replacement,
                    core_outlived_guard=previous['core_outlived_guard'],
                    old_core_alive_before_hub=before_hub['old_core_alive_before_hub'], takeover_line=takeover_line)
