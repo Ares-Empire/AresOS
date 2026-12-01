@@ -369,10 +369,14 @@ class CandidateWalk(r28.Walk):
         self.setup('r29-setup')
         initial = self.state('r29-before-tools')
         assert initial['entry'] == 'tools-' + TOOLS_V5 + '/at'
+        # The receipt read compares the reader's own listing (absolute paths), as R28's walk does in
+        # release28_walk.stage_update. state()'s records are names relative to /var/lib/ares: handed to the
+        # reader, none matched, so the earlier tools updates counted as new (rehearsal 3, run 46757068402).
+        records = self.capture('r29-before-tools-records', self.vm.diagnostic_reader())
         fingerprint, version = self.standin['fingerprint'], self.standin['version']
         messages = self.routine('r29-tools', 'announced')
         assert 'Tools updated from version 5 to ' + str(version) in messages, 'STOP: the candidate did not replace v5'
-        receipt = self.capture('r29-tools-receipt', self.vm.diagnostic_reader(initial['records'], 'tools-update'))
+        receipt = self.capture('r29-tools-receipt', self.vm.diagnostic_reader(records, 'tools-update'))
         self.vm.td.save('r29-tools-receipt', receipt)
         assert (receipt['status'], receipt['previous_version'], receipt['tools_version']) == ('passed', 5, version)
         assert (receipt['previous_manifest'], receipt['manifest']) == (TOOLS_V5, fingerprint)

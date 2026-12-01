@@ -918,8 +918,10 @@ class RouteModel:
         self.vm = SimpleNamespace(td=self.td, kb=SimpleNamespace(deployment_snapshot=self.snapshot), sw=vm.sw,
                                   deployment_shape=vm.deployment_shape, keyboard=Mock(), Console=self.console, finish=vm.finish,
                                   result_lines=vm.result_lines, ACTIVE_DESKTOP=vm.ACTIVE_DESKTOP, HUB_TERMINAL=vm.HUB_TERMINAL,
-                                  diagnostic_reader=Mock(), git_blob=vm.git_blob, release_rules=vm.release_rules,
-                                  terminal_path=vm.terminal_path, polkit_sweep=vm.polkit_sweep)
+                                  diagnostic_reader=Mock(side_effect=vm.diagnostic_reader), git_blob=vm.git_blob,
+                                  release_rules=vm.release_rules, terminal_path=vm.terminal_path, polkit_sweep=vm.polkit_sweep)
+        self.captured = {}
+        self.earlier_records()
         self.local = Release28Local([], None, 'fixture-password', session.root)
         candidate = qualified.candidate
         for fingerprint, version in candidate['variants'].values():
@@ -929,6 +931,46 @@ class RouteModel:
         self.local.lines = self.folder_lines
         self.guests = []
         self.place_tools(walk.TOOLS_V5, walk.TOOLS_V5_COMMIT, ROOT)
+
+    # The guest's private record folders as rehearsal 3 (run 46757068402) left them before the R29 tools routine:
+    # the receipts of the three earlier tools updates (v1 to v2 on the laptop route, then R27's v2 to v4 and v4 to
+    # v5), other commands' records and a stopped login's diagnostics, plus a temporary file of an atomic write.
+    EARLIER = {
+        'records/20261201T232111.773383Z-check.json': dict(status='passed', command=['check']),
+        'records/20261201T232508.996251Z-tools-update.json': dict(status='passed', command=['install'],
+                                                                  previous_version=1, tools_version=2),
+        'records/20261201T233645.388027Z-tools-update.json': dict(status='passed', command=['install'],
+                                                                  previous_version=2, tools_version=4),
+        'records/20261201T233704.942784Z-tools-update.json': dict(status='passed', command=['install'],
+                                                                  previous_version=4, tools_version=5),
+        'records/20261201T234518.767604Z-title.json': dict(status='passed', command=['title']),
+        'records/title.json': dict(state='fixture'),
+        'diagnostics/20261201T230713.939882Z-login.json': dict(status='stopped', command=['login']),
+    }
+
+    def earlier_records(self):
+        for folder in ('records', 'diagnostics'):
+            path = self.session.Path('/var/lib/ares/' + folder)
+            path.mkdir(parents=True)
+            path.chmod(0o700)
+            self.session.owners[str(path)] = (0, 0)
+        for name, value in self.EARLIER.items():
+            self.record(name, value)
+        # Listed by state() (every name), skipped by the reader (*.json only).
+        self.record('records/.20261201T231807.808471Z-reboot.xw5so3cu.new', {})
+
+    def record(self, name, value):
+        """A record the owner tools write: root's, 0600, in a root 0700 folder (diagnostic_reader refuses others)."""
+        path = self.session.Path('/var/lib/ares/' + name)
+        path.write_text(json.dumps(value))
+        path.chmod(0o600)
+        self.session.owners[str(path)] = (0, 0)
+
+    def state_records(self):
+        """The records field of tools_local.STATE: names relative to /var/lib/ares, every file of both folders."""
+        home = self.session.Path('/var/lib/ares')
+        return sorted(p.parent.name + '/' + p.name for d in ('records', 'diagnostics') if (home / d).is_dir()
+                      for p in (home / d).iterdir())
 
     def place_tools(self, fingerprint, commit, repo):
         directory = '/var/lib/ares/tools-' + fingerprint
@@ -963,6 +1005,15 @@ class RouteModel:
         done = self.local.run(stage)
         done['identity'] = self.session.caller_identity()
         fingerprint = self.local.machine['tools']
+        if done['routine']['status'] == 0:
+            # The routine's install, check and title each write their own record (owner.py records.save).
+            stamp = '20261202T0000%02d.000000Z-' % len(self.local.ran)
+            if fingerprint != before:
+                self.record('records/' + stamp + 'tools-update.json', dict(
+                    self.local.installs[-1], status='passed', command=['install'], source='folder',
+                    finished_from='folder', caller=dict(login_uid=1001, terminal=False)))
+            for command in ('check', 'title'):
+                self.record('records/' + stamp + command + '.json', dict(status='passed', command=[command]))
         if done['routine']['status'] == 0 and fingerprint != before:
             done['routine']['stdout'] += 'manifest SHA256 ' + fingerprint + '\n'
             self.place_tools(fingerprint, driver.standin['commits']['announced'], driver.standin['repository'])
@@ -971,14 +1022,18 @@ class RouteModel:
         return done
 
     def capture(self, driver, name, source):
-        if name == 'r29-tools-receipt':
-            return dict(self.local.installs[-1], status='passed', source='folder', finished_from='folder',
-                        caller=dict(login_uid=1001, terminal=False))
-        if name.endswith('-keyrings'):
-            return []
-        value = copy.deepcopy(self.local.machine)
-        if name == 'r29-tools-mismatch-rechecked-state' and self.fault == 'tools-drift':
-            value['journal']['phase'] = 'publish'
+        if source.startswith(vm.diagnostic_reader()[:200]):
+            # owner_vm.diagnostic_reader's own text, run against the record folders above: its listing is the
+            # absolute paths its glob yields, and its receipt read compares those (rehearsal 3).
+            value = json.loads(self.session.execute(source))
+        elif name.endswith('-keyrings'):
+            value = []
+        else:
+            value = copy.deepcopy(self.local.machine)
+            value['records'] = self.state_records()
+            if name == 'r29-tools-mismatch-rechecked-state' and self.fault == 'tools-drift':
+                value['journal']['phase'] = 'publish'
+        self.captured[name] = copy.deepcopy(value)
         return value
 
     @staticmethod
@@ -1332,6 +1387,38 @@ class CandidateRouteTest(unittest.TestCase):
                        ('r29-update-reboot-save-gate', 'probe'), ('r29-update-reboot', 'reboot'), ('release-29', 'F12 Bazzite'),
                        ('release-29-no-foot-check', 'check'), ('release-29-terminal', 'probe'), ('release-29-check', 'check')]
             self.assertEqual([event for event in model.events if event in ordered], ordered)
+
+    def test_the_tools_receipt_is_the_one_new_record_after_three_earlier_updates(self):
+        # Rehearsal 3 (run 46757068402): the R29 routine ran after three tools-update receipts of the route.
+        with self.model() as model:
+            model.run_route()
+            session, candidate = model.session, self.qualified.candidate
+            state = model.captured['r29-before-tools-state']['records']
+            listing = model.captured['r29-before-tools-records']
+            # state(): names relative to /var/lib/ares, every file. diagnostic_reader(): its glob's absolute paths.
+            self.assertIn('records/20261201T233704.942784Z-tools-update.json', state)
+            self.assertIn('records/.20261201T231807.808471Z-reboot.xw5so3cu.new', state)
+            self.assertEqual(sorted(listing), sorted(str(session.Path('/var/lib/ares/' + name))
+                                                     for name in state if name.endswith('.json')))
+            self.assertTrue(all(pathlib.PurePosixPath(path).is_absolute() for path in listing))
+            self.assertEqual(len([path for path in listing if path.endswith('-tools-update.json')]), 3)
+            updates = sorted(session.Path('/var/lib/ares/records').glob('*-tools-update.json'))
+            new, = [path for path in updates if str(path) not in listing]
+            self.assertEqual(len(updates), 4)
+            receipt = model.saved['r29-tools-receipt']
+            self.assertEqual(receipt, json.loads(new.read_text()))
+            self.assertEqual((receipt['previous_version'], receipt['tools_version'], receipt['previous_manifest'],
+                              receipt['manifest']), (5, candidate['version'], walk.TOOLS_V5, candidate['fingerprint']))
+
+    def test_the_receipt_read_gets_the_readers_own_listing_never_state_names(self):
+        with self.model() as model:
+            model.run_route()
+            reads = [row.args for row in model.vm.diagnostic_reader.call_args_list]
+            self.assertEqual(reads, [(), (model.captured['r29-before-tools-records'], 'tools-update')])
+            # What rehearsal 3 handed the reader: the same folders, read by the same reader, stop as the guest did.
+            relative = model.captured['r29-before-tools-state']['records']
+            with self.assertRaisesRegex(AssertionError, 'Ambiguous owner command records'):
+                model.session.execute(vm.diagnostic_reader(relative, 'tools-update'))
 
     def test_hostname_is_set_once_and_verified_on_every_candidate_route_boot(self):
         with self.model() as model:
