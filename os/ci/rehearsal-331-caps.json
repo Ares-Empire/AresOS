@@ -1,12 +1,12 @@
 {
-  "minute_cap": 2620,
+  "minute_cap": 2720,
   "full_cap": 0,
   "part_b_cap": 0,
   "dispatch_caps": {
     "dry-run-29": 3,
     "publish-29": 2,
     "resolve": 1,
-    "checks": 12,
+    "checks": 13,
     "release-29-baseline": 9,
     "release-29": 0
   },

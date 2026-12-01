@@ -40,7 +40,8 @@
     "331 step 6 cut slice A: merge main through ebc117e8 with B333 and B343.",
     "331 step 6 cut slice A: bind the B333 and B343 helper checks and refresh the R29 host walk.",
     "331 step 7: wire the R29 dry-run and release jobs.",
-    "331 step 7c: B367 tool mirror port"
+    "331 step 7c: B367 tool mirror port",
+    "331 publish retry: one spare publish in the ledger (publish-29 1 -> 2) after attempt 1 stopped on Maven Central 429 before publishing"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -81,7 +82,7 @@
       "path": "os/ci/registry_auth.py"
     },
     {
-      "sha256": "924c17d77d77bd07e9e47add15415716e871f11a5ac343a7873060796f6af8bc",
+      "sha256": "4db9d2c2d34dbe8e3155a6bb228d2e42b5beb8db6d41d329d8dc0be8708648d6",
       "path": "os/ci/rehearsal-packages.json"
     },
     {
