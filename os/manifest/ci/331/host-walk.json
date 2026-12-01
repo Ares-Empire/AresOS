@@ -811,7 +811,7 @@
       "path": "os/manifest/installer-isos.json"
     },
     {
-      "sha256": "1738474f8541468854804c02cb02a7ffcbeb5a3b27914ae7b6ceefcd7816b15a",
+      "sha256": "10a31c283cc401ebf14b02d8fa58c5d32e343ec0677a3c5904cade4d71c271e7",
       "path": "os/manifest/release.json"
     },
     {
@@ -839,11 +839,11 @@
       "path": "os/owner-tools/bundle.py"
     },
     {
-      "sha256": "94c417d9e2c66b918d1455ac052f97b65cbd4ea64720f0e093a1d8e46589087e",
+      "sha256": "dcde288b0bc8c06993e8c567837fb7d9b797a2823345276c1f001631327f39d5",
       "path": "os/owner-tools/commands.json"
     },
     {
-      "sha256": "7ea757c9e9d03656f54868db5e12c394da759b0c44db464ed15a592e55ddba74",
+      "sha256": "a0833847f62466e9f2141fc743914e96b01a67879111840b4130efcc1470d42f",
       "path": "os/owner-tools/history.json"
     },
     {
@@ -855,11 +855,11 @@
       "path": "os/owner-tools/owner.py"
     },
     {
-      "sha256": "adf595a62f38137fd768bc26aa439967ac08e7601e1e423c010c5eeefb8680f3",
+      "sha256": "889e2656805cc31aa9d4e03800ddfd8e73e5f2194cd203850507f8036700101b",
       "path": "os/owner-tools/payload/SHA256.json"
     },
     {
-      "sha256": "df89ac336e13db84934505551ba28163cbd60fa5b3b9fb0ec97b9585945896c6",
+      "sha256": "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8",
       "path": "os/owner-tools/payload/SHA256SUMS"
     },
     {
@@ -867,7 +867,7 @@
       "path": "os/owner-tools/payload/at"
     },
     {
-      "sha256": "7ea757c9e9d03656f54868db5e12c394da759b0c44db464ed15a592e55ddba74",
+      "sha256": "a0833847f62466e9f2141fc743914e96b01a67879111840b4130efcc1470d42f",
       "path": "os/owner-tools/payload/history.json"
     },
     {
@@ -879,7 +879,7 @@
       "path": "os/owner-tools/payload/owner.py"
     },
     {
-      "sha256": "1738474f8541468854804c02cb02a7ffcbeb5a3b27914ae7b6ceefcd7816b15a",
+      "sha256": "10a31c283cc401ebf14b02d8fa58c5d32e343ec0677a3c5904cade4d71c271e7",
       "path": "os/owner-tools/payload/release.json"
     },
     {
@@ -1251,7 +1251,7 @@
       "path": "os/tests/test_owner_media.py"
     },
     {
-      "sha256": "f5b8ba4051fc82ec1bc72d08bcb5fb5fefdfd6177f812dc52f7d2b3a1c73bbd8",
+      "sha256": "0e8612a87ccbabe1d8a09a654c56da5c2a71d814da6cc06937cf4826809eca96",
       "path": "os/tests/test_owner_path.py"
     },
     {
@@ -1311,11 +1311,11 @@
       "path": "os/tests/test_owner_transport.py"
     },
     {
-      "sha256": "3de66e5739ad7f629f01fa02cdcd74d15f153a0576523beff5bda568ec2964aa",
+      "sha256": "0994f991f82afe983df6e20ba2a1acd0e21ae133dcaa339fa7638822ac9afdef",
       "path": "os/tests/test_owner_update.py"
     },
     {
-      "sha256": "77ae2abf2285df0f0e5a222535b5bb3608afe8293fe8bb1d6f597a082a284c3e",
+      "sha256": "032db83c45a4e31c9f76272953278781a318a181acd6bca2d55af80dc4d98023",
       "path": "os/tests/test_owner_walk.py"
     },
     {

@@ -42,7 +42,8 @@
     "331 step 7: wire the R29 dry-run and release jobs.",
     "331 step 7c: B367 tool mirror port",
     "331 publish retry: one spare publish in the ledger (publish-29 1 -> 2) after attempt 1 stopped on Maven Central 429 before publishing",
-    "331 step 9 records the published R29 image and Chrome shipment."
+    "331 step 9 records the published R29 image and Chrome shipment.",
+    "331 step 10a generates the exact R29 candidate tools payload."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -119,6 +120,34 @@
       "path": "os/manifest/installer-isos.json"
     },
     {
+      "sha256": "10a31c283cc401ebf14b02d8fa58c5d32e343ec0677a3c5904cade4d71c271e7",
+      "path": "os/manifest/release.json"
+    },
+    {
+      "sha256": "dcde288b0bc8c06993e8c567837fb7d9b797a2823345276c1f001631327f39d5",
+      "path": "os/owner-tools/commands.json"
+    },
+    {
+      "sha256": "a0833847f62466e9f2141fc743914e96b01a67879111840b4130efcc1470d42f",
+      "path": "os/owner-tools/history.json"
+    },
+    {
+      "sha256": "889e2656805cc31aa9d4e03800ddfd8e73e5f2194cd203850507f8036700101b",
+      "path": "os/owner-tools/payload/SHA256.json"
+    },
+    {
+      "sha256": "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8",
+      "path": "os/owner-tools/payload/SHA256SUMS"
+    },
+    {
+      "sha256": "a0833847f62466e9f2141fc743914e96b01a67879111840b4130efcc1470d42f",
+      "path": "os/owner-tools/payload/history.json"
+    },
+    {
+      "sha256": "10a31c283cc401ebf14b02d8fa58c5d32e343ec0677a3c5904cade4d71c271e7",
+      "path": "os/owner-tools/payload/release.json"
+    },
+    {
       "sha256": "6548e4e33e7ae1061b35654c94990d349cbdfbdb67d6f0f0ade54ce15dab32e5",
       "path": "os/tests/test_ci_api_permissions.py"
     },
@@ -131,7 +160,7 @@
       "path": "os/tests/test_owner_equality.py"
     },
     {
-      "sha256": "f5b8ba4051fc82ec1bc72d08bcb5fb5fefdfd6177f812dc52f7d2b3a1c73bbd8",
+      "sha256": "0e8612a87ccbabe1d8a09a654c56da5c2a71d814da6cc06937cf4826809eca96",
       "path": "os/tests/test_owner_path.py"
     },
     {
@@ -143,7 +172,11 @@
       "path": "os/tests/test_owner_staged_release.py"
     },
     {
-      "sha256": "77ae2abf2285df0f0e5a222535b5bb3608afe8293fe8bb1d6f597a082a284c3e",
+      "sha256": "0994f991f82afe983df6e20ba2a1acd0e21ae133dcaa339fa7638822ac9afdef",
+      "path": "os/tests/test_owner_update.py"
+    },
+    {
+      "sha256": "032db83c45a4e31c9f76272953278781a318a181acd6bca2d55af80dc4d98023",
       "path": "os/tests/test_owner_walk.py"
     },
     {

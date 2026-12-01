@@ -1392,8 +1392,9 @@ def walk(ps2=False, route='qualification', control=False, faults=()):
             result = json.loads((pathlib.Path(temporary) / 'tools-local-rehearsal-result.json').read_text())
         elif r28_route:
             import release28_walk
-            head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
-            stack.enter_context(patch.dict(os.environ, GITHUB_SHA=head))
+            from release29_walk import TOOLS_V5_COMMIT
+            # The R28 fixture compares against its published payload after the active pin moves.
+            stack.enter_context(patch.dict(os.environ, GITHUB_SHA=TOOLS_V5_COMMIT))
             stack.enter_context(patch.object(vm.td, 'WORK', pathlib.Path(temporary)))
             stack.enter_context(patch.object(release28_walk, 'CONTROL_RIDES', control))
             local = Release28Local(typed, media, 'abcdefghijklmnopqrstuvwx', pathlib.Path(temporary))

@@ -908,13 +908,14 @@ class OwnerPathTest(unittest.TestCase):
     def test_historical_results_cannot_be_read_as_current_release_qualification(self):
         text = documents()['INSTALL-STATUS.md']
         current = json.loads((ROOT/'os/manifest/release.json').read_text())['reference']
+        laptop = json.loads((ROOT/'os/manifest/releases/28.json').read_text())['reference']
         historical = json.loads((ROOT/'os/manifest/ci/11n/b-1/release.json').read_text())['reference']
         self.assertNotEqual(current, historical)
         self.assertIn('**R06 (historical):** `' + historical + '`', text)
         earlier = json.loads((ROOT/'os/manifest/releases/13.json').read_text())['reference']
         previous = json.loads((ROOT/'os/manifest/releases/27.json').read_text())['reference']
         self.assertIn('**R27 (previous):** `' + previous + '`', text)
-        self.assertIn('**R28 (on the laptop):** `' + current + '`', text)
+        self.assertIn('**R28 (on the laptop):** `' + laptop + '`', text)
         announced, = [line for line in text.splitlines() if line.startswith('- **R28 ')]
         self.assertTrue(announced.endswith('Published privately on 2026-11-19 and rehearsed in the VM on 2026-11-21 (signed-update row below). '
                                            'The laptop runs it since 2026-11-21, reached through the step 8 update route, '
