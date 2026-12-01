@@ -764,8 +764,16 @@ class GatesTest(unittest.TestCase):
                         unexplained_count=0, problems=[], base_ancestry_verified=True)
 
     def setUp(self):
-        ledger = gates.LEDGER.read_bytes()
-        self.addCleanup(lambda: self.assertEqual(gates.LEDGER.read_bytes(), ledger, 'the checkout ledger changed'))
+        checkout_ledger = gates.LEDGER
+        checkout_bytes = checkout_ledger.read_bytes()
+        self.addCleanup(lambda: self.assertEqual(checkout_ledger.read_bytes(), checkout_bytes, 'the checkout ledger changed'))
+        # These fixtures publish a new shipment. A checkout can already hold the same build from an earlier commit.
+        folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory(prefix='r29-gate-ledger-')))
+        ledger = folder / 'builds.json'
+        initial = b'{"format":1,"builds":[]}\n'
+        ledger.write_bytes(initial)
+        self.addCleanup(lambda: self.assertEqual(ledger.read_bytes(), initial, 'the fixture ledger changed'))
+        self.enterContext(patch.object(gates, 'LEDGER', ledger))
         # A local worktree with unrelated edits still exercises the real trees; the checkout check has its own case.
         self.enterContext(patch.object(gates, 'checkout_changes', return_value=[]))
 

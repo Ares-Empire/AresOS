@@ -41,7 +41,8 @@
     "331 step 6 cut slice A: bind the B333 and B343 helper checks and refresh the R29 host walk.",
     "331 step 7: wire the R29 dry-run and release jobs.",
     "331 step 7c: B367 tool mirror port",
-    "331 publish retry: one spare publish in the ledger (publish-29 1 -> 2) after attempt 1 stopped on Maven Central 429 before publishing"
+    "331 publish retry: one spare publish in the ledger (publish-29 1 -> 2) after attempt 1 stopped on Maven Central 429 before publishing",
+    "331 step 9 records the published R29 image and Chrome shipment."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
