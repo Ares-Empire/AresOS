@@ -20,23 +20,34 @@
     "334a adds the hosted bench dispatch and release exclusions in os-image.yml and check-build.sh. Keep these in the next source rebind.",
     "334a review round 1 tightens bench mode exclusions and checks the dispatched release ledger before image work.",
     "334a review round 2 makes the four release isolation checks fail closed on every CI and bench path.",
+    "B321 records the merged OS image workflow, Deskflow owner VM inventory and sharing polkit review",
     "361 (the helper for the session) changes aresos-desktop; its new checkout bytes wait here for the next rehearsal (R30).",
     "365 (the native home with a black picture) changes aresos-desktop again on top of 361; its checkout bytes wait here for the next rehearsal (R30).",
     "367: the signed tool cache",
     "367: review 1 fixes",
+    "B321 merges main after 367 (the signed tool cache): both sides' check_build options kept (resolve-deskflow-stable, deskflow, toolchain-cache); os-image.yml's waiting bytes recomputed from the merged checkout.",
     "366 step 1: Super's route and the recovery key's kill",
     "366 step 2b: the beat's end and notices",
-    "366 step 5: the VM's Super check and the recovery key's wait"
+    "366 step 5: the VM's Super check and the recovery key's wait",
+    "B321 merges main after 366 (search outside): the recovery key keeps 366's scope kill first, then 321's portal release and recovery terminal, then the cover; both sides' notes kept."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "4a776738913734a8198560baff19fe026a5d5fa1c0b5f29398056d31483ff08e",
+      "sha256": "86eca70d283d13bfac7593daf041d8a4ed531463dbbad31af798dc12c7a26ca6",
       "path": ".github/workflows/os-image.yml"
     },
     {
       "sha256": "7c16d84fcfb08033da8119c2bb97d272b6cef35efdcafe843dc72e6148823de8",
       "path": "os/ci/control/release_checks.py"
+    },
+    {
+      "sha256": "32b231fa99a40941f9f1804fb55be4ae51e26681a43f98865aace812a24f17f4",
+      "path": "os/ci/owner_vm.py"
+    },
+    {
+      "sha256": "e70a25146dd9d38bd646afca15ed34c663bdb181451a3c20dff195eea0d3707d",
+      "path": "os/ci/polkit-review.json"
     },
     {
       "sha256": "873a08321e9709d278bdd28c2858f857ea9b0f8ff4509c39fb297681ab839ae3",
@@ -63,7 +74,7 @@
       "path": "os/tests/test_owner_path.py"
     },
     {
-      "sha256": "ebe736a65ba06f29bc049e87b4a78455a8a9a3decd5f9c07a34a00e2df1ce118",
+      "sha256": "04c00b5e661c78f4fe2f06152ea8eebbba42cb8918fb155563a63a77b07f5cdc",
       "path": "os/tests/test_owner_walk.py"
     }
   ],
