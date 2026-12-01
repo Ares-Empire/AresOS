@@ -44,13 +44,22 @@
     "331 publish retry: one spare publish in the ledger (publish-29 1 -> 2) after attempt 1 stopped on Maven Central 429 before publishing",
     "331 step 9 records the published R29 image and Chrome shipment.",
     "331 step 10a generates the exact R29 candidate tools payload.",
-    "331 step 10a scopes the hash manifest check to preserve the signed R29 record."
+    "331 step 10a scopes the hash manifest check to preserve the signed R29 record.",
+    "331 step 10b binds the R29 candidate guides and exact route checks."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
       "sha256": "8835dcab5183ee56d709cdf491df7417e300ca2bf1f2b5b661bc4600001f3718",
       "path": ".github/workflows/os-image.yml"
+    },
+    {
+      "sha256": "7e0f02b148922669c17911a0e5beb79f5381c81f3a2f03e94a7cbbef48ab0c35",
+      "path": "docs/EMERGENCY.md"
+    },
+    {
+      "sha256": "3a3520390d9bf92b9ceb8bccf51491c2e0fa329d56ddfa8c7694aba77c55a85a",
+      "path": "docs/INSTALL.md"
     },
     {
       "sha256": "7c16d84fcfb08033da8119c2bb97d272b6cef35efdcafe843dc72e6148823de8",
@@ -157,11 +166,11 @@
       "path": "os/tests/test_ci_step_environment.py"
     },
     {
-      "sha256": "c22f1c17c287b170667b77c19ece2e4dbd983f1c77d025fc42df60d6aa1a3740",
+      "sha256": "a2397f5c0032c8a0651b98768ced1cc9f3703cae43ba4c20b6dc152174104aa7",
       "path": "os/tests/test_owner_equality.py"
     },
     {
-      "sha256": "0e8612a87ccbabe1d8a09a654c56da5c2a71d814da6cc06937cf4826809eca96",
+      "sha256": "7b9e9434711c50f6ce0dbe3483a820bdd3d085f8d1e96f7d3bd9e0dbef49b764",
       "path": "os/tests/test_owner_path.py"
     },
     {

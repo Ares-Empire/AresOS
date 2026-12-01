@@ -211,11 +211,19 @@
       "path": "control/chrome/packaging/update.xml"
     },
     {
-      "sha256": "f5da3b5d5fa306e4f83f0393558bcb96745f2da07608aedaa16776daa38f2c75",
+      "sha256": "7e0f02b148922669c17911a0e5beb79f5381c81f3a2f03e94a7cbbef48ab0c35",
       "path": "docs/EMERGENCY.md"
     },
     {
-      "sha256": "301dbd44aa978fe931618c7b320da69c8cd5476b3d015c0dc0d7b96aa693aab4",
+      "sha256": "2384f90475351af236ac8c7054bca878aa4f8d47fa7a76f9497c6e8b990ad4ef",
+      "path": "docs/INSTALL-PROCEDURES.md"
+    },
+    {
+      "sha256": "4226d505dea95982c1fd907cca6e9a44e7c0e3d92008d536c090512b7a628883",
+      "path": "docs/INSTALL-REFERENCE.md"
+    },
+    {
+      "sha256": "3a3520390d9bf92b9ceb8bccf51491c2e0fa329d56ddfa8c7694aba77c55a85a",
       "path": "docs/INSTALL.md"
     },
     {
@@ -375,7 +383,7 @@
       "path": "os/ci/release29_probes.py"
     },
     {
-      "sha256": "aa23f279f430679590763ec5e700056eaa6aa46c787c4166ec972c8b690ab6d1",
+      "sha256": "d0e7fe53bf75825e8c0b97367beb2807c625c88559269622ecc966b23abe419e",
       "path": "os/ci/release29_walk.py"
     },
     {
@@ -1207,7 +1215,7 @@
       "path": "os/tests/test_owner_entry.py"
     },
     {
-      "sha256": "c22f1c17c287b170667b77c19ece2e4dbd983f1c77d025fc42df60d6aa1a3740",
+      "sha256": "a2397f5c0032c8a0651b98768ced1cc9f3703cae43ba4c20b6dc152174104aa7",
       "path": "os/tests/test_owner_equality.py"
     },
     {
@@ -1251,7 +1259,7 @@
       "path": "os/tests/test_owner_media.py"
     },
     {
-      "sha256": "0e8612a87ccbabe1d8a09a654c56da5c2a71d814da6cc06937cf4826809eca96",
+      "sha256": "7b9e9434711c50f6ce0dbe3483a820bdd3d085f8d1e96f7d3bd9e0dbef49b764",
       "path": "os/tests/test_owner_path.py"
     },
     {
@@ -1335,7 +1343,7 @@
       "path": "os/tests/test_release28_rehearsal.py"
     },
     {
-      "sha256": "df6380463f2bd706b79c0c5c179947baecf8f38db52f47dd837b85808454fcd4",
+      "sha256": "624d7be4d543bd781c3b734c73f3e2db15f2913be4daaf146d63a7489fd696be",
       "path": "os/tests/test_release29_rehearsal.py"
     },
     {
