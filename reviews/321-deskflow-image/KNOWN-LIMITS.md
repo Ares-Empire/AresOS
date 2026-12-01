@@ -220,11 +220,40 @@ entry there is the record of how it was.
 - After Off closes a live session, Deskflow can retry once before it exits. In a fresh login this refusal can
   open the once-per-login sharing dialog and take focus. The keyboard and pointer are local and sharing is Off.
 - **A Deskflow launch can overlap the frozen-backend release.** Release reads one snapshot of the process
-  record. If a replacement is published after that read, release may stop the prior processes and drop the
-  frozen backend's grab while the new, recorded core is starting. That core can reconnect while sharing is
-  On. The same timing gap exists when release reads a guard-only record just before the guard registers and
-  starts its core. Switching sharing Off blocks either core from arming.
-  [Emergency release](../../os/input-portal/src/release.rs#L119-L163)
+  record about two seconds after the chord. Four paths can leave a core running.
+
+  1. Release reads the old record and a takeover starts a replacement before release kills the backend.
+     When release stops the old guard itself, the gap is at most about 200 ms.
+  2. Release reads a guard-only record, then kills the guard after it registers the core and sends the start
+     token. The measured guard-only window was 9–16 ms with an existing pairing. First pairing can take longer.
+  3. Release reads both lines while the recorded core is still the `deskflow-start` shell. The shell fails
+     release's executable check and can still exec the core if the guard sent the start token. The measured
+     record-to-exec window was 0.19–0.25 ms.
+  4. The pinned backend exits on its own during the two-second wait. Release skips Deskflow cleanup. This can
+     happen if the backend crashes, labwc dies, or sharing goes Off. Off already blocks re-arming.
+
+  The first three paths require a launch to hit one of the short windows around the record read while the
+  backend is frozen. In practice that takes a program running as the same user, or the owner opening Deskflow
+  from the hub within about two seconds of a chord pressed while the owner still has local input. A takeover
+  already waiting on a slow core could also coincide with capture and a freeze. With sharing On, a surviving
+  core can re-arm a fresh backend. An emergency kill leaves the cursor on the barrier strip, so a re-armed
+  barrier mapped under the cursor might capture again without pointer motion. The surviving core is always
+  recorded. The next release can reach it, and the next launch's takeover can stop it if its guard has exited.
+  The chords, the recovery terminal and switching sharing Off still work. Keys and clipboard stay within the
+  verified peer connection. [Verification, claim A](../321b-deskflow-guard/VERIFY-1.md#claim-a-frozen-backend-release-can-overlap-a-deskflow-launch)
+- **Same-user changes to the lock or record.** A program running as the same user can delete the launch lock
+  while the guard holds it, which can let another launch take over the live guard's core. It can also write a
+  forged record that makes takeover stop a different process belonging to the owner, or lose track of the old
+  core. Programs running as the same user are outside the trust model.
+- **Another session can keep a failed takeover's record.** A second login, such as SSH, keeps the user's runtime
+  directory alive after the desktop logs out. If a takeover refuses because of a bad record, logging out and in
+  again clears it only after the last session ends.
+- **The `aresos-deskflow-*` runtime names are reserved.** When takeover finds a previous record, it removes
+  real directories with that prefix owned by the user. Other programs that use those names can lose their files.
+- **Takeover identifies the core by PID, start time and user.** A reused PID could name the wrong process only
+  if it returned for the same user within the same 10 ms start-time tick. With cyclic allocation and
+  `pid_max` set to 4194304, the PID cannot cycle back within one tick on this system. A pidfs inode could add a
+  stronger identity later. [Verification, claim C](../321b-deskflow-guard/VERIFY-1.md#claim-c-start-time-is-not-a-unique-process-identity)
 - Hosted dispatch 14 passed the full daily-use gate and both reboot checks. The physical display, keyboard
   and Mac rehearsal remains for the owner. See `PROGRESS.md` under “CI dispatches” and “Laptop test for the owner”.
 - **The emergency release trusts a record the owner's own programs can change.** When `--release` has to kill a
