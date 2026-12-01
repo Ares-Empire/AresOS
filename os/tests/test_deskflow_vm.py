@@ -70,10 +70,10 @@ class DeskflowVMTest(unittest.TestCase):
                     actions.guarded_processes()
 
     def test_takeover_samples_old_core_before_hub_and_requires_its_exit(self):
-        for alive_before_hub, exited_after_hub in ((True, True), (False, True), (True, False)):
-            with self.subTest(alive_before_hub=alive_before_hub, exited_after_hub=exited_after_hub):
+        for alive_before_hub in (True, False):
+            with self.subTest(alive_before_hub=alive_before_hub):
                 pidfd = 10
-                ready = [[], [] if alive_before_hub else [pidfd], [pidfd] if exited_after_hub else []]
+                ready = [[], [] if alive_before_hub else [pidfd], [pidfd]]
                 poll = Mock(side_effect=[(fds, [], []) for fds in ready])
                 os_api = Mock(wraps=actions.os)
                 os_api.pidfd_open.return_value = pidfd
@@ -81,7 +81,7 @@ class DeskflowVMTest(unittest.TestCase):
                 with (
                     patch.object(actions, 'daily_state', {'processes': {}}) as state,
                     patch.object(actions, 'guarded_processes', side_effect=[(42, 43), (44, 45)]),
-                    patch.object(actions, 'backend_session', return_value=True),
+                    patch.object(actions, 'backend_session', return_value='/session/old'),
                     patch.object(actions, 'stop_pid'),
                     patch.object(actions, 'os', os_api),
                     patch.object(actions, 'select', Mock(select=poll)),
@@ -90,19 +90,81 @@ class DeskflowVMTest(unittest.TestCase):
                 ):
                     killed = actions.daily_server({'op': 'kill-guard'})
                     self.assertTrue(killed['core_outlived_guard'])
+                    self.assertEqual(killed['session'], '/session/old')
                     os_api.pidfd_open.assert_called_once_with(43)
                     hub = actions.daily_server({'op': 'hub'})
                     self.assertEqual(hub['old_core_alive_before_hub'], alive_before_hub)
                     os_api.close.assert_not_called()
-                    if exited_after_hub:
-                        self.assertEqual(actions.daily_server({'op': 'recorded-pair'}),
-                                         {'returncode': 0, 'guard': 44, 'core': 45})
-                    else:
-                        with self.assertRaisesRegex(AssertionError, 'the old core survived the hub relaunch'):
-                            actions.daily_server({'op': 'recorded-pair'})
-                    self.assertEqual(poll.call_args_list, [call([pidfd], [], [], 0)] * 3)
+                    actions.daily_server({'op': 'wait-takeover'})
+                    self.assertEqual(poll.call_args_list, [call([pidfd], [], [], 0)] * 2 + [call([pidfd], [], [], 15)])
                     self.assertNotIn('takeover_core_fd', state)
                     os_api.close.assert_called_once_with(pidfd)
+                    self.assertEqual(actions.daily_server({'op': 'recorded-pair'}),
+                                     {'returncode': 0, 'guard': 44, 'core': 45})
+
+    def test_takeover_timeout_includes_filtered_hub_probe_tail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            refusal = 'Could not start Deskflow. The earlier Deskflow process record is invalid.'
+            (root / 'server.log').write_text('old output\n' + '\n' * 24 + 'DEBUG keycode=15\naresosclip321\n'
+                                             f'{refusal}\n')
+            state = {'root': root, 'processes': {}, 'takeover_core_fd': 10}
+            with (patch.object(actions, 'daily_state', state),
+                  patch.object(actions.select, 'select', return_value=([], [], [])) as poll,
+                  patch.object(actions.os, 'close') as close):
+                with self.assertRaisesRegex(TimeoutError, 'the old core survived the hub relaunch') as timeout:
+                    actions.daily_server({'op': 'wait-takeover'})
+                tail = actions.daily_server({'op': 'takeover-log'})['server_log_tail']
+                self.assertIn(refusal, tail)
+                self.assertIn(tail, str(timeout.exception))
+                for hidden in ('old output', 'keycode=15', 'aresosclip321'):
+                    self.assertNotIn(hidden, tail)
+                    self.assertNotIn(hidden, str(timeout.exception))
+                poll.assert_called_once_with([10], [], [], 15)
+                close.assert_called_once_with(10)
+                self.assertNotIn('takeover_core_fd', state)
+
+    def test_daily_takeover_waits_before_arming_and_requires_the_old_core_in_guard_output(self):
+        line = 'aresos-deskflow: stopped an earlier Deskflow server (pid 43) left by a guard that ended'
+        for tail in (line + '\nDeskflow is running', line.replace('(pid 43)', '(pid 430)'), ''):
+            with self.subTest(tail=tail):
+                checks = daily.Checks(None, None)
+                results = [dict(guard=42, core=43, core_outlived_guard=True, session='/session/old'),
+                           dict(old_core_alive_before_hub=True), {}, dict(pid=45), dict(guard=44, core=45),
+                           dict(server_log_tail=tail)]
+                with (patch.object(checks, 'server', side_effect=results) as server,
+                      patch.object(checks, 'peer'), patch.object(checks, 'check') as check):
+                    if line in tail.splitlines():
+                        checks.takeover()
+                        self.assertEqual(check.call_args.kwargs,
+                                         dict(guard=44, core=45, core_outlived_guard=True,
+                                              old_core_alive_before_hub=True, takeover_line=line))
+                    else:
+                        with self.assertRaisesRegex(AssertionError, 'missing takeover message for old core 43'):
+                            checks.takeover()
+                        self.assertEqual(check.call_count, 1)
+                    self.assertEqual(server.call_args_list, [
+                        call('kill-guard'), call('hub'), call('wait-takeover'),
+                        call('armed', previous_session='/session/old'), call('recorded-pair'), call('takeover-log'),
+                    ])
+
+    def test_daily_takeover_keeps_the_hub_log_when_armed_or_recorded_pair_fails(self):
+        for op in ('armed', 'recorded-pair'):
+            with self.subTest(op=op):
+                checks = daily.Checks(None, None)
+                error = vm.GuestFailure(f'{op} failed')
+                tail = 'Deskflow startup output'
+                results = [dict(session='/session/old'), {}, {}]
+                if op == 'recorded-pair':
+                    results.append(dict(pid=45))
+                results.extend((error, dict(server_log_tail=tail)))
+                with (patch.object(checks, 'server', side_effect=results) as server,
+                      patch.object(checks, 'peer'), patch.object(checks, 'check')):
+                    with self.assertRaisesRegex(AssertionError, f'{op} failed') as failure:
+                        checks.takeover()
+                    self.assertIs(failure.exception.__cause__, error)
+                    self.assertIn(tail, str(failure.exception))
+                    server.assert_called_with('takeover-log')
 
     def test_daily_diagnostics_keep_only_current_server_and_redact_session_tail(self):
         log = 'old line\n' * 40 + (
@@ -553,6 +615,13 @@ class DeskflowSessionTest(unittest.TestCase):
             self.assertEqual(result['session'], self.LIVE)
             self.assertIsNone(result['leftover'])
             self.assertIsNone(result['clipboard_retried'])
+
+            old_path = self.LIVE + '0'
+            status.side_effect = [self.STATUS[0].replace(self.LIVE, old_path), self.STATUS[0]]
+            with patch.object(actions.time, 'sleep'):
+                result = actions.daily_server(dict(request, previous_session=old_path))
+            self.assertEqual(result['session'], self.LIVE)
+            status.side_effect = None
 
             status.return_value = '\n'.join(self.STATUS[::-1])
             log.return_value = self.LOG

@@ -770,6 +770,11 @@ def probe_log(name):
     return path.read_text(errors='replace') if path.exists() else ''
 
 
+def takeover_log_tail():
+    lines = probe_log('server').splitlines()
+    return '\n'.join(line for line in lines[-24:] if not LOG_DATA.search(line))
+
+
 def portal_events():
     lines = probe_log('portal-profile').splitlines()
     return {event: sum(line.endswith('\t' + event) or line.endswith(' ' + event) for line in lines)
@@ -855,7 +860,14 @@ def daily_server(request):
                  'server and guarded profile stopped')
         wait_for(lambda: status() == 'no sessions', 'portal session closed after server stop')
     elif action == 'armed':
-        path, leftover = wait_for(backend_session_inventory, 'one armed Deskflow session')
+        previous_session = request.get('previous_session')
+
+        def armed_inventory():
+            match = backend_session_inventory()
+            # The old session can still be closing after its core's pidfd turns readable.
+            return match if match and match[0] != previous_session else None
+
+        path, leftover = wait_for(armed_inventory, 'one armed Deskflow session')
         assert session_clipboard_grants(session_log())[path] == {'true'}, (
             f'armed Deskflow session lacks a confirmed clipboard grant: {path}')
         pid, = core_pids()
@@ -887,7 +899,8 @@ def daily_server(request):
     elif action == 'frontend':
         return dict(returncode=0, owner=current_owner(FRONTEND))
     elif action == 'kill-guard':
-        assert backend_session(), 'Deskflow was not armed before killing its guard'
+        path = backend_session()
+        assert path, 'Deskflow was not armed before killing its guard'
         guard, core = guarded_processes()
         pidfd = os.pidfd_open(core)
         try:
@@ -901,15 +914,21 @@ def daily_server(request):
             os.close(pidfd)
             raise
         daily_state['takeover_core_fd'] = pidfd
-        return dict(returncode=0, guard=guard, core=core, core_outlived_guard=outlived)
-    elif action == 'recorded-pair':
+        return dict(returncode=0, guard=guard, core=core, core_outlived_guard=outlived, session=path)
+    elif action == 'wait-takeover':
         pidfd = daily_state.pop('takeover_core_fd')
         try:
-            assert select.select([pidfd], [], [], 0)[0], 'the old core survived the hub relaunch'
-            guard, core = guarded_processes()
+            # Allow for the hub to start the guard and for its two 2 s waits after TERM and KILL.
+            if not select.select([pidfd], [], [], 15)[0]:
+                raise TimeoutError(f'the old core survived the hub relaunch\nHub server.log tail:\n'
+                                   f'{takeover_log_tail()[-1200:]}')
         finally:
             os.close(pidfd)
+    elif action == 'recorded-pair':
+        guard, core = guarded_processes()
         return dict(returncode=0, guard=guard, core=core)
+    elif action == 'takeover-log':
+        return dict(returncode=0, server_log_tail=takeover_log_tail())
     elif action == 'freeze':
         pid = backend_pid(backend_owner())
         daily_state['frozen'] = pid
