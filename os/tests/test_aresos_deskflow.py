@@ -11,19 +11,25 @@ import io
 import os
 from pathlib import Path
 import runpy
+import select
 import signal
 import stat
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
+QT_MISSING = None
 try:
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QMessageBox
-except ImportError as error:
-    # The hosted regression job (checks_only) has no Qt for Python; the image, the laptop and local Fedora runs do.
-    raise unittest.SkipTest(f'the Deskflow window tests need PySide6 ({error})') from error
+except ModuleNotFoundError as error:
+    if error.name != 'PySide6' and not (error.name or '').startswith('PySide6.'):
+        raise
+    QT_MISSING = error.name
 
 CONFIG = Path(__file__).resolve().parents[1] / 'config'
 LAUNCHER = CONFIG / 'usr/libexec/aresos-deskflow'
@@ -33,9 +39,21 @@ STRANGER = 'CD' * 32
 OLD = 'v2:sha256:' + 'ef' * 32
 
 CORE = r'''#!/usr/bin/python3 -I
-import json, os, socket, sys, time
+import json, os, signal, socket, sys, time
 from pathlib import Path
 plan = json.loads(Path(os.environ['STANDIN_PLAN']).read_text())
+previous_alive = None
+if 'previous_core' in plan:
+    pid, start = plan['previous_core'].split()
+    try:
+        fields = Path(f'/proc/{pid}/stat').read_bytes().rpartition(b') ')[2].split()
+        previous_alive = fields[19] == start.encode() and fields[0] not in (b'Z', b'X')
+    except FileNotFoundError:
+        previous_alive = False
+if plan.get('ignore_term'):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if 'started' in plan:
+    Path(plan['started']).touch()
 profile = Path(os.environ['XDG_CONFIG_HOME']) / 'Deskflow'
 trusted = profile / 'tls/trusted-clients'
 state_home = Path(os.environ.get('XDG_STATE_HOME') or Path(os.environ['HOME']) / '.local/state')
@@ -45,7 +63,7 @@ state_file = state_home / 'Deskflow.state'
 state_existed = state_file.exists()
 state_file.write_text('[server]\nxdpClipboardRetried=true\n')
 report = {'argv': sys.argv[1:], 'tmpdir': os.environ['TMPDIR'], 'config': os.environ['XDG_CONFIG_HOME'],
-          'state_dir_existed': state_dir_existed,
+          'state_dir_existed': state_dir_existed, 'previous_core_alive_at_start': previous_alive,
           'state_home': str(state_home), 'state_existed': state_existed,
           'state_mode': state_home.stat().st_mode & 0o777, 'state_uid': state_home.stat().st_uid,
           'platform': os.environ.get('QT_QPA_PLATFORM'), 'display': os.environ.get('DISPLAY'),
@@ -90,7 +108,7 @@ report['trust_at_end'] = trusted.read_text() if trusted.exists() else None
 Path(os.environ['STANDIN_REPORT']).write_text(json.dumps(report))
 '''
 
-class PairingTest(unittest.TestCase):
+class GuardTestCase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -106,7 +124,6 @@ class PairingTest(unittest.TestCase):
         self.core.write_text(CORE)
         self.core.chmod(0o755)
         self.plan, self.report = self.root / 'plan.json', self.root / 'report.json'
-        self.asked = []
         self.launcher = runpy.run_path(str(LAUNCHER))
         self.enterContext(patch.dict(os.environ, {
             'HOME': str(self.root), 'XDG_STATE_HOME': '',
@@ -114,9 +131,16 @@ class PairingTest(unittest.TestCase):
             'STANDIN_PLAN': str(self.plan), 'STANDIN_REPORT': str(self.report),
             'XDG_CACHE_HOME': str(self.root / 'cache'), 'XDG_DATA_HOME': str(self.root / 'data'),
             'QT_QPA_PLATFORM': 'offscreen', 'DISPLAY': ':9'}))
-        self.app = QApplication.instance() or QApplication([])
         previous = signal.getsignal(signal.SIGTERM)
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
+
+
+@unittest.skipUnless(QT_MISSING is None, f'Deskflow tests need {QT_MISSING}')
+class PairingTest(GuardTestCase):
+    def setUp(self):
+        super().setUp()
+        self.asked = []
+        self.app = QApplication.instance() or QApplication([])
 
     def launch(self, argv=(), peers=(), accept=(), reject=(), wait_for_trust=False, accept_within=10.0):
         self.plan.write_text(json.dumps(dict(peers=list(peers), wait_for_trust=wait_for_trust,
@@ -288,6 +312,169 @@ class PairingTest(unittest.TestCase):
         self.launcher['relay_core_output'](source, output)
         self.assertEqual(output.getvalue(), b'[2026-11-22T12:00:00] INFO: switch from "laptop" to "mac"\n'
                                            b'INFO: accepted secure socket\nINFO: jump from "mac" to "laptop"\n')
+
+
+@unittest.skipUnless(QT_MISSING is None, f'Deskflow tests need {QT_MISSING}')
+class TakeoverTest(GuardTestCase):
+    def setUp(self):
+        super().setUp()
+        (self.source / 'tls').mkdir()
+        (self.source / 'tls/trusted-clients').write_text(OLD + '\n')
+        self.record = self.runtime / 'aresos-deskflow.pid'
+        self.started = self.root / 'core-started'
+
+    def write_record(self, contents):
+        self.launcher['write_private'](self.record, contents)
+
+    def identity(self, pid):
+        return self.launcher['process_identity'](pid)
+
+    def launch(self, **plan):
+        self.plan.write_text(json.dumps(dict(peers=[], wait_for_trust=False, accept_within=0.1,
+                                             started=str(self.started), **plan)))
+        return self.launcher['main']([], core=str(self.core), sharing_on=lambda: True)
+
+    def stop_child(self, process):
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=5)
+
+    def stop_orphan(self, pidfd):
+        if not select.select([pidfd], [], [], 0)[0]:
+            try:
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.assertTrue(select.select([pidfd], [], [], 5)[0], 'the test core did not exit')
+
+    def orphan_core(self, *, ignore_term=False):
+        self.plan.write_text(json.dumps(dict(peers=[], wait_for_trust=False, accept_within=60,
+                                             ignore_term=ignore_term)))
+        guard = subprocess.Popen(
+            [sys.executable, '-I', '-c', 'import runpy, sys; sys.exit(runpy.run_path(sys.argv[1])'
+             '["main"]([], core=sys.argv[2], sharing_on=lambda: True))', str(LAUNCHER), str(self.core)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.stop_child, guard)
+        deadline = time.monotonic() + 5
+        while guard.poll() is None and time.monotonic() < deadline:
+            if list(self.runtime.glob('aresos-deskflow-*/deskflow-core')):
+                break
+            time.sleep(0.01)
+        else:
+            self.fail(f'the first core did not open its socket (guard exit {guard.poll()})')
+
+        launcher, core = self.record.read_text().splitlines(keepends=True)
+        self.assertEqual(launcher, self.identity(guard.pid))
+        pidfd = os.pidfd_open(int(core.split()[0]))
+        self.addCleanup(os.close, pidfd)
+        self.addCleanup(self.stop_orphan, pidfd)
+        guard.kill()
+        self.assertEqual(guard.wait(timeout=5), -signal.SIGKILL)
+        self.assertFalse(select.select([pidfd], [], [], 0)[0], 'the core must outlive the killed guard')
+        return core, pidfd
+
+    def test_dead_guard_core_ends_before_next_core_starts(self):
+        first, pidfd = self.orphan_core(ignore_term=True)
+        self.assertEqual(self.launch(previous_core=first), 0)
+        report = json.loads(self.report.read_text())
+        self.assertFalse(report['previous_core_alive_at_start'], 'the second core started while the first ran')
+        self.assertTrue(select.select([pidfd], [], [], 0)[0])
+        self.assertEqual(report['processes'], report['actual_processes'])
+        self.assertEqual(report['processes'][0], os.getpid())
+        self.assertNotEqual(report['processes'][1], int(first.split()[0]))
+        self.assertFalse(self.record.exists())
+
+    def test_ended_core_and_reused_pid_allow_launch_without_signalling(self):
+        other = subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(60)'])
+        self.addCleanup(self.stop_child, other)
+        pid, start = self.identity(other.pid).split()
+        with patch.object(signal, 'pidfd_send_signal') as send:
+            # A matching live line 1 is ignored even while the lock is free.
+            self.write_record(self.identity(other.pid) + f'{pid} {int(start) - 1}\n')
+            self.assertEqual(self.launch(), 0)
+            self.assertIsNone(other.poll())
+            self.stop_child(other)
+            self.write_record(self.identity(os.getpid()) + f'{pid} {start}\n')
+            self.assertEqual(self.launch(), 0)
+            send.assert_not_called()
+
+    def test_non_private_or_malformed_record_refuses_launch(self):
+        line = self.identity(os.getpid())
+        for kind, body, mode in (
+            ('symlink', line, 0o600),
+            ('public', line, 0o644),
+            ('too long', f'{"1" * 128} 1\n', 0o600),
+            ('three lines', line * 3, 0o600),
+            ('not numbers', 'pid start\n', 0o600),
+            ('empty', '', 0o600),
+            ('bad second line', line + '1 2 3\n', 0o600),
+        ):
+            with self.subTest(kind=kind):
+                target = self.root / 'symlink-target' if kind == 'symlink' else self.record
+                target.write_text(body)
+                target.chmod(mode)
+                if kind == 'symlink':
+                    self.record.symlink_to(target)
+                before = self.record.lstat()
+                try:
+                    with self.assertRaises((OSError, ValueError)):
+                        self.launch()
+                    self.assertFalse(self.started.exists())
+                    self.assertEqual(target.read_text(), body)
+                    self.assertEqual(self.record.lstat().st_ino, before.st_ino)
+                    self.assertEqual(self.record.lstat().st_mode, before.st_mode)
+                    if kind == 'symlink':
+                        self.assertEqual(self.record.readlink(), target)
+                finally:
+                    self.record.unlink(missing_ok=True)
+
+    def test_live_core_after_both_signals_refuses_launch(self):
+        self.orphan_core()
+        before = self.record.read_bytes()
+        with patch.object(signal, 'pidfd_send_signal') as send:
+            with self.assertRaisesRegex(OSError, 'could not be stopped'):
+                self.launch()
+        self.assertEqual([call.args[1] for call in send.call_args_list], [signal.SIGTERM, signal.SIGKILL])
+        self.assertFalse(self.started.exists())
+        self.assertEqual(self.record.read_bytes(), before)
+
+    def test_exit_leaves_a_replacement_record(self):
+        replacement = '1 1\n2 2\n'
+        serve = self.launcher['serve']
+
+        def replace_before_exit(*args):
+            code = serve(*args)
+            self.assertEqual(len(self.record.read_text().splitlines()), 2)
+            self.write_record(replacement)
+            return code
+
+        with patch.dict(serve.__globals__, serve=replace_before_exit):
+            self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.record.read_text(), replacement)
+
+    def test_takeover_cleans_leftover_profiles_without_following_symlinks(self):
+        self.orphan_core()
+        old_profile, = self.runtime.glob('aresos-deskflow-*/Deskflow')
+        unrelated = self.runtime / 'unrelated'
+        unrelated.mkdir()
+        keep = unrelated / 'keep'
+        keep.touch()
+        link = self.runtime / 'aresos-deskflow-linked'
+        link.symlink_to(unrelated, target_is_directory=True)
+        (old_profile / 'linked').symlink_to(unrelated, target_is_directory=True)
+        other = self.runtime / 'aresos-deskflow-other'
+        other.mkdir()
+        (other / 'keep').touch()
+        regular = self.runtime / 'aresos-deskflow-file'
+        regular.touch()
+
+        self.assertEqual(self.launch(), 0)
+        self.assertFalse(old_profile.parent.exists())
+        self.assertFalse(other.exists())
+        self.assertTrue(regular.is_file())
+        self.assertEqual(link.readlink(), unrelated)
+        self.assertTrue(keep.exists())
+
 
 class LoginTest(unittest.TestCase):
     def test_off_does_not_even_load_the_hub_catalogue(self):

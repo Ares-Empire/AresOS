@@ -179,18 +179,13 @@ entry there is the record of how it was.
    [Backend sender check, lines 676–746](../../os/input-portal/src/portal.rs#L676-L746) ·
    [Portal frontend close, lines 193–211](https://github.com/flatpak/xdg-desktop-portal/blob/1.22.1/src/xdp-session.c#L193-L211) ·
    [Deskflow reconnect, lines 994–1011](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/EiComputer.cpp#L994-L1011)
-4. **A dead guard can leave a second core.** If the guard dies and the owner opens Deskflow again, the next
-   launch can replace the emergency process record while the first core still runs. Emergency release still
-   ends the current capture by releasing or killing the backend, but the unrecorded core can reconnect while
-   sharing is On. Both chords remain available, Super+Ctrl+Escape opens recovery, and switching Off closes
-   every session and blocks a reconnect from arming. This is a known limit for B321's merge only. Board T679
-   requires a fix before R30 is cut. Track every core in the process record or refuse a launch while an
-   unrecorded core lives.
-   [RECURRENCE-1.md, finding 2](RECURRENCE-1.md#findings) ·
-   [Guard launch, lines 285–322](../../os/config/usr/libexec/aresos-deskflow#L285-L322) ·
-   [Emergency release, lines 142–159](../../os/input-portal/src/release.rs#L142-L159) and
-   [220–228](../../os/input-portal/src/release.rs#L220-L228) ·
-   [Deskflow reconnect, lines 994–1011](https://github.com/deskflow/deskflow/blob/v1.27.0/src/lib/platform/EiComputer.cpp#L994-L1011)
+
+## Closed in 321b
+
+- **A dead guard could leave a second core (former entry 4, T679).** The next guard holds the launch lock,
+  verifies the previous core by PID, start time and user, and waits for its exit through a pidfd before
+  publishing a replacement record. It refuses to start if the record is invalid or the previous core
+  cannot be stopped. [321b report](../321b-deskflow-guard/REPORT.md)
 
 ## Login, release and logging (step 4)
 
@@ -224,8 +219,12 @@ entry there is the record of how it was.
 - A program running as the same user can delete the once-per-login marker and open the sharing window again.
 - After Off closes a live session, Deskflow can retry once before it exits. In a fresh login this refusal can
   open the once-per-login sharing dialog and take focus. The keyboard and pointer are local and sharing is Off.
-- If the launcher exits unexpectedly, its lock is released while the Deskflow core may still be running.
-  A subsequent launch can then start a second core.
+- **A Deskflow launch can overlap the frozen-backend release.** Release reads one snapshot of the process
+  record. If a replacement is published after that read, release may stop the prior processes and drop the
+  frozen backend's grab while the new, recorded core is starting. That core can reconnect while sharing is
+  On. The same timing gap exists when release reads a guard-only record just before the guard registers and
+  starts its core. Switching sharing Off blocks either core from arming.
+  [Emergency release](../../os/input-portal/src/release.rs#L119-L163)
 - Hosted dispatch 14 passed the full daily-use gate and both reboot checks. The physical display, keyboard
   and Mac rehearsal remains for the owner. See `PROGRESS.md` under “CI dispatches” and “Laptop test for the owner”.
 - **The emergency release trusts a record the owner's own programs can change.** When `--release` has to kill a

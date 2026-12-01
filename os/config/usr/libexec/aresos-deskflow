@@ -17,6 +17,7 @@ import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,8 @@ PEER = re.compile(r'peerFingerprint=([0-9A-F]{64})')
 IPC_NAME = 'deskflow-core'
 # Deskflow 1.27 logs cursor coordinates at Info when crossing or when the active peer disconnects.
 CROSSING = re.compile(rb'(\b(?:switch|jump) from "[^"\r\n]*" to "[^"\r\n]*") at -?\d+,-?\d+')
+PROCESS_RECORD = re.compile(rb'[0-9]+ [0-9]+(?:\r?\n[0-9]+ [0-9]+)?(?:\r?\n)?')
+RECORD_LIMIT = 128
 
 
 def trust_line(hex_digest):
@@ -276,14 +279,88 @@ def relay_core_output(stream, output):
             continue
 
 
-def process_identity(pid):
+def process_start(pid):
     # Linux stat field 22, after the parenthesized comm (which can contain spaces and parentheses).
-    fields = Path(f'/proc/{pid}/stat').read_text().rpartition(') ')[2].split()
-    return f'{pid} {fields[19]}\n'
+    fields = Path(f'/proc/{pid}/stat').read_bytes().rpartition(b') ')[2].split()
+    if len(fields) <= 19:
+        raise ValueError('Could not read the Deskflow process start time.')
+    return int(fields[19])
+
+
+def process_identity(pid):
+    return f'{pid} {process_start(pid)}\n'
+
+
+def read_process_record(record):
+    try:
+        fd = os.open(record, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('The earlier Deskflow process record is not private.')
+        if info.st_size > RECORD_LIMIT:
+            raise ValueError('The earlier Deskflow process record is too large.')
+        with os.fdopen(fd, 'rb', closefd=False) as stream:
+            contents = stream.read(RECORD_LIMIT + 1)
+        if len(contents) > RECORD_LIMIT:
+            raise ValueError('The earlier Deskflow process record is too large.')
+        return contents
+    finally:
+        os.close(fd)
+
+
+def stop_recorded_core(pid, start):
+    try:
+        pidfd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return
+    try:
+        exited = select.poll()
+        exited.register(pidfd, select.POLLIN)
+        try:
+            same_process = process_start(pid) == start and Path(f'/proc/{pid}').stat().st_uid == os.getuid()
+        except (FileNotFoundError, ProcessLookupError):
+            if exited.poll(0):
+                return
+            raise
+        # A live pidfd still owns the PID, so the preceding /proc reads were of that process.
+        if not same_process or exited.poll(0):
+            return
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                signal.pidfd_send_signal(pidfd, signum)
+            except ProcessLookupError:
+                return
+            if exited.poll(2000):
+                return
+        raise OSError('An earlier Deskflow server is still running and could not be stopped. '
+                      'Log out and in again, then open Deskflow.')
+    finally:
+        os.close(pidfd)
+
+
+def take_over(record):
+    contents = read_process_record(record)
+    if contents is None:
+        return
+    processes = ([tuple(map(int, line.split())) for line in contents.splitlines()]
+                 if PROCESS_RECORD.fullmatch(contents) else [])
+    if not processes or any(not 0 < pid < 2**31 or start >= 2**64 for pid, start in processes):
+        raise ValueError('The earlier Deskflow process record is invalid. Log out and in again, then open Deskflow.')
+    # Only the core can outlive a guard that released its lock.
+    if len(processes) == 2:
+        stop_recorded_core(*processes[1])
+    with os.scandir(record.parent) as entries:
+        for entry in entries:
+            if (entry.name.startswith('aresos-deskflow-') and entry.is_dir(follow_symlinks=False)
+                    and entry.stat(follow_symlinks=False).st_uid == os.getuid()):
+                shutil.rmtree(entry.path)
 
 
 @contextmanager
-def core_start(core, env, record, launcher):
+def core_start(core, env, publish):
     # The core can ask D-Bus for a session as soon as it execs. Publish its identity first.
     # If the launcher dies before registration, the pipe closes and the child cannot exec it.
     read_fd, write_fd = os.pipe()
@@ -292,7 +369,7 @@ def core_start(core, env, record, launcher):
         with subprocess.Popen(command, env=env, stdin=reader, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT) as process:
             with gate:
-                write_private(record, launcher + process_identity(process.pid))
+                publish(process_identity(process.pid))
                 gate.write(b'start\n')
             yield process
 
@@ -314,15 +391,31 @@ def main(argv=None, core=CORE, prompt=None, openssl=OPENSSL, pairing_within=10.0
                 raise ValueError('Deskflow is already running. Turn sharing off, then on, before pairing again.')
             return 0
         record = runtime_dir / 'aresos-deskflow.pid'
+        take_over(record)
         launcher = process_identity(os.getpid())
-        write_private(record, launcher)
+        latest = None
+
+        def publish(core_identity=''):
+            nonlocal latest
+            contents = launcher + core_identity
+            write_private(record, contents)
+            latest = contents.encode()
+
+        publish()
         try:
-            return serve(argv, core, prompt, openssl, pairing_within, sharing_on, runtime_dir, record, launcher)
+            return serve(argv, core, prompt, openssl, pairing_within, sharing_on, runtime_dir, publish)
         finally:
-            record.unlink(missing_ok=True)
+            # While we hold the lock, other guarded launches cannot write between this check and unlink.
+            try:
+                current = read_process_record(record)
+            except (OSError, ValueError):
+                pass
+            else:
+                if current == latest:
+                    record.unlink(missing_ok=True)
 
 
-def serve(argv, core, prompt, openssl, pairing_within, sharing_on, runtime_dir, record, launcher):
+def serve(argv, core, prompt, openssl, pairing_within, sharing_on, runtime_dir, publish):
     config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
     source = config / 'Deskflow'
     pairing = argv == ['--enroll'] or not saved_trust(source)
@@ -340,7 +433,7 @@ def serve(argv, core, prompt, openssl, pairing_within, sharing_on, runtime_dir, 
         env = dict(os.environ, XDG_CONFIG_HOME=runtime, XDG_STATE_HOME=str(state),
                    QT_QPA_PLATFORM='wayland', XDG_SESSION_TYPE='wayland', TMPDIR=runtime)
         env.pop('DISPLAY', None)
-        with core_start(core, env, record, launcher) as process:
+        with core_start(core, env, publish) as process:
             signal.signal(signal.SIGTERM, lambda *_: process.terminate())
             finished = threading.Event()
             watcher = threading.Thread(target=watch_sharing, args=(process, finished, sharing_on, on))
