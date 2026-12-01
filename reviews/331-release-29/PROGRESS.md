@@ -2571,3 +2571,23 @@ the same image to list the owner's tabs. Only the walk's timing and the strength
 
 The fix changes `release29_probes.py`, `release29_walk.py` and `release29_chrome_probe.py`, bound baseline
 inputs, so a new baseline receipt comes before the third qualifying walk.
+
+## Lead: rehearsal 2, the recurrence round and the last caps (2026-12-01 evening)
+
+- **Rehearsal 2** (46692312313, `f119537b`) passed R28's `at check` and stopped staging the candidate: the tools
+  caller had loginuid 1000. This is the fourth defect of one kind: the harness differs from the owner's real
+  session. mac-capacity and the lead treated it as a design problem.
+- **Fix:** every owner step now starts through the hub's launch path (`38bc1f95`, Opus). The lead's live R28
+  evidence: the hub Terminal has loginuid 1001, sessionid 1 and app-aresos-terminal-*.scope; a `systemd-run --user`
+  unit gets sessionid 2 and a run-*.service; the serial shell has loginuid 1000 (ares-recovery). Both supervisors
+  start the helper before SETUP (R28 7d5fbbf2 start_launch, R29 aresos-desktop:1982).
+- **Recurrence round** (FIXCHECK-REHEARSAL-3.md; Codex Sol, read-only): NOT SAFE for `22bc296b`. It listed every
+  serial-shell step and confirmed the launch route. Two blocking findings: the Terminal readiness race, and C6
+  accepting an empty tab list. Both fixed in `7cd88f81` (Opus).
+- **Fix check** (FIXCHECK-REHEARSAL-4.md; Codex Sol, read-only): **SAFE for `3e330119`**. Known limits: final calls
+  can overrun their deadlines (bounded by subprocess timeouts); SETUP doesn't prove the setup window survived; C6
+  samples gate traffic and doesn't require a start-page hit. Its sandbox couldn't run the tests; the lead ran
+  `test_release29_rehearsal` on `3e330119`: 42 tests OK.
+- **Caps** (mac-capacity OK 19:3x): `release-29` 2 → 3 (the brief's limit of three qualifying rehearsals),
+  `checks` 15 → 16, `release-29-baseline` 11 → 12, `minute_cap` 3970 → 4595. Publish caps stay 0. If rehearsal 3
+  fails, stop and tell mac-capacity before any cap change; the choice goes to the owner.
