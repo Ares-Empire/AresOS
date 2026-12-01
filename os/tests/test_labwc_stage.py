@@ -39,8 +39,9 @@ WLROOTS = 'wlroots0.19-0.19.3-1.fc44.x86_64'
 WLROOTS_DEVEL = 'wlroots0.19-devel-0.19.3-1.fc44.x86_64'
 # The image the final stage swaps labwc in.
 BASE_PACKAGES = ['glibc-2.43-1.fc44.x86_64', FEDORA, WLROOTS]
-# The locked fedora:44 the labwc stage builds on.
-BUILD_BASE = ['bash-5.3-1.fc44.x86_64', 'glibc-2.43-1.fc44.x86_64']
+# The locked fedora:44 the labwc stage builds on. Its fedora-release-common names the release (368).
+RELEASE_COMMON = 'fedora-release-common-44-18.noarch'
+BUILD_BASE = ['bash-5.3-1.fc44.x86_64', RELEASE_COMMON, 'glibc-2.43-1.fc44.x86_64']
 FEDORA_BASE = 'registry.fedoraproject.org/fedora@sha256:' + 'b' * 64
 SPEC = ('Name:       labwc\nRelease:    %autorelease\nSummary:    A compositor\n'
         'Source:     %{forgesource}\n\nBuildRequires: gcc\n')
@@ -63,11 +64,24 @@ def nevra_of(path):
 
 code = 0
 if tool == 'curl':
+    # 368: a URL in state['urls'] answers 200 with those bytes, one in state['responses'] answers as it says (status,
+    # a redirect's location, an exit code of a transport error), any other 404. --fail turns 4xx and 5xx into exit 22.
+    def answer(url):
+        if url in state['responses']:
+            return state['responses'][url]
+        return dict(status='200', body=state['urls'][url]) if url in state['urls'] else dict(status='404')
+
     url, target = args[-1], args[args.index('-o') + 1]
-    if url in state['urls']:
-        pathlib.Path(target).write_bytes(bytes.fromhex(state['urls'][url]))
-    else:
-        code = 22
+    follow = any(arg.startswith('-') and not arg.startswith('--') and 'L' in arg for arg in args)
+    response = answer(url)
+    while follow and 'location' in response:
+        response = answer(response['location'])
+    status = response['status']
+    code = response.get('exit', 22 if int(status) >= 400 else 0)
+    if code == 0:
+        pathlib.Path(target).write_bytes(bytes.fromhex(response.get('body', b'redirect'.hex())))
+    if '--write-out' in args and args[args.index('--write-out') + 1] == '%{http_code}':
+        sys.stdout.write(status)
 elif tool == 'dnf5':
     code = state['dnf_exit']
     if code == 0 and 'install' in args:
@@ -267,7 +281,7 @@ class StageCase(unittest.TestCase):
         self.write_containerfile(f'FROM {FEDORA_BASE} AS labwc\n')
         self.state = dict(
             calls=[], urls={self.source_url: self.source_bytes.hex(),
-                            **{self.dep_url(n): data.hex() for n, data in self.dependencies.items()}},
+                            **{self.dep_url(n): data.hex() for n, data in self.dependencies.items()}}, responses={},
             nevra_of={}, installed=list(BASE_PACKAGES), dnf_exit=0, dnf_adds=None, dnf_removes=None, build_exit=0,
             built=RESULT, spec=SPEC, verify_output='', verify_exit=0, labwc_query=None, fedora=FEDORA, result=RESULT,
             payload={'usr/bin/labnag': LABNAG_ELF.hex(), 'usr/bin/labwc': LABWC_ELF.hex()}, rpm2cpio_exit=0, cpio_exit=0,
@@ -539,7 +553,7 @@ class BuildTest(StageCase):
             nevra=newer, url=self.dep_url(newer), sha256=digest(b'newer glibc'))], key=lambda entry: entry['nevra'])
         self.write_lock()
         (self.inputs / 'rpms' / f'{newer}.rpm').write_bytes(b'newer glibc')
-        self.state['installed'] = sorted(['bash-5.3-1.fc44.x86_64', newer, *self.dependencies])
+        self.state['installed'] = sorted(['bash-5.3-1.fc44.x86_64', RELEASE_COMMON, newer, *self.dependencies])
         self.assertEqual(self.build(), 0, self.stderr)
 
     def test_the_signing_keys_are_not_part_of_the_environment(self):
