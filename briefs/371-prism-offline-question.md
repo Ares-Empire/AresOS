@@ -93,9 +93,9 @@ anything against the real session, the real Prism, `~/.local/share/PrismLauncher
 - **The internet is there but Microsoft doesn't answer:** Prism still shows its window, as today.
 - **No saved name yet:** a start without the internet asks once, as today, and Prism then saves the name.
 - **No internet at all:** the home starts up to 10 s later than it could. Today it waits for a click.
-- **A `stop` during the wait is told "Nothing to stop", and the game then starts anyway.** An older defect: a stop ends no
-  Prism that has not handed the game over. The wait makes the time in which he can meet it up to 10 s longer. It is
-  left for package 7 (gate 2's council). A `logout` or a shutdown during the wait must leave no Prism.
+- **A `stop` after the wait, while Prism loads,** is told "Nothing to stop", and the game then starts. An older defect, left
+  for package 7 (gate 2's council). During the wait itself a `stop`, a `logout` or a shutdown ends the start (added after
+  the fix check; the one new field on the launch is the lead's change to "no new state").
 
 Found while building, for the lead and the reviewer to accept or send back:
 - **A Prism that fails with exit code 1 right after a wait** no longer counts as an early failure

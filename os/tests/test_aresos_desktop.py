@@ -159,6 +159,7 @@ class FakeRunner:
         self.helper_kills = []
         self.helper_alive = False
         self.prisms = []
+        self.prisms_ended = []
         self.views = []
         self.closed_views = 0
         self.processes = {}
@@ -283,6 +284,9 @@ class FakeRunner:
         self.prisms.append((command, env))
         self.events.append('prism')
         return object()
+
+    def end_prism(self, process):
+        self.prisms_ended.append(process)
 
     def start_cover(self, again):
         if self.cover_error is not None:

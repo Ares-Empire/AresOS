@@ -1545,6 +1545,16 @@ class GuardianLoopTest(base.Base):
                 continue
         return found
 
+    def test_a_stop_during_the_wait_for_the_internet_ends_the_start(self):
+        script, answer = self.wait_for_the_internet()
+        self.assertEqual(self.command('stop'), (0, 'Nothing to stop: Minecraft is not running.\n', ''))
+        self.wait(lambda: not self.mine(script), timeout=1)
+        answer.write_text('full\n')
+        time.sleep(0.5)
+        self.assertEqual(self.scripts(), [])
+        self.assertFalse((self.control / 'prism.pids').exists(), 'a Prism started after the stop')
+        self.assertEqual((self.status()['state'], self.status()['reason']), ('RECOVERY', 'quit'))
+
     def test_a_logout_during_the_wait_for_the_internet_leaves_no_prism(self):
         script, answer = self.wait_for_the_internet()
         self.assertEqual(self.command('logout'), (0, 'Logged out: Minecraft was not running.\n', ''))

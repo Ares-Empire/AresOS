@@ -345,6 +345,8 @@ class SupervisorTest(base.Base):
         sup.start()
         self.assertEqual((sup.state, sup.reason), ('SETUP', 'setup'))
         self.check_started(None, hub=False)
+        sup.request_stop('stop', lambda reply: None)  # his sign-in window is no wait
+        self.assertEqual(self.runner.prisms_ended, [])
 
     def test_automatic_and_retried_starts_wait_too_and_read_the_name_again(self):
         sup = self.supervisor(environ=self.environ)
@@ -379,9 +381,8 @@ class SupervisorTest(base.Base):
 
 
 class StopDuringTheWaitTest(guardian.SessionBase):
-    """The supervisor's own stop, logout and shutdown while the script waits. To the supervisor that is a Prism that has
-    not handed the game over yet; the wait's end is then the game's start (jvm_start). The real processes are in
-    test_aresos_guardian_loop."""
+    """The supervisor's own stop, logout and shutdown while the script waits: each ends that start. The real processes are
+    in test_aresos_guardian_loop."""
 
     def waiting(self):
         sup, _, _ = self.session(game=False)
@@ -394,22 +395,52 @@ class StopDuringTheWaitTest(guardian.SessionBase):
         self.assertEqual((ok, reply['message']),
                          (False, 'AresOS is stopping, so Minecraft is not started now.'))
 
-    def test_a_stop_is_told_that_nothing_runs_and_the_game_starts_after_the_wait(self):
-        # A known defect, older than the wait: a stop does not end a Prism that has not handed the game over. The wait
-        # only makes the time longer in which he can meet it (up to 10 s). A known limit until package 7.
-        sup, launch = self.waiting()
+    def stopped(self, sup):
         (reply,) = self.stop(sup)
         self.assertEqual((reply['ok'], reply['save'], reply['close'], reply['message']),
                          (True, 'nothing', 'none', 'Nothing to stop: Minecraft is not running.'))
         self.assertEqual((sup.state, sup.reason, sup.blocked()), ('RECOVERY', 'quit', False))
+
+    def test_a_stop_during_the_wait_ends_the_start(self):
+        sup, launch = self.waiting()
+        self.stopped(sup)
+        self.assertEqual(self.runner.prisms_ended, [launch.prism])
+        self.assertIsNone(sup.launch)
+        self.assertIsNone(json.loads(pathlib.Path(self.paths.runtime_file).read_text())['launch'])
+        for _ in range(40):  # past every deadline of the start that is gone
+            self.advance(5)
+            sup.tick()
+        self.assertEqual((sup.state, sup.reason, len(self.runner.prisms)), ('RECOVERY', 'quit', 1))
+        self.assertTrue(sup.retry()[0])
+        self.assertEqual((sup.state, len(self.runner.prisms), len(self.runner.prisms_ended)), ('STARTING', 2, 1))
+
+    def test_a_stop_after_the_wait_leaves_prism_alone_and_the_game_still_starts(self):
+        # A known defect, older than the wait: a stop does not end a Prism that has not handed the game over. A known
+        # limit until package 7.
+        sup, launch = self.waiting()
+        sup.on_prism_output(b'aresos-prism-start: no internet, starting offline\n')
+        self.stopped(sup)
+        self.assertEqual(self.runner.prisms_ended, [])
         self.run_game(sup)
         self.assertIs(sup.launch, launch)
         self.assertEqual((sup.state, len(self.runner.prisms)), ('STARTING', 1))
+
+    def test_a_restart_during_the_wait_keeps_the_start_and_a_retry_replaces_it(self):
+        sup, launch = self.waiting()
+        (reply,) = self.stop(sup, 'restart')
+        self.assertTrue(reply['ok'], reply)
+        self.assertEqual((sup.state, self.runner.prisms_ended, len(self.runner.prisms)), ('STARTING', [], 1))
+        self.assertIs(sup.launch, launch)
+        self.assertTrue(sup.retry()[0])
+        self.assertEqual((self.runner.prisms_ended, len(self.runner.prisms)), ([launch.prism], 2))
+        self.assertNotEqual(sup.launch.id, launch.id)
+        self.assertTrue(sup.launch.waiting)
 
     def test_a_logout_ends_the_session_and_no_game_starts_after_the_wait(self):
         sup, _ = self.waiting()
         replies = self.stop(sup, 'logout')
         self.assertEqual((self.runner.labwc_signals, replies, sup.blocked()), (1, [], True))
+        self.assertEqual(len(self.runner.prisms_ended), 1)
         self.refused(sup)  # the wait ended before labwc did
         sup.on_labwc_gone()
         done = self.end(sup, 'labwc ended')
@@ -425,7 +456,7 @@ class StopDuringTheWaitTest(guardian.SessionBase):
                 (reply,) = self.stop(sup, 'shutdown') if how == 'the shutdown guard' else self.end(sup)
                 self.assertEqual((reply['ok'], reply['save'], reply['close']), (True, 'nothing', 'none'))
                 self.refused(sup)
-                self.assertEqual((sup.state, len(self.runner.prisms)), ('STOPPING', 1))
+                self.assertEqual((sup.state, len(self.runner.prisms), len(self.runner.prisms_ended)), ('STOPPING', 1, 1))
 
 
 if __name__ == '__main__':

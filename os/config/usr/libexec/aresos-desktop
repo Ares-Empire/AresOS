@@ -1283,6 +1283,7 @@ class Launch:
     mode: str  # 'setup' (no --world: the mod makes AresHub, the title screen only if that fails) or 'hub' (--world AresHub)
     started: float = 0.0
     prism: object = None
+    waiting: bool = False  # aresos-prism-start has not said its line: it waits for the internet, Prism has not begun
     prism_exit: int = None
     prism_ended: float = None
     output: bytes = b''
@@ -2135,6 +2136,7 @@ class Supervisor:
             self.launch.prism_exit = -1
             self.settle(RECOVERY, 'prism_failed', str(error))
             return
+        self.launch.waiting = world is not None
         LOG.info('launch %s: Prism started (%s)%s', self.launch.id, 'setup, no --world' if world is None
                  else f'--world {world}', ', automatic restart' if automatic else '')
 
@@ -2440,7 +2442,20 @@ class Supervisor:
             self.launch.output = (self.launch.output + data)[-8192:]
             said = PRISM_START_LINE.search(data)
             if said:
+                self.launch.waiting = False
                 LOG.info('launch %s: %s', self.launch.id, said[0].decode('ascii'))
+
+    def end_wait(self):
+        """A stop while the start still waits for the internet (package 371) ends that start: nothing runs yet, and the
+        answer "Nothing to stop" must still be true when the wait would have ended. SIGTERM ends the script with its
+        wait; a Prism that it became at this very moment ends by it as well. Its end then says nothing any more."""
+        launch = self.launch
+        if launch is None or not launch.waiting or launch.prism_exit is not None:
+            return
+        LOG.info('launch %s: ended while it waited for the internet', launch.id)
+        self.runner.end_prism(launch.prism)
+        self.launch = None
+        self.save_runtime()
 
     def on_prism_exit(self, code):
         launch = self.launch
@@ -3157,6 +3172,7 @@ class Supervisor:
                        'setup' if launch.mode == 'setup' else None)
             return True, 'Minecraft is still running; the recovery state is cleared.'
         LOG.info('retry requested by the owner')
+        self.end_wait()  # never two starts side by side
         # AUTH_REQUIRED's retry is the moment Prism shows its sign-in ("Prism opens again"): it must be seen, so
         # that start is never covered (package 23b, review 1, finding 2). Every other retry says "Starting again…".
         self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
@@ -3779,6 +3795,8 @@ class Supervisor:
         if lock == 'free':
             # Positive evidence that nothing is running: no Java, none in hand-off, and the desktop lock is free.
             # Such a stop writes no record (2.9).
+            if kind != 'restart':  # the start that is on its way is what a restart wants (start_again)
+                self.end_wait()
             stop.save, stop.close = 'nothing', 'none'
             self.log_phase(stop, 'nothing is running')
             self.after_close()
@@ -4524,6 +4542,9 @@ class Runner:
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         self.loop.watch_prism(process)
         return process
+
+    def end_prism(self, process):
+        process.send_signal(signal.SIGTERM)  # our own child; Popen sends nothing to one that has ended
 
     # the JVM: not our child, so only a pidfd
     def identify(self, pid):

@@ -15,7 +15,8 @@
     "366 step 5: the VM's Super check and the recovery key's wait",
     "B321 merges main after 366 (search outside): the recovery key keeps 366's scope kill first, then 321's portal release and recovery terminal, then the cover; both sides' notes kept.",
     "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30.",
-    "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks"
+    "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks",
+    "371: a stop, logout or shutdown while the start waits for the internet ends that start, and a retry replaces it (aresos-desktop end_wait)"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -56,7 +57,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "a1194a6481ea03dd56da6a1aa57142fe6b7e47a302752a8bac40c0cbade6a3eb",
+      "sha256": "28fd33a2ca4fd40335286925ed07929a0d81167fbcb3af313409fbb7058c93ac",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
