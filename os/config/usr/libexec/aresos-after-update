@@ -23,6 +23,7 @@ import re
 import select
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -33,8 +34,8 @@ JOURNAL = HOME + '/records/outcome-pending.json'         # a change that is not 
 CHANGES = '/var/lib/aresos-change'                       # what the ordinary user may read (0755)
 OUTCOME, HEALTH = 'outcome.json', 'health.json'
 OUTCOME_SCHEMA, HEALTH_SCHEMA = 'aresos-change1', 'aresos-health1'
-SYSROOT = '/sysroot'
-CMDLINE = '/proc/cmdline'
+BOOTED = '/run/ostree-booted'                            # what ostree wrote down once, when this system started
+DEPLOYMENTS = '/sysroot/ostree/deploy/default/deploy'    # the installed systems' folders
 BOOT_ID = '/proc/sys/kernel/random/boot_id'
 DESKTOP = '/usr/libexec/aresos-desktop'
 GUARDIAN = 'aresos-guardian.service'
@@ -43,11 +44,13 @@ GUARDIAN = 'aresos-guardian.service'
 # refuses the unknown word, so older tools are never called.
 TOOLS_VERSION = 8
 BUSY = 75                 # `check after-start`: another owner command holds the lock
-# The longest way is about 14 minutes, inside the unit's TimeoutStartSec of 15: 5 for a desktop that never answers,
-# 4 for the pauses between five busy calls, 4 for a check that never ends, and the last questions.
-SETTLE = 300              # how long the desktop may take, from the first question
+# Every wait counts from the program's start. By LIMIT the last check is over; ending one that hangs, one more question
+# to the desktop and one to systemd then take a minute at most. That leaves another minute of the unit's
+# TimeoutStartSec of 15 to write the result.
+LIMIT = 13 * 60
+SETTLE = 5 * 60           # how long the desktop may take
 PAUSE = 5                 # between two questions
-CHECK_LIMIT = 240
+CHECK_LIMIT = 4 * 60
 BUSY_CALLS, BUSY_PAUSE = 5, 60
 ASK_LIMIT = 15
 KILL_GRACE = 5
@@ -63,8 +66,10 @@ AS_ARES = dict(user=1001, group=1001, extra_groups=[],
                         PYTHONNOUSERSITE='1'))
 
 CHANGE_ID = re.compile(r'(?:old-)?[0-9a-f]{32}')
+STATUS = re.compile(r'[a-z]+(?:-[a-z]+)*')
 BOOT = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 TOOLS_ENTRY = re.compile(r'(tools-[0-9a-f]{64})/at')
+DEPLOYMENT = re.compile(r'[0-9a-f]{64}\.[0-9]+')
 
 NO_ANSWER, HEALTHY = 'no-answer', 'healthy'
 
@@ -133,8 +138,9 @@ def parsed(raw):
     return value
 
 
-def published(name, schema):
-    """A record of the public folder, or None when there is none."""
+def published(name, schema, **forms):
+    """A record of the public folder, or None when there is none. `forms`: the fields that decide something, beside the
+    change."""
     try:
         with own_folder(CHANGES) as folder:
             value = parsed(own_file(folder, name))
@@ -142,16 +148,14 @@ def published(name, schema):
         return None
     if value.get('schema') != schema:
         raise Unusable('it has another schema')
-    if not isinstance(value.get('change'), str) or not CHANGE_ID.fullmatch(value['change']):
-        raise Unusable('it names no change')
+    for field, form in dict(forms, change=CHANGE_ID).items():
+        if not isinstance(value.get(field), str) or not form.fullmatch(value[field]):
+            raise Unusable(f'its field {field} is missing or malformed')
     return value
 
 
 def read_outcome():
-    outcome = published(OUTCOME, OUTCOME_SCHEMA)
-    if outcome is not None and not isinstance(outcome.get('status'), str):
-        raise Unusable('it has no status')
-    return outcome
+    return published(OUTCOME, OUTCOME_SCHEMA, status=STATUS, made_in=BOOT)
 
 
 def write_health(value):
@@ -195,21 +199,27 @@ def sync_folder(path):
 # --- whether a check is due
 
 def running_digest():
-    """The running release's digest from its .origin file. Unusable when it cannot be read for certain."""
-    with open(CMDLINE, encoding='utf-8', errors='replace') as stream:
-        links = [word.removeprefix('ostree=') for word in stream.read().split() if word.startswith('ostree=')]
-    if len(links) != 1:
-        raise Unusable('the kernel command line names no single deployment')
-    # The boot loader's link leads to the deployment's folder; all of it is root's.
-    deployment = os.path.realpath(SYSROOT + links[0])
-    if not re.fullmatch(re.escape(os.path.realpath(SYSROOT)) + r'/ostree/deploy/[^/]+/deploy/[0-9a-f]{64}\.[0-9]+',
-                        deployment):
-        raise Unusable('the kernel command line leads to no deployment')
-    try:
-        with own_folder(os.path.dirname(deployment)) as folder:
-            text = own_file(folder, os.path.basename(deployment) + '.origin').decode('utf-8', 'replace')
-    except FileNotFoundError:
-        raise Unusable('the running deployment has no .origin file') from None
+    """The running release's digest from its .origin file. Unusable or OSError when it cannot be read for certain.
+
+    ostree wrote down which folder it started, by device and inode. The kernel command line's `ostree=` link is not
+    enough: installed systems with the same kernel share it, and after a change of their order in this same boot it
+    leads to another of them.
+    """
+    with own_folder(os.path.dirname(BOOTED)) as folder:
+        raw = own_file(folder, os.path.basename(BOOTED))
+    # A GVariant dictionary. Its one entry that counts, as GVariant lays it out: the key from a multiple of eight on,
+    # zeros up to the next multiple, the two numbers, their type, the length of the key.
+    before, *after = raw.split(b'backing-root-device-inode')
+    entry = re.match(rb'\0{7}(.{16})\0\(tt\)\x1a', after[0], re.DOTALL) if len(after) == 1 else None
+    if entry is None or len(before) % 8:
+        raise Unusable(f'{BOOTED} names no single folder')
+    with own_folder(DEPLOYMENTS) as folder:
+        running = [name for name in os.listdir(folder) if DEPLOYMENT.fullmatch(name)
+                   and ((info := os.stat(name, dir_fd=folder, follow_symlinks=False)).st_dev, info.st_ino)
+                   == struct.unpack('<QQ', entry[1])]
+        if len(running) != 1:
+            raise Unusable(f'{BOOTED} leads to no single deployment')
+        text = own_file(folder, running[0] + '.origin').decode('utf-8', 'replace')
     references = re.findall(r'^container-image-reference=(.*)$', text, re.MULTILINE)
     match = re.fullmatch(r'\S+@(sha256:[0-9a-f]{64})', references[0]) if len(references) == 1 else None
     if match is None:
@@ -242,15 +252,14 @@ def due(digest):
     if outcome['status'] in ('open', 'unknown'):
         return True, f'change {change} is {outcome["status"]}'
     try:
-        health = published(HEALTH, HEALTH_SCHEMA)
+        health = published(HEALTH, HEALTH_SCHEMA, boot=BOOT)
     except Unusable as error:
         return True, f'change {change} has no usable {HEALTH}: {error}'
     if health is None:
         return True, f'change {change} was never checked after a start'
-    boot = health.get('boot')
     if health.get('result') == 'pass' and health['change'] == change and digest is not None \
-            and health.get('digest') == digest and isinstance(boot, str) and BOOT.fullmatch(boot):
-        return False, f'change {change} was checked in boot {boot}'
+            and health.get('digest') == digest:
+        return False, f'change {change} was checked in boot {health["boot"]}'
     return True, f'change {change} has no good result for the running release'
 
 
@@ -271,12 +280,15 @@ def run(argv, seconds, limit, **options):
     deadline = time.monotonic() + seconds
     output, reading = b'', True
     with process.stdout as pipe:
+        # A process of the same user can open the pipe too and take what select announced: never wait in the read.
+        os.set_blocking(pipe.fileno(), False)
         while (left := deadline - time.monotonic()) > 0:
             ended = process.poll() is not None
             if reading and select.select([pipe], [], [], 0 if ended else min(left, 0.2))[0]:
-                chunk = os.read(pipe.fileno(), 65536)
-                output = (output + chunk)[-(limit + 1):]
-                reading = bool(chunk)
+                with contextlib.suppress(BlockingIOError):
+                    chunk = os.read(pipe.fileno(), 65536)
+                    output = (output + chunk)[-(limit + 1):]
+                    reading = bool(chunk)
             elif ended:
                 break
             elif not reading:
@@ -315,26 +327,28 @@ def installed_tools():
     return version, f'{HOME}/{match[1]}/at'
 
 
-def run_check():
+def run_check(begun):
     """(one fixed word for how the tools' check ended, what it printed)."""
-    for call in range(BUSY_CALLS):
-        if call:
-            time.sleep(BUSY_PAUSE)
-        try:
-            version, entry = installed_tools()
-        except Unusable as error:
-            log(f'check: the installed tools were not called: {error}')
-            return 'not-supported', []
-        if version < TOOLS_VERSION:
-            log(f'check: the installed tools were not called: version {version} cannot check after a start')
-            return 'not-supported', []
+    try:
+        version, entry = installed_tools()
+    except Unusable as error:
+        log(f'check: the installed tools were not called: {error}')
+        return 'not-supported', []
+    if version < TOOLS_VERSION:
+        log(f'check: the installed tools were not called: version {version} cannot check after a start')
+        return 'not-supported', []
+    for call in range(1, BUSY_CALLS + 1):
         status, output = run(['/usr/bin/bash', entry, 'check', 'after-start'], CHECK_LIMIT, FILE_LIMIT,
                              stderr=subprocess.STDOUT, **AS_ROOT)
-        lines = [''.join(c if c.isprintable() else '?' for c in line)[:MAX_LINE]
-                 for line in output.decode('utf-8', 'replace').splitlines()[-MAX_LINES:]]
         if status != BUSY:
             break
-        log(f'check: another owner command is running (call {call + 1} of {BUSY_CALLS})')
+        log(f'check: another owner command is running (call {call} of {BUSY_CALLS})')
+        # Once more only when a whole check still fits: none is ever cut short for the time that others took.
+        if call == BUSY_CALLS or time.monotonic() + BUSY_PAUSE + CHECK_LIMIT > begun + LIMIT:
+            break
+        time.sleep(BUSY_PAUSE)
+    lines = [''.join(c if c.isprintable() else '?' for c in line)[:MAX_LINE]
+             for line in output.decode('utf-8', 'replace').splitlines()[-MAX_LINES:]]
     if status is None:
         word = 'time-limit'
     elif status == BUSY:
@@ -355,8 +369,10 @@ def judged(reply):
     if reply.get('ok') is not True:
         return 'refused'
     state = reply.get('state')
-    if state in ('IN_WORLD', 'SETUP', 'AUTH_REQUIRED'):
+    if state in ('IN_WORLD', 'AUTH_REQUIRED'):
         return HEALTHY
+    if state == 'SETUP':  # his first start: it runs, or he closed Prism or Minecraft before his home was made
+        return HEALTHY if reply.get('reason') in ('setup', 'setup_cancelled', 'setup_closed') else 'setup-failed'
     if state == 'RECOVERY':
         return HEALTHY if reply.get('reason') == 'quit' else 'recovery'  # quit: he closed Minecraft
     for known in ('STARTING', 'STOPPING'):
@@ -395,7 +411,7 @@ def result_of(check, desktop, guardian, outcome, digest, boot):
         return 'stop'
     # A change of this same boot began after the check or beside it, so this start says nothing about it.
     if check == 'pass' and desktop == HEALTHY and guardian == 'active' and digest is not None \
-            and outcome is not None and outcome.get('made_in') != boot:
+            and outcome is not None and outcome['made_in'] != boot:
         return 'pass'
     return 'not-yet'
 
@@ -404,6 +420,7 @@ def main():
     if os.geteuid() != ROOT:
         log('This program belongs to aresos-after-update.service')
         return 1
+    begun = time.monotonic()
     os.umask(0o022)
     with open(BOOT_ID, encoding='ascii') as stream:
         boot = stream.read().strip()
@@ -419,9 +436,8 @@ def main():
     if unknown is not None:
         log(f'the running release is not known: {unknown}')
 
-    begun = time.monotonic()
     log('desktop before the check: ' + wait_for_desktop(begun, lambda word: word != NO_ANSWER))
-    check, lines = run_check()
+    check, lines = run_check(begun)
     desktop = wait_for_desktop(begun, lambda word: word == HEALTHY)
     guardian = ask_guardian()
     log(f'desktop after the check: {desktop}; guardian: {guardian}')

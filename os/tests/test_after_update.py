@@ -7,8 +7,10 @@ import io
 import json
 import os
 import pathlib
+import select
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -21,10 +23,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROGRAM = ROOT / 'os/config/usr/libexec/aresos-after-update'
 UNIT = 'aresos-after-update.service'
 UNIT_PATH = ROOT / 'os/config/usr/lib/systemd/system' / UNIT
-sys.path[:0] = [str(ROOT / path) for path in ('os/tests', 'os/ci', 'os/ci/overlay')]
+sys.path[:0] = [str(ROOT / path) for path in ('os/tests', 'os/ci', 'os/ci/overlay', 'os/owner-tools')]
 import after_update_probe as probe
 import audit
 import checks
+import owner
 import release_diff as rd
 
 R29, R30 = ('sha256:' + pair * 32 for pair in ('29', '30'))
@@ -32,6 +35,18 @@ CHANGE, OLDER = 'a' * 32, 'old-' + 'b' * 32
 BOOT, BEFORE = '11111111-2222-3333-4444-555555555555', '99999999-8888-7777-6666-555555555555'
 TOOLSET = 'tools-' + 'f' * 64
 PASSED = 'echo "PASS check after-start"; echo "pin yes; transaction idle"'
+# /run/ostree-booted as ostree 2026.4 wrote it on the owner's laptop on 2026-12-02, whole: device 39, inode 660601.
+KEY = b'backing-root-device-inode'
+BOOTED = bytes.fromhex(
+    '6261636b696e672d726f6f742d6465766963652d696e6f646500000000000000270000000000000079140a000000000000287474291a0000'
+    '726f6f742e7472616e7369656e7400000000620f00000000726f6f742e7472616e7369656e742d726f000000000000000000621200000000'
+    '636f6d706f73656673000000000000000100620a00000000636f6d706f736566732e766572697479000000000000000000006211'
+    '00000000737973726f6f742d726f0000000000000100620b364c6c84a4bc')
+
+
+def booted(device, inode):
+    """The laptop's file with other numbers."""
+    return BOOTED[:32] + struct.pack('<QQ', device, inode) + BOOTED[48:]
 
 
 def load():
@@ -66,23 +81,19 @@ class Case(unittest.TestCase):
         (self.home / 'records').mkdir(parents=True)
         for path in (self.home, self.home / 'records'):
             path.chmod(0o700)
-        self.sysroot = self.root / 'sysroot'
-        self.deployment = self.sysroot / 'ostree/deploy/default/deploy' / ('d' * 64 + '.0')
-        self.deployment.mkdir(parents=True)
-        link = self.sysroot / 'ostree/boot.0/default' / ('e' * 64) / '0'
-        link.parent.mkdir(parents=True)
-        link.symlink_to('../../../deploy/default/deploy/' + self.deployment.name)
-        self.origin = self.deployment.with_name(self.deployment.name + '.origin')
-        self.run_release(R30)
-        cmdline, boot_id = self.root / 'cmdline', self.root / 'boot_id'
-        cmdline.write_text(f'BOOT_IMAGE=/x quiet ostree=/ostree/boot.0/default/{"e" * 64}/0 rw\n')
+        self.deployments = self.root / 'sysroot/ostree/deploy/default/deploy'
+        self.deployments.mkdir(parents=True)
+        self.install('c' * 64 + '.1', R29)
+        self.booted, boot_id = self.root / 'run/ostree-booted', self.root / 'boot_id'
+        self.booted.parent.mkdir()
+        self.starts(self.install('d' * 64 + '.0', R30))
         boot_id.write_text(BOOT + '\n')
         self.desktop = self.root / 'desktop'
         self.clock = Clock()
         self.patch(ROOT=os.getuid(), HOME=str(self.home), JOURNAL=str(self.home / 'records/outcome-pending.json'),
-                   CHANGES=str(self.changes), SYSROOT=str(self.sysroot), CMDLINE=str(cmdline), BOOT_ID=str(boot_id),
-                   DESKTOP=str(self.desktop), AS_ARES=dict(env=self.program.AS_ARES['env']), time=self.clock,
-                   run=self.guarded_run, ask_guardian=lambda: 'active')
+                   CHANGES=str(self.changes), BOOTED=str(self.booted), DEPLOYMENTS=str(self.deployments),
+                   BOOT_ID=str(boot_id), DESKTOP=str(self.desktop), AS_ARES=dict(env=self.program.AS_ARES['env']),
+                   time=self.clock, run=self.guarded_run, ask_guardian=lambda: 'active')
         self.install_tools(8)
         self.answers(dict(ok=True, state='IN_WORLD', reason=None))
         self.check_does(PASSED)
@@ -99,9 +110,22 @@ class Case(unittest.TestCase):
 
     # --- what the program finds
 
-    def run_release(self, digest):
-        self.origin.write_text('[origin]\ncontainer-image-reference=ostree-unverified-registry:'
-                               f'ghcr.io/ares-empire/aresos@{digest}\n')
+    def install(self, name, digest):
+        """An installed system: its folder and the .origin file beside it."""
+        folder = self.deployments / name
+        folder.mkdir()
+        self.origin_of(folder).write_text('[origin]\ncontainer-image-reference=ostree-unverified-registry:'
+                                          f'ghcr.io/ares-empire/aresos@{digest}\n')
+        return folder
+
+    def origin_of(self, folder):
+        return folder.with_name(folder.name + '.origin')
+
+    def starts(self, folder):
+        """This start of the system runs the one in `folder`."""
+        info = folder.stat()
+        self.booted.write_bytes(booted(info.st_dev, info.st_ino))
+        self.deployment, self.origin = folder, self.origin_of(folder)
 
     def publish(self, name, value, mode=0o644):
         self.changes.mkdir(exist_ok=True)
@@ -213,9 +237,21 @@ class DueTest(Case):
                 self.assertTrue(needed)
                 self.assertIn('outcome.json cannot be used', why)
         for fields in (dict(schema='aresos-change2'), dict(change=None), dict(change='a' * 31), dict(change='../' + 'a' * 32),
-                       dict(change=CHANGE + '\n'), dict(status=None)):
+                       dict(change=CHANGE + '\n'), dict(status=None), dict(status=''), dict(status='Open'),
+                       dict(status='open '), dict(status=['open']), dict(made_in=None), dict(made_in=''),
+                       dict(made_in='yesterday'), dict(made_in=BEFORE + '\n'), dict(made_in=[BEFORE])):
             with self.subTest(fields=fields):
                 self.outcome(**fields)
+                needed, why = self.due()
+                self.assertTrue(needed)
+                self.assertIn('outcome.json cannot be used', why)
+        for field in ('schema', 'change', 'status', 'made_in'):
+            with self.subTest(missing=field):
+                path = self.outcome()
+                self.assertFalse(self.due()[0])
+                value = json.loads(path.read_text())
+                del value[field]
+                path.write_text(json.dumps(value))
                 self.assertTrue(self.due()[0])
 
     def test_an_outcome_or_folder_that_is_not_only_roots_is_due(self):
@@ -302,10 +338,47 @@ class DueTest(Case):
 
 
 class RunningReleaseTest(Case):
-    def test_the_digest_comes_from_the_booted_deployment(self):
+    def test_the_digest_comes_from_the_folder_that_ostree_started(self):
         self.assertEqual(self.program.running_digest(), R30)
-        self.run_release(R29)
+        self.starts(self.deployments / ('c' * 64 + '.1'))
         self.assertEqual(self.program.running_digest(), R29)
+
+    def test_another_folder_never_counts_as_the_running_one(self):
+        """Both numbers decide: an inode of another file system is another folder, and so is a .origin file's."""
+        info = self.deployment.stat()
+        for numbers in ((info.st_dev + 1, info.st_ino), (info.st_dev, info.st_ino + 10 ** 12), (0, 0),
+                        (info.st_ino, info.st_dev), (info.st_dev, self.origin.stat().st_ino),
+                        (info.st_dev, self.deployments.stat().st_ino)):
+            self.booted.write_bytes(booted(*numbers))
+            with self.subTest(numbers=numbers), self.assertRaisesRegex(self.program.Unusable, 'no single deployment'):
+                self.program.running_digest()
+
+    def test_a_record_of_the_start_of_another_form_is_no_digest(self):
+        info = self.deployment.stat()
+        good = booted(info.st_dev, info.st_ino)
+        entry = good[:54]
+        self.assertEqual(entry[-5:], b'(tt)\x1a')
+        # Where the entry stands in the dictionary does not matter; it begins at a multiple of eight.
+        self.booted.write_bytes(good[56:-6] + bytes(-(len(good) - 62) % 8) + entry)
+        self.assertEqual(self.program.running_digest(), R30)
+        for bad in (b'', good[:40], good[56:], entry + bytes(2) + good, b'\0' + good, good.replace(b'(tt)', b'(xx)'),
+                    good.replace(b'(tt)\x1a', b'(tt)\x19'), good.replace(KEY + b'\0', KEY + b'2'),
+                    good[:32] + struct.pack('<I', info.st_ino) + good[48:], good.replace(KEY, KEY.upper()),
+                    good + bytes(64 * 1024)):
+            self.booted.write_bytes(bad)
+            with self.subTest(bad=bad[:70]), self.assertRaises(self.program.Unusable):
+                self.program.running_digest()
+
+    def test_a_record_of_the_start_that_is_not_only_roots_is_no_digest(self):
+        self.booted.chmod(0o666)
+        with self.assertRaisesRegex(self.program.Unusable, 'only root\'s'):
+            self.program.running_digest()
+        self.booted.rename(self.root / 'elsewhere')
+        with self.assertRaises(FileNotFoundError):
+            self.program.running_digest()
+        self.booted.symlink_to(self.root / 'elsewhere')
+        with self.assertRaises(self.program.Unusable):
+            self.program.running_digest()
 
     def test_an_origin_that_cannot_be_read_for_certain_is_no_digest(self):
         line = f'container-image-reference=ostree-unverified-registry:ghcr.io/ares-empire/aresos@{R30}\n'
@@ -314,26 +387,18 @@ class RunningReleaseTest(Case):
             with self.subTest(text=text[:60]), self.assertRaises(self.program.Unusable):
                 self.origin.write_text(text)
                 self.program.running_digest()
-        self.run_release(R30)
+        self.origin.write_text(line)
+        self.assertEqual(self.program.running_digest(), R30)
         self.origin.chmod(0o666)
         with self.assertRaises(self.program.Unusable):
             self.program.running_digest()
         self.origin.unlink()
-        with self.assertRaises(self.program.Unusable):
+        with self.assertRaises(FileNotFoundError):
             self.program.running_digest()
         (self.root / 'elsewhere').write_text(line)
         self.origin.symlink_to(self.root / 'elsewhere')
         with self.assertRaises(self.program.Unusable):
             self.program.running_digest()
-
-    def test_a_command_line_that_leads_to_no_single_deployment_is_no_digest(self):
-        cmdline = pathlib.Path(self.program.CMDLINE)
-        good = cmdline.read_text()
-        for text in ('quiet rw\n', good.strip() + ' ostree=/ostree/boot.1/x\n', 'ostree=/ostree/boot.9/gone/0\n',
-                     'ostree=/../elsewhere\n', 'ostree=\n'):
-            with self.subTest(text=text), self.assertRaises(self.program.Unusable):
-                cmdline.write_text(text)
-                self.program.running_digest()
 
     def test_an_unknown_release_is_due_and_never_passes(self):
         self.outcome()
@@ -341,7 +406,8 @@ class RunningReleaseTest(Case):
         self.origin.unlink()
         status, log = self.start()
         self.assertEqual(status, 0)
-        self.assertIn('the running release is not known: the running deployment has no .origin file', log)
+        self.assertIn('the running release is not known: [Errno 2] No such file or directory: '
+                      f"'{self.origin.name}'", log)
         self.assertEqual({key: self.health()[key] for key in ('result', 'check', 'desktop', 'digest', 'change')},
                          dict(result='not-yet', check='pass', desktop='healthy', digest=None, change=CHANGE))
 
@@ -356,7 +422,15 @@ class ReplyTest(Case):
     def test_every_row(self):
         for reply, word in (
                 (dict(ok=True, state='IN_WORLD'), 'healthy'),
-                (dict(ok=True, state='SETUP'), 'healthy'),
+                (dict(ok=True, state='SETUP', reason='setup'), 'healthy'),
+                (dict(ok=True, state='SETUP', reason='setup_cancelled'), 'healthy'),
+                (dict(ok=True, state='SETUP', reason='setup_closed'), 'healthy'),
+                (dict(ok=True, state='SETUP', reason='setup_crashed'), 'setup-failed'),
+                (dict(ok=True, state='SETUP', reason='setup_unfinished'), 'setup-failed'),
+                (dict(ok=True, state='SETUP', reason='setup_of_a_later_desktop'), 'setup-failed'),
+                (dict(ok=True, state='SETUP', reason=None), 'setup-failed'),
+                (dict(ok=True, state='SETUP', reason=['setup']), 'setup-failed'),
+                (dict(ok=True, state='SETUP'), 'setup-failed'),
                 (dict(ok=True, state='AUTH_REQUIRED', reason='expired'), 'healthy'),
                 (dict(ok=True, state='RECOVERY', reason='quit'), 'healthy'),
                 (dict(ok=True, state='STARTING'), 'starting'),
@@ -458,6 +532,18 @@ class RunTest(Case):
         self.assertLess(time.monotonic() - begun, 10)
         os.kill(int(pid.read_text()), signal.SIGKILL)
 
+    def test_a_thief_at_the_pipe_does_not_defeat_the_time_limit(self):
+        """Another process of the same user can open the pipe and take the bytes after select announced them."""
+        def stolen(readers, writers, errors, seconds):
+            ready = select.select(readers, writers, errors, seconds)
+            if ready[0]:
+                os.read(readers[0].fileno(), 65536)
+            return ready
+        self.patch(select=types.SimpleNamespace(select=stolen))
+        begun = time.monotonic()
+        self.assertEqual(self.bash('echo taken; exec sleep 4', seconds=0.5), (None, b''))
+        self.assertLess(time.monotonic() - begun, 3)
+
     def test_a_program_that_cannot_be_started(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(self.program.run([str(self.root / 'missing')], 1, 1), (127, b''))
@@ -469,7 +555,7 @@ class ToolsTest(Case):
 
     def checked(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            word = self.program.run_check()[0]
+            word = self.program.run_check(self.clock.now)[0]
         self.log = output.getvalue()
         return word
 
@@ -486,6 +572,27 @@ class ToolsTest(Case):
         self.install_tools(9, 'tools-' + '0' * 64)
         self.check_does(PASSED)
         self.assertEqual(self.checked(), 'pass')
+
+    def test_the_check_runs_as_root_with_a_fixed_environment(self):
+        with mock.patch.object(self.program, 'run', return_value=(0, b'PASS check after-start\n')) as run:
+            self.assertEqual(self.checked(), 'pass')
+        self.assertEqual(run.call_args.args, (['/usr/bin/bash', str(self.at), 'check', 'after-start'], 240, 64 * 1024))
+        # No other user, and nothing of the caller's environment.
+        self.assertEqual(run.call_args.kwargs, dict(stderr=subprocess.STDOUT, env=dict(
+            PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME='/root', LANG='C.UTF-8')))
+
+    def test_a_busy_check_is_repeated_with_the_same_toolset(self):
+        """The link is followed once. Another toolset that is installed meanwhile waits for the next start."""
+        newer = 'tools-' + '0' * 64
+        self.check_does(f'ln -sfn {newer}/at {self.home}/at; exit 75', PASSED)
+        old = self.at
+        self.install_tools(9, newer)
+        self.check_does(PASSED)
+        (self.home / 'at').unlink()
+        (self.home / 'at').symlink_to(TOOLSET + '/at')
+        self.assertEqual(self.checked(), 'pass')
+        self.assertEqual(os.readlink(self.home / 'at'), newer + '/at')
+        self.assertEqual((len(self.calls(old)), self.calls(self.at)), (2, []))
 
     def test_version_7_is_never_called(self):
         for version in (7, 2, 0, -8):
@@ -576,7 +683,7 @@ class StartTest(Case):
         self.assertEqual(sorted(os.listdir(self.changes)), ['health.json', 'outcome.json'])
         # The next start has nothing to do; another release does.
         self.assertEqual(self.start()[1], [f'nothing due: change {CHANGE} was checked in boot {BOOT}'])
-        self.run_release(R29)
+        self.starts(self.deployments / ('c' * 64 + '.1'))
         self.assertIn('has no good result for the running release', self.start()[1][0])
 
     def test_the_first_run_makes_the_folder_readable_and_only_roots(self):
@@ -620,6 +727,7 @@ class StartTest(Case):
     def test_a_start_that_never_settles_or_breaks_after_the_first_answer(self):
         for reply, word in ((dict(ok=True, state='STARTING'), 'starting'), (dict(ok=False), 'refused'),
                             (dict(ok=True, state='RECOVERY', reason='start_timeout'), 'recovery'),
+                            (dict(ok=True, state='SETUP', reason='setup_crashed'), 'setup-failed'),
                             (dict(ok=True, state='STOPPING'), 'stopping')):
             with self.subTest(word=word):
                 self.outcome('open')
@@ -630,6 +738,7 @@ class StartTest(Case):
                 self.assertEqual(self.result()['desktop'], word)
                 self.assertEqual(self.result()['result'], 'not-yet')
                 self.assertEqual(self.clock.waits, [5] * 60)
+                self.assertTrue(self.program.due(R30)[0])
 
     def test_an_inactive_guardian_is_not_a_pass(self):
         self.patch(ask_guardian=lambda: 'not-active')
@@ -670,22 +779,80 @@ class StartTest(Case):
                 self.start()
                 self.assertEqual(self.result('result', 'check'), dict(result='stop', check='stop'))
 
-    def test_the_checks_time_limit(self):
-        self.patch(time=time, CHECK_LIMIT=0.5, KILL_GRACE=1)
-        self.check_does('echo "looking at the disks"; sleep 60')
-        status, log = self.start()
-        self.assertEqual(status, 0)
-        self.assertIn('check: time-limit (exit status None)', log)
-        self.assertEqual(self.result('result', 'check', 'lines'),
-                         dict(result='not-yet', check='time-limit', lines=['looking at the disks']))
+    def test_the_tools_own_pass_with_a_failing_exit_status_is_not_a_pass(self):
+        """`at` printed it and failed afterwards: at the copy of the record, for one."""
+        for status in (1, 2, 127, 137):
+            with self.subTest(status=status):
+                self.outcome('open')
+                self.check_does(f'echo "PASS check after-start"; exit {status}')
+                self.start()
+                self.assertEqual(self.result('result', 'check', 'lines'),
+                                 dict(result='stop', check='stop', lines=['PASS check after-start']))
 
-    def test_the_longest_way_ends_inside_the_units_time_limit(self):
-        module = load()
-        question = module.ASK_LIMIT + 2 * module.KILL_GRACE
-        longest = (module.SETTLE + question                                             # no answer at all
-                   + (module.BUSY_CALLS - 1) * module.BUSY_PAUSE + module.CHECK_LIMIT + 2 * module.KILL_GRACE
-                   + question + question)                                               # the desktop, the guardian
-        self.assertLess(longest, 15 * 60 - 30)
+    def test_the_checks_time_limit(self):
+        for said in ('looking at the disks', 'PASS check after-start'):
+            with self.subTest(said=said):
+                self.outcome('open')
+                self.patch(time=time, CHECK_LIMIT=0.5, KILL_GRACE=1)
+                self.check_does(f'echo "{said}"; sleep 60')
+                status, log = self.start()
+                self.assertEqual(status, 0)
+                self.assertIn('check: time-limit (exit status None)', log)
+                self.assertEqual(self.result('result', 'check', 'lines'),
+                                 dict(result='not-yet', check='time-limit', lines=[said]))
+
+    def longest(self, answers, busy, took):
+        """A whole start in made-up time: the desktop is silent up to its limit or answers at once, `busy` calls find
+        another owner command after `took` seconds each, the next one never ends. (seconds, calls of the check)."""
+        calls = []
+
+        def run(argv, seconds, limit, **options):
+            asked = argv[0] != '/usr/bin/bash'
+            calls.append(asked)
+            if asked and answers:
+                return 0, b'{"ok": true, "state": "IN_WORLD"}'
+            if not asked and calls.count(False) <= busy:
+                self.clock.now += took
+                return 75, b''
+            self.clock.now += seconds + 2 * self.program.KILL_GRACE  # neither its time nor SIGTERM ends it
+            return None, b''
+        self.patch(run=run, ask_guardian=self.real['ask_guardian'])
+        begun = self.clock.now
+        self.assertEqual(self.start()[0], 0)
+        self.assertEqual(self.health()['result'], 'not-yet')
+        return self.clock.now - begun, calls.count(False)
+
+    def test_every_way_ends_inside_the_units_time_limit(self):
+        """One end for the whole program: the time that busy calls take is not added to the rest."""
+        self.assertIn('\nTimeoutStartSec=15min\n', UNIT_PATH.read_text())
+        for answers in (True, False):
+            for busy in range(6):
+                for took in range(0, 241, 10):
+                    seconds, calls = self.longest(answers, busy, took)
+                    with self.subTest(answers=answers, busy=busy, took=took, seconds=seconds):
+                        self.assertLessEqual(seconds, 14 * 60)
+                        self.assertGreaterEqual(calls, 1)
+        # Quick answers leave the time for every call.
+        self.assertEqual(self.longest(True, 5, 10)[1], 5)
+
+    def test_the_check_always_gets_its_whole_time(self):
+        """After a desktop that never answered, and after busy calls."""
+        given = []
+
+        def run(argv, seconds, limit, **options):
+            if argv[0] == '/usr/bin/bash':
+                given.append((seconds, self.clock.now))
+                self.clock.now += 70
+                return 75, b''
+            self.clock.now += seconds
+            return None, b''
+        self.patch(run=run)
+        begun = self.clock.now
+        self.start()
+        self.assertGreater(len(given), 1)
+        for seconds, at in given:
+            self.assertEqual(seconds, 240)
+            self.assertLessEqual(at + seconds - begun, self.program.LIMIT)
 
     def test_what_the_tools_print_is_kept_short_and_plain(self):
         self.check_does('printf "a\\tb\\033[31m\\n"; for i in $(seq 300); do echo "line $i"; done; '
@@ -823,6 +990,19 @@ class WriteTest(Case):
 
 class ImageTest(unittest.TestCase):
     """The unit, its row in the image checks and what the next release's comparison needs."""
+
+    def test_the_real_places(self):
+        """Every other test replaces them."""
+        program = load()
+        self.assertEqual((program.ROOT, program.HOME, program.JOURNAL),
+                         (0, '/var/lib/ares', '/var/lib/ares/records/outcome-pending.json'))
+        self.assertEqual((program.CHANGES, program.OUTCOME, program.HEALTH),
+                         ('/var/lib/aresos-change', 'outcome.json', 'health.json'))
+        self.assertEqual((program.BOOTED, program.DEPLOYMENTS), ('/run/ostree-booted', '/sysroot/ostree/deploy/default/deploy'))
+        self.assertEqual(program.BOOT_ID, '/proc/sys/kernel/random/boot_id')
+        # The journal is the tools' own.
+        self.assertEqual(program.HOME, str(owner.HOME))
+        self.assertEqual(program.JOURNAL, f'{owner.HOME}/records/{owner.OUTCOME}.json')
 
     def block(self, name):
         return (ROOT / 'os/ci/image-checks.sh').read_text().split(f"<<'{name}'\n", 1)[1].split(f'\n{name}', 1)[0]
