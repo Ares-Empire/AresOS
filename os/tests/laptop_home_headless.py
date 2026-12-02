@@ -182,6 +182,7 @@ class Headless:
         # The fixture's own paths, bound back after the host's /run is hidden (in case one lies under it).
         self.fixture_paths = [path, *([lib_dir] if layer_dir and self.expect_layer else [])]
         preload = f'LD_PRELOAD={lib if self.expect_layer else "libm.so.6"}'
+        self.layer_env = dict(setting.split('=', 1) for setting in (*overrides, preload))
         if prototype:
             # 53e's bare GTK 4 and Cairo block town, the control for memory measurements.
             runner = Path(__file__).with_name('laptop_home_native.py').resolve()
@@ -192,6 +193,9 @@ class Headless:
         self.config = config
 
     def __enter__(self):
+        return self.start_session('/usr/bin/labwc', '-C', str(self.config), '-S', shlex.join(self.command))
+
+    def start_session(self, *command):
         self.log = (self.path / 'log').open('w+')
         # Mesa can inspect a DRM device even in software mode. Hide the host's devices before labwc starts, and
         # keep abstract sockets (labwc's Xwayland, D-Bus) in a network namespace of their own.
@@ -203,8 +207,7 @@ class Headless:
             isolation += ['--bind' if folder == self.path else '--ro-bind', str(folder), str(folder)]
         isolation.append('--')
         self.process = subprocess.Popen(
-            [*isolation, '/usr/bin/dbus-run-session', f'--config-file={self.bus}', '--',
-             '/usr/bin/labwc', '-C', str(self.config), '-S', shlex.join(self.command)],
+            [*isolation, '/usr/bin/dbus-run-session', f'--config-file={self.bus}', '--', *command],
             env=self.env, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, start_new_session=True)
         return self
 
@@ -306,26 +309,56 @@ class Headless:
                 os.close(fd)
             client.roundtrip()
             codes = {**EVDEV, **(QWERTZ if layout == 'de' else {})}
+            modifiers = {'Control_L': 1 << 2, 'Super_L': 1 << 6}  # Control and Mod4 in KEYMAP
+            depressed = 0
 
-            def click(x=960, y=540):
+            def send_move(x, y):
                 now = int(time.monotonic() * 1000) & 0xffffffff
                 client._send(device, 1, struct.pack('=5I', now, round(x), round(y), 1920, 1080))
                 client._send(device, 4)
-                for pressed in (1, 0):
-                    client._send(device, 2, struct.pack('=III', now, 0x110, pressed))
-                    client._send(device, 4)
+
+            def send_button(pressed):
+                now = int(time.monotonic() * 1000) & 0xffffffff
+                client._send(device, 2, struct.pack('=III', now, 0x110, pressed))
+                client._send(device, 4)
+
+            def move(x, y):
+                send_move(x, y)
+                client.roundtrip()
+
+            def button(pressed):
+                send_button(pressed)
+                client.roundtrip()
+
+            def click(x=960, y=540):
+                send_move(x, y)
+                send_button(True)
+                send_button(False)
+                client.roundtrip()
+
+            def send_key(key, pressed):
+                nonlocal depressed
+                now = int(time.monotonic() * 1000) & 0xffffffff
+                client._send(keyboard, 1, struct.pack('=III', now, codes[key], pressed))
+                if mask := modifiers.get(key):
+                    # Key first, then the new modifier state, in the same order as a physical keyboard.
+                    depressed = depressed | mask if pressed else depressed & ~mask
+                    client._send(keyboard, 2, struct.pack('=4I', depressed, 0, 0, 0))
+
+            def key(key, pressed):
+                send_key(key, pressed)
                 client.roundtrip()
 
             def press(*keys):
                 """Each key is a character on the layout or an xkb key name (Return, Escape, dead_circumflex)."""
                 for key in keys:
-                    for state in (1, 0):
-                        now = int(time.monotonic() * 1000) & 0xffffffff
-                        client._send(keyboard, 1, struct.pack('=III', now, codes[key], state))
+                    send_key(key, True)
+                    send_key(key, False)
                     client.roundtrip()
                     time.sleep(0.02)
 
-            yield types.SimpleNamespace(click=click, press=press, type=lambda text: press(*text))
+            yield types.SimpleNamespace(click=click, move=move, button=button, key=key,
+                                        press=press, type=lambda text: press(*text))
 
     @contextmanager
     def virtual_click(self):
@@ -343,8 +376,8 @@ KEYMAP = """xkb_keymap {
 # Linux input codes of the keys the tests press; the letters as on a US keyboard, QWERTZ swaps y and z.
 EVDEV = {**dict(zip('1234567890', range(2, 12))), **dict(zip('qwertyuiop', range(16, 26))),
          **dict(zip('asdfghjkl', range(30, 39))), **dict(zip('zxcvbnm', range(44, 51))),
-         'Escape': 1, 'BackSpace': 14, 'Return': 28, 'dead_circumflex': 41, 'Up': 103, 'Left': 105, 'Right': 106,
-         'Down': 108}
+         'Escape': 1, 'BackSpace': 14, 'Tab': 15, 'Return': 28, 'Control_L': 29, 'dead_circumflex': 41,
+         'Up': 103, 'Left': 105, 'Right': 106, 'Down': 108, 'Super_L': 125}
 QWERTZ = {'y': 44, 'z': 21}
 
 
@@ -509,7 +542,8 @@ def fixture_main(path):
         program.load_gui = lambda: load_gui()._replace(layer=None)   # as when the layer library is not installed
     if broken := setup['broken']:
         if broken == 'idle':
-            program.idle_colour = lambda colour, _look: colour
+            # The painter reads idle_colour from its own module.
+            sys.modules[program.Painter.__module__].idle_colour = lambda colour, _look: colour
         elif broken == 'view_mask':
             program.Painter.view_mask = lambda _painter, cr, _street: cr.paint()   # the view without its fade
         else:

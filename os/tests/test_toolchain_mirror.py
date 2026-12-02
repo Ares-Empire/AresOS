@@ -7,6 +7,7 @@ stand-ins for apt, and the workflows' shape: who fetches, who uploads, who holds
 import datetime
 import hashlib
 import io
+import itertools
 import json
 import lzma
 import os
@@ -29,6 +30,7 @@ sys.path.insert(0, str(ROOT / 'os/ci'))
 import toolchain_mirror as tm
 
 WORKFLOW = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Loader=yaml.BaseLoader)
+RENEWAL = yaml.load((ROOT / '.github/workflows/tool-mirror.yml').read_text(), Loader=yaml.BaseLoader)
 FETCH_STEP = {'name': 'Fetch the signed tool mirror (never fails the job)', 'continue-on-error': 'true',
               'timeout-minutes': '5', 'env': {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}'},
               'run': 'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch'}
@@ -37,6 +39,10 @@ INSTALL_JOBS = ('check-build', 'image', 'release-27', 'release-28', 'release-28-
 SUITES = ['noble', 'noble-updates', 'noble-security']
 COMPONENTS = ['main', 'universe', 'restricted', 'multiverse']
 DEB = 'pool/universe/p/podman/podman_1+ds1_amd64.deb'
+CLOSURE_DEB = 'pool/universe/t/tool-helper/tool-helper_1_amd64.deb'
+CLOSURE_BYTES = b'the tool dependency'
+RUNNER_DEB = 'pool/universe/r/runner-helper/runner-helper_1_amd64.deb'
+RUNNER_BYTES = b'the runner dependency'
 NOW = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
 sha = lambda data: hashlib.sha256(data).hexdigest()
 
@@ -57,7 +63,11 @@ def synthetic(root):
         for component in COMPONENTS:
             text = ''
             if (suite, component) == ('noble-updates', 'universe'):
-                text = f'Package: podman\nVersion: 1\nFilename: {DEB}\nSize: {len(deb)}\nSHA256: {sha(deb)}\n\n'
+                text = (f'Package: podman\nVersion: 1\nDepends: tool-helper\nFilename: {DEB}\nSize: {len(deb)}\nSHA256: {sha(deb)}\n\n'
+                        f'Package: tool-helper\nVersion: 1\nFilename: {CLOSURE_DEB}\n'
+                        f'Size: {len(CLOSURE_BYTES)}\nSHA256: {sha(CLOSURE_BYTES)}\n\n'
+                        f'Package: runner-helper\nVersion: 1\nFilename: {RUNNER_DEB}\n'
+                        f'Size: {len(RUNNER_BYTES)}\nSHA256: {sha(RUNNER_BYTES)}\n\n')
             entries[f'{component}/binary-amd64/Packages'] = text.encode()
         text = ''
         if suite == 'noble-updates':
@@ -97,7 +107,7 @@ class World(unittest.TestCase):
         (self.root / 'toolchain.json').write_bytes(self.config_bytes)
         self.config, self.config_sha = tm.load_config(self.root / 'toolchain.json')
         self.mirror = self.root / 'mirror'
-        tm.build(self.root / 'lists', self.root / 'archives', self.root / 'source', self.root / 'indexes', self.mirror,
+        tm.build(self.root / 'lists', [self.root / 'archives'], self.root / 'source', self.root / 'indexes', self.mirror,
                  self.config, self.config_sha, dict(run_id='1'))
 
     def zipped(self, mirror, name, compression=zipfile.ZIP_DEFLATED):
@@ -124,7 +134,8 @@ class NameAndSourcesTest(unittest.TestCase):
     def test_the_name_is_the_format_and_the_hash_of_toolchain_json(self):
         raw = (ROOT / 'os/ci/toolchain.json').read_bytes()
         config, config_sha = tm.load_config()
-        self.assertEqual(tm.artifact_name(config_sha), f'toolchain-mirror-v{tm.FORMAT}-{sha(raw)}')
+        self.assertEqual(tm.FORMAT, 3)
+        self.assertEqual(tm.artifact_name(config_sha), f'toolchain-mirror-v3-{sha(raw)}')
         self.assertNotEqual(tm.artifact_name(sha(raw + b' ')), tm.artifact_name(config_sha))
         # The real pins: one per suite, and the source index of main only (design 6 and 7).
         self.assertEqual(sorted(config['inrelease_sha256']), sorted(config['suites']))
@@ -567,6 +578,61 @@ class OpenTest(World):
                                            r'GET x failed: HTTP 502\): artifact 100: unreadable zip')
 
 
+class MinimalStatusTest(unittest.TestCase):
+    def test_only_the_base_stanzas_are_kept_byte_for_byte(self):
+        essential = b'Package: base\r\nStatus: install ok installed\r\nPriority: optional\r\nEssential:\tyes  \r\nDescription: \xff\r\n continued\r\n'
+        required = b'Package: required\nStatus: install ok installed\nEssential: no\nPriority: required\n'
+        important = b'Package: important\nStatus: install ok triggers-pending\npRiOrItY: important'
+        optional = b'Package: optional\nStatus: install ok installed\nPriority: optional\nDescription: detail\n Essential: yes\n'
+        extra = b'Package: extra\nStatus: install ok installed\nPriority: extra\n'
+        status = essential + b'\r\n' + optional + b'\n' + required + b'\n' + extra + b'\n' + important
+        self.assertEqual(tm.minimal_status(status), (essential + b'\r\n' + required + b'\n' + important, 3, 2))
+        self.assertEqual(tm.minimal_status(b''), (b'', 0, 0))
+
+    def test_base_depends_on_optional_libraries_and_a_virtual_package(self):
+        e2fsprogs = b'Package: e2fsprogs\r\nStatus: install ok installed\r\nPriority: required\r\nDepends: libext2fs2t64 (>= 1.47)\r\n\r\n'
+        libext2fs = (b'Package: libext2fs2t64\nStatus: install ok installed\nPriority: optional\n'
+                    b'Version: 1.47.0-2ubuntu0.1\nPre-Depends: libcom-err2:amd64\n\n')
+        base = (b'Package: base\nStatus: install ok installed\nEssential: yes\nDepends: missing | virtual-tool:any (>= 1:2.0) | fallback,\n'
+                b' explicit:native\n\n')
+        provider = (b'Package: tool\nStatus: hold ok installed\nPriority: optional\nArchitecture: i386\n'
+                    b'Multi-Arch: allowed\nProvides: virtual-tool (= 1:2.0-10)\n\n')
+        old_provider = (b'Package: old-tool\nStatus: install ok installed\nMulti-Arch: allowed\n'
+                        b'Provides: virtual-tool (= 1:2.0~rc1)\n\n')
+        wrong_arch = b'Package: explicit\nStatus: install ok installed\nArchitecture: i386\nMulti-Arch: foreign\n\n'
+        explicit = b'Package: explicit\nStatus: install ok installed\nArchitecture: amd64\n\n'
+        libcom_err = b'Package: libcom-err2\nStatus: install ok installed\nArchitecture: amd64\n\n'
+        missing = b'Package: missing\nStatus: deinstall ok config-files\n\n'
+        fallback = b'Package: fallback\nStatus: install ok installed\n\n'
+        unrelated = b'Package: unrelated\nStatus: install ok installed\nPriority: optional\n'
+        status = (libcom_err + e2fsprogs + missing + libext2fs + base + old_provider + wrong_arch
+                  + fallback + explicit + provider + unrelated)
+        self.assertEqual(tm.minimal_status(status), (libcom_err + e2fsprogs + libext2fs + base + explicit + provider, 6, 5))
+
+    def test_only_installed_packages_seed_the_base(self):
+        # K1 (fix check) and linux-desktop's read: a removed `important` package that keeps its configuration files
+        # still has its Priority and Depends in dpkg's status, and its dependency may be gone. apt ignores it, so must
+        # the base. A package with triggers still to run counts as installed.
+        removed = b'Package: old-important\nStatus: deinstall ok config-files\nPriority: important\nDepends: gone\n\n'
+        half = b'Package: half\nStatus: install reinstreq half-installed\nEssential: yes\nDepends: gone\n\n'
+        pending = b'Package: base\nStatus: install ok triggers-awaited\nEssential: yes\nDepends: lib\n\n'
+        lib = b'Package: lib\nStatus: install ok triggers-pending\nPriority: optional\n'
+        self.assertEqual(tm.minimal_status(removed + half + pending + lib), (pending + lib, 2, 2))
+
+    def test_unsatisfied_dependency_group_names_the_package_and_group(self):
+        status = (b'Package: base\nStatus: install ok installed\nEssential: yes\nPre-Depends: virtual-tool:any (>= 2) | missing\n\n'
+                  b'Package: tool\nStatus: install ok installed\nMulti-Arch: foreign\nProvides: virtual-tool (= 3)\n\n'
+                  b'Package: unversioned\nStatus: install ok installed\nMulti-Arch: allowed\nProvides: virtual-tool\n')
+        with self.assertRaisesRegex(tm.Refused, r'base has unsatisfied Pre-Depends group: virtual-tool:any \(>= 2\) \| missing'):
+            tm.minimal_status(status)
+
+    def test_debian_versions_compare_epochs_tildes_and_numeric_revisions(self):
+        for first, second in [('1.0-0~rc1', '1.0'), ('1.0~rc1', '1.0'), ('1.0a', '1.0+'),
+                              ('1.0-2', '1.0-10'), ('9.0', '1:1.0')]:
+            self.assertLess(tm.compare_versions(first, second), 0)
+        self.assertEqual(tm.compare_versions('0:1.0-0', '1.0'), 0)
+
+
 class FillTest(World):
     def test_the_mirror_is_laid_out_from_checked_indexes_by_hash(self):
         self.assertEqual(tm.tree_files(self.mirror), sorted(
@@ -605,8 +671,24 @@ class FillTest(World):
                 served = self.root / 'indexes/dists/noble-security/main/source/Sources.xz'
                 change()
                 with self.assertRaisesRegex(tm.Refused, reason):
-                    tm.build(copy / 'lists', copy / 'archives', copy / 'source', copy / 'indexes', copy / 'mirror',
+                    tm.build(copy / 'lists', [copy / 'archives'], copy / 'source', copy / 'indexes', copy / 'mirror',
                              self.config, self.config_sha, {})
+
+    def test_the_archives_are_unioned_and_same_name_with_different_bytes_is_refused(self):
+        archives, closure = self.root / 'archives', self.root / 'closure'
+        closure.mkdir()
+        (closure / pathlib.Path(CLOSURE_DEB).name).write_bytes(CLOSURE_BYTES)
+        dest = self.root / 'union'
+        tm.build(self.root / 'lists', [archives, closure], self.root / 'source', self.root / 'indexes', dest,
+                 self.config, self.config_sha, {})
+        self.assertEqual((dest / DEB).read_bytes(), (archives / pathlib.Path(DEB).name).read_bytes())
+        self.assertEqual((dest / CLOSURE_DEB).read_bytes(), CLOSURE_BYTES)
+        conflict = closure / pathlib.Path(DEB).name
+        conflict.write_bytes(b'other bytes')
+        with self.assertRaisesRegex(tm.Refused, rf'{re.escape(conflict.name)} has two hashes.*'
+                                    rf'{tm.sha256_file(archives / conflict.name)[0]} and {tm.sha256_file(conflict)[0]}'):
+            tm.build(self.root / 'lists', [archives, closure], self.root / 'source', self.root / 'indexes',
+                     self.root / 'conflict', self.config, self.config_sha, {})
 
     def test_the_fill_downloads_each_compressed_index_its_pinned_inrelease_names(self):
         rows = tm.compressed_indexes(self.root / 'lists', self.config)
@@ -705,14 +787,22 @@ sources = pathlib.Path(options['Dir::Etc::sourcelist']).read_text()
 local = re.search(r' file:(\S+)/ ', sources)
 route = 'mirror' if local else 'network'
 config = json.loads(pathlib.Path(os.environ['FAKE_CONFIG']).read_text())
-call = f"{route}:{' '.join(rest)}"
+status = options.get('Dir::State::status')
+minimal = status and 'Package: tool-helper\n' not in pathlib.Path(status).read_text()
+log_route = 'closure' if not local and minimal else route
+call = f"{log_route}:{' '.join(rest)}"
 if pathlib.Path(sys.argv[0]).name == 'apt-cache':
     if rest[0] == 'policy' and len(rest) > 1:
         for name in rest[1:]:
             print(f"{name}:\n  Installed: (none)\n  Candidate: {config['packages'][name]}")
+    elif rest[0] == 'depends':
+        if status != os.environ.get('FAKE_WORK') + '/.work/toolchain-fill/runner-status' or rest[1:] != [
+                '--important', '--recurse', *(f'{name}={version}' for name, version in config['packages'].items())]:
+            sys.exit('the dependency listing needs the saved runner status and the exact pins')
+        print('podman\n |Depends: tool-helper\n  Depends: <virtual-helper:any>\n    virtual-provider:i386\n  PreDepends: extra-dep')
     sys.exit(0)
 with open(os.environ['FAKE_LOG'], 'a') as log:
-    log.write(json.dumps([route] + rest) + '\n')
+    log.write(json.dumps([log_route] + rest) + '\n')
 if os.environ.get('FAKE_FAIL') and re.search(os.environ['FAKE_FAIL'], call):
     print('E: Failed to fetch something  made-up failure', file=sys.stderr)
     sys.exit(100)
@@ -723,12 +813,17 @@ def refuse(text):
 fetching = '--print-uris' not in rest
 # Like apt (hosted run 46449878020): a proof's install, --print-uris or --download-only, records auto/manual marks.
 # On the mirror route that must go to the proof's own copy, never the runner's /var/lib/apt/extended_states.
+# Like apt against the minimal status (hosted fill 46495645329): dpkg-dev pulls in packages whose exact base
+# dependency the runner has newer, so apt plans a downgrade, which -y refuses without --allow-downgrades.
+if (options.get('Dir::State::status', '').endswith('minimal-status') and rest[0] == 'install' and 'dpkg-dev' in rest
+        and ('--download-only' in rest or '--print-uris' in rest) and '--allow-downgrades' not in rest):
+    refuse('Packages were downgraded and -y was used without --allow-downgrades.')
 # Like apt on a runner whose image carries a newer version of a pinned package (CodeRabbit on PR190): a download-only
 # --reinstall of the pinned version plans a downgrade, which -y refuses without --allow-downgrades.
 if (os.environ.get('FAKE_NEWER_INSTALLED') and rest[0] == 'install' and '--reinstall' in rest
         and '--download-only' in rest and '--allow-downgrades' not in rest):
     refuse('Packages were downgraded and -y was used without --allow-downgrades.')
-if (route == 'mirror' and rest[0] == 'install' and ('--print-uris' in rest or '--download-only' in rest)
+if ((local or minimal) and rest[0] == 'install' and ('--print-uris' in rest or '--download-only' in rest)
         and not options.get('Dir::State::extended_states', '').startswith(os.environ['FAKE_WORK'])):
     refuse('Failed to write temporary StateFile /var/lib/apt/extended_states')
 if rest[0] == 'update' and local:
@@ -751,24 +846,45 @@ if rest[0] == 'update' and local:
 elif rest[0] == 'update':
     for path in pathlib.Path(os.environ['FAKE_SNAPSHOT']).iterdir():
         shutil.copyfile(path, pathlib.Path(options['Dir::State::lists']) / path.name)
-elif rest[0] == 'install' and fetching and local:
-    stanza = lzma.decompress((pathlib.Path(local[1]) / 'dists/noble-updates/universe/binary-amd64/Packages.xz').read_bytes()).decode()
-    package = pathlib.Path(local[1]) / re.search(r'Filename: (\S+)', stanza)[1]
-    if not package.exists():
-        refuse(f'Failed to fetch file:{package}  File not found')
-    if digest(package) != re.search(r'SHA256: (\S+)', stanza)[1]:
-        refuse(f'Failed to fetch file:{package}  Hash Sum mismatch')
+elif rest[0] == 'install' and local:
+    index = lzma.decompress((pathlib.Path(local[1]) / 'dists/noble-updates/universe/binary-amd64/Packages.xz').read_bytes()).decode()
+    for stanza in index.strip().split('\n\n'):
+        name = re.search(r'Filename: (\S+)', stanza)[1]
+        if 'Package: tool-helper\n' in stanza and (not minimal or not any(arg.startswith('podman=') for arg in rest)):
+            continue
+        if 'Package: runner-helper\n' in stanza and (minimal or not os.environ.get('FAKE_RUNNER_EXTRA')):
+            continue
+        package = pathlib.Path(local[1]) / name
+        if not fetching:
+            print(f"'file:{local[1]}/{name.replace('+', '%2b')}' {package.name} 1 MD5Sum:0")
+        elif not package.exists():
+            refuse(f'Failed to fetch file:{package}  File not found')
+        elif digest(package) != re.search(r'SHA256: (\S+)', stanza)[1]:
+            refuse(f'Failed to fetch file:{package}  Hash Sum mismatch')
 elif rest[0] == 'install' and fetching:
-    for path in pathlib.Path(os.environ['FAKE_ARCHIVES']).glob('*.deb'):
-        shutil.copyfile(path, pathlib.Path(options['Dir::Cache::archives']) / path.name)
+    if minimal and '--download-only' not in rest:
+        refuse('closure install must be download-only against the minimal status')
+    directory = 'FAKE_CLOSURE_ARCHIVES' if minimal else 'FAKE_ARCHIVES'
+    archives = pathlib.Path(options['Dir::Cache::archives'])
+    if minimal and archives == pathlib.Path(os.environ['FAKE_WORK']) / '.work/apt/network/cache/archives':
+        refuse('closure install must use separate archives')
+    for path in pathlib.Path(os.environ[directory]).glob('*.deb'):
+        target = archives / path.name
+        if target.exists() and digest(target) == digest(path):
+            continue
+        partial = archives / 'partial' / path.name
+        shutil.copyfile(path, partial)
+        partial.replace(target)
 elif rest[0] == 'source' and fetching and not local:
+    if minimal:
+        refuse('the closure uses the real install source')
     for path in pathlib.Path(os.environ['FAKE_SOURCE']).iterdir():
         if path.is_file():
             shutil.copyfile(path, path.name)
 elif rest[0] == 'indextargets':
     print('MetaKey: main/binary-amd64/Packages\nCreated-By: Packages\n\nMetaKey: main/source/Sources\nCreated-By: Sources\n')
 elif '--print-uris' in rest and local:
-    names = ['pool/main/e/edk2/edk2_1.dsc', 'pool/main/e/edk2/edk2_1.orig.tar.xz'] if rest[0] == 'source' else ['pool/universe/p/podman/podman_1%2bds1_amd64.deb']
+    names = ['pool/main/e/edk2/edk2_1.dsc', 'pool/main/e/edk2/edk2_1.orig.tar.xz']
     for name in names:
         print(f"'file:{local[1]}/{name}' {name.rsplit('/', 1)[1]} 1 MD5Sum:0")
 '''
@@ -988,17 +1104,56 @@ class RouteTest(StandIns):
         self.assertEqual(installs, [True, False] * 4)
         self.assertNotEqual(self.install(ARESOS_TOOLCHAIN_ROUTE='mirror')[0].returncode, 0)
 
+    def test_sourced_installer_runs_its_own_mirror_proof(self):
+        caller = self.work / 'caller.sh'
+        caller.write_text('[[ $# == 0 ]] || exit 77\nsource os/ci/install-tools.sh\ninstall_tools\n')
+        result, calls, route = self.install(self.zipped(self.mirror, 'good.zip'), script=(caller.name,))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(route[-1], '^route=mirror ')
+        self.assertEqual({call[0] for call in calls}, {'mirror'})
+        self.assertIn('PROOF STAGE passed', (self.work / 'evidence/toolchain-mirror-proof.txt').read_text())
+
     def test_patience_repeats_a_failed_fetch_but_not_for_ever_and_only_for_the_fill_job(self):
-        script = ('source os/ci/install-tools.sh; sleep() { :; }; tries=0; fetch() { tries=$((tries + 1)); [[ $tries -ge $1 ]]; }; '
-                  'patient fetch "$1" && echo "fetched after $tries" || echo "gave up after $tries"')
-        run = lambda succeeds_at, **environment: subprocess.run(
-            ['bash', '-c', script, 'bash', str(succeeds_at)], cwd=self.work, capture_output=True, text=True,
-            env={**{key: value for key, value in os.environ.items() if not key.startswith('ARESOS_')}, **environment}).stdout.split('\n')[-2]
+        run = self.patience_run
         self.assertEqual(run(3, ARESOS_APT_PATIENCE='5'), 'fetched after 3')
         self.assertEqual(run(99, ARESOS_APT_PATIENCE='5'), 'gave up after 20')
         self.assertEqual(run(3, ARESOS_APT_PATIENCE='0'), 'gave up after 1')
         self.assertEqual(run(3), 'gave up after 1')
         self.assertEqual(run(1), 'fetched after 1')
+
+    def test_patience_stops_on_non_fetch_errors_and_retries_timeouts(self):
+        fetch = 'E: Failed to fetch https://example.invalid/a.deb  503 Service Unavailable'
+        for error in ('E: Unmet dependencies. Try apt --fix-broken install.',
+                      f'{fetch}\nE: Could not write to the archives directory.',
+                      'Unknown command error'):
+            with self.subTest(error=error):
+                self.assertEqual(self.patience_run(3, error, ARESOS_APT_PATIENCE='5'), 'gave up after 1')
+        for error, code in [('Err:1 URL\n  Connection timed out', 100),
+                            (fetch + '\nE: Download Failed', 100), ('', 124)]:
+            with self.subTest(error=error):
+                self.assertEqual(self.patience_run(3, error, code, ARESOS_APT_PATIENCE='5'), 'fetched after 3')
+
+    def patience_run(self, succeeds_at, message='E: Failed to fetch https://example.invalid/a.deb', code=100, **environment):
+        script = """
+            source os/ci/install-tools.sh
+            state=$PWD
+            sleep() { :; }
+            echo 0 > tries
+            fetch() {
+                local tries
+                tries=$(( $(cat tries) + 1 ))
+                echo "$tries" > tries
+                if [[ $tries -ge $1 ]]; then return 0; fi
+                printf '%s\\n' "$2" >&2
+                return "$3"
+            }
+            if patient fetch "$@"; then echo "fetched after $(cat tries)"; else echo "gave up after $(cat tries)"; fi
+        """
+        env = {key: value for key, value in os.environ.items() if not key.startswith('ARESOS_')}
+        result = subprocess.run(['bash', '-c', script, 'bash', str(succeeds_at), message, str(code)],
+                                cwd=self.work, capture_output=True, text=True, env={**env, **environment})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()[-1]
 
 
 class FillScriptTest(StandIns):
@@ -1008,10 +1163,21 @@ class FillScriptTest(StandIns):
         super().setUp()
         shutil.copy(ROOT / 'os/ci/toolchain-fill.sh', self.work / 'os/ci/toolchain-fill.sh')
         (self.root / 'live-InRelease').write_text(self.inrelease['noble-updates'])
+        self.status = self.root / 'runner-status'
+        self.status.write_text('Package: base\nStatus: install ok installed\nEssential: yes\nDepends: base-lib\n\n'
+                               'Package: base-lib\nStatus: install ok installed\nPriority: optional\n\n'
+                               'Package: tool-helper\nStatus: install ok installed\nPriority: optional\n\n'
+                               'Package: virtual-provider\nStatus: install ok installed\nArchitecture: i386\n'
+                               'Multi-Arch: allowed\nProvides: virtual-helper\n\n'
+                               'Package: extra-dep\nStatus: install ok installed\nPriority: optional\n\n'
+                               'Package: unrelated\nStatus: install ok installed\nPriority: optional\n')
+        self.closure = self.root / 'closure'
+        shutil.copytree(self.served['archives'], self.closure)
+        (self.closure / pathlib.Path(CLOSURE_DEB).name).write_bytes(CLOSURE_BYTES)
         stand_ins = {
-            # The laptop has no dpkg: the package state is an empty file there.
-            'cp': '#!/usr/bin/bash\nif [[ $1 == /var/lib/dpkg/status ]]; then : > "$2"; else exec /usr/bin/cp "$@"; fi\n',
-            'apt-config': '#!/usr/bin/bash\necho \'Acquire::Retries "1";\'\n',
+            'cp': '#!/usr/bin/bash\nif [[ $1 == /var/lib/dpkg/status ]]; then set -- "$FAKE_STATUS" "$2"; fi\nexec /usr/bin/cp "$@"\n',
+            'apt-config': '#!/usr/bin/bash\nif [[ ${FAKE_LOG_CONFIG:-} ]]; then echo \'["config", "dump"]\' >> "$FAKE_LOG"; fi\n'
+                          'echo \'Acquire::Retries "1";\'\n',
             'gpgv': '#!/usr/bin/bash\nexit 0\n',
             'curl': '#!/usr/bin/bash\nwhile [[ $1 != -o ]]; do shift; done\n[[ -n ${FAKE_LIVE-} ]] && exec /usr/bin/cp "$FAKE_LIVE" "$2"\nexit 6\n'}
         for name, text in stand_ins.items():
@@ -1021,8 +1187,31 @@ class FillScriptTest(StandIns):
 
     def fill(self, mode, *zips, **environment):
         self.output.write_text('')
-        result, calls, _ = self.install(*zips, script=('os/ci/toolchain-fill.sh', mode), GITHUB_OUTPUT=str(self.output), **environment)
+        result, calls, _ = self.install(*zips, script=('os/ci/toolchain-fill.sh', mode), GITHUB_OUTPUT=str(self.output),
+                                        FAKE_STATUS=str(self.status), FAKE_CLOSURE_ARCHIVES=str(self.closure), **environment)
         return result, calls, dict(line.split('=', 1) for line in self.output.read_text().splitlines())
+
+    def test_only_the_minimal_status_passes_allow_a_base_downgrade(self):
+        # Fill 46495645329: the closure pass and the minimal-status proofs allow the dpkg-dev call's downgrade. The
+        # runner-status proof and a consumer's install keep the guard, so they predict the real install.
+        result, calls, _ = self.fill('fill')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dpkg_dev = [call for call in calls if call[1] == 'install' and 'dpkg-dev' in call]
+        self.assertTrue(any('--allow-downgrades' in call for call in dpkg_dev), dpkg_dev)
+        self.assertTrue(any('--allow-downgrades' not in call for call in dpkg_dev), dpkg_dev)
+        script = (ROOT / 'os/ci/install-tools.sh').read_text()
+        self.assertIn("install_tools() {\n    # The fill's minimal-status learning only; a consumer's install never allows a base downgrade.\n"
+                      "    unset ARESOS_TOOLCHAIN_MINIMAL\n", script)
+
+    def test_a_broken_minimal_status_stops_the_fill_before_any_apt_call(self):
+        self.status.write_text('Package: e2fsprogs\nStatus: install ok installed\nPriority: required\n'
+                               'Depends: libext2fs2t64 (>= 1.47) | missing\n')
+        result, calls, output = self.fill('fill', FAKE_LOG_CONFIG='1')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('e2fsprogs has unsatisfied Depends group: libext2fs2t64 (>= 1.47) | missing', result.stderr)
+        self.assertFalse((self.work / '.work/toolchain-fill/minimal-status').exists())
+        self.assertEqual(calls, [])
+        self.assertNotIn('upload', output)
 
     def test_a_fill_learns_builds_proves_and_only_then_asks_for_the_upload(self):
         result, calls, output = self.fill('fill', FAKE_LIVE=str(self.root / 'live-InRelease'), ARESOS_APT_PATIENCE='1')
@@ -1031,13 +1220,24 @@ class FillScriptTest(StandIns):
                                   'upload': 'true'})
         # Only the learning install changed packages, and only from the network.
         self.assertEqual({call[0] for call in calls if self.changes_packages(call)}, {'network'})
+        packages = ['podman=1', 'ovmf=1']
+        self.assertEqual([call for call in calls if call[0] == 'closure' and call[1] != 'indextargets'], [
+            ['closure', 'install', '--download-only', '-y', '--allow-downgrades', *packages],
+            ['closure', 'install', '--download-only', '-y', '--reinstall', '--allow-downgrades', *packages],
+            # Against the minimal status this call may downgrade a base package; it only downloads (fill 46495645329).
+            ['closure', 'install', '--download-only', '-y', '--no-install-recommends', '--allow-downgrades', 'dpkg-dev',
+             'python3-yaml'],
+        ])
+        seeded = self.work / '.work/toolchain-fill/closure/cache/archives' / pathlib.Path(DEB).name
+        original = self.work / '.work/apt/network/cache/archives' / seeded.name
+        self.assertTrue(seeded.samefile(original))
         # Then each compressed index the pinned InRelease names, by apt's downloader with its pinned sha256.
         downloads = [call for call in calls if call[1] == 'download-file']
         self.assertEqual([(uri, wanted) for _, _, uri, wanted in downloads],
                          [(self.config['repository'] + path, 'SHA256:' + digest)
                           for path, digest, _ in tm.compressed_indexes(self.root / 'lists', self.config)])
         first, last = calls.index(downloads[0]), calls.index(downloads[-1])
-        self.assertEqual({call[0] for call in calls[:first]}, {'network'})
+        self.assertEqual({call[0] for call in calls[:first]}, {'network', 'closure'})
         self.assertGreater(first, max(index for index, call in enumerate(calls) if self.changes_packages(call)))
         self.assertEqual(calls[last + 1][0], 'mirror')
         rows = json.loads((self.work / 'evidence/toolchain-negative-proof.json').read_text())
@@ -1048,15 +1248,29 @@ class FillScriptTest(StandIns):
         self.assertIn('Hash Sum mismatch', rows[1]['line'])
         self.assertRegex(rows[4]['line'], 'MISMATCH|not the pinned file')
         report = (self.work / 'evidence/toolchain-fill.txt').read_text()
-        for line in ('the proof read exactly the pool files of the manifest', 'both routes give the pinned packages the same candidates',
-                     'only the pins refuse it', 'mirror built: 21 files'):
+        for line in ('the proofs together read exactly the pool files of the manifest', 'both routes give the pinned packages the same candidates',
+                     'only the pins refuse it', 'mirror built: 22 files', 'minimal dpkg status: kept 2 stanzas, dropped 4',
+                     'the proof read only manifest pool files (1 unused)',
+                     'dropped dpkg stanzas in the pinned dependency tree: extra-dep, tool-helper, virtual-provider:i386',
+                     f'the minimal-status pass added 1 archives ({len(CLOSURE_BYTES)} bytes) beyond the real install'):
             self.assertIn(line, report)
+        self.assertNotIn('unrelated', report)
+        evidence = self.work / 'evidence'
+        self.assertEqual((evidence / 'toolchain-closure-added.txt').read_text(),
+                         f'{pathlib.Path(CLOSURE_DEB).name}\t{len(CLOSURE_BYTES)}\n')
+        minimal_used = set((evidence / 'toolchain-mirror-used.txt').read_text().splitlines())
+        runner_used = set((evidence / 'toolchain-mirror-runner-used.txt').read_text().splitlines())
+        self.assertEqual(minimal_used - runner_used, {CLOSURE_DEB})
+        self.assertTrue(runner_used < minimal_used)
+        control_used = self.work / '.work/toolchain-fill/negative/control.state/used.txt'
+        self.assertEqual(set(control_used.read_text().splitlines()), minimal_used)
         self.assertEqual(len(list((self.work / 'evidence/toolchain-negative-logs').iterdir())), 6)
         # What the upload step carries is a mirror that a fresh job opens, proves and installs from. It serves each
         # index compressed and holds no uncompressed copy.
         tar = self.work / 'toolchain-upload/toolchain-mirror.tar'
         with tarfile.open(tar) as archive:
             served = [name for name in archive.getnames() if re.fullmatch(r'dists/[^/]+/.+/(Packages|Sources)(\.xz)?', name)]
+            self.assertEqual(archive.extractfile(CLOSURE_DEB).read(), CLOSURE_BYTES)
         self.assertEqual(len(served), 15)
         self.assertTrue(all(name.endswith('.xz') for name in served), served)
         with zipfile.ZipFile(self.root / 'artifact.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -1089,10 +1303,79 @@ class FillScriptTest(StandIns):
         self.assertIn('Hash Sum mismatch', (self.work / 'evidence/toolchain-indexes.txt').read_text())
         self.assertFalse((self.work / '.work/toolchain-fill/indexes/dists/noble-updates/universe/binary-amd64/Packages.xz').exists())
         self.assertFalse((self.work / 'toolchain-upload').exists())
-        self.assertEqual([call[0] for call in calls if call[1] not in ('download-file',)][-1], 'network')
+        self.assertEqual([call[0] for call in calls if call[1] != 'download-file'][-1], 'closure')
+
+    def test_fill_records_the_archive_hash_conflict_and_refuses_to_upload(self):
+        conflict = self.closure / pathlib.Path(DEB).name
+        conflict.write_bytes(b'other bytes')
+        initial = self.served['archives'] / conflict.name
+        result, _, output = self.fill('fill')
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn('upload', output)
+        self.assertIn(f'{conflict.name} has two hashes across the archives: {sha(initial.read_bytes())} and {sha(conflict.read_bytes())}',
+                      (self.work / 'evidence/toolchain-fill.txt').read_text())
+
+    def test_a_runner_only_mirror_is_refilled_after_failing_the_minimal_status_proof(self):
+        incomplete = self.zipped(self.mirror, 'incomplete.zip')
+        result, calls, output = self.fill('fill', incomplete)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.get('upload'), 'true')
+        evidence = self.work / 'evidence'
+        self.assertIn('PROOF STAGE passed', (evidence / 'toolchain-existing-proof.txt').read_text())
+        failure = (evidence / 'toolchain-existing-minimal-proof.txt').read_text()
+        self.assertIn(f'{CLOSURE_DEB}  File not found', failure)
+        self.assertIn('the minimal-status proof failed at download', (evidence / 'toolchain-fill.txt').read_text())
+        self.assertTrue(any(call[0] == 'closure' for call in calls))
+        with tarfile.open(self.work / 'toolchain-upload/toolchain-mirror.tar') as archive:
+            self.assertIn(CLOSURE_DEB, archive.getnames())
+
+    def test_an_existing_mirror_can_pass_both_proofs_with_unused_pool_files(self):
+        closed = self.root / 'closed-with-extra'
+        tm.build(self.root / 'lists', [self.root / 'archives', self.closure], self.root / 'source', self.root / 'indexes',
+                 closed, self.config, self.config_sha, {})
+        (closed / 'pool/extra.deb').write_bytes(b'unused')
+        tm.write_manifest(closed, self.config, self.config_sha, {})
+        zipped = self.zipped(closed, 'extra.zip')
+        for mode in ('renew', 'fill'):
+            with self.subTest(mode=mode):
+                result, calls, _ = self.fill(mode, zipped)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual({call[0] for call in calls}, {'mirror'})
+                report = (self.work / 'evidence/toolchain-fill.txt').read_text()
+                self.assertIn('the proof read only manifest pool files (1 unused)', report)
+                self.assertIn('the newest mirror passed both proofs', report)
+            for path in (self.work / '.work', self.work / 'evidence', self.work / 'toolchain-upload', self.root / 'fetched'):
+                shutil.rmtree(path, ignore_errors=True)
+            (self.root / 'apt.log').unlink()
+
+    def test_a_new_mirror_accounts_for_archives_read_by_only_one_of_its_proofs(self):
+        (self.served['archives'] / pathlib.Path(RUNNER_DEB).name).write_bytes(RUNNER_BYTES)
+        result, _, output = self.fill('fill', FAKE_RUNNER_EXTRA='1')
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
+        self.assertEqual(output.get('upload'), 'true')
+        evidence = self.work / 'evidence'
+        minimal_used = set((evidence / 'toolchain-mirror-used.txt').read_text().splitlines())
+        runner_used = set((evidence / 'toolchain-mirror-runner-used.txt').read_text().splitlines())
+        self.assertEqual(minimal_used - runner_used, {CLOSURE_DEB})
+        self.assertEqual(runner_used - minimal_used, {RUNNER_DEB})
+
+    def test_closure_seeding_copies_an_archive_when_the_link_fails(self):
+        fail_link = self.bin / 'ln'
+        fail_link.write_text('#!/usr/bin/bash\nexit 1\n')
+        fail_link.chmod(0o755)
+        result, _, output = self.fill('fill')
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:] + result.stderr[-2000:])
+        self.assertEqual(output.get('upload'), 'true')
+        copied = self.work / '.work/toolchain-fill/closure/cache/archives' / pathlib.Path(DEB).name
+        original = self.work / '.work/apt/network/cache/archives' / copied.name
+        self.assertEqual(copied.read_bytes(), original.read_bytes())
+        self.assertFalse(copied.samefile(original))
 
     def test_a_proven_mirror_is_uploaded_again_only_when_due_and_no_mirror_fails_the_renewal(self):
-        good = self.zipped(self.mirror, 'good.zip')
+        closed = self.root / 'closed'
+        tm.build(self.root / 'lists', [self.root / 'archives', self.closure], self.root / 'source', self.root / 'indexes',
+                 closed, self.config, self.config_sha, {})
+        good = self.zipped(closed, 'good.zip')
         outcome = lambda left: dict(status='found', name='n', listed=1, dropped=[], candidates=[
             dict(artifact=100, run=7, created_at='2026-11-30T00:00:00Z', days_left=left)])
         for mode, left, uploaded in (('renew', tm.RETENTION_DAYS / 2 + 0.1, False), ('renew', tm.RETENTION_DAYS / 2 - 0.1, True),
@@ -1130,7 +1413,7 @@ class WorkflowShapeTest(unittest.TestCase):
             fetches = [index for index, step in enumerate(steps) if 'toolchain_mirror.py' in step.get('run', '')]
             with self.subTest(job=name):
                 self.assertEqual(len(installs), 1 if name in INSTALL_JOBS else 0)
-                self.assertEqual(len(fetches), 1 if name in INSTALL_JOBS else 0)
+                self.assertEqual(len(fetches), 1 if name in INSTALL_JOBS + ('toolchain-cache',) else 0)
                 for index in fetches:
                     self.assertEqual(steps[index], FETCH_STEP)
                     self.assertEqual(job['permissions'].get('actions'), 'read')
@@ -1143,29 +1426,106 @@ class WorkflowShapeTest(unittest.TestCase):
                     self.assertIn('bash os/ci/install-tools.sh\n', steps[index]['run'])
         self.assertEqual(sites, 10)
 
-    def test_the_r29_cut_only_consumes_the_mirror(self):
-        workflows = ROOT / '.github/workflows'
-        self.assertFalse((workflows / 'tool-mirror.yml').exists())
-        for path in workflows.glob('*.yml'):
-            text = path.read_text()
+    def test_no_job_restores_a_cache_and_only_the_fill_and_the_renewal_upload_a_mirror(self):
+        for path in (ROOT / '.github/workflows').glob('*.yml'):
             if path.name != 'mod.yml':
-                self.assertNotIn('actions/cache', text, path.name)
-            for fill in ('toolchain-cache', 'toolchain-fill.sh', 'toolchain-upload'):
-                self.assertNotIn(fill, text, path.name)
+                self.assertNotIn('actions/cache', path.read_text(), path.name)
+        uploaders = {}
+        for workflow, document in (('os-image.yml', WORKFLOW), ('tool-mirror.yml', RENEWAL)):
+            for name, job in document['jobs'].items():
+                text = yaml.dump(job)
+                if 'toolchain-fill.sh' in text or 'toolchain-upload' in text or 'steps.mirror' in text:
+                    uploaders[workflow, name] = job
+        self.assertEqual(sorted(uploaders), [('os-image.yml', 'toolchain-cache'), ('tool-mirror.yml', 'renew')])
+        for (workflow, name), job in uploaders.items():
+            with self.subTest(job=name):
+                self.assertEqual(job['permissions'], {'contents': 'read', 'actions': 'read'})
+                self.assertEqual(job['steps'][0]['with'], {'persist-credentials': 'false'})
+                self.assertEqual([step for step in job['steps'] if step.get('env', {}).get('GH_TOKEN')], [FETCH_STEP])
+                fill, = [step for step in job['steps'] if 'toolchain-fill.sh' in step.get('run', '')]
+                self.assertEqual((fill['id'], fill['run']), ('mirror', 'bash os/ci/toolchain-fill.sh ' + ('fill' if name == 'toolchain-cache' else 'renew')))
+                upload, = [step for step in job['steps'] if step.get('with', {}).get('path') == 'toolchain-upload/toolchain-mirror.tar']
+                self.assertTrue(upload['uses'].startswith('actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02'))
+                self.assertEqual(upload['if'], "steps.mirror.outputs.upload == 'true'")
+                # The name and the retention are the module's, never a number written into a workflow.
+                self.assertEqual(upload['with'], {'name': '${{ steps.mirror.outputs.name }}', 'path': 'toolchain-upload/toolchain-mirror.tar',
+                                                  'retention-days': '${{ steps.mirror.outputs.retention_days }}', 'if-no-files-found': 'error'})
+                self.assertLess(job['steps'].index(fill), job['steps'].index(upload))
+                for word in ('podman', 'cosign', 'skopeo', 'publish.sh', 'check-build.sh', 'packages: write', 'id-token'):
+                    self.assertNotIn(word, yaml.dump(job))
+        self.assertEqual(RENEWAL[True if True in RENEWAL else 'on'], {'schedule': [{'cron': '23 4 * * *'}], 'workflow_dispatch': ''})
         self.assertIn('.github/workflows/tool-mirror.yml', tm.WORKFLOWS)
 
     def test_the_fill_script_asks_for_the_upload_only_after_every_proof(self):
         script = (ROOT / 'os/ci/toolchain-fill.sh').read_text()
         self.assertEqual(script.count("echo 'upload=true'"), 1)
         order = [script.index(part) for part in (
-            'ARESOS_TOOLCHAIN_ROUTE=network bash os/ci/install-tools.sh', 'bash os/ci/install-tools.sh indexes ', '"${tool[@]}" build ',
-            'bash os/ci/install-tools.sh prove "$mirror" "$work/proof"', '"${tool[@]}" complete ', '"${tool[@]}" same-policy ',
-            '"${tool[@]}" negative ', "ask_for_upload 'a new mirror was filled and proven")]
+            'ARESOS_TOOLCHAIN_ROUTE=network install_tools', 'learn_closure "$PWD/', 'indexes .work/apt/network/lists',
+            '"${tool[@]}" build ', 'prove_pool minimal-status "$work/proof" evidence/toolchain-mirror-proof.txt',
+            'prove_pool runner-status "$work/runner-proof" evidence/toolchain-mirror-runner-proof.txt',
+            '"${tool[@]}" complete "$mirror" "$work/proof/used.txt" "$work/runner-proof/used.txt"',
+            '"${tool[@]}" same-policy ', 'ARESOS_TOOLCHAIN_STATUS="$work/minimal-status" "${tool[@]}" negative ',
+            "ask_for_upload 'a new mirror was filled and proven")]
         self.assertEqual(order, sorted(order))
         self.assertTrue(script.rstrip().endswith("ask_for_upload 'a new mirror was filled and proven, and its damaged copies were refused'"))
         renewal = script[script.index('if opened='):script.index('if [[ $mode == renew ]]')]
-        self.assertLess(renewal.index('install-tools.sh prove "$mirror" "$work/existing"'), renewal.index('ask_for_upload'))
+        self.assertLess(renewal.index('prove_pool minimal-status "$work/existing-minimal"'), renewal.index('ask_for_upload'))
         self.assertIn('echo "retention_days=$("${tool[@]}" retention)"', script)
+
+    def test_the_new_mode_runs_its_own_job_in_its_own_queue(self):
+        sys.path.insert(0, str(ROOT / 'os/tests'))
+        from test_owner_staged_release import condition
+        for name, job in WORKFLOW['jobs'].items():
+            for branch in ('main', 'pkg/367-tool-cache', 'pkg/42-release-28'):
+                ran = condition(job['if'], mode='', **{'github.ref_name': branch, 'inputs.check_build': 'toolchain-cache'})
+                self.assertEqual(ran, name == 'toolchain-cache', (name, branch))
+        fill = WORKFLOW['jobs']['toolchain-cache']
+        self.assertEqual(fill['timeout-minutes'], '300')
+        # Review 1, N4: the patience (240) ends inside the fill step's limit (270), and the step limits leave the
+        # cleanup and the always() evidence steps time before the job's limit cuts them.
+        step, = [step for step in fill['steps'] if step.get('id') == 'mirror']
+        self.assertEqual((step['timeout-minutes'], step['env']['ARESOS_APT_PATIENCE']), ('270', '240'))
+        limits = [int(step['timeout-minutes']) for step in fill['steps'] if 'timeout-minutes' in step]
+        self.assertEqual(limits, [5, 270])
+        self.assertGreaterEqual(int(fill['timeout-minutes']) - sum(limits), 25)
+        for other in ('inputs.release_28', 'inputs.release_27', 'inputs.dry_run_28', 'inputs.checks_only', 'inputs.release_13'):
+            self.assertFalse(condition(fill['if'], mode='', **{'github.ref_name': 'main', 'inputs.check_build': 'toolchain-cache', other: True}))
+        self.assertFalse(condition(fill['if'], mode='probe', **{'github.ref_name': 'main', 'inputs.check_build': 'toolchain-cache'}))
+        self.assertIn('toolchain-cache', WORKFLOW[True if True in WORKFLOW else 'on']['workflow_dispatch']['inputs']['check_build']['options'])
+        group = re.fullmatch(r'\$\{\{ (.*) \}\}', WORKFLOW['concurrency']['group']).group(1)
+        def queue(mode):
+            text = group.replace('inputs.check_build', repr(mode)).replace('github.ref', "'R'").replace('github.sha', "'S'")
+            text = re.sub(r"format\('([^']*)', ([^)]*)\)", r"'\1'.format(\2)", text).replace('&&', ' and ').replace('||', ' or ')
+            return eval(text, {'__builtins__': {}}, {})
+        self.assertEqual([queue(mode) for mode in ('', 'build', 'bench', 'toolchain-cache')],
+                         ['os-image-R', 'os-image-R', 'os-bench-R-S', 'os-toolchain-R'])
+        self.assertEqual(WORKFLOW['concurrency']['cancel-in-progress'], 'false')
+
+    def test_whatever_else_is_set_a_toolchain_cache_dispatch_starts_no_job_but_the_fill(self):
+        # Review 1, S2: such a run sits in the fill's queue (os-toolchain-<ref>), not the ref's own. These four jobs
+        # excluded bench but not the new mode; each setting below starts its job without the new mode.
+        sys.path.insert(0, str(ROOT / 'os/tests'))
+        from test_owner_staged_release import condition
+        starts = {'regressions': dict(mode='', **{'inputs.checks_only': True}),
+                  'model': dict(mode='', **{'inputs.checks_only': True}),
+                  'switch': dict(mode='', **{'inputs.switch_from_run': '123'}),
+                  'rehearsal': dict(mode='probe')}
+        for name, settings in starts.items():
+            settings = {**settings, 'github.ref_name': 'pkg/367-tool-cache'}
+            with self.subTest(job=name):
+                self.assertTrue(condition(WORKFLOW['jobs'][name]['if'], **settings))
+                self.assertFalse(condition(WORKFLOW['jobs'][name]['if'], **settings, **{'inputs.check_build': 'toolchain-cache'}))
+        # Every branch a gate names, every rehearsal mode, and each other input on its own.
+        gates = ' '.join(job['if'] for job in WORKFLOW['jobs'].values())
+        branches = {'main', 'pkg/367-tool-cache'} | set(re.findall(r"github\.ref_name [!=]= '([^']+)'", gates))
+        self.assertGreaterEqual(len(branches), 8)
+        modes = ('', 'probe', 'update', 'release-28', 'reorder-probe', 'ways-back', 'tools-local', 'owner-tools', 'part-b', 'keyboard')
+        others = [{}, {'inputs.switch_from_run': '123'}] + [{flag: True} for flag in (
+            'inputs.checks_only', 'inputs.release_13', 'inputs.release_27', 'inputs.release_28', 'inputs.dry_run_28')]
+        for branch, mode, other in itertools.product(sorted(branches), modes, others):
+            values = {'github.ref_name': branch, 'inputs.check_build': 'toolchain-cache', **other}
+            started = [name for name, job in WORKFLOW['jobs'].items() if name != 'toolchain-cache' and condition(job['if'], mode=mode, **values)]
+            self.assertEqual(started, [], (branch, mode, other))
 
 
 if __name__ == '__main__':

@@ -1,0 +1,31 @@
+Dispatch input: checks_only=true
+Run: 46294838102
+Head: d0924f14468efa26d7dfe60d993771f820ce5255
+Conclusion: success
+gh run watch 46294838102 --exit-status --interval 60: exit 0
+
+Regression job output
+Ran 2683 tests in 1801.664s
+OK (skipped=24)
+PASS 17 destination refusals with zero writes; copied payload equals source
+Live hosted system manager passed: 434 unit files, 421 unit names
+Package visibility metadata NOT VERIFIED from the org; no owner-token API request made
+
+Dispatch input: check_build=build
+Run: 46294841231
+Head: d0924f14468efa26d7dfe60d993771f820ce5255
+Conclusion: success
+gh run watch 46294841231 --exit-status --interval 60: exit 0
+
+Image build job output
+ARESOS_BUILD_KIND throwaway
+PASS the laptop home entry and its seven package files have the expected paths, ownership and modes, with no bytecode cache
+LAPTOP_HOME_IMPORTS aresos_home aresos_home.finder aresos_home.helper aresos_home.look aresos_home.paint aresos_home.pictures aresos_home.town
+LAPTOP_HOME_GTK 4 22 cairo 1.28.0
+LAPTOP_HOME_DECODER decoded in bubblewrap
+PASS the laptop home uses its own modules when executed from / with a readable PYTHONPATH decoy
+LAPTOP_HOME_LAYER_SHELL 1.3.0
+IMAGE_CHECKS_PASSED
+ROOTLESS_MAPPING_PASSED
+CHECK_BUILD_PASSED
+CHECK_BUILD_VM_PASSED

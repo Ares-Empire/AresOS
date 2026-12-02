@@ -1,0 +1,86 @@
+Package 365, step 4
+Branch base bfa94f37, origin/main 3bf739c9
+labwc 0.9.6 (+xwayland +nls +rsvg +libsfdo)
+
+Reused the single RPM under .work/365/layer/ and verified it against the package lock:
+gtk4-layer-shell-1.3.0-1.fc44.x86_64.rpm: OK
+rpm2cpio gtk4-layer-shell-1.3.0-1.fc44.x86_64.rpm | cpio -idm
+143 blocks
+
+bash -n os/ci/image-checks.sh
+exit 0
+
+compiled laptop home 53f
+compiled NATIVE_HOME_IMPORTS
+LAPTOP_HOME_LAYER is byte-for-byte unchanged
+compiled os/ci/overlay/checks.py
+compiled os/config/usr/libexec/aresos-shell
+compiled os/config/usr/libexec/aresos-desktop
+compiled os/tests/check_aresos_home.py
+compiled os/tests/home_headless.py
+
+Local image probe. Ran the changed Python heredocs in a cleared environment using the worktree
+entry and package paths, with the extracted preload and typelib for the native entry.
+The decoy ran from / with a private HOME and both PYTHONPATH variants.
+LAPTOP_HOME_IMPORTS aresos_home aresos_home.finder aresos_home.helper aresos_home.look aresos_home.paint aresos_home.pictures aresos_home.process aresos_home.town
+LAPTOP_HOME_GTK 4 22 cairo 1.28.0
+LAPTOP_HOME_DECODER decoded in bubblewrap
+NATIVE_HOME_IMPORTS aresos_home aresos_home.helper aresos_home.look aresos_home.pictures aresos_home.process aresos_home.surfaces
+NATIVE_HOME_GTK 4 22 cairo gtk4-layer-shell 1 3 0
+exit 1, stderr exactly 'decoy'
+exit 1, stderr exactly 'aresos-laptop-home: runtime directory unavailable'
+exit 1, stderr exactly 'aresos-home: runtime directory unavailable'
+exit 1, stderr exactly 'aresos-laptop-home: runtime directory unavailable'
+exit 1, stderr exactly 'aresos-home: runtime directory unavailable'
+
+PYTHONPATH=os/ci/overlay:os/ci python3 .work/365/step-4-vm-smoke.py
+VM fixture waited for an exact fresh home after missing, wrong-UID, wrong-scope and duplicate snapshots
+VM fixture rejected a duplicate home at the 60 s deadline
+VM fixture rejected the wrong instance, token and preload, and a leaked nonce in the home environment
+VM fixture rejected an extra token holder and redacted a credential in a command line
+
+LAPTOP_HOME_TEST_LAYER_DIR="$PWD/.work/365/layer/usr/lib64" python3 os/tests/check_aresos_home.py
+wl_output version 4
+off shows RGB (13, 13, 16) in all 1920 × 1080 pixels
+image rules stack the maximized world and plain Foot above the picture
+awake removes the surface and every gdk-wayland mapping
+off restores the picture and its buffers
+the same picture stays up after SIGKILL of the helper
+the same home follows screens from the replacement helper and restores the picture on close
+exit 0
+
+python3 -m unittest discover -s os/tests -p test_r29_image.py
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 0.005s
+
+OK
+
+python3 -m unittest discover -s os/tests -p test_shell_assertions.py
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 2.841s
+
+OK
+
+python3 -m unittest discover -s os/tests -p test_aresos_guardian.py
+..............................................................................................................
+----------------------------------------------------------------------
+Ran 110 tests in 2.268s
+
+OK
+
+python3 -m unittest discover -s os/tests -p test_guardian_vm.py
+.....GUARDIAN_VM_PASSED (save): guard stop 0.2 s to 6.3 s after the power key, then session-2.scope at 6.5 s, greetd.service at 6.6 s, user@1001.service at 6.7 s, var-home.mount at 8.0 s, polkit.service at 6.8 s, getty@tty3.service at 6.8 s; record save=saved close=exited; power-off after 12 s
+GUARDIAN_VM_PASSED (save): guard stop 0.2 s to 6.3 s after the power key, then session-2.scope at 6.5 s, greetd.service at 6.6 s, user@1001.service at 6.7 s, var-home.mount at 8.0 s, polkit.service at 6.8 s, getty@tty3.service at 6.8 s; record save=saved close=exited; power-off after 12 s
+..GUARDIAN_VM_PASSED (save): guard stop 0.2 s to 6.3 s after the power key, then session-2.scope at 6.5 s, greetd.service at 6.6 s, user@1001.service at 6.7 s, var-home.mount at 8.0 s, polkit.service at 6.8 s, getty@tty3.service at 6.8 s; record save=saved close=exited; power-off after 12 s
+GUARDIAN_VM_PASSED (save): guard stop 0.2 s to 6.3 s after the power key, then session-2.scope at 6.5 s, greetd.service at 6.6 s, user@1001.service at 6.7 s, var-home.mount at None s, polkit.service at 6.8 s, getty@tty3.service at 6.8 s; record save=saved close=exited; power-off after 12 s
+.GUARDIAN_VM_PASSED (hang): guard stop 0.2 s to 60.3 s after the power key, then session-2.scope at 60.5 s, greetd.service at 60.6 s, user@1001.service at 60.7 s, var-home.mount at None s, polkit.service at 60.8 s, getty@tty3.service at 60.8 s; record save=timeout close=overrun; power-off after 82 s
+..GUARDIAN_VM_PASSED (save): guard stop 0.2 s to 6.3 s after the power key, then session-2.scope at 6.5 s, greetd.service at 6.6 s, user@1001.service at 6.7 s, var-home.mount at 8.0 s, polkit.service at 6.8 s, getty@tty3.service at 6.8 s; record save=saved close=exited; power-off after 12 s
+..GUARDIAN_VM_PASSED (save): guard stop 0.2 s to 6.3 s after the power key, then session-2.scope at 6.5 s, greetd.service at 6.6 s, user@1001.service at 6.7 s, var-home.mount at 8.0 s, polkit.service at 6.8 s, getty@tty3.service at 6.8 s; record save=saved close=exited; power-off after 12 s
+GUARDIAN_VM_PASSED (hang): guard stop 0.2 s to 60.3 s after the power key, then session-2.scope at 60.5 s, greetd.service at 60.6 s, user@1001.service at 60.7 s, var-home.mount at None s, polkit.service at 60.8 s, getty@tty3.service at 60.8 s; record save=timeout close=overrun; power-off after 82 s
+........
+----------------------------------------------------------------------
+Ran 20 tests in 0.497s
+
+OK

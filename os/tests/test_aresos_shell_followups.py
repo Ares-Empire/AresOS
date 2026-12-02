@@ -127,6 +127,8 @@ class HomeCursorTest(ViewBase):
         self.desktop_conn, self.view_conn = self.desktop(self.helper), self.view(self.helper)
         self.apps = {row['id']: shell.App(row['id'], row['short']) for row in self.houses}
         self.catalogue.finished = (self.apps, 'installed', self.catalogue.legacy)
+        # The helper owns the view revision (B361): get_home reports one more per accepted complete publish, whatever
+        # revision the publisher gave its parts. This first publish makes it '1'.
         self.publish_houses('17')
 
     def publish_houses(self, revision):
@@ -150,7 +152,7 @@ class HomeCursorTest(ViewBase):
     def test_unchanged_home_pages_the_same_houses(self):
         first = self.get_home()
         self.assertEqual(self.get_home(), first)
-        self.assert_two_pages(first, self.houses, '17')
+        self.assert_two_pages(first, self.houses, '1')
 
     def test_uninstall_from_page_one_invalidates_the_cursor_with_the_same_home_revision(self):
         first = self.get_home()
@@ -159,14 +161,14 @@ class HomeCursorTest(ViewBase):
                                    'uninstalled', self.catalogue.legacy)
         stale = self.get_home(cursor=first['next'])
         self.assertEqual((stale['ok'], stale['error']), (False, 'invalid_cursor'))
-        self.assert_two_pages(self.get_home(), [row for row in self.houses if row != uninstalled], '17')
+        self.assert_two_pages(self.get_home(), [row for row in self.houses if row != uninstalled], '1')
 
     def test_new_revision_invalidates_the_cursor_with_the_same_houses(self):
         first = self.get_home()
         self.publish_houses('18')
         stale = self.get_home(cursor=first['next'])
         self.assertEqual((stale['ok'], stale['error']), (False, 'invalid_cursor'))
-        self.assert_two_pages(self.get_home(), self.houses, '18')
+        self.assert_two_pages(self.get_home(), self.houses, '2')
 
 
 class CheckReserveTest(ViewBase):

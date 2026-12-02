@@ -4,6 +4,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import pwd
+import stat
 import subprocess
 import threading
 import time
@@ -82,12 +84,78 @@ def processes():
     return rows
 
 
+DESKTOP_RUNTIME = pathlib.Path('/run/user/1001/aresos/desktop-runtime.json')
+ARES_STATE = pathlib.Path('/var/home/ares/.local/state/aresos')
+# Package 365, review 1: the home seen once must stay the same process this long, longer than the supervisor's first
+# 2 s restart wait, so a home that keeps failing in the image can't pass by being seen between two restarts.
+HOME_STEADY = 5.0
+
+
+def process_identity(pid):
+    """(command line, start time in clock ticks) of a live process, or None once it is gone."""
+    try:
+        cmdline = pathlib.Path(f'/proc/{pid}/cmdline').read_bytes()
+        started = pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+    return cmdline, started
+
+
+def logged(name, *parts):
+    """How many lines of the everyday account's AresOS log `name` hold all of `parts`."""
+    try:
+        text = (ARES_STATE / name).read_text(errors='replace')
+    except FileNotFoundError:
+        return 0
+    return sum(all(part in line for part in parts) for line in text.splitlines())
+
+
+def read_desktop_runtime():
+    try:
+        return json.loads(DESKTOP_RUNTIME.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def desktop_credentials(runtime=None):
+    if runtime is None:
+        runtime = read_desktop_runtime()
+    values = (runtime.get('nonce'), runtime.get('view_token'))
+    return {value for value in values if isinstance(value, str) and value}
+
+
+def checked_excerpt(name, text, credentials):
+    if isinstance(text, bytes):
+        text = text.decode(errors='replace')
+    if any(value in text for value in credentials):
+        raise AssertionError(f'{name} contains a desktop credential')
+    return text
+
+
+def checked_status(result, credentials):
+    for field in ('stdout', 'stderr'):
+        checked_excerpt(f'status {field}', result[field], credentials)
+    return result
+
+
+def process_commands(rows):
+    return [(row['pid'], row['cmdline']) for row in rows]
+
+
 def desktop_session(*, diagnostics=None):
-    """Package 23: the desktop supervisor, the app helper and Prism run as ares in the session, nothing as root."""
+    """The supervisor, helper, native home and Prism run as the everyday account in the VM session."""
     command = ('runuser', '-u', 'ares', '--', 'env', '-i', 'HOME=/var/home/ares', 'XDG_RUNTIME_DIR=/run/user/1001',
                '/usr/libexec/aresos-desktop')
+
+    def prism_processes(rows):
+        return [r for r in rows if r['exe'].startswith('/usr/lib/prismlauncher/') or
+                any('/usr/lib/prismlauncher/' in part for part in r['cmdline'][:1])]
+
     for _ in range(90):
         status = run(*command, 'status')
+        runtime = read_desktop_runtime()
+        credentials = desktop_credentials(runtime)
+        checked_status(status, credentials)
         if diagnostics is not None and 'prism_failed_explain' not in diagnostics and status['returncode'] == 0:
             try:
                 observed = json.loads(status['stdout'])
@@ -100,34 +168,71 @@ def desktop_session(*, diagnostics=None):
                     explain['stderr'] = explain['stderr'][-512:]
                 except (OSError, subprocess.SubprocessError) as error:
                     explain = dict(error=str(error)[-512:])
+                for field in ('stdout', 'stderr', 'error'):
+                    if field in explain:
+                        checked_excerpt(f'Prism failure {field}', explain[field], credentials)
                 diagnostics['prism_failed_explain'] = explain
         rows = processes()
-        prism = [r for r in rows if r['exe'].startswith('/usr/lib/prismlauncher/') or
-                 any('/usr/lib/prismlauncher/' in part for part in r['cmdline'][:1])]
-        if status['returncode'] == 0 and prism:
+        if status['returncode'] == 0 and prism_processes(rows):
             break
         time.sleep(2)
     assert status['returncode'] == 0, status
     state = json.loads(status['stdout'])
     # A fresh VM has no Microsoft account and no hub world: first start.
     assert state['state'] == 'SETUP' and not state['latched'], state
+
+    # Prism and status can be ready while the asynchronous home launch is still in systemd-run.
+    deadline = time.monotonic() + 60
+    while True:
+        rows = processes()
+        runtime = read_desktop_runtime()
+        credentials.update(desktop_credentials(runtime))
+        for row in rows:
+            checked_excerpt(f'process {row["pid"]} command line', ' '.join(row['cmdline']), credentials)
+        home = [r for r in rows if r['cmdline'] == ['/usr/bin/python3', '/usr/libexec/aresos-home']]
+        if (len(home) == 1 and home[0]['uid'] == 1001
+                and home[0]['cgroup'].endswith('/aresos.slice/aresos-home.scope')):
+            break
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, ('expected one native home as uid 1001 in aresos-home.scope', process_commands(home))
+        time.sleep(min(1, remaining))
+
+    home_seen = time.monotonic()
+    home_identity = process_identity(home[0]['pid'])
+    home_ends = logged('desktop.log', 'the native home ', '; retry in ')
+    home_refusals = logged('shell.log', 'refused a view hello')
+
+    prism = prism_processes(rows)
     ours = [r for r in rows if any(name in ' '.join(r['cmdline'][:2]) for name in
-                                   ('aresos-desktop', 'aresos-shell', 'prismlauncher'))
+                                   ('aresos-desktop', 'aresos-shell', 'aresos-home', 'prismlauncher'))
             or r['exe'].startswith('/usr/lib/prismlauncher/')]
-    assert ours and all(r['uid'] == 1001 for r in ours), [(r['pid'], r['uid'], r['cmdline']) for r in ours]
+    assert ours and all(r['uid'] == 1001 for r in ours), process_commands(ours)
     keeper = [r for r in ours if r['cmdline'][1:3] == ['/usr/libexec/aresos-desktop', 'session']]
     supervisor = [r for r in ours if r['cmdline'][1:3] == ['/usr/libexec/aresos-desktop', 'supervise']]
-    assert len(keeper) == 1 and len(supervisor) == 1, ours
-    assert keeper[0]['cmdline'][0] == '/usr/bin/python3', keeper
+    assert len(keeper) == 1 and len(supervisor) == 1, process_commands(ours)
+    assert keeper[0]['cmdline'][0] == '/usr/bin/python3', process_commands(keeper)
     helper = [r for r in ours if r['cmdline'][1:2] == ['/usr/libexec/aresos-shell']]
-    assert len(helper) == 1, ours
-    runtime = json.loads(pathlib.Path('/run/user/1001/aresos/desktop-runtime.json').read_text())
-    assert helper[0]['env'].get('ARESOS_DESKTOP_INSTANCE') == state['instance'] == runtime['instance'], helper
-    assert helper[0]['env'].get('ARESOS_LAUNCH_NONCE') == runtime['nonce'], 'the helper has the launch nonce'
-    assert prism, ours
+    assert len(helper) == 1, process_commands(ours)
+    assert helper[0]['env'].get('ARESOS_DESKTOP_INSTANCE') == state['instance'] == runtime['instance'], (
+        process_commands(helper))
+    assert 'ARESOS_LAUNCH_NONCE' not in helper[0]['env'], 'the helper takes the launch nonce by packet'
+    token = runtime.get('view_token')
+    assert token and helper[0]['env'].get('ARESOS_VIEW_TOKEN') == token, process_commands(helper)
+    home_env = home[0]['env']
+    assert home_env.get('ARESOS_DESKTOP_INSTANCE') == runtime['instance'], process_commands(home)
+    assert home_env.get('ARESOS_VIEW_TOKEN') == token, process_commands(home)
+    assert home_env.get('LD_PRELOAD') == '/usr/lib64/libgtk4-layer-shell.so.0', process_commands(home)
+    assert 'ARESOS_LAUNCH_NONCE' not in home_env, process_commands(home)
+    token_holders = [r for r in rows if r['uid'] == 1001 and 'ARESOS_VIEW_TOKEN' in r['env']]
+    assert {r['pid'] for r in token_holders} == {helper[0]['pid'], home[0]['pid']}, process_commands(token_holders)
+    home_file = pathlib.Path(pwd.getpwuid(1001).pw_dir) / '.local/state/aresos/home.json'
+    assert helper[0]['env'].get('ARESOS_SHELL_HOME_FILE') == str(home_file), process_commands(helper)
+    assert stat.S_IMODE(DESKTOP_RUNTIME.stat().st_mode) == 0o600, 'desktop runtime file must have mode 0600'
+    assert prism, process_commands(ours)
     assert all('ARESOS_LAUNCH_NONCE' not in r['env'] for r in prism), 'Prism must not get the launch nonce'
+    assert all('ARESOS_VIEW_TOKEN' not in r['env'] for r in prism), process_commands(prism)
     scope = [r for r in prism if f'/aresos.slice/aresos-desktop-{runtime["launch"]}.scope' in r['cgroup']]
-    assert scope, [(r['pid'], r['cgroup']) for r in prism]
+    assert scope, process_commands(prism)
     instance = pathlib.Path('/var/home/ares/.local/share/PrismLauncher/instances/AresDesktop')
     links = {link: os.readlink(instance / link) for link in ('patches', 'libraries', 'minecraft/mods',
                                                               'minecraft/saves')}
@@ -137,11 +242,20 @@ def desktop_session(*, diagnostics=None):
                      'minecraft/saves': '/var/home/ares/.local/share/aresos/worlds'}, links
     prism_log = pathlib.Path('/var/home/ares/.local/share/PrismLauncher/logs/PrismLauncher-0.log').read_text(
         errors='replace')
+    checked_excerpt('prism_log', prism_log, credentials)
     assert 'Updates Enabled            : No' in prism_log
     assert 'ID of instance to launch   : "AresDesktop"' in prism_log, prism_log[:3000]
+    # The home must still be the same process after HOME_STEADY, with no end logged by the supervisor and no view
+    # hello refused by the helper since it was seen (review 1, SHOULD-FIX 1).
+    time.sleep(max(0.0, home_seen + HOME_STEADY - time.monotonic()))
+    assert home_identity is not None and process_identity(home[0]['pid']) == home_identity, (
+        'the native home did not stay up', process_commands(home))
+    assert logged('desktop.log', 'the native home ', '; retry in ') == home_ends, 'the supervisor logged a home end'
+    assert logged('shell.log', 'refused a view hello') == home_refusals, 'the helper refused a view hello'
     supervisor_log = pathlib.Path('/var/home/ares/.local/state/aresos/desktop.log').read_text(errors='replace')
-    return dict(state=state, runtime={k: v for k, v in runtime.items() if k != 'nonce'}, links=links,
-                prism_scope=scope[0]['cgroup'],
+    checked_excerpt('supervisor_log', supervisor_log, credentials)
+    return dict(state=state, runtime={k: v for k, v in runtime.items() if k not in ('nonce', 'view_token')}, links=links,
+                prism_scope=scope[0]['cgroup'], home_scope=home[0]['cgroup'],
                 processes=[dict(pid=r['pid'], uid=r['uid'], cmdline=r['cmdline'][:4]) for r in ours],
                 supervisor_log=supervisor_log[-4000:], prism_log=prism_log[:6000])
 
@@ -153,6 +267,7 @@ MIB, GIB = 1024 ** 2, 1024 ** 3
 
 def desktop_status():
     result = run(*AS_ARES, '/usr/libexec/aresos-desktop', 'status')
+    checked_status(result, desktop_credentials())
     assert result['returncode'] == 0, result
     return json.loads(result['stdout'])
 
@@ -169,6 +284,7 @@ def desktop_jvm():
     lock = json.loads(pathlib.Path('/usr/share/aresos/minecraft/desktop.lock.json').read_text())
     instance = '/var/home/ares/.local/share/PrismLauncher/instances/AresDesktop'
     pause = '/tmp/aresos-ci-jvm.paused'
+    credentials = desktop_credentials()
     # A real JVM that waits (HotSpot's PauseAtStartup) until its pause file is removed or it is killed.
     wrapper = subprocess.Popen([*AS_ARES, 'INST_ID=AresDesktop', f'INST_DIR={instance}',
                                 '/usr/libexec/aresos-desktop-java', lock['java']['path'],
@@ -180,11 +296,15 @@ def desktop_jvm():
         state = desktop_status()
         if state['jvm_pid']:
             break
-        assert wrapper.poll() is None, wrapper.communicate()
+        if wrapper.poll() is not None:
+            output, _ = wrapper.communicate()
+            checked_excerpt('wrapper communicate output', output, credentials | desktop_credentials())
+            raise AssertionError(f'the JVM wrapper exited before starting the JVM ({wrapper.returncode})')
         time.sleep(0.5)
     jvm = state['jvm_pid']
     assert jvm, state
-    runtime = json.loads(pathlib.Path('/run/user/1001/aresos/desktop-runtime.json').read_text())
+    runtime = json.loads(DESKTOP_RUNTIME.read_text())
+    credentials.update(desktop_credentials(runtime))
     unit = f'aresos-game-{runtime["launch"]}.scope'
     folder = cgroup_folder(jvm)
     assert folder.endswith(f'/user@1001.service/aresos.slice/{unit}'), folder
@@ -194,11 +314,16 @@ def desktop_jvm():
     environ = dict(item.split('=', 1) for item in pathlib.Path(f'/proc/{jvm}/environ').read_text().split('\0')
                    if '=' in item)
     assert environ.get('ARESOS_LAUNCH_NONCE') == runtime['nonce'], 'the JVM has the launch nonce'
+    assert 'ARESOS_VIEW_TOKEN' not in environ, 'the JVM must not get the view token'
     assert environ.get('ARESOS_DESKTOP_INSTANCE') == runtime['instance']
     assert '__NV_PRIME_RENDER_OFFLOAD' not in environ, 'no NVIDIA offload without the NVIDIA driver'
     kill = run(*AS_ARES, '/usr/bin/systemctl', '--user', 'kill', '--signal=SIGKILL', unit)
     assert kill['returncode'] == 0, kill
-    output, _ = wrapper.communicate(timeout=60)
+    try:
+        output, _ = wrapper.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        raise AssertionError('the JVM wrapper did not exit after the scope was killed') from None
+    output = checked_excerpt('wrapper_output', output, credentials)
     assert wrapper.returncode == 128 + 9, (wrapper.returncode, output)
     for _ in range(60):
         state = desktop_status()
@@ -210,7 +335,7 @@ def desktop_jvm():
     after = desktop_status()
     assert (after['state'], after['reason'], after['jvm_pid']) == ('RECOVERY', 'killed', None), after
     return dict(jvm_cgroup=folder, memory_high=memory_high, unit=unit, wrapper_exit=wrapper.returncode,
-                wrapper_output=output.decode(errors='replace')[-2000:], after=after)
+                wrapper_output=output[-2000:], after=after)
 
 
 def survivors():
@@ -285,10 +410,12 @@ def timed_status():
     try:
         result = subprocess.run([*AS_ARES, '/usr/libexec/aresos-desktop', 'status'], capture_output=True,
                                 text=True, timeout=RESPONSIVE)
+        elapsed = time.monotonic() - started
+        checked_status(dict(stdout=result.stdout, stderr=result.stderr), desktop_credentials())
         json.loads(result.stdout)
     except (subprocess.TimeoutExpired, ValueError):
         return None
-    return time.monotonic() - started if result.returncode == 0 else None
+    return elapsed if result.returncode == 0 else None
 
 
 def oom_evidence(pid):
@@ -398,7 +525,7 @@ def session_fonts(env):
 def cover_start():
     supervisor = [r for r in processes() if r['uid'] == 1001
                   and r['cmdline'][1:3] == ['/usr/libexec/aresos-desktop', 'supervise']]
-    assert len(supervisor) == 1, supervisor
+    assert len(supervisor) == 1, process_commands(supervisor)
     display = supervisor[0]['env'].get('WAYLAND_DISPLAY')
     assert display, 'the supervisor has no WAYLAND_DISPLAY'
     env = [*AS_ARES, f'WAYLAND_DISPLAY={display}']
@@ -423,7 +550,7 @@ def cover_start():
     assert len(pids) == 1, pids
     COVER['pid'] = pids[0]
     row = next(r for r in processes() if r['pid'] == pids[0])
-    assert row['env'].get('WAYLAND_DISPLAY') == display, row['env']
+    assert row['env'].get('WAYLAND_DISPLAY') == display, process_commands([row])
     return dict(returncode=0, pid=pids[0], corners=corners, display=display, fonts=fonts,
                 stdout='COVER_UP corners %s; fontconfig as ares: %s' % (corners, fonts))
 
@@ -455,17 +582,131 @@ def shortcut_reached_the_supervisor():
     the command itself answers the same and changes nothing."""
     log = pathlib.Path('/var/home/ares/.local/state/aresos/desktop.log')
     for _ in range(40):
-        if 'hide-cover (Super+Ctrl+Escape): no startup cover is up' in log.read_text(errors='replace'):
+        excerpt = checked_excerpt('supervisor_log', log.read_text(errors='replace'), desktop_credentials())
+        if 'hide-cover (Super+Ctrl+Escape): no startup cover is up' in excerpt:
             break
         time.sleep(0.25)
     else:
-        raise AssertionError('Super+Ctrl+Escape never reached the supervisor: ' + log.read_text(errors='replace')[-2000:])
+        raise AssertionError('Super+Ctrl+Escape never reached the supervisor: ' + excerpt[-2000:])
     before = desktop_status()
     result = run(*AS_ARES, '/usr/libexec/aresos-desktop', 'hide-cover')
     assert (result['returncode'], result['stdout'].strip()) == (0, 'No startup cover is up.'), result
     after = desktop_status()
     assert (after['state'], after['reason'], after['cover']) == (before['state'], before['reason'], False), after
     return dict(state=after['state'], reason=after['reason'], answer=result['stdout'].strip())
+
+
+NATIVE_HOME = ['/usr/bin/python3', '/usr/libexec/aresos-home']
+HOME_END = ('the native home ', '; retry in ')
+# Package 366: the lines Super leaves, where each lands. The supervisor's in desktop.log (also the journal), the
+# helper's in shell.log; the native home's stderr is not readable here.
+SUPER_LINES = {'signalled': ('desktop.log', 'search (Super): signalled the helper'),
+               'not signalled': ('desktop.log', 'search (Super): no live, acknowledged helper could be signalled'),
+               'asked': ('shell.log', 'Super: asked the native search'),
+               'keyboard': ('shell.log', 'Super: the native search has the keyboard'),
+               'closed': ('shell.log', 'Super: the native search closed'),
+               'ignored': ('shell.log', 'Super ignored: ')}
+SUPER_WAIT = 30.0
+# The supervisor logs the home's end once the recovery key's kill lands (B365 E waits up to 60 s for a home).
+HOME_END_WAIT = 60.0
+
+
+def super_lines():
+    """How many of each Super line the logs hold. A line counts once, for the message it ends with (`asked` is not
+    `asked ... again`) or, for `ignored`, the reason it starts."""
+    counts = {}
+    for key, (name, message) in SUPER_LINES.items():
+        try:
+            lines = (ARES_STATE / name).read_text(errors='replace').splitlines()
+        except FileNotFoundError:
+            lines = []
+        counts[key] = sum((message in line) if message.endswith(': ') else line.endswith(message) for line in lines)
+    return counts
+
+
+def logs_excerpt():
+    credentials = desktop_credentials()
+    return {name: checked_excerpt(name, (ARES_STATE / name).read_text(errors='replace')[-2000:], credentials)
+            for name in ('desktop.log', 'shell.log') if (ARES_STATE / name).exists()}
+
+
+def native_home_up():
+    """Package 366: one native home, as ares in aresos-home.scope, that stayed the same process for HOME_STEADY with
+    no end logged. The host waits for it before any key: the recovery key's first action ends that scope, and Super
+    needs the home's view connected (a home seen just after its start may not have said hello yet)."""
+    deadline = time.monotonic() + 120
+    while True:
+        home = [r for r in processes() if r['cmdline'] == NATIVE_HOME and r['uid'] == 1001
+                and r['cgroup'].endswith('/aresos.slice/aresos-home.scope')]
+        if len(home) == 1 and (identity := process_identity(home[0]['pid'])) is not None:
+            ends = logged('desktop.log', *HOME_END)
+            time.sleep(HOME_STEADY)
+            if process_identity(home[0]['pid']) == identity and logged('desktop.log', *HOME_END) == ends:
+                return dict(returncode=0, pid=home[0]['pid'], started=identity[1], home_ends=ends,
+                            lines=super_lines(), stdout=f'the native home is up and steady (pid {home[0]["pid"]})')
+        if time.monotonic() >= deadline:
+            raise AssertionError(('no steady native home as ares in aresos-home.scope', len(home), logs_excerpt()))
+        time.sleep(1)
+
+
+def wait_lines(before, done):
+    """The Super lines once done(counts, before) gives a result other than None; an AssertionError after SUPER_WAIT."""
+    deadline = time.monotonic() + SUPER_WAIT
+    while True:
+        counts = super_lines()
+        if (result := done(counts, before)) is not None:
+            return result, counts
+        if time.monotonic() >= deadline:
+            raise AssertionError(('no Super line came', before, counts, logs_excerpt()))
+        time.sleep(0.25)
+
+
+def super_opened(request):
+    """Package 366, the VM check of Super (fresh, SETUP): the host has sent a lone meta_l. The supervisor signals its
+    helper, the helper asks the native search, and the search reports that it has the keyboard. `opened` is False,
+    for the host to press Super again, only while the helper or the home's view was not ready yet: the supervisor had
+    no acknowledged helper to signal, or the helper had no native search to ask (route 3's `Super ignored`)."""
+    before = request['lines']
+
+    def grew(key):
+        return lambda counts, old: True if counts[key] > old[key] else None
+
+    signalled, counts = wait_lines(before, lambda counts, old: (
+        True if counts['signalled'] > old['signalled'] else False if counts['not signalled'] > old['not signalled']
+        else None))
+    if not signalled:
+        return dict(returncode=0, opened=False, lines=counts, stdout='Super: no acknowledged helper yet')
+    asked, counts = wait_lines(before, lambda counts, old: (
+        True if counts['asked'] > old['asked'] else False if counts['ignored'] > old['ignored'] else None))
+    if not asked:
+        return dict(returncode=0, opened=False, lines=counts, stdout='Super: no native search to ask yet')
+    # A late answer still counts (the helper logs it whenever it comes).
+    _, counts = wait_lines(before, grew('keyboard'))
+    return dict(returncode=0, opened=True, lines=counts,
+                stdout='Super reached the supervisor, the helper and the native search, which has the keyboard')
+
+
+def super_closed(request):
+    """Escape (sent by the host) closed the native search, and the home that showed it is still the same process: the
+    search's beat ended nothing. Returns the home's end count for the recovery key's wait."""
+    _, counts = wait_lines(request['lines'], lambda counts, old: True if counts['closed'] > old['closed'] else None)
+    assert process_identity(request['pid']) is not None, 'the native home ended while its search was open'
+    assert process_identity(request['pid'])[1] == request['started'], 'the native home was replaced'
+    return dict(returncode=0, lines=counts, home_ends=logged('desktop.log', *HOME_END),
+                stdout='Escape closed the native search; the same home still runs')
+
+
+def recovery_key_ended_the_home(home_ends):
+    """Package 366: Super+Ctrl+Escape's first action, the real `systemctl --user kill --signal=SIGKILL
+    aresos-home.scope`, ended the home: the supervisor logs its end. labwc starts the kill without waiting, so this
+    comes before desktop_session's home wait, which could otherwise see the old home just before the kill lands."""
+    assert isinstance(home_ends, int), home_ends
+    deadline = time.monotonic() + HOME_END_WAIT
+    while (ends := logged('desktop.log', *HOME_END)) <= home_ends:
+        if time.monotonic() >= deadline:
+            raise AssertionError(('the recovery key did not end the native home', logs_excerpt()))
+        time.sleep(0.25)
+    return dict(home_ends_before=home_ends, home_ends=ends)
 
 
 def check(action, request):
@@ -497,9 +738,16 @@ def check(action, request):
         return result
     if action == 'power-events':
         return run('python3', str(HERE / 'power-events.py'))
+    if action == 'native-home':
+        return native_home_up()
+    if action == 'super-open':
+        return super_opened(request)
+    if action == 'super-closed':
+        return super_closed(request)
     if action == 'shortcut':
         result = wait_session(extra_terminal=True)
         result['hide_cover'] = shortcut_reached_the_supervisor()
+        result['home_end'] = recovery_key_ended_the_home(request.get('home_ends'))
         # Package 21 review 5: the session, its terminal and the recovery
         # terminal started although broken copies of every startup command
         # head the daily account's ~/.local/bin; none of them may have run.

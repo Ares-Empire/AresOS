@@ -1,10 +1,12 @@
 #!/usr/bin/python3
-"""Package 311: Fedora's labwc rebuilt with one patch, from exact inputs (labwc.lock.json).
+"""Package 311: Fedora's labwc rebuilt with its patches, from exact inputs (labwc.lock.json). Package 321 (step 1c)
+added the second patch: the lock lists the patches in the order they are applied.
 
   stage.py fetch <lock folder> <inputs>             labwc-inputs stage: download every input and check it
   stage.py build <lock folder> <inputs> <out>       labwc stage, on the locked fedora:44: the RPM and nothing else,
                                                     once its binaries match the lock's normalized and loaded pins
   stage.py install <rpm folder> <lock folder>       packages stage: our RPM replaces Fedora's labwc
+  stage.py check-installed <lock folder>           check the installed binaries against both pins
   stage.py resolve <lock folder> <resolved> <out>   check_build=resolve: a candidate from resolve-download.sh's folder
 
 fedora:44 has no Python, so the pinned AresOS base fetches the inputs and install-inputs.sh installs them before
@@ -27,6 +29,18 @@ LABWC_STAGE = re.compile(r'^[ \t]*FROM[ \t]+(.+?)[ \t]+AS[ \t]+labwc[ \t]*$', re
 SOURCE_FILE = 'source.src.rpm'
 MANIFEST = pathlib.Path('/usr/share/aresos/manifest')
 KOJI = 'https://kojipkgs.fedoraproject.org/packages/'
+# 368: Koji removes the signed copies of an update once it is superseded. Fedora's updates archive keeps them, the
+# same bytes, for the release's lifetime. The host is fixed here: never read from the lock, the environment or a flag.
+ARCHIVE = 'https://fedoraproject-updates-archive.fedoraproject.org/fedora/'
+# The archive keeps noarch packages in each architecture's folder; the stage builds for this one.
+BUILD_ARCH = 'x86_64'
+# The locked base's package whose version is its Fedora release: the base reference is a digest and names none.
+RELEASE_PACKAGE = 'fedora-release-common'
+# Only these answers of the locked Koji URL itself mean Koji no longer has the file and send a pin to the archive.
+GONE_FROM_KOJI = ('404', '410')
+# -q must come first: it keeps a .curlrc (which could turn on --location or change the protocols) out of every
+# download, so the flags below are the only ones that apply.
+CURL = ('curl', '-q', '-fsS', '--proto', '=https', '--tlsv1.2', '--retry', '3')
 BASE_REFERENCE = re.compile(r'registry\.fedoraproject\.org/fedora@sha256:[0-9a-f]{64}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 NEVRA = re.compile(r'[A-Za-z0-9._+-]+-(?:[0-9]+:)?[A-Za-z0-9._+~^]+-[A-Za-z0-9._+~^]+\.(?:x86_64|noarch)')
@@ -34,7 +48,8 @@ NEVRA = re.compile(r'[A-Za-z0-9._+-]+-(?:[0-9]+:)?[A-Za-z0-9._+~^]+-[A-Za-z0-9._
 RELEASE_LINE = 'Release:    %autorelease\n'
 SOURCE_LINE = 'Source:     %{forgesource}\n'
 # The braces matter: %autorelease takes the rest of its line as arguments.
-RELEASE_EDIT = 'Release:    %{autorelease}.aresos1\n'
+# One tag for one set of patches: aresos1 was 311's single patch, aresos2 adds 321's (no bindings for the capture layer).
+RELEASE_EDIT = 'Release:    %{autorelease}.aresos2\n'
 DIST = '.fc44'
 # labwc links this library: the headers it builds against must be the build the image runs.
 WLROOTS, WLROOTS_DEVEL = 'wlroots0.19', 'wlroots0.19-devel'
@@ -46,7 +61,7 @@ PINNED_BINARIES = ('/usr/bin/labnag', '/usr/bin/labwc')
 PIN_KINDS = ('normalized_sha256', 'loaded_sha256')
 LOADED_IMAGE = 'loaded_image.py'
 PIN_RENEWAL = ('LABWC_PINS_KEPT a candidate keeps the lock\'s result.normalized_sha256 and result.loaded_sha256, and no '
-               'build ever writes either. After a change to the patch or the locked build environment, run podman build '
+               'build ever writes either. After a change to a patch or the locked build environment, run podman build '
                '--no-cache --target labwc twice: each run prints LABWC_NORMALIZED and LABWC_LOADED lines and stops with '
                'LABWC_REFUSED. If both runs print the same hashes, review the change and write them into '
                'result.normalized_sha256 and result.loaded_sha256 by hand.')
@@ -77,9 +92,18 @@ def query(*command):
 
 
 def fetch(url, target):
-    result = subprocess.run(['curl', '-fsSL', '--proto', '=https', '--tlsv1.2', '--retry', '3', '-o', str(target), url])
+    result = subprocess.run([*CURL, '-L', '-o', str(target), url])
     if result.returncode != 0:
         raise Refusal(f'could not download {url} (curl exit {result.returncode})')
+
+
+def download(url, target):
+    """curl's exit code and the HTTP status url itself answered. No redirect is followed: a followed one would report
+    its target's status, and a redirect is a status other than 200 here. curl says 000 when no answer came."""
+    result = subprocess.run([*CURL, '--write-out', '%{http_code}', '-o', str(target), url], stdout=subprocess.PIPE,
+                            text=True)
+    status = result.stdout.strip()
+    return result.returncode, status if re.fullmatch(r'[0-9]{3}', status) else 'unknown'
 
 
 def file_nevra(path):
@@ -109,10 +133,10 @@ def validate_lock(lock):
         if not condition:
             raise Refusal(f'{LOCK_NAME}: {message}')
 
-    need(isinstance(lock, dict) and set(lock) == {'base', 'source', 'patch', 'result', 'build_dependencies'},
-         'expected exactly base, source, patch, result and build_dependencies')
-    base, source, patch, result, dependencies = (lock['base'], lock['source'], lock['patch'], lock['result'],
-                                                 lock['build_dependencies'])
+    need(isinstance(lock, dict) and set(lock) == {'base', 'source', 'patches', 'result', 'build_dependencies'},
+         'expected exactly base, source, patches, result and build_dependencies')
+    base, source, patches, result, dependencies = (lock['base'], lock['source'], lock['patches'], lock['result'],
+                                                   lock['build_dependencies'])
     need(isinstance(base, dict) and set(base) == {'reference', 'packages'}, 'base needs exactly reference and packages')
     need(isinstance(base['reference'], str) and BASE_REFERENCE.fullmatch(base['reference']),
          'base.reference must be fedora pinned by digest')
@@ -124,13 +148,18 @@ def validate_lock(lock):
     need(isinstance(source['url'], str) and source['url'].startswith(KOJI) and source['url'].endswith('.src.rpm'),
          'source.url must be a source package on kojipkgs.fedoraproject.org')
     need(isinstance(source['sha256'], str) and SHA256.fullmatch(source['sha256']), 'source.sha256 is not a SHA-256')
-    need(isinstance(patch, dict) and set(patch) == {'file', 'sha256'}, 'patch needs exactly file and sha256')
-    need(isinstance(patch['file'], str) and re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z.-]*\.patch', patch['file']),
-         'patch.file must be a plain .patch file name')
-    need(isinstance(patch['sha256'], str) and SHA256.fullmatch(patch['sha256']), 'patch.sha256 is not a SHA-256')
+    need(isinstance(patches, list) and patches, 'patches must list every patch, in the order they are applied')
+    for patch in patches:
+        need(isinstance(patch, dict) and set(patch) == {'file', 'sha256'}, 'each patch needs exactly file and sha256')
+        need(isinstance(patch['file'], str) and re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z.-]*\.patch', patch['file']),
+             'patch.file must be a plain .patch file name')
+        need(isinstance(patch['sha256'], str) and SHA256.fullmatch(patch['sha256']), 'patch.sha256 is not a SHA-256')
+    files = [patch['file'] for patch in patches]
+    # The file names carry the order (0001-, 0002-): a lock that lists them otherwise would apply them otherwise.
+    need(files == sorted(set(files)), 'patches must be in the order of their file names, without repeats')
     need(isinstance(result, dict) and set(result) == {'nevra', 'replaces', *PIN_KINDS},
          'result needs exactly nevra, replaces, normalized_sha256 and loaded_sha256')
-    need(result['nevra'] == 'labwc-0.9.6-1.fc44.aresos1.x86_64', 'result.nevra is not the reviewed build')
+    need(result['nevra'] == 'labwc-0.9.6-1.fc44.aresos2.x86_64', 'result.nevra is not the reviewed build')
     need(result['replaces'] == 'labwc-0.9.6-1.fc44.x86_64', "result.replaces is not Fedora's labwc")
     for kind in PIN_KINDS:
         pins = result[kind]
@@ -200,12 +229,66 @@ def require_locked_base(lock, lock_folder):
         raise Refusal(f'the labwc stage must be built from the locked {locked}, {CONTAINERFILE} says {found}')
 
 
-def check_patch(lock, lock_folder):
-    patch = pathlib.Path(lock_folder) / lock['patch']['file']
-    if not patch.is_file():
-        raise Refusal(f'the patch {patch.name} is missing')
-    require_sha256(patch, lock['patch']['sha256'], 'the patch')
-    return patch
+def check_patches(lock, lock_folder):
+    """The locked patch files, in the order they are applied. No other .patch file may lie beside them."""
+    found = []
+    for entry in lock['patches']:
+        patch = pathlib.Path(lock_folder) / entry['file']
+        if not patch.is_file():
+            raise Refusal(f'the patch {patch.name} is missing')
+        require_sha256(patch, entry['sha256'], f'the patch {patch.name}')
+        found.append(patch)
+    stray = sorted({path.name for path in pathlib.Path(lock_folder).glob('*.patch')} - {patch.name for patch in found})
+    if stray:
+        raise Refusal(f'the patches {stray} are not in the lock: a patch is either locked and applied or not here')
+    return found
+
+
+def fedora_release(lock):
+    """The Fedora release of the locked base: the version of its one fedora-release-common."""
+    found = [nevra for nevra in lock['base']['packages'] if split_nevra(nevra)[0] == RELEASE_PACKAGE]
+    if len(found) != 1:
+        raise Refusal(f'base.packages must hold exactly one {RELEASE_PACKAGE}, it holds {found}')
+    release = split_nevra(found[0])[1]
+    if not re.fullmatch(r'[1-9][0-9]*', release):
+        raise Refusal(f'the locked {found[0]} does not name a Fedora release by number')
+    return release
+
+
+def archive_url(nevra, release):
+    """The archive's copy of a pin: only the fixed host, the release, the build's architecture and the file name."""
+    _, _, rpm_release, arch = split_nevra(nevra)
+    tags = re.findall(r'(?:^|\.)fc([0-9]+)(?=\.|$)', rpm_release)
+    if tags != [release]:
+        raise Refusal(f'{nevra} is not a package of the base\'s Fedora {release}: its release {rpm_release!r} '
+                      f'carries {["fc" + tag for tag in tags]}')
+    if arch not in (BUILD_ARCH, 'noarch'):
+        raise Refusal(f'{nevra} is neither {BUILD_ARCH} nor noarch')
+    return f'{ARCHIVE}{release}/{BUILD_ARCH}/{file_name(nevra)}'
+
+
+def fetch_dependency(entry, target, release):
+    """A build dependency from its locked Koji URL, checked. Only when that URL itself answers 404 or 410 does the
+    same file come from the archive, with the same checks. Returns the route the pin took: KOJI or ARCHIVE."""
+    url = entry['url']
+    code, status = download(url, target)
+    if code == 0 and status == '200':
+        # A wrong file from Koji is refused here: the archive is for files Koji no longer has, never a second try.
+        check_dependency(target, entry)
+        return 'KOJI'
+    if code != 22 or status not in GONE_FROM_KOJI:
+        raise Refusal(f'could not download {url} (curl exit {code}, HTTP {status})')
+    archived = archive_url(entry['nevra'], release)
+    target.unlink(missing_ok=True)
+    gone = f'Koji answered HTTP {status} for {url}'
+    code, archive_status = download(archived, target)
+    if code != 0 or archive_status != '200':
+        raise Refusal(f'{gone}, and could not download {archived} (curl exit {code}, HTTP {archive_status})')
+    try:
+        check_dependency(target, entry)
+    except Refusal as refusal:
+        raise Refusal(f'{gone}, and {archived} is not the pinned file: {refusal}') from refusal
+    return 'ARCHIVE'
 
 
 def fetch_inputs(lock_folder, inputs):
@@ -213,16 +296,19 @@ def fetch_inputs(lock_folder, inputs):
     lock_folder, inputs = pathlib.Path(lock_folder), pathlib.Path(inputs)
     lock = load_lock(lock_folder)
     require_locked_base(lock, lock_folder)
-    check_patch(lock, lock_folder)
+    check_patches(lock, lock_folder)
     require_same_wlroots(lock, image_wlroots(lock_folder))
+    release = fedora_release(lock)
     (inputs / 'rpms').mkdir(parents=True)
     fetch(lock['source']['url'], inputs / SOURCE_FILE)
     require_sha256(inputs / SOURCE_FILE, lock['source']['sha256'], 'the source package')
+    routes = {'KOJI': 0, 'ARCHIVE': 0}
     for entry in lock['build_dependencies']:
-        target = inputs / 'rpms' / file_name(entry['nevra'])
-        fetch(entry['url'], target)
-        check_dependency(target, entry)
-    print(f'LABWC_INPUTS {len(lock["build_dependencies"])} build dependencies')
+        route = fetch_dependency(entry, inputs / 'rpms' / file_name(entry['nevra']), release)
+        routes[route] += 1
+        print(f'LABWC_INPUT_{route} {entry["nevra"]}', flush=True)
+    print(f'LABWC_INPUTS {len(lock["build_dependencies"])} build dependencies: {routes["KOJI"]} from Koji, '
+          f'{routes["ARCHIVE"]} from the archive')
 
 
 def check_dependency(path, entry):
@@ -249,13 +335,14 @@ def require_environment(lock):
                       f'missing {sorted(expected - actual)}')
 
 
-def edit_spec(spec, patch_name):
-    """The smallest edit of Fedora's spec: the release suffix and one Patch line."""
+def edit_spec(spec, patch_names):
+    """The smallest edit of Fedora's spec: the release suffix and one Patch line for each patch, in order."""
     text = spec.read_text()
     for line in (RELEASE_LINE, SOURCE_LINE):
         if text.count(line) != 1:
             raise Refusal(f"Fedora's spec does not have exactly one line {line.strip()!r}")
-    text = text.replace(RELEASE_LINE, RELEASE_EDIT).replace(SOURCE_LINE, f'{SOURCE_LINE}Patch0:     {patch_name}\n')
+    patch_lines = ''.join(f'Patch{number}:     {name}\n' for number, name in enumerate(patch_names))
+    text = text.replace(RELEASE_LINE, RELEASE_EDIT).replace(SOURCE_LINE, f'{SOURCE_LINE}{patch_lines}')
     spec.write_text(text)
 
 
@@ -300,21 +387,19 @@ def unpack_pinned_binaries(rpm, folder):
         raise Refusal(f'the payload of {pathlib.Path(rpm).name} cannot be unpacked: {detail}')
 
 
-def require_pinned_binaries(rpm, lock):
-    """The code in this RPM is the reviewed code: its sections and the bytes the loader maps both match the lock."""
+def require_binary_pins(root, lock, source):
+    """Check the ELF sections and the bytes the loader maps against the lock."""
     image = loaded_image_module()
     normalized, loaded = {}, {}
-    with tempfile.TemporaryDirectory(prefix='aresos-labwc-payload-') as folder:
-        unpack_pinned_binaries(rpm, folder)
-        for path in PINNED_BINARIES:
-            binary = pathlib.Path(folder) / path.lstrip('/')
-            if binary.is_symlink() or not binary.is_file():
-                raise Refusal(f'the RPM holds no file {path}')
-            normalized[path] = normalized_sha256(binary)
-            try:
-                loaded[path] = image.loaded_sha256(binary)
-            except image.LoadedImageRefused as refusal:
-                raise Refusal(f'the loaded image of {path} cannot be pinned: {refusal}') from refusal
+    for path in PINNED_BINARIES:
+        binary = pathlib.Path(root) / path.lstrip('/')
+        if binary.is_symlink() or not binary.is_file():
+            raise Refusal(f'{source} holds no file {path}')
+        normalized[path] = normalized_sha256(binary)
+        try:
+            loaded[path] = image.loaded_sha256(binary)
+        except image.LoadedImageRefused as refusal:
+            raise Refusal(f'the loaded image of {path} cannot be pinned: {refusal}') from refusal
     for path in PINNED_BINARIES:
         print(f'LABWC_NORMALIZED {path} {normalized[path]}', flush=True)
     for path in PINNED_BINARIES:
@@ -330,10 +415,20 @@ def require_pinned_binaries(rpm, lock):
         raise Refusal('; '.join(wrong))
 
 
+def require_pinned_binaries(rpm, lock):
+    with tempfile.TemporaryDirectory(prefix='aresos-labwc-payload-') as folder:
+        unpack_pinned_binaries(rpm, folder)
+        require_binary_pins(folder, lock, 'the RPM')
+
+
+def check_installed(lock_folder):
+    require_binary_pins('/', load_lock(lock_folder), 'the image')
+
+
 def build(lock_folder, inputs, out):
     lock_folder, inputs, out = pathlib.Path(lock_folder), pathlib.Path(inputs), pathlib.Path(out)
     lock = load_lock(lock_folder)
-    patch = check_patch(lock, lock_folder)
+    patches = check_patches(lock, lock_folder)
     source = inputs / SOURCE_FILE
     if not source.is_file():
         raise Refusal(f'the source package is missing from {inputs}')
@@ -350,9 +445,10 @@ def build(lock_folder, inputs, out):
     work = pathlib.Path(tempfile.mkdtemp(prefix='aresos-labwc-'))
     top = work / 'rpmbuild'
     subprocess.run(['rpm', '--define', f'_topdir {top}', '--nosignature', '-i', str(source)], check=True)
-    shutil.copyfile(patch, top / 'SOURCES' / patch.name)
+    for patch in patches:
+        shutil.copyfile(patch, top / 'SOURCES' / patch.name)
     spec = top / 'SPECS/labwc.spec'
-    edit_spec(spec, patch.name)
+    edit_spec(spec, [patch.name for patch in patches])
     subprocess.run(['rpmbuild', '-bb', '--define', f'_topdir {top}', '--define', f'dist {DIST}', str(spec)], check=True)
 
     nevra = lock['result']['nevra']
@@ -413,7 +509,12 @@ def install(rpm_folder, lock_folder):
 
 
 def koji_url(path):
-    """Fedora's signed copy of a downloaded package on Koji, which keeps every build's files."""
+    """Fedora's signed copy of a downloaded package on Koji.
+
+    Koji keeps every build's unsigned files, but removes the signed copies of an update once it is superseded (368).
+    fetch_inputs then takes the same file from the archive. The lock keeps the Koji URL only: the archive's address
+    follows from the release and the file name (archive_url).
+    """
     fields = query('rpm', '-qp', '--nosignature', '--qf', '%{SOURCERPM}\\t%{ARCH}\\t%{NEVRA}\\t%{RSAHEADER:pgpsig}',
                    str(path)).split('\t')
     source, arch, nevra, signature = fields
@@ -480,7 +581,8 @@ def resolve(lock_folder, resolved, out):
 
 
 def main(argv):
-    commands = {'fetch': (fetch_inputs, 2), 'build': (build, 3), 'install': (install, 2), 'resolve': (resolve, 3)}
+    commands = {'fetch': (fetch_inputs, 2), 'build': (build, 3), 'install': (install, 2),
+                'check-installed': (check_installed, 1), 'resolve': (resolve, 3)}
     if len(argv) < 2 or argv[1] not in commands or len(argv) != commands[argv[1]][1] + 2:
         print(__doc__, file=sys.stderr)
         return 2

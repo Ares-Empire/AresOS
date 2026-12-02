@@ -1671,6 +1671,9 @@ class WorkflowGateTest(unittest.TestCase):
                                            **{'inputs.release_28': True, 'inputs.dry_run_28': True}))
                 self.assertEqual(condition(job['if'], mode='', **on_branch, **{'inputs.check_build': 'resolve'}),
                                  name == 'check-build')
+                # Package 367: the tool mirror's mode runs its own job and no check build.
+                self.assertEqual(condition(job['if'], mode='', **on_branch, **{'inputs.check_build': 'toolchain-cache'}),
+                                 name == 'toolchain-cache')
                 self.assertFalse(condition(job['if'], mode='', **on_branch))
                 for other in ('main', 'pkg/27-first-update-release', 'pkg/22d-tools-without-stick'):
                     for flag in ('inputs.release_28', 'inputs.dry_run_28'):

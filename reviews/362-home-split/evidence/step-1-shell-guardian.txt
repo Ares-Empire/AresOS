@@ -1,0 +1,6 @@
+test_the_names_the_three_programs_share (test_aresos_shell_guardian.WindowsReportTest.test_the_names_the_three_programs_share) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.033s
+
+OK

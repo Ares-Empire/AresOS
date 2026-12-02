@@ -33,14 +33,15 @@ spec = importlib.util.spec_from_file_location('labwc_loaded_image', ROOT / 'labw
 loaded_image = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(loaded_image)
 
-RESULT = 'labwc-0.9.6-1.fc44.aresos1.x86_64'
+RESULT = 'labwc-0.9.6-1.fc44.aresos2.x86_64'
 FEDORA = 'labwc-0.9.6-1.fc44.x86_64'
 WLROOTS = 'wlroots0.19-0.19.3-1.fc44.x86_64'
 WLROOTS_DEVEL = 'wlroots0.19-devel-0.19.3-1.fc44.x86_64'
 # The image the final stage swaps labwc in.
 BASE_PACKAGES = ['glibc-2.43-1.fc44.x86_64', FEDORA, WLROOTS]
-# The locked fedora:44 the labwc stage builds on.
-BUILD_BASE = ['bash-5.3-1.fc44.x86_64', 'glibc-2.43-1.fc44.x86_64']
+# The locked fedora:44 the labwc stage builds on. Its fedora-release-common names the release (368).
+RELEASE_COMMON = 'fedora-release-common-44-18.noarch'
+BUILD_BASE = ['bash-5.3-1.fc44.x86_64', RELEASE_COMMON, 'glibc-2.43-1.fc44.x86_64']
 FEDORA_BASE = 'registry.fedoraproject.org/fedora@sha256:' + 'b' * 64
 SPEC = ('Name:       labwc\nRelease:    %autorelease\nSummary:    A compositor\n'
         'Source:     %{forgesource}\n\nBuildRequires: gcc\n')
@@ -63,11 +64,32 @@ def nevra_of(path):
 
 code = 0
 if tool == 'curl':
+    # 368: a URL in state['urls'] answers 200 with those bytes, one in state['responses'] answers as it says (status,
+    # a redirect's location, an exit code of a transport error, a partial body left behind), any other 404. Like real
+    # curl, only -f/--fail turns 4xx and 5xx into exit 22; without it the error body is written and curl exits 0.
+    def answer(url):
+        if url in state['responses']:
+            return state['responses'][url]
+        return dict(status='200', body=state['urls'][url]) if url in state['urls'] else dict(status='404')
+
     url, target = args[-1], args[args.index('-o') + 1]
-    if url in state['urls']:
-        pathlib.Path(target).write_bytes(bytes.fromhex(state['urls'][url]))
-    else:
-        code = 22
+    short = [arg for arg in args if arg.startswith('-') and not arg.startswith('--')]
+    follow = any('L' in arg for arg in short)
+    fail = any('f' in arg for arg in short) or '--fail' in args
+    state.setdefault('target_existed', []).append([url, pathlib.Path(target).exists()])
+    response = answer(url)
+    while follow and 'location' in response:
+        response = answer(response['location'])
+    status = response['status']
+    code = response.get('exit', 22 if fail and int(status) >= 400 else 0)
+    if code == 0:
+        # A redirect that isn't followed leaves an empty file, as real curl does.
+        default = '' if status.startswith('3') else b'error page'.hex()
+        pathlib.Path(target).write_bytes(bytes.fromhex(response.get('body', default)))
+    elif 'partial' in response:
+        pathlib.Path(target).write_bytes(bytes.fromhex(response['partial']))
+    if '--write-out' in args and args[args.index('--write-out') + 1] == '%{http_code}':
+        sys.stdout.write(status)
 elif tool == 'dnf5':
     code = state['dnf_exit']
     if code == 0 and 'install' in args:
@@ -95,6 +117,8 @@ elif tool == 'rpmbuild':
     else:
         folder = top / 'RPMS/x86_64'
         folder.mkdir(parents=True)
+        state['built_spec'] = pathlib.Path(args[-1]).read_text()
+        state['built_sources'] = sorted(path.name for path in (top / 'SOURCES').iterdir())
         (folder / (state['built'] + '.rpm')).write_bytes(b'built rpm')
         (top / 'RPMS/noarch').mkdir()
         (top / 'RPMS/noarch/labwc-session.rpm').write_bytes(b'not ours to output')
@@ -242,8 +266,10 @@ class StageCase(unittest.TestCase):
 
         self.lock_dir = self.tmp / 'labwc'
         self.lock_dir.mkdir()
-        self.patch_bytes = b'the patch\n'
-        (self.lock_dir / 'fix.patch').write_bytes(self.patch_bytes)
+        # Two patches, as the reviewed lock has: the order in the lock is the order in the spec.
+        self.patches = {'0001-fix.patch': b'the patch\n', '0002-gate.patch': b'the second patch\n'}
+        for name, data in self.patches.items():
+            (self.lock_dir / name).write_bytes(data)
         self.source_url = stage.KOJI + 'labwc/0.9.6/1.fc44/src/labwc-0.9.6-1.fc44.src.rpm'
         self.source_bytes = b'source package'
         self.dependencies = {'aaa-devel-1.0-1.fc44.x86_64': b'first', 'bbb-2.0-3.fc44.noarch': b'second',
@@ -251,7 +277,7 @@ class StageCase(unittest.TestCase):
         self.lock = dict(
             base=dict(reference=FEDORA_BASE, packages=BUILD_BASE),
             source=dict(url=self.source_url, sha256=digest(self.source_bytes)),
-            patch=dict(file='fix.patch', sha256=digest(self.patch_bytes)),
+            patches=[dict(file=name, sha256=digest(data)) for name, data in self.patches.items()],
             result=dict(nevra=RESULT, replaces=FEDORA,
                         normalized_sha256={'/usr/bin/labnag': normalized(LABNAG_ELF),
                                            '/usr/bin/labwc': normalized(LABWC_ELF)},
@@ -263,7 +289,7 @@ class StageCase(unittest.TestCase):
         self.write_containerfile(f'FROM {FEDORA_BASE} AS labwc\n')
         self.state = dict(
             calls=[], urls={self.source_url: self.source_bytes.hex(),
-                            **{self.dep_url(n): data.hex() for n, data in self.dependencies.items()}},
+                            **{self.dep_url(n): data.hex() for n, data in self.dependencies.items()}}, responses={},
             nevra_of={}, installed=list(BASE_PACKAGES), dnf_exit=0, dnf_adds=None, dnf_removes=None, build_exit=0,
             built=RESULT, spec=SPEC, verify_output='', verify_exit=0, labwc_query=None, fedora=FEDORA, result=RESULT,
             payload={'usr/bin/labnag': LABNAG_ELF.hex(), 'usr/bin/labwc': LABWC_ELF.hex()}, rpm2cpio_exit=0, cpio_exit=0,
@@ -341,13 +367,21 @@ class FetchTest(StageCase):
         self.assert_refused(self.fetch(), 'the source package has SHA-256')
 
     def test_refuses_a_wrong_patch_hash(self):
-        (self.lock_dir / 'fix.patch').write_bytes(b'another patch\n')
-        self.assert_refused(self.fetch(), 'the patch has SHA-256')
-        self.assertFalse(self.called('curl'))
+        for name in self.patches:
+            with self.subTest(name):
+                (self.lock_dir / name).write_bytes(b'another patch\n')
+                self.assert_refused(self.fetch(), f'the patch {name} has SHA-256')
+                self.assertFalse(self.called('curl'))
+                (self.lock_dir / name).write_bytes(self.patches[name])
 
     def test_refuses_a_missing_patch(self):
-        (self.lock_dir / 'fix.patch').unlink()
-        self.assert_refused(self.fetch(), 'the patch fix.patch is missing')
+        (self.lock_dir / '0002-gate.patch').unlink()
+        self.assert_refused(self.fetch(), 'the patch 0002-gate.patch is missing')
+
+    def test_refuses_a_patch_file_the_lock_does_not_name(self):
+        (self.lock_dir / '0003-stray.patch').write_bytes(b'not locked\n')
+        self.assert_refused(self.fetch(), r"the patches \['0003-stray\.patch'\] are not in the lock")
+        self.assertFalse(self.called('curl'))
 
     def test_refuses_a_dependency_with_other_bytes(self):
         nevra = 'bbb-2.0-3.fc44.noarch'
@@ -372,6 +406,241 @@ class FetchTest(StageCase):
     def test_guard_1_refuses_an_image_without_one_wlroots(self):
         self.write_image_packages('glibc-2.43-1.fc44.x86_64')
         self.assert_refused(self.fetch(), 'must hold exactly one wlroots0.19')
+
+
+class ArchiveRouteTest(StageCase):
+    """368: a pin Koji no longer has comes from Fedora's updates archive, with the same checks. Nothing else does."""
+    # Written out here, not taken from the stage: the host is fixed, and this is where a change would show.
+    ARCHIVE = 'https://fedoraproject-updates-archive.fedoraproject.org/fedora/'
+    GONE = 'bbb-2.0-3.fc44.noarch'
+
+    def archived(self, nevra):
+        return f'{self.ARCHIVE}44/x86_64/{nevra}.rpm'
+
+    def setUp(self):
+        super().setUp()
+        # The archive holds the pinned bytes of every pin: a test that refuses shows the archive was not the way out.
+        for nevra, data in self.dependencies.items():
+            self.state['urls'][self.archived(nevra)] = data.hex()
+
+    def archive_calls(self):
+        return [call for call in self.called('curl') if call[-1].startswith(self.ARCHIVE)]
+
+    def dependency_calls(self):
+        return [call for call in self.called('curl') if call[-1] != self.source_url]
+
+    def routes(self):
+        return [line for line in self.stdout.splitlines() if line.startswith('LABWC_INPUT_')]
+
+    def assert_refused_without_archive(self, pattern):
+        self.assert_refused(self.fetch(), pattern)
+        self.assertFalse(self.archive_calls(), 'only a 404 or 410 of the locked Koji URL sends a pin to the archive')
+
+    def test_koji_serves_the_pin_and_the_archive_is_never_asked(self):
+        self.assertEqual(self.fetch(), 0, self.stderr)
+        self.assertFalse(self.archive_calls())
+        self.assertEqual(self.routes(), [f'LABWC_INPUT_KOJI {nevra}' for nevra in sorted(self.dependencies)])
+        self.assertIn('LABWC_INPUTS 3 build dependencies: 3 from Koji, 0 from the archive', self.stdout)
+
+    def test_no_dependency_download_follows_a_redirect_and_each_reads_the_status(self):
+        self.state['responses'][self.dep_url(self.GONE)] = dict(status='404')
+        self.assertEqual(self.fetch(), 0, self.stderr)
+        calls = self.dependency_calls()
+        self.assertEqual(len(calls), 4)
+        for call in calls:
+            self.assertFalse([arg for arg in call[1:] if re.fullmatch(r'-[A-Za-z]*L[A-Za-z]*|--location.*', arg)], call)
+            self.assertEqual(call[call.index('--write-out') + 1], '%{http_code}')
+            self.assertEqual(call[call.index('--proto') + 1], '=https')
+        # Every download, the source's too, starts with -q (no .curlrc) and fails on 4xx and 5xx (-f).
+        for call in self.called('curl'):
+            self.assertEqual(call[1], '-q', call)
+            self.assertTrue([arg for arg in call[2:] if re.fullmatch(r'-[A-Za-z]*f[A-Za-z]*|--fail', arg)], call)
+
+    def test_without_fail_a_404_would_not_reach_the_archive(self):
+        # Guards the fake: without -f, real curl exits 0 on a 404 and writes the error page, which the stage refuses.
+        self.state['responses'][self.dep_url(self.GONE)] = dict(status='404')
+        without_fail = tuple('-sS' if arg == '-fsS' else arg for arg in stage.CURL)
+        with mock.patch.object(stage, 'CURL', without_fail):
+            self.assert_refused_without_archive(r'curl exit 0, HTTP 404')
+
+    def test_a_partial_file_from_koji_is_gone_before_the_archive_writes(self):
+        self.state['responses'][self.dep_url(self.GONE)] = dict(status='404', exit=22, partial=b'half'.hex())
+        self.assertEqual(self.fetch(), 0, self.stderr)
+        self.assertEqual((self.inputs / 'rpms' / f'{self.GONE}.rpm').read_bytes(), self.dependencies[self.GONE])
+        existed = dict((url, seen) for url, seen in self.state['target_existed'])
+        self.assertIs(existed[self.archived(self.GONE)], False, 'the archive download must start with no file')
+
+    def test_a_pin_koji_no_longer_has_comes_from_the_archive(self):
+        for status in ('404', '410'):
+            with self.subTest(status):
+                shutil.rmtree(self.inputs, ignore_errors=True)
+                self.state['calls'] = []
+                self.state['responses'][self.dep_url(self.GONE)] = dict(status=status)
+                self.assertEqual(self.fetch(), 0, self.stderr)
+                self.assertEqual((self.inputs / 'rpms' / f'{self.GONE}.rpm').read_bytes(), self.dependencies[self.GONE])
+                self.assertEqual([call[-1] for call in self.archive_calls()], [self.archived(self.GONE)])
+                self.assertEqual(self.routes(), ['LABWC_INPUT_KOJI aaa-devel-1.0-1.fc44.x86_64',
+                                                 f'LABWC_INPUT_ARCHIVE {self.GONE}',
+                                                 f'LABWC_INPUT_KOJI {WLROOTS_DEVEL}'])
+                self.assertIn('LABWC_INPUTS 3 build dependencies: 2 from Koji, 1 from the archive', self.stdout)
+
+    def test_a_noarch_and_an_x86_64_pin_both_come_from_the_build_architectures_folder(self):
+        for nevra in self.dependencies:
+            self.state['responses'][self.dep_url(nevra)] = dict(status='410')
+        self.assertEqual(self.fetch(), 0, self.stderr)
+        self.assertEqual(sorted(call[-1] for call in self.archive_calls()),
+                         sorted(self.archived(nevra) for nevra in self.dependencies))
+        self.assertIn('LABWC_INPUTS 3 build dependencies: 0 from Koji, 3 from the archive', self.stdout)
+
+    def test_any_other_koji_failure_stops_the_build(self):
+        cases = {
+            'service unavailable': dict(status='503'),
+            'server error': dict(status='500'),
+            'forbidden': dict(status='403'),
+            'no answer': dict(status='000', exit=7),
+            'a timeout': dict(status='000', exit=28),
+            'a transport error that carries 404': dict(status='404', exit=56),
+            'a transport error that carries 410': dict(status='410', exit=18),
+            'a transport error that carries 200': dict(status='200', exit=18),
+            'exit 22 without a status': dict(status='000', exit=22),
+            'a status that is not 200 with exit 0': dict(status='204'),
+        }
+        url = self.dep_url(self.GONE)
+        for name, response in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.inputs, ignore_errors=True)
+                self.state['calls'] = []
+                self.state['responses'][url] = response
+                self.assert_refused_without_archive(re.escape(f'could not download {url} (curl exit '))
+
+    def test_a_redirect_is_refused_even_to_a_missing_file_or_the_archive(self):
+        url = self.dep_url(self.GONE)
+        missing = f'{stage.KOJI}moved/{self.GONE}.rpm'
+        for location in (missing, self.archived(self.GONE)):
+            for status in ('301', '302', '307'):
+                with self.subTest(location=location, status=status):
+                    shutil.rmtree(self.inputs, ignore_errors=True)
+                    self.state['calls'] = []
+                    self.state['responses'][url] = dict(status=status, location=location)
+                    self.assert_refused_without_archive(re.escape(f'could not download {url} (curl exit 0, HTTP '
+                                                                  f'{status})'))
+                    self.assertEqual([call[-1] for call in self.dependency_calls()][-1], url)
+
+    def test_a_wrong_file_from_koji_stops_the_build(self):
+        self.state['urls'][self.dep_url(self.GONE)] = b'newer build'.hex()
+        self.assert_refused_without_archive(f'build dependency {self.GONE} has SHA-256')
+        self.state.update(urls={**self.state['urls'], self.dep_url(self.GONE): self.dependencies[self.GONE].hex()},
+                          nevra_of={f'{self.GONE}.rpm': 'bbb-2.0-4.fc44.noarch'}, calls=[])
+        shutil.rmtree(self.inputs)
+        self.assert_refused_without_archive(f'build dependency {self.GONE} is really bbb-2.0-4.fc44.noarch')
+
+    def test_the_archives_file_gets_the_same_checks_and_a_refusal_names_both_urls(self):
+        koji, archive = self.dep_url(self.GONE), self.archived(self.GONE)
+        both = re.escape(f'Koji answered HTTP 404 for {koji}, and ')
+        cases = {
+            'other bytes': (dict(urls={archive: b'newer build'.hex()}),
+                            both + re.escape(f'{archive} is not the pinned file: build dependency {self.GONE} '
+                                             'has SHA-256')),
+            'another package': (dict(nevra_of={f'{self.GONE}.rpm': 'bbb-2.0-4.fc44.noarch'}),
+                                both + re.escape(f'{archive} is not the pinned file: ') + '.* is really '),
+            'missing there too': (dict(responses={archive: dict(status='404')}),
+                                  both + re.escape(f'could not download {archive} (curl exit 22, HTTP 404)')),
+            'unavailable': (dict(responses={archive: dict(status='503')}),
+                            both + re.escape(f'could not download {archive} (curl exit 22, HTTP 503)')),
+            'no answer': (dict(responses={archive: dict(status='000', exit=7)}),
+                          both + re.escape(f'could not download {archive} (curl exit 7, HTTP 000)')),
+            'a redirect': (dict(responses={archive: dict(status='302', location=koji)}),
+                           both + re.escape(f'could not download {archive} (curl exit 0, HTTP 302)')),
+        }
+        pristine = copy.deepcopy(self.state)
+        for name, (change, pattern) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.inputs, ignore_errors=True)
+                self.state = copy.deepcopy(pristine)
+                self.state['responses'][koji] = dict(status='404')
+                for key, value in change.items():
+                    self.state[key].update(value)
+                self.assert_refused(self.fetch(), pattern)
+                self.assertEqual([call[-1] for call in self.archive_calls()], [archive])
+
+    def add_pin(self, nevra, data=b'fourth'):
+        self.dependencies[nevra] = data
+        self.lock['build_dependencies'] = sorted([*self.lock['build_dependencies'], dict(
+            nevra=nevra, url=self.dep_url(nevra), sha256=digest(data))], key=lambda entry: entry['nevra'])
+        self.write_lock()
+        self.state['responses'][self.dep_url(nevra)] = dict(status='404')
+        # Where a release-blind address would look: the right bytes are there, and still not taken.
+        self.state['urls'][self.archived(nevra)] = data.hex()
+
+    def test_a_pin_of_another_release_is_refused_before_the_archive_is_asked(self):
+        for nevra, tags in (('ccc-1.0-1.fc43.x86_64', "['fc43']"), ('ccc-1.0-1.x86_64', '[]'),
+                            ('ccc-1.0-1.fc44.fc43.x86_64', "['fc44', 'fc43']"), ('ccc-1.0-1.fc440.x86_64', "['fc440']")):
+            with self.subTest(nevra):
+                self.setUp()
+                self.add_pin(nevra)
+                self.assert_refused_without_archive(re.escape(f"{nevra} is not a package of the base's Fedora 44: ") +
+                                                    '.*' + re.escape(tags))
+
+    def test_the_base_names_the_release_the_pins_are_checked_against(self):
+        self.lock['base']['packages'] = sorted([*BUILD_BASE, 'fedora-release-common-45-1.noarch'])
+        self.lock['base']['packages'].remove(RELEASE_COMMON)
+        self.write_lock()
+        self.state['responses'][self.dep_url(self.GONE)] = dict(status='404')
+        self.assert_refused_without_archive(re.escape(f"{self.GONE} is not a package of the base's Fedora 45"))
+
+    def test_the_base_must_name_exactly_one_numbered_release(self):
+        others = [nevra for nevra in BUILD_BASE if nevra != RELEASE_COMMON]
+        cases = {
+            'none': (others, r"exactly one fedora-release-common, it holds \[\]"),
+            'two': (sorted([*BUILD_BASE, 'fedora-release-common-45-1.noarch']), 'exactly one fedora-release-common'),
+            'a word': (sorted([*others, 'fedora-release-common-rawhide-1.noarch']), 'does not name a Fedora release'),
+            'a dotted version': (sorted([*others, 'fedora-release-common-44.1-18.noarch']),
+                                 'does not name a Fedora release'),
+            'a leading zero': (sorted([*others, 'fedora-release-common-044-18.noarch']),
+                               'does not name a Fedora release'),
+        }
+        for name, (packages, pattern) in cases.items():
+            with self.subTest(name):
+                shutil.rmtree(self.inputs, ignore_errors=True)
+                self.state['calls'] = []
+                self.lock['base']['packages'] = packages
+                self.write_lock()
+                # Refused on every build, not only once Koji drops a pin: no download starts.
+                self.assert_refused(self.fetch(), pattern)
+                self.assertFalse(self.called('curl'))
+
+    def test_the_archive_address_is_the_fixed_host_release_architecture_and_file_name(self):
+        self.assertEqual(stage.ARCHIVE, self.ARCHIVE)
+        self.assertEqual(stage.archive_url('selinux-policy-44.11-1.fc44.noarch', '44'),
+                         'https://fedoraproject-updates-archive.fedoraproject.org/fedora/44/x86_64/'
+                         'selinux-policy-44.11-1.fc44.noarch.rpm')
+        self.assertEqual(stage.archive_url('xz-devel-1:5.8.2-2.fc44.x86_64', '44'),
+                         self.ARCHIVE + '44/x86_64/xz-devel-5.8.2-2.fc44.x86_64.rpm')
+        source = (ROOT / 'labwc/stage.py').read_text()
+        self.assertEqual(source.count('fedoraproject-updates-archive'), 1)
+        # Nothing in the stage reads the environment.
+        self.assertNotRegex(source, r'(?m)^import os|^from os|os\.environ|getenv')
+
+    def test_the_lock_the_environment_and_the_koji_path_do_not_move_the_archive(self):
+        koji = f'{stage.KOJI}elsewhere/9/9.fc44/data/signed/76543210/noarch/{self.GONE}.rpm'
+        self.lock['build_dependencies'] = [dict(entry, url=koji) if entry['nevra'] == self.GONE else entry
+                                           for entry in self.lock['build_dependencies']]
+        self.write_lock()
+        self.state['urls'][koji] = 'ignored'
+        self.state['responses'][koji] = dict(status='404')
+        with mock.patch.dict(os.environ, dict(ARCHIVE='https://example.com/', ARESOS_ARCHIVE='https://example.com/')):
+            self.assertEqual(self.fetch(), 0, self.stderr)
+        self.assertEqual([call[-1] for call in self.archive_calls()], [self.archived(self.GONE)])
+        self.assertEqual(len(self.dependency_calls()), 4)
+
+    def test_the_reviewed_lock_has_an_archive_address_for_every_pin(self):
+        lock = stage.load_lock(ROOT / 'labwc')
+        self.assertEqual(stage.fedora_release(lock), '44')
+        addresses = {entry['nevra']: stage.archive_url(entry['nevra'], '44') for entry in lock['build_dependencies']}
+        self.assertEqual(len(addresses), len(lock['build_dependencies']))
+        # The two pins Koji dropped on 2026-12-01, where the archive serves their locked bytes.
+        for nevra in ('selinux-policy-44.11-1.fc44.noarch', 'selinux-policy-targeted-44.11-1.fc44.noarch'):
+            self.assertEqual(addresses[nevra], f'{self.ARCHIVE}44/x86_64/{nevra}.rpm')
 
 
 class LockedBaseTest(StageCase):
@@ -461,13 +730,20 @@ class BuildTest(StageCase):
         self.assertFalse(self.called('curl'))
         self.assertFalse(self.called('dnf5'))
 
-    def test_the_spec_edit_is_the_release_suffix_and_one_patch_line(self):
+    def test_the_spec_edit_is_the_release_suffix_and_one_patch_line_each_in_order(self):
         spec_file = self.tmp / 'edited.spec'
         spec_file.write_text(SPEC)
-        stage.edit_spec(spec_file, 'fix.patch')
-        expected = SPEC.replace('Release:    %autorelease\n', 'Release:    %{autorelease}.aresos1\n').replace(
-            'Source:     %{forgesource}\n', 'Source:     %{forgesource}\nPatch0:     fix.patch\n')
+        stage.edit_spec(spec_file, ['0001-fix.patch', '0002-gate.patch'])
+        expected = SPEC.replace('Release:    %autorelease\n', 'Release:    %{autorelease}.aresos2\n').replace(
+            'Source:     %{forgesource}\n',
+            'Source:     %{forgesource}\nPatch0:     0001-fix.patch\nPatch1:     0002-gate.patch\n')
         self.assertEqual(spec_file.read_text(), expected)
+
+    def test_the_build_gives_rpmbuild_every_locked_patch(self):
+        self.assertEqual(self.build(), 0, self.stderr)
+        self.assertEqual(self.state['built_spec'].count('Patch'), 2, self.state['built_spec'])
+        self.assertIn('Patch0:     0001-fix.patch\nPatch1:     0002-gate.patch\n', self.state['built_spec'])
+        self.assertEqual(self.state['built_sources'], sorted(self.patches))
 
     def test_refuses_a_wrong_source_hash(self):
         (self.inputs / stage.SOURCE_FILE).write_bytes(b'other source')
@@ -479,8 +755,8 @@ class BuildTest(StageCase):
         self.assert_refused(self.build(), 'the source package is missing')
 
     def test_refuses_a_wrong_patch_hash(self):
-        (self.lock_dir / 'fix.patch').write_bytes(b'another patch\n')
-        self.assert_refused(self.build(), 'the patch has SHA-256')
+        (self.lock_dir / '0002-gate.patch').write_bytes(b'another patch\n')
+        self.assert_refused(self.build(), 'the patch 0002-gate.patch has SHA-256')
         self.assertFalse(self.called('rpmbuild'))
 
     def test_refuses_a_dependency_with_other_bytes(self):
@@ -520,7 +796,7 @@ class BuildTest(StageCase):
             nevra=newer, url=self.dep_url(newer), sha256=digest(b'newer glibc'))], key=lambda entry: entry['nevra'])
         self.write_lock()
         (self.inputs / 'rpms' / f'{newer}.rpm').write_bytes(b'newer glibc')
-        self.state['installed'] = sorted(['bash-5.3-1.fc44.x86_64', newer, *self.dependencies])
+        self.state['installed'] = sorted(['bash-5.3-1.fc44.x86_64', RELEASE_COMMON, newer, *self.dependencies])
         self.assertEqual(self.build(), 0, self.stderr)
 
     def test_the_signing_keys_are_not_part_of_the_environment(self):
@@ -1202,8 +1478,15 @@ class LockShapeTest(StageCase):
             'source key': (lambda lock: lock['source'].update(name='x'), 'source needs exactly'),
             'source host': (lambda lock: lock['source'].update(url='https://example.com/a.src.rpm'), 'source.url'),
             'source hash': (lambda lock: lock['source'].update(sha256='abc'), 'source.sha256'),
-            'patch path': (lambda lock: lock['patch'].update(file='../fix.patch'), 'patch.file'),
-            'patch hash': (lambda lock: lock['patch'].update(sha256='ABC'), 'patch.sha256'),
+            'patch path': (lambda lock: lock['patches'][1].update(file='../fix.patch'), 'patch.file'),
+            'patch hash': (lambda lock: lock['patches'][1].update(sha256='ABC'), 'patch.sha256'),
+            'patch key': (lambda lock: lock['patches'][0].update(name='x'), 'each patch needs exactly'),
+            'no patches': (lambda lock: lock.update(patches=[]), 'patches must list every patch'),
+            'one patch object, as before 321': (lambda lock: lock.update(patches=lock['patches'][0]),
+                                                 'patches must list every patch'),
+            'patch order': (lambda lock: lock['patches'].reverse(), 'in the order of their file names'),
+            'a patch twice': (lambda lock: lock['patches'].append(dict(lock['patches'][1])),
+                              'in the order of their file names'),
             'result': (lambda lock: lock['result'].update(nevra='labwc-0.9.6-1.fc44.x86_64'), 'result.nevra'),
             'replaces': (lambda lock: lock['result'].update(replaces='labwc-0.9.5-1.fc44.x86_64'), 'result.replaces'),
             'no pins': (lambda lock: lock['result'].pop('normalized_sha256'), 'result needs exactly'),
@@ -1260,13 +1543,35 @@ class ReviewedLockTest(unittest.TestCase):
         self.assertEqual(sorted(self.lock['result']['normalized_sha256']), ['/usr/bin/labnag', '/usr/bin/labwc'])
         self.assertEqual(sorted(self.lock['result']['loaded_sha256']), ['/usr/bin/labnag', '/usr/bin/labwc'])
 
-    def test_the_patch_is_its_pin(self):
-        patch = self.folder / self.lock['patch']['file']
-        self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(), self.lock['patch']['sha256'])
+    def test_it_names_both_patches_in_order_and_no_other_lies_beside_them(self):
+        names = [patch['file'] for patch in self.lock['patches']]
+        self.assertEqual(names, ['0001-allow-constraints-for-layer-surfaces.patch',
+                                 '0002-no-bindings-for-the-capture-layer.patch'])
+        self.assertEqual(sorted(path.name for path in self.folder.glob('*.patch')), names)
 
-    def test_the_patch_names_the_upstream_commit(self):
-        text = (self.folder / self.lock['patch']['file']).read_text()
+    def test_each_patch_is_its_pin(self):
+        for entry in self.lock['patches']:
+            patch = self.folder / entry['file']
+            self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(), entry['sha256'], entry['file'])
+
+    def test_the_first_patch_names_the_upstream_commit(self):
+        text = (self.folder / self.lock['patches'][0]['file']).read_text()
         self.assertIn('b7820667a24787fdf88a79a006f716d78d7f4ccc', text.split('\n---\n')[0])
+
+    def test_the_second_patch_gates_on_the_namespace_the_backend_gives_its_surface(self):
+        # The backend cannot see this patch (321, step 1c): the two strings must stay the same string.
+        patch = (self.folder / self.lock['patches'][1]['file']).read_text()
+        defined = re.findall(r'^\+#define LAB_INHIBITING_LAYER_NAMESPACE "([^"]+)"$', patch, re.M)
+        backend = (ROOT / 'input-portal/src/wayland/state.rs').read_text()
+        used = re.findall(r'Layer::Overlay,\s*Some\("([^"]+)"\)', backend)
+        self.assertEqual((defined, used), (['aresos-input-barrier'], ['aresos-input-barrier']))
+
+    def test_the_second_patch_changes_code_only(self):
+        # Every other file of the RPM stays Fedora's, byte for byte (R29's rule): no man page, no example file.
+        patch = (self.folder / self.lock['patches'][1]['file']).read_text()
+        touched = re.findall(r'^diff --git a/(\S+) ', patch, re.M)
+        self.assertTrue(touched)
+        self.assertEqual([path for path in touched if not path.startswith(('src/', 'include/'))], [])
 
     def test_every_dependency_is_a_signed_copy_on_koji(self):
         for entry in self.lock['build_dependencies']:
@@ -1318,7 +1623,8 @@ class WiringTest(unittest.TestCase):
         # Both installs must land in the same layer even when their file metadata matches.
         instructions = packages.replace('\\\n', '').splitlines()
         install, = [line for line in instructions if line.startswith('RUN ')]
-        self.assertIn('test ! -e /tmp/aresos/ci && bash /tmp/aresos/build.sh packages &&', install)
+        self.assertIn('test ! -e /tmp/aresos/ci && bash /tmp/aresos/build.sh packages "$ARESOS_BUILD_KIND" &&', install)
+        self.assertIn('test ! -e /tmp/aresos/input-portal &&', install)
         self.assertIn('python3 -I /tmp/aresos/labwc/stage.py install /tmp/aresos-labwc-rpm /tmp/aresos/labwc &&', install)
         self.assertLess(install.index('build.sh packages'), install.index('stage.py install'))
 
@@ -1348,7 +1654,7 @@ class WiringTest(unittest.TestCase):
     def test_the_resolve_check_prints_a_fresh_resolution(self):
         text = (ROOT / 'ci/check-resolve.sh').read_text()
         self.assertIn('stage.py resolve /tmp/aresos/labwc /evidence/labwc-resolved "$out"', text)
-        build = (ROOT / 'ci/check-build.sh').read_text().split('    resolve)\n')[1].split('\n        ;;')[0]
+        build = (ROOT / 'ci/check-build.sh').read_text().split('    resolve|resolve-deskflow-stable)\n')[1].split('\n        ;;')[0]
         self.assertIn('"$labwc_base" /tmp/aresos-labwc/resolve-download.sh', build)
         self.assertLess(build.index('/tmp/aresos-labwc/resolve-download.sh'), build.index('/tmp/aresos/ci/check-resolve.sh'))
 

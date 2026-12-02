@@ -1,5 +1,6 @@
 """The AresOS desktop supervisor and its Java wrapper (package 23; OS-BASE.md section 5, B1, B2, B5)."""
 import collections
+import contextlib
 import gzip
 import hashlib
 import importlib.machinery
@@ -13,6 +14,7 @@ import shutil
 import signal
 import struct
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -130,6 +132,19 @@ def systemctl_stand_in(folder):
     return str(path)
 
 
+class FakeHomeChild:
+    def __init__(self, pid):
+        self.pid = pid
+        self.code = None
+        self.killed = False
+
+    def poll(self):
+        return self.code
+
+    def kill(self):
+        self.killed = True
+
+
 class FakeRunner:
     real = False
 
@@ -137,6 +152,11 @@ class FakeRunner:
         # The shutdown guard (package 25, 3.1): (active, systemd's word).
         self.guard = (True, 'active')
         self.helpers = []
+        self.helper_packets = []
+        self.on_status = None
+        self.ack_helper = True
+        self.helper_error = None
+        self.helper_kills = []
         self.helper_alive = False
         self.prisms = []
         self.views = []
@@ -155,6 +175,73 @@ class FakeRunner:
         self.cover_kills = []
         self.cover_error = None
         self.events = []  # the order of covers, Prism starts and message windows
+        self.home_steps = []
+        self.home_group = None
+        self.home_members = []
+        self.home_matches = set()
+        self.home_token = None
+        self.home_gone = False
+        self.home_watched = set()
+        self.home_closed = []
+        self.home_signals = []
+        # The notice packets the supervisor sent the helper (package 366).
+        self.notices = []
+
+    def start_home_step(self, step, command, env):
+        child = FakeHomeChild(100 + len(self.home_steps))
+        self.home_steps.append((step, command, env, child))
+        return child
+
+    def home_query_group(self, child):
+        return self.home_group
+
+    def offer_running_home(self, pid, token):
+        self.home_group = '/fixture/aresos.slice/aresos-home.scope'
+        self.home_members = [pid]
+        self.home_matches = {pid}
+        self.home_token = token.encode()
+
+    def home_pids(self, group):
+        return self.home_members
+
+    def open_home_pidfd(self, pid):
+        return pid
+
+    def home_process_matches(self, pid, group=None):
+        return pid in self.home_matches
+
+    def home_ticks(self, pid):
+        if pid not in self.processes:
+            raise FileNotFoundError
+        return self.processes[pid][1]
+
+    def home_initial_token(self, pid):
+        return self.home_token
+
+    def home_pidfd_alive(self, fd):
+        return not self.home_gone
+
+    def close_home_pidfd(self, fd):
+        self.home_closed.append(fd)
+
+    def watch_home(self, fd):
+        self.home_watched.add(fd)
+
+    def unwatch_home(self, fd):
+        self.home_watched.remove(fd)
+        self.close_home_pidfd(fd)
+
+    def signal_home(self, fd, signum):
+        self.home_signals.append((fd, signum))
+
+    def watch_labwc(self, pid, runtime):
+        return 'watched'
+
+    def start_lid_block(self, limit):
+        pass
+
+    def stop_lid_block(self, kill_at):
+        return False
 
     def guard_active(self):
         return self.guard
@@ -162,13 +249,35 @@ class FakeRunner:
     def helper_running(self):
         return self.helper_alive
 
-    def start_helper(self, instance, nonce, env):
-        self.helpers.append((instance, nonce, env))
+    def signal_helper_search(self):
+        return self.helper_running()
+
+    def start_helper(self, instance, env):
+        if self.helper_error is not None:
+            raise self.helper_error
+        self.helpers.append((instance, env))
+        self.helper_packets.append([])
         self.helper_alive = True
 
-    def stop_helper(self):
+    def send_helper(self, packet):
+        state = json.loads(packet)
+        if state.get('op') == 'notice':
+            self.notices.append(state)
+            return True
+        self.helper_packets[-1].append(state)
+        if self.ack_helper and self.on_status is not None:
+            self.on_status(dict(event='ack', seq=state['seq']))
+        return True
+
+    def drain_helper(self):
+        pass
+
+    def end_helper(self, kill_at):
         self.stops += 1
         self.helper_alive = False
+
+    def kill_helper(self, now):
+        self.helper_kills.append(now)
 
     def start_prism(self, command, env):
         self.prisms.append((command, env))
@@ -244,12 +353,20 @@ class Base(unittest.TestCase):
         self.now[0] += seconds
         self.wall[0] += seconds
 
-    def supervisor(self, nvidia=False):
-        return desktop.Supervisor(self.paths, self.lock, self.runner, clock=lambda: self.now[0],
-                                  wall=lambda: self.wall[0], nvidia=nvidia,
-                                  environ={'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
-                                           'WAYLAND_DISPLAY': 'wayland-0', 'PATH': '/home/ares/.local/bin:/usr/bin',
-                                           'ARESOS_LAUNCH_NONCE': 'leaked-nonce-0000000000'})
+    def supervisor(self, nvidia=False, environ=None):
+        if environ is None:
+            environ = {'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
+                       'WAYLAND_DISPLAY': 'test-wayland', 'PATH': 'bin:/usr/bin',
+                       'ARESOS_LAUNCH_NONCE': desktop.new_token()}
+        sup = desktop.Supervisor(self.paths, self.lock, self.runner, clock=lambda: self.now[0],
+                                 wall=lambda: self.wall[0], nvidia=nvidia, environ=environ)
+        self.runner.on_status = sup.on_helper_status
+        return sup
+
+    def adopt_running_home(self, sup):
+        # These game and cover tests expect the session's already-running home to have no pending deadline.
+        self.runner.offer_running_home(300, sup.view_token)
+        sup.on_home_child(sup.home_child, 0)
 
     def jvm_request(self, **changes):
         instance = self.paths.instance('AresDesktop')
@@ -862,13 +979,17 @@ class FirstStartTest(Base):
         (command, env), = self.runner.prisms
         self.assertEqual(command[-3:], ['/usr/bin/prismlauncher', '--launch', 'AresDesktop'])
         self.assertNotIn('--world', command)
-        self.assertNotIn('ARESOS_LAUNCH_NONCE', env)
+        self.assertFalse('ARESOS_LAUNCH_NONCE' in env)
         self.assertEqual(env['PATH'], desktop.SYSTEM_PATH)
-        (instance, nonce, helper_env), = self.runner.helpers
-        self.assertEqual((instance, nonce), (sup.instance, sup.launch.nonce))
-        self.assertRegex(nonce, r'\A[A-Za-z0-9_-]{16,128}\Z')
+        (instance, helper_env), = self.runner.helpers
+        self.assertEqual(instance, sup.instance)
         self.assertRegex(instance, r'\A[A-Za-z0-9._-]{1,64}\Z')
-        self.assertNotIn('leaked-nonce', json.dumps(helper_env))
+        self.assertFalse('ARESOS_LAUNCH_NONCE' in helper_env)
+        self.assertEqual(helper_env['ARESOS_SHELL_HOME_FILE'], os.path.join(self.paths.state_dir, 'home.json'))
+        first, setup = self.runner.helper_packets[0]
+        self.assertTrue(first['launch'] is None)
+        self.assertEqual((first['world'], setup['world']), ('off', 'off'))
+        self.assertTrue(setup['launch']['nonce'] == sup.launch.nonce)
         self.assertEqual(len(self.runner.views), 1)
         self.assertIn('Sign in there with your own Microsoft account', self.runner.views[0])
         self.assertIn('3. Making your home… (the first start takes a moment)', self.runner.views[0])
@@ -878,7 +999,8 @@ class FirstStartTest(Base):
         sup.start()
         pid, env = self.run_game(sup)
         self.assertEqual(sup.state, 'SETUP')
-        self.assertEqual((env['ARESOS_DESKTOP_INSTANCE'], env['ARESOS_LAUNCH_NONCE']), self.runner.helpers[-1][:2])
+        self.assertEqual(env['ARESOS_DESKTOP_INSTANCE'], self.runner.helpers[-1][0])
+        self.assertTrue(env['ARESOS_LAUNCH_NONCE'] == self.runner.helper_packets[-1][-1]['launch']['nonce'])
         # A world that is no home in the worlds folder is never declared ready (package 25, 4.4); before, any
         # world's report was taken as it came.
         self.ready(sup, 'SomeOtherDesktop')
@@ -949,7 +1071,9 @@ class RestartPolicyTest(Base):
                 sup.tick()
                 self.assertEqual(len(self.runner.prisms), crash + 2)
         self.assertEqual(len(set(nonces)), 3)
-        self.assertEqual([h[1] for h in self.runner.helpers], nonces)
+        self.assertEqual(len(self.runner.helpers), 1)
+        sent = [state['launch']['nonce'] for state in self.runner.helper_packets[0] if state['launch']]
+        self.assertTrue(list(dict.fromkeys(sent)) == nonces)
         self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'crashes'))
         self.assertIn('stopped unexpectedly 3 times', self.runner.views[-1])
         self.assertIn('exit code 1', self.runner.views[-1])
@@ -1215,7 +1339,7 @@ class RestartPolicyTest(Base):
         # Prism forwarded the launch to a Prism he had open: the game arrives late and is accepted.
         pid, env = self.run_game(sup)
         self.assertEqual(sup.state, 'STARTING')
-        self.assertEqual(env['ARESOS_LAUNCH_NONCE'], self.runner.helpers[-1][1])
+        self.assertTrue(env['ARESOS_LAUNCH_NONCE'] == self.runner.helper_packets[-1][-1]['launch']['nonce'])
 
     def test_prism_failing_right_away_is_recovery_with_its_output(self):
         sup = self.supervisor()
@@ -1314,18 +1438,20 @@ class RestartPolicyTest(Base):
     def test_deadlines_never_spin_after_their_action(self):
         sup = self.supervisor()
         sup.start()
+        self.adopt_running_home(sup)
         pid, _ = self.run_game(sup)
         self.advance(desktop.START_TIMEOUT)
         sup.tick()
         self.assertGreater(sup.deadline(), 0)
         self.end_game(sup, pid, 0)
-        # The slow-start view stopped the startup cover: only its SIGKILL is due, 2 s later (package 23b), once.
-        self.assertEqual([at for at, _ in sup.pending()], [self.now[0] + desktop.COVER_STOP_WAIT])
+        # The slow-start view stopped the startup cover: its SIGKILL is due 2 s later, alongside the helper beat.
+        self.assertEqual({action: at for at, action in sup.pending()}[sup.kill_covers],
+                         self.now[0] + desktop.COVER_STOP_WAIT)
         self.advance(desktop.COVER_STOP_WAIT)
         sup.tick()
         self.assertEqual(self.runner.cover_kills, [self.now[0]])
-        self.assertEqual(sup.pending(), [])
-        self.assertEqual(sup.deadline(), 30.0)
+        self.assertEqual([action for _, action in sup.pending()], [sup.beat_helper])
+        self.assertEqual(sup.deadline(), desktop.HELPER_BEAT)
         # A normally ended game is never mistaken for a lost hand-off later.
         self.advance(desktop.HANDOFF_TIMEOUT * 2)
         sup.tick()
@@ -1421,15 +1547,16 @@ class RestartPolicyTest(Base):
                 self.advance(desktop.BACKOFF)
                 sup.tick()
                 self.assertEqual(len(self.runner.prisms), 2)
-                self.assertNotIn('ARESOS_SHELL_KEEP_FOREGROUND', self.runner.helpers[0][2])
+                self.assertEqual(len(self.runner.helpers), 1)
+                self.assertFalse(self.runner.helper_packets[0][1]['launch']['keep_foreground'])
                 if covered:
                     # Under the cover nothing of his is in front, only the cover: the restarted hub takes the focus
                     # (23b review 1, finding 3).
                     self.assertTrue(sup.cover)
-                    self.assertNotIn('ARESOS_SHELL_KEEP_FOREGROUND', self.runner.helpers[-1][2])
+                    self.assertFalse(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
                 else:
                     # The automatic restart keeps an app in front (finding 11): the helper is told so.
-                    self.assertEqual(self.runner.helpers[-1][2].get('ARESOS_SHELL_KEEP_FOREGROUND'), '1')
+                    self.assertTrue(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
 
     def test_a_lost_hand_off_answer_after_acceptance_is_a_failed_start(self):
         # Review 2, finding 3: the supervisor accepted the JVM, but the wrapper never got the answer, so it stopped
@@ -1761,18 +1888,23 @@ class RestartPolicyTest(Base):
         self.heartbeat(sup)
         self.assertEqual(sup.state, 'IN_WORLD')
 
-    def test_an_exhausted_helper_after_the_hub_was_ready_shows(self):
+    def test_a_helper_with_repeated_failures_after_the_hub_was_ready_shows_until_ready(self):
         sup = self.supervisor()
         sup.start()
         pid, _ = self.in_world(sup)
-        for _ in range(desktop.HELPER_BUDGET[0]):
+        for attempt in range(desktop.HELPER_BUDGET[0]):
             self.runner.helper_alive = False
             sup.on_helper_exit(1)
-            self.advance(desktop.HELPER_RESTART)
-            sup.tick()
+            if attempt < desktop.HELPER_BUDGET[0] - 1:
+                self.advance(desktop.HELPER_RESTART)
+                sup.tick()
         self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'helper'))
         self.assertFalse(sup.launch.ready)
         self.assertIn(pid, self.runner.processes)
+        self.advance(desktop.HELPER_SLOW_RESTART)
+        sup.tick()
+        self.ready(sup)
+        self.assertEqual(sup.state, 'IN_WORLD')
 
     def test_a_damaged_hub_is_never_declared_ready(self):
         # Review 1, finding 2: the mod reports the marked world, but its home data is gone: not IN_WORLD.
@@ -2279,7 +2411,9 @@ class RecoveryReasonsTest(Base):
         self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'inputs'))
         self.assertIn('fabric-loader-0.19.5.jar does not match its pinned SHA-256', self.runner.views[-1])
         self.assertFalse(os.path.exists(self.paths.instances))
-        self.assertEqual((self.runner.prisms, self.runner.helpers), ([], []))
+        self.assertEqual(self.runner.prisms, [])
+        self.assertEqual(len(self.runner.helpers), 1)
+        self.assertTrue(self.runner.helper_packets[0][0]['launch'] is None)
 
     def test_a_changed_instance_stops_into_recovery_and_is_not_touched(self):
         desktop.provision(self.paths, self.lock)
@@ -2302,12 +2436,120 @@ class RecoveryReasonsTest(Base):
         self.assertEqual(sup.state, 'SETUP')
 
 
+class ViewTokenTest(Base):
+    def test_the_token_is_minted_once_across_retry_game_start_and_helper_recycle(self):
+        desktop.Persisted(latched=True, reason='state').save(self.paths.state_file)
+        sup = self.supervisor()
+        with mock.patch.object(desktop.secrets, 'token_urlsafe', wraps=desktop.secrets.token_urlsafe) as mint:
+            sup.start()
+            self.assertIsNone(sup.launch)
+            token = sup.read_runtime()['view_token']
+            self.assertTrue(bool(desktop.VIEW_TOKEN.fullmatch(token)))
+            self.assertTrue(self.runner.helpers[0][1]['ARESOS_VIEW_TOKEN'] == token)
+            self.assertTrue(sup.retry()[0])
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+            self.assertFalse('ARESOS_VIEW_TOKEN' in self.runner.prisms[-1][1])
+            _, env = self.run_game(sup)
+            self.assertFalse('ARESOS_VIEW_TOKEN' in env)
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+
+            self.runner.ack_helper = False
+            self.advance(desktop.HELPER_BEAT)
+            sup.tick()
+            self.advance(desktop.HELPER_SILENT)
+            sup.tick()
+            self.assertEqual(self.runner.stops, 1)
+            self.runner.ack_helper = True
+            self.advance(desktop.HELPER_RESTART)
+            sup.tick()
+            self.assertEqual(len(self.runner.helpers), 2)
+            self.assertTrue(self.runner.helpers[1][1]['ARESOS_VIEW_TOKEN'] == token)
+            self.assertTrue(sup.read_runtime()['view_token'] == token)
+        self.assertEqual([call for call in mint.call_args_list if call.args == (32,)], [mock.call(32)])
+
+    def test_first_runtime_write_keeps_all_adoption_fields_before_starting_the_helper(self):
+        sup = self.supervisor()
+        path = pathlib.Path(self.paths.runtime_file)
+        nonce = desktop.new_token()
+        prior = dict(launch='old-launch', mode='hub', automatic=True, accepted=True, reported=True, failed=False,
+                     jvm_pid=99, jvm_ticks=42, nonce=nonce, future_field={'saved': True})
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(prior), 0o600)
+        self.runner.processes[99] = (98, 42, '')
+        start_helper = self.runner.start_helper
+
+        def check_before_start(instance, env):
+            data = sup.read_runtime()
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(data.pop('instance'), instance)
+            self.assertTrue(data.pop('view_token') == env['ARESOS_VIEW_TOKEN'])
+            self.assertTrue(data == prior, 'the first write changed fields needed for adoption')
+            self.assertEqual(self.runner.watched, [99])
+            start_helper(instance, env)
+
+        with mock.patch.object(self.runner, 'start_helper', side_effect=check_before_start):
+            sup.start()
+        self.assertTrue(sup.launch.adopted)
+        self.assertEqual(self.runner.prisms, [])
+        self.assertTrue(sup.read_runtime()['nonce'] == nonce)
+
+    def test_restart_replaces_only_missing_or_malformed_tokens_without_changing_instance(self):
+        path = pathlib.Path(self.paths.runtime_file)
+        valid = desktop.secrets.token_urlsafe(32)
+        nonce = desktop.new_token()
+        for label, fields, mode, replaced in (
+                ('missing', {}, 0o600, True), ('null', {'view_token': None}, 0o600, True),
+                ('number', {'view_token': 42}, 0o600, True), ('wrong length', {'view_token': nonce}, 0o600, True),
+                ('wrong character', {'view_token': valid[:-1] + '!'}, 0o600, True),
+                ('valid', {'view_token': valid}, 0o600, False),
+                ('incorrect mode', {'view_token': valid}, 0o644, False)):
+            with self.subTest(case=label):
+                self.runner = FakeRunner()
+                self.runner.processes[99] = (98, 42, '')
+                sup = self.supervisor(environ={'ARESOS_VIEW_TOKEN': valid})
+                stored = dict(instance='desk-old', launch='old-launch', mode='hub', nonce=nonce,
+                              jvm_pid=99, jvm_ticks=42, **fields)
+                desktop.write_atomic(self.paths.runtime_file, json.dumps(stored), mode)
+                with mock.patch.object(desktop.secrets, 'token_urlsafe', wraps=desktop.secrets.token_urlsafe) as mint:
+                    sup.start()
+                self.assertEqual(mint.call_args_list, [mock.call(32)] if replaced else [])
+                data = sup.read_runtime()
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                self.assertEqual((data['instance'], data['launch'], data['jvm_pid']), ('desk-old', 'old-launch', 99))
+                self.assertTrue(data['nonce'] == nonce)
+                token = data['view_token']
+                self.assertTrue(bool(desktop.VIEW_TOKEN.fullmatch(token)))
+                self.assertEqual(token != valid, replaced)
+                self.assertTrue(self.runner.helpers[-1][1]['ARESOS_VIEW_TOKEN'] == token)
+                self.assertEqual(self.runner.prisms, [])
+
+
+    def test_a_runtime_file_gone_before_its_mode_check_is_rewritten_with_its_token(self):
+        valid = desktop.secrets.token_urlsafe(32)
+        stored = dict(instance='desk-old', view_token=valid)
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(stored), 0o600)
+        sup = self.supervisor()
+        real_stat = desktop.os.stat
+
+        def vanished(path, *args, **kwargs):
+            if os.fspath(path) == os.fspath(self.paths.runtime_file):
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch.object(desktop.os, 'stat', side_effect=vanished):
+            sup.start()
+        data = sup.read_runtime()
+        self.assertEqual(data['instance'], 'desk-old')
+        self.assertTrue(data['view_token'] == valid)
+        self.assertEqual(stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode), 0o600)
+        self.assertTrue(self.runner.helpers[-1][1]['ARESOS_VIEW_TOKEN'] == valid)
+
 class AdoptionTest(Base):
-    def test_a_restarted_supervisor_watches_the_running_game_and_starts_nothing(self):
+    def test_a_restarted_supervisor_watches_the_game_and_starts_only_a_helper(self):
         desktop.provision(self.paths, self.lock)
         make_world(self.paths, self.lock)
         first = self.supervisor()
         first.start()
+        first.launch.automatic = True
         pid, env = self.run_game(first)
         self.ready(first)
         prisms = len(self.runner.prisms)
@@ -2316,7 +2558,14 @@ class AdoptionTest(Base):
         second.start()
         self.assertEqual(second.state, 'STARTING')
         self.assertEqual(len(self.runner.prisms), prisms)
-        self.assertEqual(self.runner.helpers[-1][:2], (first.instance, env['ARESOS_LAUNCH_NONCE']))
+        self.assertEqual(self.runner.helpers[-1][0], first.instance)
+        packet = self.runner.helper_packets[-1][0]
+        self.assertTrue(packet['launch']['nonce'] == env['ARESOS_LAUNCH_NONCE'])
+        self.assertEqual(packet['world'], 'starting')
+        self.assertTrue(packet['launch']['keep_foreground'])
+        runtime = second.read_runtime()
+        self.assertTrue(runtime['automatic'])
+        self.assertTrue(runtime['nonce'] == env['ARESOS_LAUNCH_NONCE'])
         self.ready(second)
         self.assertEqual(second.state, 'IN_WORLD')
         self.end_game(second, pid, 1)
@@ -2376,7 +2625,7 @@ class AdoptionTest(Base):
         self.advance(desktop.BACKOFF)
         sup.tick()
         self.assertEqual(len(self.runner.prisms), 1)
-        self.assertNotEqual(sup.launch.nonce, 'n' * 32)
+        self.assertFalse(sup.launch.nonce == 'n' * 32)
 
     def test_the_decision_after_an_end_survives_supervisor_restarts(self):
         # Review 2, finding 4: his quit stays stopped across two supervisor restarts; a pending crash restart keeps
@@ -2473,27 +2722,990 @@ class AdoptionTest(Base):
 
 
 class HelperTest(Base):
-    def test_the_helper_restarts_with_the_same_nonce_within_a_budget(self):
+    def test_search_signals_only_after_this_helpers_ack_in_every_state(self):
+        sup = self.supervisor()
+        loop = types.SimpleNamespace(supervisor=sup)
+        self.runner.ack_helper = False
+        signals = self.enterContext(mock.patch.object(self.runner, 'signal_helper_search', return_value=True))
+
+        def search():
+            self.assertEqual(desktop.Loop.handle(loop, None, b'{"op":"search"}'), {'ok': True})
+
+        search()
+        sup.start()
+        search()
+        signals.assert_not_called()
+        sup.helper_ack(sup.helper_seq + 1)
+        search()
+        signals.assert_not_called()
+        sup.helper_ack(sup.helper_seq)
+        for state in (desktop.SETUP, desktop.STARTING, desktop.IN_WORLD, desktop.AUTH_REQUIRED,
+                      desktop.RECOVERY, desktop.STOPPING):
+            with self.subTest(state=state):
+                sup.state = state
+                signals.reset_mock()
+                search()
+                signals.assert_called_once_with()
+
+        sup.start_helper()
+        self.assertIsNotNone(sup.helper_first_ack)
+        signals.reset_mock()
+        search()
+        signals.assert_not_called()
+        sup.helper_ack(sup.helper_seq)
+        search()
+        signals.assert_called_once_with()
+
+    def test_search_field_sends_a_new_seq_even_when_the_world_stays_awake(self):
         sup = self.supervisor()
         sup.start()
-        nonce = sup.launch.nonce
-        for _ in range(desktop.HELPER_BUDGET[0] - 1):
-            self.runner.helper_alive = False
-            sup.on_helper_exit(1)
+        sup.launch.accepted, sup.launch.jvm_pid, sup.launch.ready = True, 42, True
+        for state, expected in ((desktop.SETUP, 'view'), (desktop.STARTING, 'view'),
+                                (desktop.AUTH_REQUIRED, 'view'), (desktop.RECOVERY, 'view'),
+                                (desktop.IN_WORLD, 'world'), (desktop.STOPPING, 'none')):
+            with self.subTest(state=state):
+                sup.state = state
+                sup.tick()
+                packet = self.runner.helper_packets[0][-1]
+                self.assertEqual((packet['world'], packet['search']), ('awake', expected))
+                if state == desktop.IN_WORLD:
+                    awake_seq = packet['seq']
+                if state == desktop.STOPPING:
+                    self.assertEqual(packet['seq'], awake_seq + 1)
+
+    def test_search_sends_a_changed_state_before_it_signals(self):
+        # A stop and a Super in the same loop round, before tick sends the new state (B366 REVIEW-1, should-fix 2):
+        # the helper must already hold `none` when the signal comes, so the state packet goes out first.
+        sup = self.supervisor()
+        sup.start()
+        sup.launch.accepted, sup.launch.jvm_pid, sup.launch.ready = True, 42, True
+        sup.state = desktop.IN_WORLD
+        sup.tick()
+        self.assertGreater(sup.helper_acked, 0)
+        self.assertEqual(self.runner.helper_packets[0][-1]['search'], 'world')
+        loop = types.SimpleNamespace(supervisor=sup)
+        seen = []
+        self.enterContext(mock.patch.object(self.runner, 'signal_helper_search', side_effect=lambda: seen.append(
+            self.runner.helper_packets[0][-1]['search']) or True))
+        sup.state = desktop.STOPPING
+        self.assertEqual(desktop.Loop.handle(loop, None, b'{"op":"search"}'), {'ok': True})
+        self.assertEqual(seen, ['none'])
+
+    def test_runner_search_signals_only_its_live_current_helper_without_waiting(self):
+        runner = desktop.Runner(self.paths, mock.Mock())
+        live, ending, exited = mock.Mock(), mock.Mock(), mock.Mock()
+        live.poll.return_value = ending.poll.return_value = None
+        exited.poll.return_value = 0
+        runner.helper_ending = (ending, 10)
+        self.assertFalse(runner.signal_helper_search())
+        runner.helper = exited
+        self.assertFalse(runner.signal_helper_search())
+        runner.helper = live
+        self.assertTrue(runner.signal_helper_search())
+        live.send_signal.assert_called_once_with(signal.SIGUSR1)
+        for process in (live, ending, exited):
+            process.wait.assert_not_called()
+        ending.send_signal.assert_not_called()
+        exited.send_signal.assert_not_called()
+
+    def test_only_the_helper_preexec_ignores_sigusr1(self):
+        runner = desktop.Runner(self.paths, mock.Mock())
+        with mock.patch.object(desktop, 'die_with_parent') as death, \
+                mock.patch.object(desktop.signal, 'signal') as disposition, \
+                mock.patch.object(desktop.subprocess, 'Popen') as popen:
+            popen.return_value.stdout = None
+            runner.start_helper('fixture', {})
+            self.addCleanup(runner.helper_pipe.close)
+            prepare = popen.call_args.kwargs['preexec_fn']
+            disposition.assert_not_called()
+            prepare()
+            disposition.assert_called_once_with(signal.SIGUSR1, signal.SIG_IGN)
+            death.return_value.assert_called_once_with()
+            disposition.reset_mock()
+            runner.start_prism(['prism'], {})
+            self.assertNotIn('preexec_fn', popen.call_args.kwargs)
+            runner.start_home_step('launch', ['home'], {})
+            self.assertIsNone(popen.call_args.kwargs['preexec_fn'])
+            disposition.assert_not_called()
+
+    def test_snapshot_shapes_and_world_mapping_pass_the_helpers_parser(self):
+        shell = load('aresos_shell_for_desktop', CONFIG / 'usr/libexec/aresos-shell')
+        sup = self.supervisor()
+        sup.start()
+        for state, accepted, pid, ready, failed, prism_exit, world, live in (
+                (desktop.SETUP, False, None, False, False, None, 'off', True),
+                (desktop.STARTING, False, None, False, False, None, 'starting', True),
+                (desktop.SETUP, True, None, False, False, None, 'starting', True),
+                (desktop.IN_WORLD, True, 42, True, False, 0, 'awake', True),
+                (desktop.STOPPING, True, 42, False, False, 0, 'starting', True),
+                (desktop.STOPPING, False, None, False, False, 0, 'off', False),
+                (desktop.AUTH_REQUIRED, False, None, False, False, 1, 'off', False),
+                (desktop.RECOVERY, True, None, False, True, None, 'off', False)):
+            with self.subTest(state=state, accepted=accepted, world=world):
+                sup.state = state
+                sup.launch.accepted, sup.launch.jvm_pid, sup.launch.ready = accepted, pid, ready
+                sup.launch.failed, sup.launch.prism_exit = failed, prism_exit
+                sup.sync_helper()
+                packet = self.runner.helper_packets[0][-1]
+                parsed = shell.parse_status(json.dumps(packet).encode())
+                self.assertEqual(parsed.world, world)
+                self.assertEqual(parsed.search, {desktop.IN_WORLD: 'world', desktop.STOPPING: 'none'}.get(state, 'view'))
+                self.assertEqual(parsed.nonce is not None, live)
+                self.assertTrue(parsed.nonce == (sup.launch.nonce if live else None))
+
+    def test_startup_cap_leaves_half_again_for_the_first_ack(self):
+        shell = load('aresos_shell_for_budget', CONFIG / 'usr/libexec/aresos-shell')
+        self.assertEqual(shell.STARTUP_TIMEOUT, 20)
+        self.assertEqual(desktop.HELPER_FIRST_ACK, 30)
+        self.assertGreaterEqual(desktop.HELPER_FIRST_ACK, 1.5 * shell.STARTUP_TIMEOUT)
+
+    def test_starting_in_stopping_still_starts_the_helper(self):
+        sup = self.supervisor()
+        with mock.patch.object(sup, 'blocked', return_value=True):
+            sup.start()
+        self.assertEqual(sup.state, desktop.STOPPING)
+        self.assertEqual((len(self.runner.helpers), len(self.runner.prisms)), (1, 0))
+        self.assertEqual(self.runner.helper_packets[0][0]['world'], 'off')
+
+    def test_the_helper_recovers_after_five_failures_without_a_launch(self):
+        desktop.Persisted(latched=True, reason='state').save(self.paths.state_file)
+        sup = self.supervisor()
+        self.runner.helper_error = OSError('stand-in spawn error')
+        sup.start()
+        self.assertIsNone(sup.launch)
+        self.assertEqual(len(sup.helper_failures), 1)
+        for failures in range(2, 6):
             self.advance(desktop.HELPER_RESTART)
             sup.tick()
-        self.assertEqual([h[1] for h in self.runner.helpers], [nonce] * desktop.HELPER_BUDGET[0])
+            self.assertEqual(len(sup.helper_failures), failures)
+        self.assertTrue(sup.helper_slow)
+        self.assertEqual((sup.state, sup.reason), (desktop.RECOVERY, 'state'))
+        self.runner.helper_error = None
+        self.advance(desktop.HELPER_SLOW_RESTART - 1)
+        sup.tick()
+        self.assertFalse(self.runner.helper_running())
+        self.advance(1)
+        sup.tick()
+        self.assertTrue(self.runner.helper_running())
+        self.assertTrue(self.runner.helper_packets[0][0]['launch'] is None)
+        self.advance(desktop.HELPER_HEALTHY - 1)
+        sup.tick()
+        self.assertTrue(sup.helper_slow)
+        self.advance(1)
+        sup.tick()
+        self.assertFalse(sup.helper_slow)
+        self.assertEqual(sup.helper_failures, [])
         self.runner.helper_alive = False
         sup.on_helper_exit(1)
-        self.advance(desktop.HELPER_RESTART)
-        sup.tick()
-        self.assertEqual(len(self.runner.helpers), desktop.HELPER_BUDGET[0])
+        self.assertEqual(sup.helper_restart_at, self.now[0] + desktop.HELPER_RESTART)
 
-    def test_status_from_an_old_launch_is_ignored(self):
+    def test_no_first_ack_gets_the_full_allowance_then_kill_precedes_restart(self):
+        sup = self.supervisor()
+        self.runner.ack_helper = False
+        sup.start()
+        self.advance(desktop.HELPER_FIRST_ACK - 0.25)
+        sup.tick()
+        self.assertEqual(self.runner.stops, 0)
+        self.advance(0.25)
+        sup.tick()
+        self.assertEqual(self.runner.stops, 1)
+        self.assertEqual(len(sup.helper_failures), 1)
+        self.assertFalse(sup.helper_has_nonce())
+        self.assertLess(desktop.HELPER_KILL_WAIT, desktop.HELPER_RESTART)
+        # Both deadlines were overdue at the same tick, along with a cover's kill.
+        sup.cover_kill_at = self.now[0] + desktop.HELPER_KILL_WAIT
+        self.advance(desktop.HELPER_RESTART)
+        start = self.runner.start_helper
+        def check_order(*args):
+            self.assertEqual(self.runner.helper_kills, [self.now[0]])
+            start(*args)
+        with mock.patch.object(self.runner, 'start_helper', side_effect=check_order):
+            sup.tick()
+        self.assertEqual(self.runner.cover_kills, [self.now[0]])
+        self.assertEqual(len(self.runner.helpers), 2)
+        self.assertEqual(len(sup.helper_failures), 1)
+
+    def test_silence_is_measured_from_the_first_unanswered_send_attempt(self):
         sup = self.supervisor()
         sup.start()
+        with mock.patch.object(self.runner, 'send_helper', return_value=False):
+            self.advance(desktop.HELPER_BEAT)
+            sup.tick()
+            unanswered = self.now[0]
+            self.advance(desktop.HELPER_SILENT - 0.25)
+            sup.tick()
+            self.assertEqual(sup.helper_waiting, unanswered)
+            self.assertEqual(self.runner.stops, 0)
+            self.advance(0.25)
+            sup.tick()
+        self.assertEqual(self.runner.stops, 1)
+        self.assertIsNone(sup.app_windows())
+
+    def test_a_cleared_and_reused_nonce_waits_for_another_ack(self):
+        desktop.provision(self.paths, self.lock)
+        make_world(self.paths, self.lock)
+        sup = self.supervisor()
+        sup.start()
+        self.run_game(sup)
+        launch, old_seq = sup.launch, sup.helper_seq
+        self.assertTrue(sup.helper_has_nonce())
+        self.runner.ack_helper = False
+        sup.launch = None
+        sup.sync_helper()
+        self.assertFalse(sup.helper_has_nonce())
+        sup.launch = launch
+        sup.sync_helper()
+        self.assertFalse(sup.helper_has_nonce())
+        sup.helper_ack(old_seq)
+        sup.helper_ack(sup.helper_seq + 1)
         self.ready(sup)
-        self.assertEqual(sup.state, 'SETUP')
+        self.assertFalse(sup.launch.ready)
+        self.assertFalse(sup.helper_has_nonce())
+        state = self.runner.helper_packets[0][-1]
+        self.runner.ack_helper = True
+        self.advance(desktop.HELPER_BEAT)
+        sup.tick()
+        self.assertEqual(self.runner.helper_packets[0][-1]['seq'], state['seq'])
+        self.assertTrue(sup.helper_has_nonce())
+        self.ready(sup)
+        self.assertTrue(sup.launch.ready)
+        # A replacement may only count its own packets, including when the nonce is unchanged.
+        self.runner.helper_alive = False
+        sup.on_helper_exit(1)
+        self.runner.ack_helper = False
+        self.advance(desktop.HELPER_RESTART)
+        sup.tick()
+        sup.helper_ack(state['seq'])
+        self.assertFalse(sup.helper_has_nonce())
+
+    def test_the_ack_behind_windows_is_drained_before_recycle_and_old_socket_is_ignored(self):
+        sup = self.supervisor()
+        sup.start()
+        self.runner.ack_helper = False
+        self.advance(desktop.HELPER_BEAT)
+        sup.tick()
+        self.advance(desktop.HELPER_SILENT)
+        loop = object.__new__(desktop.Loop)
+        loop.supervisor = sup
+        with desktop.selectors.DefaultSelector() as loop.selector:
+            loop.runner = desktop.Runner(self.paths, loop)
+            current, peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            old, old_peer = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            with current, peer, old, old_peer:
+                for pipe in (current, old):
+                    pipe.setblocking(False)
+                    loop.selector.register(pipe, desktop.selectors.EVENT_READ, ('helper-status', [b'']))
+                loop.runner.helper_pipe = current
+                ack = (json.dumps(dict(event='ack', seq=sup.helper_seq)) + '\n').encode()
+                old_peer.sendall(ack)
+                old_peer.close()
+                loop.drain_helper(old)
+                self.assertEqual(old.fileno(), -1)
+                self.assertIsNotNone(sup.helper_waiting)
+                peer.sendall(b'{"event": "windows", "count": 0}\n')
+                peer.sendall(ack)
+                self.runner.drain_helper = lambda: loop.drain_helper(current)
+                sup.tick()
+        self.assertEqual(self.runner.stops, 0)
+        self.assertEqual(sup.app_windows(), [])
+
+    def test_a_flooding_helper_cannot_hold_the_loop_and_a_full_backlog_still_drains(self):
+        loop = object.__new__(desktop.Loop)
+        loop.supervisor = mock.Mock()
+        loop.runner = mock.Mock()
+        line = b'{"event": "heartbeat", "ready": false, "world": null}\n'
+        # A helper that never stops writing: one wake reads at most HELPER_DRAIN_PACKETS packets, then returns.
+        flood = mock.Mock()
+        flood.fileno.return_value = 7
+        flood.recv.return_value = line
+        loop.runner.helper_pipe = flood
+        loop.on_helper_status(mock.Mock(fileobj=flood), [b''])
+        self.assertEqual(flood.recv.call_count, desktop.HELPER_DRAIN_PACKETS)
+        self.assertEqual(loop.supervisor.on_helper_status.call_count, desktop.HELPER_DRAIN_PACKETS)
+        # A real packet socket filled until the sender would block holds fewer, so one wake drains all of it.
+        loop.supervisor.reset_mock()
+        sender, pipe = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with sender, pipe:
+            sender.setblocking(False)
+            pipe.setblocking(False)
+            queued = 0
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    sender.send(line)
+                    queued += 1
+            self.assertLess(queued, desktop.HELPER_DRAIN_PACKETS)
+            loop.runner.helper_pipe = pipe
+            loop.on_helper_status(mock.Mock(fileobj=pipe), [b''])
+            self.assertEqual(loop.supervisor.on_helper_status.call_count, queued)
+            with self.assertRaises(BlockingIOError):
+                pipe.recv(65536)
+
+    def test_ending_a_helper_signals_without_waiting_for_it(self):
+        loop = mock.Mock()
+        runner = desktop.Runner(self.paths, loop)
+        process = mock.Mock()
+        process.poll.return_value = None
+        runner.helper = process
+        peer, runner.helper_pipe = socket.socketpair()
+        self.addCleanup(peer.close)
+        self.addCleanup(runner.helper_pipe.close)
+        runner.end_helper(4)
+        process.terminate.assert_called_once_with()
+        process.wait.assert_not_called()
+        self.assertFalse(runner.helper_running())
+        self.assertIsNone(runner.helper_pipe)
+        loop.forget.assert_not_called()
+        runner.kill_helper(3)
+        process.kill.assert_not_called()
+        runner.kill_helper(4)
+        process.kill.assert_called_once_with()
+        process.wait.assert_not_called()
+
+
+class NativeHomeBase(Base):
+    GROUP = '/fixture/aresos.slice/aresos-home.scope'
+    HOME_PID, LABWC_PID = 403, 402
+
+    def setUp(self):
+        super().setUp()
+        desktop.provision(self.paths, self.lock)
+        make_world(self.paths, self.lock)
+        self.log = self.enterContext(mock.patch.object(desktop, 'LOG'))
+
+    def start(self, runner=None):
+        if runner is not None:
+            self.runner = runner
+        self.runner.processes.update({self.LABWC_PID: (1, 10), self.HOME_PID: (1, 11)})
+        sup = self.supervisor(environ={'LABWC_PID': str(self.LABWC_PID), 'LD_PRELOAD': 'fixture-preload',
+                                       'ARESOS_VIEW_TOKEN': 'inherited', 'ARESOS_LAUNCH_NONCE': 'inherited',
+                                       'ARESOS_SHELL_STATUS_FD': '99', 'ARESOS_SHELL_HOME_FILE': 'fixture'})
+        sup.start()
+        return sup
+
+    def answer(self, sup, code=0):
+        child = sup.home_child
+        child.code = code
+        sup.on_home_child(child, code)
+        return child
+
+    def active_scope(self, sup):
+        self.runner.offer_running_home(self.HOME_PID, sup.view_token)
+
+    def steps(self):
+        return [step for step, _, _, _ in self.runner.home_steps]
+
+    def assert_no_due(self, sup):
+        self.assertNotIn(sup.home_attempt, [action for _, action in sup.pending()])
+
+    def retries_logged(self):
+        """(home ends logged with a retry, home ends logged with the retry held) since the log mock was reset."""
+        promised = sum(call.args[0].startswith('the native home ') and '; retry in ' in call.args[0]
+                       for call in self.log.warning.call_args_list)
+        held = sum(call.args[0].endswith('; no retry while the session stops or ends')
+                   for call in self.log.info.call_args_list)
+        return promised, held
+
+    def assert_logs_clean(self, sup):
+        logs = str(self.log.mock_calls)
+        nonce = sup.launch.nonce if sup.launch is not None else None
+        self.assertFalse(any(value and value in logs for value in (sup.view_token, nonce)),
+                         'native home logged a credential')
+
+
+class NativeHomeTest(NativeHomeBase):
+    def test_start_orders_the_query_and_only_its_result_launches_a_home(self):
+        order = []
+        for method, label in ((self.runner.start_helper, 'helper'), (self.runner.watch_labwc, 'labwc'),
+                              (self.runner.start_home_step, 'home'), (self.runner.start_prism, 'Prism')):
+            def note(*args, method=method, label=label):
+                order.append(label)
+                return method(*args)
+            self.enterContext(mock.patch.object(self.runner, method.__name__, side_effect=note))
+        sup = self.start()
+        self.assertEqual(order, ['helper', 'labwc', 'home', 'Prism'])
+        self.assertEqual(self.steps(), ['query'])
+        _, command, env, _ = self.runner.home_steps[0]
+        self.assertTrue(command == [desktop.SYSTEMCTL, '--user', 'show', desktop.HOME_UNIT,
+                                    '--property=ActiveState', '--property=ControlGroup'],
+                        'unexpected home scope query command')
+        self.assertFalse(any(key in env for key in (*desktop.PRIVATE_ENVIRONMENT, 'LD_PRELOAD')))
+        sup.start_helper()
+        sup.tick()
+        self.assert_no_due(sup)
+        self.assertEqual(self.steps(), ['query'])
+        with mock.patch.object(desktop.os.path, 'isfile', return_value=True):
+            self.answer(sup)
+        _, command, env, _ = self.runner.home_steps[-1]
+        self.assertTrue(command == [
+            desktop.SYSTEMD_RUN, '--user', '--scope', '--quiet', '--collect', '--slice=aresos.slice',
+            '--unit=aresos-home.scope', '--property=MemoryHigh=640M', '--', '/usr/bin/env',
+            'LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0', '/usr/libexec/aresos-home'],
+            'unexpected home scope launch command')
+        self.assertTrue(env['ARESOS_VIEW_TOKEN'] == sup.view_token)
+        self.assertTrue(env['ARESOS_DESKTOP_INSTANCE'] == sup.instance)
+        self.assertFalse(any(key in env for key in ('ARESOS_LAUNCH_NONCE', 'ARESOS_SHELL_STATUS_FD',
+                                                   'ARESOS_SHELL_HOME_FILE', 'LD_PRELOAD')))
+        self.assertEqual(env['__EGL_VENDOR_LIBRARY_FILENAMES'], '/usr/share/glvnd/egl_vendor.d/50_mesa.json')
+        self.assertEqual(env['VK_DRIVER_FILES'], '/usr/share/vulkan/icd.d/intel_icd.x86_64.json')
+        with mock.patch.object(desktop.os.path, 'isfile', return_value=False):
+            self.assertEqual(desktop.home_command()[-2:], ['--', '/usr/libexec/aresos-home'])
+        sup.retry()
+        self.assert_no_due(sup)
+        self.assertEqual(self.steps(), ['query', 'launch'])
+        self.assert_logs_clean(sup)
+
+    def test_ends_back_off_forever_and_a_healthy_run_resets_the_count(self):
+        sup = self.start()
+        for delay in (2, 10, 30, 60, 60):
+            self.answer(sup)
+            child = self.answer(sup, 1)
+            self.assertEqual(sup.home_due, self.now[0] + delay)
+            self.assertIsNone(sup.home_step_by)
+            before = self.steps()
+            self.advance(delay - 0.25)
+            with mock.patch.object(self.runner, 'home_process_matches') as matches:
+                sup.tick()
+                matches.assert_not_called()
+            self.assertEqual(self.steps(), before)
+            self.advance(0.25)
+            sup.tick()
+            sup.on_home_child(child, 1)
+            self.assertEqual(self.steps(), before + ['query'])
+        self.answer(sup)
+        self.runner.home_matches.add(sup.home_child.pid)
+        self.advance(desktop.HOME_SCOPE_WAIT)
+        sup.tick()
+        self.assertIsNone(sup.home_step_by)
+        self.assert_no_due(sup)
+        self.advance(desktop.HOME_HEALTHY - desktop.HOME_SCOPE_WAIT)
+        self.answer(sup)
+        self.assertEqual((sup.home_ends, sup.home_due), (1, self.now[0] + 2))
+
+    def test_each_timeout_releases_its_step_and_late_exits_do_nothing(self):
+        for held, bound in (('query', 2), ('kill', 2), ('launch', 10)):
+            with self.subTest(held=held):
+                sup = self.start(FakeRunner())
+                if held == 'kill':
+                    self.runner.home_group = self.GROUP
+                if held != 'query':
+                    self.answer(sup)
+                self.assertEqual(sup.home_step_by, self.now[0] + bound)
+                child = sup.home_child
+                self.advance(bound)
+                sup.tick()
+                self.assertTrue(child.killed)
+                self.assertEqual(sup.home_ends, int(held != 'query'))
+                expected = self.now[0] + 10 if held == 'query' else None
+                self.assertEqual(sup.home_step_by, expected)
+                sup.on_home_child(child, -KILL)
+                self.assertEqual(sup.home_step_by, expected)
+                self.assertEqual(sup.home_ends, int(held != 'query'))
+                self.assertEqual(self.steps(), ['query'] + ['kill' if held == 'kill' else 'launch'])
+
+    def test_a_child_already_exited_at_its_bound_is_never_inspected_or_counted_twice(self):
+        sup = self.start()
+        self.answer(sup)
+        child = sup.home_child
+        child.code = 1
+        self.advance(desktop.HOME_SCOPE_WAIT)
+        with mock.patch.object(self.runner, 'home_process_matches') as matches:
+            sup.tick()
+            matches.assert_not_called()
+        sup.on_home_child(child, 1)
+        self.assertEqual(sup.home_ends, 1)
+        self.assertIsNone(sup.home_step_by)
+        self.assertFalse(child.killed)
+
+    def test_a_query_result_or_timeout_is_gated_when_the_session_cannot_start(self):
+        for gate in ('labwc_gone', 'session_over', 'state'):
+            for timeout in (False, True):
+                with self.subTest(gate=gate, timeout=timeout):
+                    sup = self.start(FakeRunner())
+                    self.active_scope(sup)
+                    setattr(sup, gate, desktop.STOPPING)
+                    if timeout:
+                        self.advance(desktop.HOME_CONTROL_WAIT)
+                        sup.tick()
+                    else:
+                        self.answer(sup)
+                    self.assertEqual(self.steps(), ['query'])
+                    self.assertEqual(sup.home_ends, 0)
+                    self.assertEqual(sup.home_due, self.now[0])
+                    self.assert_no_due(sup)
+                    self.assertFalse(self.runner.home_watched or self.runner.home_signals)
+
+    def test_labwc_already_gone_skips_the_initial_query(self):
+        with mock.patch.object(self.runner, 'watch_labwc', return_value='gone'):
+            sup = self.start()
+        self.assert_no_due(sup)
+        self.assertEqual(self.steps(), [])
+
+    def test_home_death_during_stop_defers_the_retry_to_the_quit_window(self):
+        sup = self.start()
+        self.answer(sup)
+        pid, _ = self.run_game(sup)
+        replies = []
+        with (mock.patch.object(self.runner, 'signal_jvm', return_value=True, create=True),
+              mock.patch.object(sup, 'no_world_folder', return_value=True)):
+            sup.request_stop('stop', replies.append)
+            sup.tick()
+            self.assertEqual(sup.state, desktop.STOPPING)
+            self.log.reset_mock()
+            self.answer(sup, 1)
+            # Review 1, NIT 1: no retry is promised while the gate holds it.
+            self.assertEqual(self.retries_logged(), (0, 1))
+            due = sup.home_due
+            for _ in range(3):
+                self.advance(2)
+                sup.tick()
+                self.assert_no_due(sup)
+                self.assertEqual(sup.home_due, due)
+            self.end_game(sup, pid, 143)
+        self.assertEqual((sup.state, sup.reason), (desktop.RECOVERY, 'quit'))
+        self.assertEqual(self.steps(), ['query', 'launch', 'query'])
+        self.answer(sup)
+        self.log.reset_mock()
+        self.answer(sup, 1)
+        self.assertEqual(self.retries_logged(), (1, 0))
+        self.advance(10)
+        sup.tick()
+        self.assertEqual(self.steps()[-2:], ['launch', 'query'])
+
+    def test_replacement_queries_before_a_saved_logout_is_resumed_or_called_off(self):
+        for sent in (False, True):
+            with self.subTest(sigterm_sent=sent):
+                first = self.start(FakeRunner())
+                pid, _ = self.run_game(first)
+                first.block_admission('logout')
+                first.record_stop(open=True, kind='logout', launch=first.launch.id, started=self.wall[0],
+                                  sigterm=sent, save='saved')
+                second = self.supervisor(environ=first.environ)
+                second.start()
+                self.assertEqual(self.steps(), ['query', 'query'])
+                self.assertFalse(second.blocked())
+                self.answer(second)
+                if sent:
+                    self.assertEqual(second.state, desktop.STOPPING)
+                    self.assertEqual(self.steps(), ['query', 'query'])
+                    self.assert_no_due(second)
+                    self.end_game(second, pid, 143)
+                    self.assertEqual(second.state, desktop.RECOVERY)
+                    self.assertEqual(self.steps(), ['query', 'query', 'query'])
+                else:
+                    self.assertEqual(self.steps(), ['query', 'query', 'launch'])
+                    self.assertTrue(second.launch.adopted)
+                    self.assertEqual(second.open_stop(), None)
+                    self.end_game(second, pid, 0)
+
+    def test_home_is_restarted_in_setup_and_auth_required(self):
+        sup = self.start()
+        for state in (desktop.SETUP, desktop.AUTH_REQUIRED):
+            sup.enter(state)
+            self.answer(sup)
+            self.answer(sup, 1)
+            self.advance(sup.home_due - self.now[0])
+            sup.tick()
+            self.assertEqual(sup.state, state)
+            self.assertEqual(self.steps()[-2:], ['launch', 'query'])
+
+    def test_matching_token_adopts_and_the_end_restarts_with_unknown_status(self):
+        sup = self.start()
+        self.active_scope(sup)
+        sup.home_ends = 4
+        self.answer(sup)
+        self.assert_no_due(sup)
+        self.assertEqual(self.steps(), ['query'])
+        self.assertEqual(self.runner.home_watched, {self.HOME_PID})
+        self.assertEqual(self.runner.home_signals, [])
+        sup.on_home_pidfd(self.HOME_PID)
+        self.assertEqual(sup.home_due, self.now[0] + 2)
+        self.assertTrue('status unknown' in str(self.log.warning.call_args), 'adopted home had no exit status')
+        self.assert_logs_clean(sup)
+        self.advance(2)
+        sup.tick()
+        self.assertEqual(self.steps(), ['query', 'query'])
+
+    def test_a_stale_missing_or_unreadable_token_rotates_without_counting_an_end(self):
+        for token in ('stale', 'missing', 'unreadable'):
+            with self.subTest(token=token):
+                saved_token = desktop.secrets.token_urlsafe(32)
+                desktop.write_atomic(self.paths.runtime_file,
+                                     json.dumps(dict(view_token=saved_token, instance='fixture')), 0o600)
+                sup = self.start(FakeRunner())
+                self.assertTrue(sup.view_token == saved_token)
+                self.active_scope(sup)
+                self.runner.home_token = desktop.secrets.token_urlsafe(32).encode() if token == 'stale' else None
+                with contextlib.ExitStack() as stack:
+                    if token == 'unreadable':
+                        stack.enter_context(mock.patch.object(self.runner, 'home_initial_token',
+                                                             side_effect=PermissionError))
+                    self.answer(sup)
+                self.assertEqual(self.runner.home_signals, [(self.HOME_PID, TERM)])
+                self.assert_no_due(sup)
+                self.advance(1)
+                sup.tick()
+                self.assertEqual(self.runner.home_signals, [(self.HOME_PID, TERM), (self.HOME_PID, KILL)])
+                self.assertIsNone(sup.home_kill_at)
+                self.assert_no_due(sup)
+                sup.on_home_pidfd(self.HOME_PID)
+                sup.tick()
+                self.assertEqual(self.steps(), ['query', 'query'])
+                self.assertEqual(sup.home_ends, 0)
+                self.assert_logs_clean(sup)
+
+    def test_failed_rotation_signals_and_releases_keep_backing_off(self):
+        # linux-aresos's read of step 3 (2026-11-30): adoption counts a home as healthy, but a SIGTERM, a SIGKILL or a
+        # pidfd release that fails is no healthy run, so a second failure waits 10 s instead of 2 s again.
+        for case in ('sigterm', 'sigkill', 'release'):
+            with self.subTest(case=case):
+                sup = self.start(FakeRunner())
+                delays = []
+                for attempt in range(2):
+                    if attempt:
+                        self.advance(delays[-1])
+                        sup.tick()
+                        self.assertEqual(sup.home_step, 'query')
+                    self.active_scope(sup)
+                    self.runner.home_token = None
+                    if case == 'sigterm':
+                        with mock.patch.object(self.runner, 'signal_home', side_effect=PermissionError):
+                            self.answer(sup)
+                    else:
+                        self.answer(sup)
+                        self.assertTrue(sup.home_rotating)
+                        if case == 'sigkill':
+                            self.advance(desktop.HOME_KILL_WAIT)
+                            with mock.patch.object(self.runner, 'signal_home', side_effect=PermissionError):
+                                sup.tick()
+                        else:
+                            with mock.patch.object(self.runner, 'unwatch_home', side_effect=OSError):
+                                sup.on_home_pidfd(self.HOME_PID)
+                    self.assertIsNone(sup.home_pidfd)
+                    self.assertFalse(sup.home_rotating)
+                    delays.append(sup.home_due - self.now[0])
+                self.assertEqual(delays, [2, 10])
+                self.assertEqual(sup.home_ends, 2)
+                self.assert_logs_clean(sup)
+
+    def test_a_gone_home_is_counted_without_a_signal_or_scope_kill(self):
+        for vanished in ('home_pids', 'open_home_pidfd', 'home_process_matches', 'home_ticks',
+                         'home_initial_token', 'pidfd', 'signal_home'):
+            with self.subTest(vanished=vanished):
+                sup = self.start(FakeRunner())
+                self.active_scope(sup)
+                with contextlib.ExitStack() as stack:
+                    if vanished == 'pidfd':
+                        self.runner.home_gone = True
+                    elif vanished == 'signal_home':
+                        self.runner.home_token = None
+                        stack.enter_context(mock.patch.object(self.runner, vanished, side_effect=ProcessLookupError))
+                    else:
+                        stack.enter_context(mock.patch.object(self.runner, vanished, side_effect=FileNotFoundError))
+                    self.answer(sup)
+                expected_close = [] if vanished in ('home_pids', 'open_home_pidfd') else [self.HOME_PID]
+                self.assertEqual(self.runner.home_closed, expected_close)
+                self.assertEqual(self.runner.home_signals, [])
+                self.assertEqual(self.steps(), ['query'])
+                self.assertEqual(sup.home_due, self.now[0] + 2)
+                self.assertEqual(sup.home_ends, 1)
+
+    def test_a_live_nonadoptable_scope_is_killed_by_unit_name_and_counted(self):
+        for wrong in ('members', 'command', 'session'):
+            with self.subTest(wrong=wrong):
+                sup = self.start(FakeRunner())
+                self.active_scope(sup)
+                if wrong == 'members':
+                    self.runner.home_members.append(404)
+                elif wrong == 'command':
+                    self.runner.home_matches.clear()
+                else:
+                    self.runner.processes[self.HOME_PID] = (1, 9)
+                self.answer(sup)
+                self.assertEqual(self.steps(), ['query', 'kill'])
+                _, command, env, _ = self.runner.home_steps[-1]
+                self.assertTrue(command == [desktop.SYSTEMCTL, '--user', 'kill', '--signal=SIGKILL', desktop.HOME_UNIT],
+                                'unexpected home scope kill command')
+                self.assertFalse(any(key in env for key in (*desktop.PRIVATE_ENVIRONMENT, 'LD_PRELOAD')))
+                self.assert_no_due(sup)
+                self.answer(sup, 1)
+                self.assertEqual(sup.home_due, self.now[0] + 2)
+
+    def test_failed_queries_launch_without_counting_an_end(self):
+        for failure in ('spawn', 'status', 'parse'):
+            with self.subTest(failure=failure):
+                runner = FakeRunner()
+                if failure == 'spawn':
+                    with mock.patch.object(runner, 'start_home_step', side_effect=OSError):
+                        sup = self.start(runner)
+                    self.assertEqual(self.steps(), [])
+                    sup.tick()
+                else:
+                    sup = self.start(runner)
+                    with mock.patch.object(runner, 'home_query_group', side_effect=ValueError):
+                        self.answer(sup, int(failure == 'status'))
+                self.assertEqual(self.steps()[-1], 'launch')
+                self.assertEqual(sup.home_ends, 0)
+                self.assertTrue(self.runner.prisms)
+
+    def test_process_identity_checks_cgroup_before_the_exact_command_line(self):
+        runner = desktop.Runner(self.paths, None)
+        group = self.GROUP
+        command = b'/usr/bin/python3\0/usr/libexec/aresos-home\0'
+        with mock.patch.object(runner, 'home_proc', side_effect=[f'0::{group}\n'.encode(), command]) as read:
+            self.assertTrue(runner.home_process_matches(self.HOME_PID, group))
+        self.assertEqual(read.call_args_list, [mock.call(self.HOME_PID, 'cgroup'),
+                                               mock.call(self.HOME_PID, 'cmdline')])
+        with mock.patch.object(runner, 'home_proc', return_value=b'0::/aresos.slice/other.scope\n') as read:
+            self.assertFalse(runner.home_process_matches(self.HOME_PID))
+            read.assert_called_once_with(self.HOME_PID, 'cgroup')
+        runner.real = False
+        with mock.patch.object(runner, 'home_proc', return_value=command + b'argument\0') as read:
+            self.assertFalse(runner.home_process_matches(self.HOME_PID))
+            read.assert_called_once_with(self.HOME_PID, 'cmdline')
+
+    def test_errors_in_attempt_actions_are_caught_and_logged_without_secrets(self):
+        fault = OSError('private fixture data')
+        for operation, next_step in (
+                ('home_pids', 'kill'), ('open_home_pidfd', 'kill'), ('home_process_matches', 'kill'),
+                ('home_ticks', 'kill'), ('home_pidfd_alive', None), ('watch_home', None),
+                ('home_initial_token', 'rotate'), ('signal_home', None),
+                ('start-kill', None), ('start-launch', None), ('bound-match', None),
+                ('bound-query-kill', 'launch'), ('bound-kill-kill', None), ('bound-launch-kill', None),
+                ('bound-child-poll', 'launch'), ('rotation-kill', None)):
+            with self.subTest(operation=operation):
+                sup = self.start(FakeRunner())
+                self.active_scope(sup)
+                self.log.reset_mock()
+                kind, _, action = operation.partition('-')
+                if kind == 'start':
+                    if action == 'kill':
+                        self.runner.home_members = []
+                    else:
+                        self.runner.home_group = None
+                    with mock.patch.object(self.runner, 'start_home_step', side_effect=subprocess.SubprocessError):
+                        self.answer(sup)
+                elif kind == 'bound':
+                    if action == 'kill-kill':
+                        self.runner.home_members = []
+                        self.answer(sup)
+                    elif action in ('match', 'launch-kill'):
+                        self.runner.home_group = None
+                        self.answer(sup)
+                    target, method = {
+                        'match': (self.runner, 'home_process_matches'),
+                        'child-poll': (sup.home_child, 'poll'),
+                    }.get(action, (sup.home_child, 'kill'))
+                    self.advance(sup.home_step_by - self.now[0])
+                    self.runner.home_group = None
+                    with mock.patch.object(target, method, side_effect=fault):
+                        sup.tick()
+                elif kind == 'rotation':
+                    self.runner.home_token = None
+                    self.answer(sup)
+                    self.log.reset_mock()
+                    self.advance(desktop.HOME_KILL_WAIT)
+                    with mock.patch.object(self.runner, 'signal_home', side_effect=fault):
+                        sup.tick()
+                else:
+                    if operation == 'signal_home':
+                        self.runner.home_token = None
+                    with mock.patch.object(self.runner, operation, side_effect=fault):
+                        self.answer(sup)
+                    if next_step == 'kill':
+                        self.assertEqual(sup.home_step, 'kill')
+                        self.answer(sup, 1)
+                expected = 'launch' if next_step == 'launch' else None
+                self.assertEqual(sup.home_step, expected)
+                if next_step == 'rotate':
+                    self.assertEqual(self.log.info.call_count, 1)
+                    self.assertEqual(sup.home_kill_at, self.now[0] + 1)
+                else:
+                    self.assertEqual(self.log.warning.call_count, 1)
+                    self.assertIsNone(sup.home_kill_at)
+                self.assertEqual(sup.home_ends, int(next_step not in ('rotate', 'launch')))
+                self.assertTrue(self.runner.prisms)
+                self.assertFalse('private fixture data' in str(self.log.mock_calls),
+                                 'native home logged an exception message')
+                self.assert_logs_clean(sup)
+
+
+class SilentHomeTest(NativeHomeBase):
+    """Package 366, step 2b: the helper's home_silent ends the home the supervisor watches, once per higher value."""
+    NOTICE = dict(op='notice', text='The search stopped responding, so it was restarted.')
+
+    def silent(self, sup, value):
+        sup.on_helper_status(dict(event='ack', seq=sup.helper_seq, home_silent=value))
+
+    def launched(self, sup):
+        """Answer the query that runs now with no active scope: the launched home's child."""
+        self.runner.home_group = None
+        self.answer(sup)
+        self.assertEqual(sup.home_step, 'launch')
+        return sup.home_child
+
+    def not_ended(self, busy):
+        return mock.call('the native search went silent; the home is not ended (%s)', busy)
+
+    def test_a_higher_value_ends_a_launched_home_through_its_popen_once(self):
+        sup = self.start()
+        child = self.launched(sup)
+        self.log.reset_mock()
+        self.silent(sup, 1)
+        self.assertTrue(child.killed)
+        self.assertEqual(self.log.warning.call_args_list,
+                         [mock.call('the native search went silent; %s', 'sent the native home SIGKILL')])
+        self.assertEqual(self.runner.notices, [self.NOTICE])
+        # Through the Popen it holds: no scope command, no pidfd signal, and nothing counted before the end lands.
+        self.assertEqual((self.steps(), self.runner.home_signals, sup.home_ends), (['query', 'launch'], [], 0))
+        child.killed = False
+        for value in (1, 0):
+            self.silent(sup, value)
+        self.assertFalse(child.killed)
+        self.assertEqual(len(self.runner.notices), 1)
+        child.code = -KILL
+        self.log.reset_mock()
+        sup.on_home_child(child, -KILL)
+        self.assertEqual((sup.home_ends, sup.home_due), (1, self.now[0] + 2))
+        self.assertEqual(self.log.warning.call_args_list,
+                         [mock.call('the native home %s; retry in %g s', 'ended (signal 9)', 2.0)])
+        # The fresh home: the value already used does nothing; the next higher one ends it, with the next wait.
+        self.advance(2)
+        sup.tick()
+        second = self.launched(sup)
+        self.silent(sup, 1)
+        self.assertFalse(second.killed)
+        self.silent(sup, 2)
+        self.assertTrue(second.killed)
+        sup.on_home_child(second, -KILL)
+        self.assertEqual((sup.home_ends, sup.home_due), (2, self.now[0] + 10))
+        self.assertEqual(len(self.runner.notices), 2)
+        self.assert_logs_clean(sup)
+
+    def test_a_higher_value_ends_an_adopted_home_through_its_pidfd_once(self):
+        sup = self.start()
+        self.active_scope(sup)
+        self.answer(sup)
+        self.assertEqual(self.runner.home_watched, {self.HOME_PID})
+        self.silent(sup, 1)
+        self.assertEqual(self.runner.home_signals, [(self.HOME_PID, KILL)])
+        self.assertEqual(self.runner.notices, [self.NOTICE])
+        self.silent(sup, 1)
+        self.assertEqual(self.runner.home_signals, [(self.HOME_PID, KILL)])
+        self.assertEqual(self.steps(), ['query'])
+        sup.on_home_pidfd(self.HOME_PID)
+        self.assertEqual((sup.home_ends, sup.home_due), (1, self.now[0] + 2))
+        self.assertEqual(self.runner.home_watched, set())
+        self.assert_logs_clean(sup)
+
+    def test_a_home_already_gone_or_a_failed_signal_adds_no_second_end(self):
+        for fault in (ProcessLookupError, PermissionError):
+            with self.subTest(fault=fault.__name__):
+                sup = self.start(FakeRunner())
+                self.active_scope(sup)
+                self.answer(sup)
+                self.log.reset_mock()
+                with mock.patch.object(self.runner, 'signal_home', side_effect=fault):
+                    self.silent(sup, 1)
+                self.assertEqual(sup.home_pidfd, self.HOME_PID)
+                self.assertEqual(sup.home_ends, 0)
+                gone = fault is ProcessLookupError
+                self.assertEqual(self.runner.notices, [self.NOTICE] if gone else [])
+                self.assertEqual(self.log.warning.call_args_list, [mock.call(
+                    'the native search went silent; %s', 'the native home had ended already') if gone else mock.call(
+                    'the native search went silent; SIGKILL to the home failed (%s)', 'PermissionError')])
+
+    def test_a_value_seen_while_it_cannot_act_only_logs_and_never_ends_the_next_home(self):
+        for case in ('query', 'kill', 'rotation', 'none'):
+            with self.subTest(case=case):
+                sup = self.start(FakeRunner())
+                if case in ('kill', 'rotation'):
+                    self.active_scope(sup)
+                    if case == 'kill':
+                        self.runner.home_members.append(404)
+                    else:
+                        self.runner.home_token = None
+                    self.answer(sup)
+                elif case == 'none':
+                    self.answer(sup, 1)
+                    self.answer(sup, 1)
+                self.log.reset_mock()
+                signals = list(self.runner.home_signals)
+                self.silent(sup, 1)
+                busy = {'query': 'a scope query runs', 'kill': 'a scope kill runs', 'rotation': 'a rotation runs',
+                        'none': 'no home is watched'}[case]
+                self.assertEqual(self.log.warning.call_args_list, [self.not_ended(busy)])
+                self.assertEqual(self.runner.home_signals, signals)
+                self.assertFalse(any(child.killed for *_, child in self.runner.home_steps))
+                self.assertEqual(self.runner.notices, [])
+                # The step ends as it would have, and the home after it is never ended by that value.
+                if case == 'kill':
+                    self.answer(sup, 1)
+                elif case == 'rotation':
+                    self.advance(desktop.HOME_KILL_WAIT)
+                    sup.tick()
+                    sup.on_home_pidfd(self.HOME_PID)
+                if case != 'query':
+                    self.advance(sup.home_due - self.now[0])
+                    sup.tick()
+                child = self.launched(sup)
+                self.silent(sup, 1)
+                self.assertFalse(child.killed)
+                self.assertEqual(self.runner.notices, [])
+                self.silent(sup, 2)
+                self.assertTrue(child.killed)
+                self.assertEqual(self.runner.notices, [self.NOTICE])
+
+    def test_a_malformed_value_logs_once_and_the_acks_seq_still_counts(self):
+        sup = self.start()
+        child = self.launched(sup)
+        self.runner.ack_helper = False
+        for value in ('1', 1.0, True, -1, None, [1], {'k': 1}):
+            with self.subTest(value=value):
+                sup.sync_helper(first=True)
+                self.assertLess(sup.helper_acked, sup.helper_seq)
+                self.log.reset_mock()
+                self.silent(sup, value)
+                self.assertEqual(self.log.warning.call_args_list,
+                                 [mock.call('ignored a malformed home_silent from the app helper')])
+                self.assertEqual(sup.helper_acked, sup.helper_seq)
+                self.assertIsNone(sup.helper_waiting)
+        self.assertFalse(child.killed)
+        self.assertEqual((sup.helper_silent, self.runner.notices), (0, []))
+        # From a helper that is gone, nothing is read.
+        self.runner.helper_alive = False
+        self.silent(sup, 5)
+        self.assertEqual(sup.helper_silent, 0)
+        self.assertFalse(child.killed)
+
+    def test_the_count_starts_again_with_each_new_helper(self):
+        sup = self.start()
+        first = self.launched(sup)
+        self.silent(sup, 3)
+        self.assertTrue(first.killed)
+        sup.on_home_child(first, -KILL)
+        self.advance(2)
+        sup.tick()
+        second = self.launched(sup)
+        sup.start_helper()
+        self.assertEqual(sup.helper_silent, 0)
+        self.silent(sup, 1)
+        self.assertTrue(second.killed)
+        self.assertEqual(len(self.runner.notices), 2)
+
+    def test_it_applies_in_every_state_and_stopping_holds_the_restart(self):
+        for state in (desktop.SETUP, desktop.STARTING, desktop.IN_WORLD, desktop.AUTH_REQUIRED, desktop.RECOVERY,
+                      desktop.STOPPING):
+            with self.subTest(state=state):
+                sup = self.start(FakeRunner())
+                child = self.launched(sup)
+                sup.state = state
+                self.log.reset_mock()
+                self.silent(sup, 1)
+                self.assertTrue(child.killed)
+                self.assertEqual(self.runner.notices, [self.NOTICE])
+                sup.on_home_child(child, -KILL)
+                self.assertEqual(sup.home_ends, 1)
+                self.assertEqual(self.retries_logged(), (0, 1) if state == desktop.STOPPING else (1, 0))
 
 
 class CoverTest(Base):
@@ -2544,7 +3756,8 @@ class CoverTest(Base):
         self.assertEqual(sup.state, 'IN_WORLD')
         self.assertEqual(self.runner.cover_stops, [self.now[0] + desktop.COVER_STOP_WAIT])
         self.assertFalse(sup.cover)
-        self.assertEqual(sup.deadline(), desktop.COVER_STOP_WAIT)
+        self.assertEqual({action: at for at, action in sup.pending()}[sup.kill_covers],
+                         self.now[0] + desktop.COVER_STOP_WAIT)
         self.advance(desktop.COVER_STOP_WAIT - 0.1)
         sup.tick()
         self.assertEqual(self.runner.cover_kills, [])
@@ -2588,7 +3801,7 @@ class CoverTest(Base):
         self.advance(desktop.BACKOFF)
         sup.tick()
         self.assertEqual(len(self.runner.prisms), 2)
-        self.assertEqual(self.runner.helpers[-1][2].get('ARESOS_SHELL_KEEP_FOREGROUND'), '1')
+        self.assertTrue(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
         self.assertEqual(self.runner.covers, [False])
         self.assertFalse(sup.cover)
 
@@ -2607,15 +3820,15 @@ class CoverTest(Base):
         sup.tick()
         self.assertEqual(len(self.runner.prisms), 2)
         self.assertTrue(sup.launch.automatic)
-        self.assertEqual(len(self.runner.helpers), 2)
-        self.assertEqual([env.get('ARESOS_SHELL_KEEP_FOREGROUND') for _, _, env in self.runner.helpers], [None, None])
+        self.assertEqual(len(self.runner.helpers), 1)
+        self.assertFalse(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
         # A helper that fails and is started again while the cover is up: the same.
         self.runner.helper_alive = False
         sup.on_helper_exit(1)
         self.advance(desktop.HELPER_RESTART)
         sup.tick()
-        self.assertEqual(len(self.runner.helpers), 3)
-        self.assertNotIn('ARESOS_SHELL_KEEP_FOREGROUND', self.runner.helpers[-1][2])
+        self.assertEqual(len(self.runner.helpers), 2)
+        self.assertFalse(self.runner.helper_packets[-1][0]['launch']['keep_foreground'])
         # The restarted hub ends the cover as usual; nothing else about the restart changed.
         self.in_world(sup)
         self.assertFalse(sup.cover)
@@ -2648,8 +3861,8 @@ class CoverTest(Base):
                 sup.tick()
                 self.assertEqual(len(self.runner.prisms), 2)
                 self.assertTrue(sup.launch.automatic)
-                self.assertEqual([env.get('ARESOS_SHELL_KEEP_FOREGROUND') for _, _, env in self.runner.helpers],
-                                 [None, '1'])
+                self.assertEqual(len(self.runner.helpers), 1)
+                self.assertTrue(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
                 self.assertFalse(sup.cover)
                 self.assertEqual(self.runner.covers, [] if gone == 'never started' else [False])
 
@@ -2798,7 +4011,7 @@ class CoverTest(Base):
     # in a dialog of its own (sign-in, offline, "Continue launch?"), so the cover ends; the launch goes on unchanged.
 
     def timers(self, sup):
-        return sorted(action.__name__ for _, action in sup.pending())
+        return sorted(action.__name__ for _, action in sup.pending() if action != sup.beat_helper)
 
     def dialog_session(self, sup):
         """Prism waits for him 40 s before it hands over, then the hub: what the session did, step by step."""
@@ -2816,8 +4029,10 @@ class CoverTest(Base):
     def test_a_prism_that_waits_for_him_is_uncovered_after_the_prism_wait(self):
         sup = self.supervisor()
         sup.start()
+        self.adopt_running_home(sup)
         self.assertIn('uncover_prism', self.timers(sup))
-        self.assertEqual(sup.deadline(), desktop.COVER_PRISM_WAIT)
+        self.assertEqual({action: at for at, action in sup.pending()}[sup.uncover_prism],
+                         self.now[0] + desktop.COVER_PRISM_WAIT)
         self.advance(desktop.COVER_PRISM_WAIT - 0.1)
         sup.tick()
         self.assertTrue(sup.cover)
@@ -2868,7 +4083,8 @@ class CoverTest(Base):
         sup.start()
         self.run_game(sup)
         self.assertNotIn('uncover_prism', self.timers(sup))
-        self.assertEqual(sup.deadline(), desktop.START_TIMEOUT)
+        self.assertEqual({action: at for at, action in sup.pending()}[sup.start_timed_out],
+                         self.now[0] + desktop.START_TIMEOUT)
         # Fired once: after its stop and the SIGKILL timer, no cover timer is left and nothing fires again.
         sup = self.supervisor()
         self.runner.events.clear()
@@ -2925,6 +4141,7 @@ class CoverTest(Base):
     def test_the_shortcut_ends_the_cover_and_nothing_else(self):
         sup = self.supervisor()
         sup.start()
+        self.adopt_running_home(sup)
         before = (sup.state, sup.reason, repr(sup.launch), repr(sup.persisted), sup.read_runtime(),
                   len(self.runner.prisms), len(self.runner.helpers), list(self.runner.views))
         self.advance(3)
@@ -2989,10 +4206,13 @@ class ImageBuildTest(unittest.TestCase):
         stages = [line.split() for line in containerfile.splitlines() if line.startswith('FROM ')]
         base = json.loads((ROOT / 'os/manifest/base.json').read_text())['reference']
         labwc_base = json.loads((ROOT / 'os/labwc/labwc.lock.json').read_text())['base']['reference']
+        portal_toolchain = (ROOT / 'os/input-portal/toolchain.env').read_text()
+        portal_builder, = re.findall(r'^BUILDER_IMAGE=(\S+)$', portal_toolchain, re.M)
         # The workflow checks the first FROM against the pinned base; it stays first.
         self.assertEqual(stages, [['FROM', base, 'AS', 'source'],
                                   ['FROM', self.BUILDER, 'AS', 'mod'], ['FROM', base, 'AS', 'labwc-inputs'],
-                                  ['FROM', labwc_base, 'AS', 'labwc'], ['FROM', base, 'AS', 'packages'],
+                                  ['FROM', labwc_base, 'AS', 'labwc'],
+                                  ['FROM', portal_builder, 'AS', 'input-portal'], ['FROM', base, 'AS', 'packages'],
                                   ['FROM', 'packages', 'AS', 'aresos']])
         source_stage = containerfile.split(' AS source\n', 1)[1].split('\nFROM ', 1)[0]
         self.assertIn('RUN bash /tmp/aresos-mod/build.sh source "$ARESOS_SOURCE_REVISION" /source', source_stage)
@@ -3002,6 +4222,9 @@ class ImageBuildTest(unittest.TestCase):
                          ['COPY build.sh /tmp/aresos-mod/build.sh',
                           'COPY --from=source /source/mod /tmp/aresos-mod/mod',
                           'RUN bash /tmp/aresos-mod/build.sh mod /tmp/aresos-mod/mod /out "$ARESOS_SOURCE_REVISION"'])
+        portal_stage = containerfile.split(' AS input-portal\n', 1)[1].split('\nFROM ', 1)[0]
+        self.assertEqual(portal_stage.splitlines(),
+                         ['COPY --from=source /source/os/input-portal/ /src/', 'RUN bash /src/build.sh /src /out'])
         final = containerfile.split('FROM packages AS aresos', 1)[1]
         copy = final.index('COPY --from=mod /out/aresos.jar /tmp/aresos/minecraft/aresos.jar')
         self.assertLess(copy, final.index('build.sh configure'))
@@ -3076,7 +4299,7 @@ class ImageBuildTest(unittest.TestCase):
             self.assertIn('curl: command not found', fetch.stderr)
 
     @unittest.skipUnless(LINUX, 'runs build.sh with a stand-in for the network')
-    def test_the_source_stage_fetches_the_named_commit_and_keeps_only_mod_and_control(self):
+    def test_the_source_stage_fetches_only_build_inputs_from_the_named_commit(self):
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
             revision = 'ab' * 20
@@ -3086,6 +4309,12 @@ class ImageBuildTest(unittest.TestCase):
             (tree / 'mod/gradlew').chmod(0o755)
             (tree / 'os').mkdir()
             (tree / 'os/unrelated').write_text('not extracted')
+            portal = tree / 'os/input-portal'
+            for directory in ('data', 'src', 'dev', 'harness'):
+                (portal / directory).mkdir(parents=True)
+                (portal / directory / 'sample').touch()
+            for name in ('build.sh', 'toolchain.env', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'README.md'):
+                (portal / name).touch()
             # Package 18c: control/ comes from the same fetch; docs/control/ is not it.
             (tree / 'control/aresos_control').mkdir(parents=True)
             (tree / 'control/launch.py').write_text('launcher')
@@ -3108,7 +4337,12 @@ class ImageBuildTest(unittest.TestCase):
                              ['-fsSL', '--proto', '=https', '--tlsv1.2', '--retry', '3', '-o',
                               (root / 'curl-args').read_text().split()[7],
                               f'https://codeload.github.com/Ares-Empire/AresOS/tar.gz/{revision}'])
-            self.assertEqual(sorted(p.name for p in (root / 'out').iterdir()), ['control', 'mod'])
+            self.assertEqual(sorted(p.name for p in (root / 'out').iterdir()), ['control', 'mod', 'os'])
+            self.assertEqual(sorted(str(p.relative_to(root / 'out/os')) for p in (root / 'out/os').rglob('*')),
+                             ['input-portal', 'input-portal/Cargo.lock', 'input-portal/Cargo.toml',
+                              'input-portal/LICENSE', 'input-portal/build.sh', 'input-portal/data',
+                              'input-portal/data/sample', 'input-portal/src', 'input-portal/src/sample',
+                              'input-portal/toolchain.env'])
             self.assertEqual(sorted(str(p.relative_to(root / 'out/control')) for p in (root / 'out/control').rglob('*')),
                              ['aresos_control', 'aresos_control/cli.py', 'launch.py'])
             self.assertTrue(os.access(root / 'out/mod/gradlew', os.X_OK))
@@ -3338,9 +4572,12 @@ class ModJarPinTest(unittest.TestCase):
     def test_a_release_is_the_default_and_only_the_job_that_cannot_publish_throws_away(self):
         import yaml
         containerfile = (ROOT / 'os/Containerfile').read_text()
-        final = containerfile.split('FROM packages AS aresos\n', 1)[1]
+        packages, final = containerfile.split('FROM packages AS aresos\n', 1)
+        packages = packages.rsplit(' AS packages\n', 1)[1]
+        self.assertIn('ARG ARESOS_BUILD_KIND=release\n', packages)
+        self.assertIn('build.sh packages "$ARESOS_BUILD_KIND"', packages)
         self.assertIn('\nARG ARESOS_BUILD_KIND=release\n', final)
-        self.assertEqual(containerfile.count('ARESOS_BUILD_KIND='), 1, 'declared once, in the stage that configures')
+        self.assertEqual(containerfile.count('ARESOS_BUILD_KIND='), 2, 'only the packages and final stages choose the kind')
         workflow = (ROOT / '.github/workflows/os-image.yml').read_text()
         jobs = yaml.load(workflow, Loader=yaml.BaseLoader)['jobs']
         # Read-only: no write permission and no id-token, so it cannot push or sign. actions and packages read are
@@ -3376,6 +4613,47 @@ class MemoryProtectionFilesTest(unittest.TestCase):
 
 
 @unittest.skipUnless(LINUX, 'runs stand-in pressure sources')
+class DesktopCredentialCheckTest(unittest.TestCase):
+    def setUp(self):
+        paths = [str(ROOT / 'os/ci'), str(ROOT / 'os/ci/overlay')]
+        sys.path[:0] = paths
+        self.addCleanup(lambda: [sys.path.remove(path) for path in paths])
+        import checks
+        self.checks = checks
+
+    def test_raw_excerpts_fail_with_only_the_excerpt_name(self):
+        nonce, token = desktop.new_token(), desktop.secrets.token_urlsafe(32)
+        credentials = self.checks.desktop_credentials(dict(nonce=nonce, view_token=token))
+        for name, as_bytes in (('supervisor_log', False), ('prism_log', False), ('wrapper_output', True),
+                               ('wrapper communicate output', True)):
+            for kind, value in (('nonce', nonce), ('view_token', token)):
+                with self.subTest(name=name, field=kind), self.assertRaises(AssertionError) as failure:
+                    text = f'before{value}after'
+                    self.checks.checked_excerpt(name, text.encode() if as_bytes else text, credentials)
+                self.assertTrue(str(failure.exception) == f'{name} contains a desktop credential')
+        self.assertEqual(self.checks.checked_excerpt('wrapper_output', b'clean', credentials), 'clean')
+
+    def test_status_guard_reads_both_credentials_from_the_runtime_file(self):
+        nonce, token = desktop.new_token(), desktop.secrets.token_urlsafe(32)
+        with tempfile.TemporaryDirectory() as root:
+            runtime = pathlib.Path(root) / 'desktop-runtime.json'
+            desktop.write_atomic(str(runtime), json.dumps(dict(nonce=nonce, view_token=token)), 0o600)
+            with mock.patch.object(self.checks, 'DESKTOP_RUNTIME', runtime), mock.patch.object(self.checks, 'run') as run:
+                for field in ('stdout', 'stderr'):
+                    for kind, value in (('nonce', nonce), ('view_token', token)):
+                        with self.subTest(excerpt=field, field=kind):
+                            run.return_value = dict(returncode=1, stdout='', stderr='')
+                            run.return_value[field] = value
+                            with self.assertRaises(AssertionError) as failure:
+                                self.checks.desktop_status()
+                            self.assertTrue(str(failure.exception) == f'status {field} contains a desktop credential')
+
+    def test_process_assertion_details_include_only_pids_and_commands(self):
+        helper = dict(pid=10, cmdline=['python3', '/usr/libexec/aresos-shell'],
+                      env={'ARESOS_VIEW_TOKEN': desktop.secrets.token_urlsafe(32)})
+        self.assertTrue(self.checks.process_commands([helper]) == [(helper['pid'], helper['cmdline'])])
+
+
 class PressureCheckTest(unittest.TestCase):
     """Review 2, finding 9: the VM check passes only with real, proven pressure (checks.py, run in the VM)."""
 
@@ -3491,13 +4769,17 @@ class SessionFilesTest(unittest.TestCase):
     def test_autostart_runs_the_supervisor_instead_of_a_terminal(self):
         lines = [l for l in (CONFIG / 'usr/share/aresos/labwc/autostart').read_text().splitlines()
                  if l and not l.startswith('#')]
-        self.assertEqual(lines, ['/usr/libexec/kf6/polkit-kde-authentication-agent-1 &',
+        self.assertEqual(lines, ['/usr/bin/dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP',
+                                 '/usr/libexec/kf6/polkit-kde-authentication-agent-1 &',
+                                 '/usr/libexec/aresos-deskflow-login &',
                                  '/usr/libexec/aresos-desktop session &'])
 
     def test_recovery_terminal_shortcut_is_kept(self):
         rc = (CONFIG / 'usr/share/aresos/labwc/rc.xml').read_text()
-        self.assertIn('<keybind key="W-C-Escape"><action name="Execute" command="/usr/bin/aresos-terminal --recovery" />',
-                      rc)
+        self.assertIn('<keybind key="W-C-Escape" allowWhenInhibited="yes">', rc)
+        import xml.etree.ElementTree as ET
+        recovery = ET.fromstring(rc).find(".//keybind[@key='W-C-Escape']")
+        self.assertIn("/usr/bin/sh -c '/usr/libexec/aresos-input-portal --release; exec /usr/bin/aresos-terminal --recovery'", [action.get('command') for action in recovery])
         self.assertIn('<windowRule identifier="aresos-desktop" serverDecoration="no"><action name="Maximize" />', rc)
         # Package 40: the desktop stays below every app window. Never skipTaskbar: the helper tracks the desktop by
         # its foreign-toplevel handle.
@@ -3506,14 +4788,15 @@ class SessionFilesTest(unittest.TestCase):
         self.assertNotIn('skipTaskbar', rc)
 
     def test_the_recovery_shortcut_also_ends_the_cover(self):
-        # Package 23b, PLAN-GAP 2: the terminal first (every check that reads the keybind's first action still
-        # finds it), then the supervisor's hide-cover, by absolute path like the session's other commands.
+        # Release the native home's keyboard grab even if the supervisor is stuck. Release a Deskflow capture
+        # before the terminal starts. A separate action hides the cover.
         import xml.etree.ElementTree as ET
         root = ET.parse(CONFIG / 'usr/share/aresos/labwc/rc.xml').getroot()
         binds = [bind for bind in root.iter('keybind') if bind.get('key') == 'W-C-Escape']
         self.assertEqual(len(binds), 1)
         self.assertEqual([(action.get('name'), action.get('command')) for action in binds[0]],
-                         [('Execute', '/usr/bin/aresos-terminal --recovery'),
+                         [('Execute', '/usr/bin/systemctl --user kill --signal=SIGKILL aresos-home.scope'),
+                          ('Execute', "/usr/bin/sh -c '/usr/libexec/aresos-input-portal --release; exec /usr/bin/aresos-terminal --recovery'"),
                           ('Execute', '/usr/libexec/aresos-desktop hide-cover')])
         self.assertTrue(os.access(CONFIG / 'usr/libexec/aresos-desktop', os.X_OK))
 
@@ -3708,7 +4991,8 @@ class WrapperTest(unittest.TestCase):
                                *args], env=environ, input=stdin, capture_output=True, timeout=60, cwd=self.root)
 
     def test_the_game_gets_the_supervisors_environment_and_its_exit_is_reported(self):
-        result = self.wrap('-Xmx3072m', 'org.prismlauncher.EntryPoint', env={'FAKE_JAVA_EXIT': '3'})
+        result = self.wrap('-Xmx3072m', 'org.prismlauncher.EntryPoint',
+                           env={'FAKE_JAVA_EXIT': '3', 'ARESOS_VIEW_TOKEN': desktop.new_token()})
         self.assertEqual(result.returncode, 3, result.stderr)
         record = json.loads((self.root / 'record.json').read_text())
         self.assertEqual(record['argv'][1:], ['-Xmx3072m', 'org.prismlauncher.EntryPoint'])
@@ -3716,6 +5000,7 @@ class WrapperTest(unittest.TestCase):
         self.assertEqual(record['env']['ARESOS_LAUNCH_NONCE'], 'n' * 32)
         self.assertEqual(record['env']['PATH'], desktop.SYSTEM_PATH)
         self.assertNotIn('QT_PLUGIN_PATH', record['env'])
+        self.assertFalse('ARESOS_VIEW_TOKEN' in record['env'])
         self.assertNotIn('LD_PRELOAD', record['env'])
         ops = [r['op'] for r in self.requests]
         self.assertEqual(ops, ['jvm_start', 'jvm_started', 'jvm_exited'])
@@ -4025,17 +5310,35 @@ FAKE_PRISM = textwrap.dedent('''\
 
 FAKE_HELPER = textwrap.dedent('''\
     #!/usr/bin/python3
-    # Stands in for aresos-shell: reports the mod's world_ready and heartbeats on the status pipe.
     import json, os, signal, sys, time
     fd = int(os.environ['ARESOS_SHELL_STATUS_FD'])
+    os.set_blocking(fd, False)
     with open(os.environ['FAKE_LOG'], 'a') as output:
-        output.write('helper ' + os.environ['ARESOS_DESKTOP_INSTANCE'] + ' ' + os.environ['ARESOS_LAUNCH_NONCE'] + '\\n')
+        output.write('helper ' + os.environ['ARESOS_DESKTOP_INSTANCE'] + '\\n')
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     ready_file = os.environ['FAKE_READY']
+    launch = None
+
+    def send(message):
+        try:
+            os.write(fd, (json.dumps(message) + '\\n').encode())
+        except BlockingIOError:
+            pass
+
     while True:
-        if os.path.exists(ready_file):
-            os.write(fd, (json.dumps({'event': 'world_ready', 'world': 'AresHub'}) + '\\n').encode())
-        time.sleep(0.1)
+        while True:
+            try:
+                packet = os.read(fd, 8192)
+            except BlockingIOError:
+                break
+            if not packet:
+                sys.exit(0)
+            state = json.loads(packet)
+            launch = state['launch']
+            send(dict(event='ack', seq=state['seq']))
+        if launch is not None and os.path.exists(ready_file):
+            send(dict(event='world_ready', world='AresHub'))
+        time.sleep(0.05)
 ''')
 
 FAKE_VIEW = '#!/bin/sh\nexec sleep 300\n'
@@ -4096,6 +5399,7 @@ class LoopTest(Base):
                                                                                            if world else [])),
                    mock.patch.object(desktop, 'BACKOFF', 0.2), mock.patch.object(desktop, 'PRISM_GRACE', 0.5),
                    mock.patch.object(desktop, 'SYSTEMCTL', systemctl_stand_in(bin_dir)),
+                   mock.patch.object(desktop, 'SYSTEMD_RUN', '/usr/bin/false'),
                    # No user systemd here: the wrapper runs Java directly (the scope itself is tested separately).
                    mock.patch.object(desktop, 'game_scope', lambda launch_id: [])]
         for patch in patches:
@@ -4307,8 +5611,8 @@ class LoopTest(Base):
             self.wait(lambda: sup.launch is not None and sup.launch.jvm_pid is not None)
             self.ready_file.touch()
             self.wait(lambda: sup.state == 'IN_WORLD')
-            nonce = sup.launch.nonce
-            self.assertIn(f'helper {sup.instance} {nonce}', self.log.read_text())
+            self.assertTrue(sup.helper_has_nonce())
+            self.assertEqual(self.log.read_text().splitlines().count(f'helper {sup.instance}'), 1)
             self.ready_file.unlink()
             pid = self.end_jvm(2)
             self.wait(lambda: sup.launch.jvm_pid != pid)

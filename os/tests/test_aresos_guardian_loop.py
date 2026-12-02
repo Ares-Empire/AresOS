@@ -13,6 +13,7 @@ Step 4 covers 3.4: the black screen and the lid block, as stand-ins that only no
 test here takes a logind inhibitor or draws on a screen. Step 5 covers 4.2's `use-home` through the real command:
 the only world folders it touches are the ones this test made in its temporary home.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -20,6 +21,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import textwrap
@@ -37,7 +39,8 @@ SESSION_VARIABLES = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS')
 # Runs the real supervisor with stand-ins for Prism, the helper, the cover and the message window. There is no user
 # systemd under `env -i`, so the wrapper starts the game directly (the scope has its own tests).
 HARNESS = textwrap.dedent('''\
-    import importlib.machinery, json, os, sys, types
+    import importlib.machinery, json, os, sys, time, types
+    from pathlib import Path
     config = json.load(open(sys.argv[1]))
     loader = importlib.machinery.SourceFileLoader('aresos_desktop', config['desktop'])
     desktop = types.ModuleType(loader.name)
@@ -46,28 +49,62 @@ HARNESS = textwrap.dedent('''\
     desktop.HELPER, desktop.COVER, desktop.VIEW_COMMAND = config['helper'], config['cover'], [config['view']]
     desktop.SYSTEMD_INHIBIT = config['inhibit']  # always the stand-in: no test takes a real logind inhibitor
     desktop.SYSTEMCTL = config['systemctl']  # always the stand-in: no test asks the laptop's systemd about the guard
+    desktop.SYSTEMD_RUN = config['home-scope']
+    desktop.HOME_PROGRAM = config['home']
+    desktop.HOME_LAYER = config['missing-home-layer']
+    desktop.Runner.home_cgroup_root = config['cgroups']
+    desktop.Runner.home_cmdline = (b'/usr/bin/python3', os.fsencode(config['home']))
     desktop.prism_command = lambda lock, launch_id, world=None: (
         [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
     desktop.game_scope = lambda launch_id: []
     desktop.Runner.real = False
+    if not (Path(config['control']) / 'home-enabled').exists():
+        # Package 365: where a test doesn't use the native home, its stand-in fails at once. Keep it from retrying
+        # every few seconds, so the older timing-bound tests run with the process load they had before the home.
+        desktop.HOME_RESTART = (3600.0,)
     for name, value in config['numbers'].items():
         setattr(desktop, name, value)
     paths = desktop.Paths(os.environ['HOME'], os.environ['XDG_RUNTIME_DIR'], config['share'])
     if sys.argv[2:] == ['session']:  # the keeper, whose supervisor is this harness again
         desktop.SELF = config['self']
         sys.exit(desktop.session(paths))
+    control = Path(config['control'])
+    with (control / 'supervisors').open('a') as output:
+        print(os.getpid(), file=output)
+
+    sync_helper = desktop.Supervisor.sync_helper
+    def measured_sync(supervisor, *args, **kwargs):
+        at, seq = time.monotonic(), supervisor.helper_seq
+        sync_helper(supervisor, *args, **kwargs)
+        if seq != supervisor.helper_seq and supervisor.runner.helper is not None:
+            with (control / 'syncs').open('a') as output:
+                print(json.dumps(dict(pid=supervisor.runner.helper.pid, seq=supervisor.helper_seq, at=at)),
+                      file=output)
+    desktop.Supervisor.sync_helper = measured_sync
+
+    start_helper = desktop.Runner.start_helper
+    def checked_start(runner, instance, env):
+        if 'ARESOS_VIEW_TOKEN' in os.environ:
+            (control / 'supervisor-inherited-token').touch()
+        return start_helper(runner, instance, env)
+    desktop.Runner.start_helper = checked_start
     sys.exit(desktop.supervise(paths))
 ''')
 
 # Stands in for systemd-run and Prism: runs the instance's real wrapper with the stand-in game, as Prism does.
 PRISM = textwrap.dedent('''\
     #!/usr/bin/python3
-    import json, os, subprocess, sys
+    import hashlib, json, os, subprocess, sys, time
     config = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')))
     with open(os.path.join(config['control'], 'prism.pids'), 'a') as output:
         output.write(f'{os.getpid()}\\n')
     with open(os.path.join(config['control'], f'prism-env.{os.getpid()}'), 'w') as output:
-        json.dump(dict(os.environ), output)
+        json.dump({key: hashlib.sha256(value.encode()).hexdigest() if key in
+                   ('ARESOS_LAUNCH_NONCE', 'ARESOS_VIEW_TOKEN') else value for key, value in os.environ.items()},
+                  output)
+    if os.path.exists(os.path.join(config['control'], 'prism-idle')):
+        time.sleep(120)
+        sys.exit(0)
     env = dict(os.environ, INST_ID='AresDesktop', INST_DIR=config['instance'])
     result = subprocess.run([config['wrapper'], config['java'], 'org.prismlauncher.EntryPoint'], env=env,
                             input=b'launch\\n', cwd=os.path.join(config['instance'], 'minecraft'))
@@ -80,13 +117,15 @@ PRISM = textwrap.dedent('''\
 # SIGTERM ends it with 143, as it ends Java; while the file ignore-term exists it ignores SIGTERM, as a hung game.
 GAME = textwrap.dedent('''\
     #!/usr/bin/python3
-    import json, os, signal, socket, sys, time
+    import hashlib, json, os, signal, socket, sys, time
     config = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')))
     control = config['control']
     with open(os.path.join(control, 'game.pids'), 'a') as output:
         output.write(f'{os.getpid()} {os.getppid()}\\n')
     with open(os.path.join(control, f'game-env.{os.getpid()}'), 'w') as output:
-        json.dump(dict(os.environ), output)
+        json.dump({key: hashlib.sha256(value.encode()).hexdigest() if key in
+                   ('ARESOS_LAUNCH_NONCE', 'ARESOS_VIEW_TOKEN') else value for key, value in os.environ.items()},
+                  output)
 
     def term(*args):
         if not os.path.exists(os.path.join(control, 'ignore-term')):
@@ -150,47 +189,138 @@ GAME = textwrap.dedent('''\
             sock.sendall((json.dumps(answer) + '\\n').encode())
 ''')
 
-# Stands in for aresos-shell: reports the hub ready on the status pipe, and the app windows as the file `windows`
-# says (one `windows` event at each change; no file: it has not said). While the file `quiet` exists it says nothing.
+# Records received state and ack times without recording credential values. Per-PID controls leave a
+# replacement helper free to serve. The optional first-start mode and dropped ack are consumed once.
 HELPER = textwrap.dedent('''\
     #!/usr/bin/python3
-    import json, os, signal, sys, time
-    config = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')))
-    with open(os.path.join(config['control'], f'helper-env.{os.getpid()}'), 'w') as output:
-        json.dump(dict(os.environ), output)
-    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    import hashlib, json, os, signal, sys, time
+    from pathlib import Path
+    config = json.loads(Path(__file__).with_name('config.json').read_text())
+    control, pid = Path(config['control']), os.getpid()
+    with (control / f'helper-env.{pid}').open('w') as output:
+        json.dump({key: hashlib.sha256(value.encode()).hexdigest() if key in
+                   ('ARESOS_LAUNCH_NONCE', 'ARESOS_VIEW_TOKEN') else value for key, value in os.environ.items()},
+                  output)
+
+    def read(path, default=None):
+        try:
+            return path.read_text().strip()
+        except FileNotFoundError:
+            return default
+
+    mode_file = control / f'helper-mode.{pid}'
+    def term(*args):
+        if read(mode_file) != 'ignore-term':
+            sys.exit(0)
+
+    def record(**event):
+        with (control / f'helper-state.{pid}').open('a') as output:
+            print(json.dumps(dict(event, at=time.monotonic())), file=output)
+
+    def silent():
+        # Package 366: the count the control file `home-silent` names goes on every ack, as the real helper's does.
+        value = read(control / 'home-silent')
+        return {} if value is None else {'home_silent': int(value)}
+
     fd = int(os.environ['ARESOS_SHELL_STATUS_FD'])
     os.set_blocking(fd, False)
-    said = None
+    def send(message):
+        try:
+            os.write(fd, (json.dumps(message) + '\\n').encode())
+            return True
+        except BlockingIOError:
+            return False
+        except OSError:
+            return False  # the read side observes exit, including when SIGTERM is ignored
+
+    signal.signal(signal.SIGTERM, term)
+    start_file = control / 'helper-start'
+    start = read(start_file)
+    start_file.unlink(missing_ok=True)
+    if start == 'hold-search-handler':
+        (control / 'before-search-handler').touch()
+        while not (control / 'install-search-handler').exists():
+            time.sleep(0.02)
+    signal.signal(signal.SIGUSR1, lambda *_: record(search=True))
+    launch, said, first = None, None, True
+    dropped = control / 'hold-after-drop'
     while True:
-        if not os.path.exists(os.path.join(config['control'], 'quiet')):
-            os.write(fd, (json.dumps({'event': 'world_ready', 'world': 'AresHub'}) + '\\n').encode())
+        if dropped.exists():
+            time.sleep(0.02)
+            continue
+        mode = read(mode_file)
+        if (control / 'quiet').exists():
+            (control / 'quiet-ack').touch()
+            time.sleep(0.02)
+            continue
+        windows = read(control / 'windows')
+        if windows and windows != said:
+            send(json.loads(windows))
+            said = windows
+        while True:
             try:
-                windows = open(os.path.join(config['control'], 'windows')).read().strip()
-            except OSError:
-                windows = None
-            if windows and windows != said:
-                os.write(fd, (windows + '\\n').encode())
-                said = windows
-            try:
-                request = os.read(fd, 64).decode().split()
+                packet = os.read(fd, 8192)
             except BlockingIOError:
-                request = []
-            if len(request) == 2 and request[0] == 'windows':
-                report = json.loads(windows) if windows else dict(event='windows', count=None, names=[])
-                os.write(fd, (json.dumps(dict(report, request=request[1])) + '\\n').encode())
-        else:
-            open(os.path.join(config['control'], 'quiet-ack'), 'a').close()
-        time.sleep(0.2)
+                break
+            except OSError:
+                packet = b''
+            if not packet:
+                if mode != 'ignore-term':
+                    sys.exit(0)
+                break
+            if packet.startswith(b'windows '):
+                (control / f'helper-windows.{pid}').touch()
+                if not (control / 'hold-windows').exists():
+                    report = json.loads(windows) if windows else dict(event='windows', count=None, names=[])
+                    send(dict(report, request=packet.decode().split()[1]))
+                continue
+            state = json.loads(packet)
+            if state.get('op') == 'notice':
+                record(notice=state['text'])
+                continue
+            previous_nonce = launch['nonce'] if launch is not None else None
+            launch = state['launch']
+            if launch is not None:
+                launch['nonce'] = hashlib.sha256(launch['nonce'].encode()).hexdigest()
+            record(state=state)
+            if first:
+                first = False
+                if start == 'delay':
+                    time.sleep(20)
+                if start == 'exit':
+                    sys.exit(1)
+            drop = control / 'drop-next-ack'
+            if launch is not None and launch['nonce'] != previous_nonce and drop.exists():
+                drop.unlink()
+                send(dict(event='world_ready', world='AresHub'))
+                # The following report lets the test observe that the earlier readiness was processed.
+                send(dict(event='windows', count=0, names=[]))
+                dropped.touch()
+                record(dropped_ack=state['seq'])
+                break
+            elif start != 'never' and mode not in ('silent', 'ignore-term'):
+                if send(dict(event='ack', seq=state['seq'], **silent())):
+                    record(ack=state['seq'])
+        if not dropped.exists() and launch is not None and start != 'never' and mode not in ('silent', 'ignore-term'):
+            send(dict(event='world_ready', world='AresHub'))
+        time.sleep(0.02)
 ''')
 
-WINDOW = "#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.05; done\n"
+WINDOW = textwrap.dedent('''\
+    #!/bin/sh
+    if [ "${ARESOS_VIEW_TOKEN+x}" ]; then touch "$(dirname "$0")/../control/token-in-view"; fi
+    trap 'exit 0' TERM
+    while :; do sleep 0.05; done
+''')
+
 # Stands in for aresos-cover (`cover`) and for systemd-inhibit (`inhibit`): it notes its start with its arguments,
 # and its end by SIGTERM, in the control file `covers` or `inhibits`. It never runs the command it is given and
 # never talks to logind or to a compositor.
 RECORDER = textwrap.dedent('''\
     #!/bin/sh
     log="$(dirname "$0")/../control/$(basename "$0")s"
+
+    if [ "${ARESOS_VIEW_TOKEN+x}" ]; then touch "$log-token"; fi
     echo "start $$ $*" >> "$log"
     trap 'echo "end $$" >> "$log"; exit 0' TERM
     while :; do sleep 0.05; done
@@ -200,11 +330,94 @@ RECORDER = textwrap.dedent('''\
 SYSTEMCTL = textwrap.dedent('''\
     #!/bin/sh
     control="$(dirname "$0")/../control"
+    if [ "${ARESOS_VIEW_TOKEN+x}" ]; then touch "$control/token-in-systemctl"; fi
     case "$1" in
         is-active) cat "$control/guard" 2>/dev/null || echo active ;;
         is-system-running) cat "$control/system" 2>/dev/null || echo running ;;
+        --user) exec "$(dirname "$0")/home-scope" "$@" ;;
     esac
 ''')
+
+# Both stand-ins use this private cgroup file. A fake kernel scope is reported as active only while its home lives.
+# The optional malformed membership has no real PIDs to signal. A held command waits in its own process.
+HOME_SCOPE = textwrap.dedent('''\
+    #!/usr/bin/python3
+    import json, os, select, sys, time
+    from pathlib import Path
+
+    config = json.loads(Path(__file__).with_name('config.json').read_text())
+    control = Path(config['control'])
+    group = '/aresos.slice/aresos-home.scope'
+    members = Path(config['cgroups'] + group) / 'cgroup.procs'
+    bad_scope = control / 'home-bad-scope'
+    step = {'show': 'query', 'kill': 'kill', '--scope': 'launch'}.get(sys.argv[2])
+    if not (control / 'home-enabled').exists():
+        if step == 'query':
+            print('ActiveState=inactive\\nControlGroup=')
+        sys.exit(int(step == 'launch'))
+
+    if step != 'launch' and 'ARESOS_VIEW_TOKEN' in os.environ:
+        (control / 'token-in-systemctl').touch()
+    if 'LD_PRELOAD' in os.environ:
+        (control / 'preload-in-home-command').touch()
+
+    hold = control / f'hold-home-{step}'
+    if step == 'kill':
+        bad_scope.unlink(missing_ok=True)
+    if hold.exists():
+        hold.unlink()
+        (control / f'held-home-{step}').write_text(f'{os.getpid()} {time.monotonic()}')
+        time.sleep(120)
+
+    def active():
+        if bad_scope.exists():
+            members.write_text('2147483646\\n2147483647\\n')
+            return True
+        try:
+            pid, = map(int, members.read_text().split())
+            fd = os.pidfd_open(pid)
+            try:
+                return not select.select([fd], [], [], 0)[0]
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, ProcessLookupError, ValueError):
+            return False
+
+    if step == 'query':
+        if active():
+            print(f'ActiveState=active\\nControlGroup={group}')
+        else:
+            print('ActiveState=inactive\\nControlGroup=')
+    elif step == 'launch':
+        if active():
+            sys.exit(1)
+        command = sys.argv[sys.argv.index('--') + 1:]
+        os.execv(command[0], command)
+''')
+
+HOME = textwrap.dedent('''\
+    #!/usr/bin/python3
+    import json, os, signal, sys, time
+    from pathlib import Path
+
+    config = json.loads(Path(__file__).with_name('config.json').read_text())
+    control = Path(config['control'])
+    pid = os.getpid()
+
+    def term(*args):
+        (control / f'home-term.{pid}').touch()
+        if not (control / 'home-ignore-term').exists():
+            sys.exit(0)
+
+    signal.signal(signal.SIGTERM, term)
+    members = Path(config['cgroups']) / 'aresos.slice/aresos-home.scope/cgroup.procs'
+    members.write_text(f'{pid}\\n')
+    with (control / 'home-starts').open('a') as output:
+        print(pid, time.monotonic(), file=output)
+    while True:
+        signal.pause()
+''')
+
 # A process named labwc that waits on its standard input, with the supervisor's runtime folder in its environment.
 LABWC = '#!/bin/sh\nread line\n'
 
@@ -217,25 +430,29 @@ class GuardianLoopTest(base.Base):
         self.control = self.root / 'control'
         self.bin.mkdir()
         self.control.mkdir()
+        self.cgroups = self.root / 'cgroups'
+        (self.cgroups / 'aresos.slice/aresos-home.scope').mkdir(parents=True)
         for name, text in (('prism', PRISM), ('java', GAME), ('helper', HELPER), ('cover', RECORDER),
-                           ('view', WINDOW), ('labwc', LABWC), ('inhibit', RECORDER), ('systemctl', SYSTEMCTL)):
+                           ('view', WINDOW), ('labwc', LABWC), ('inhibit', RECORDER), ('systemctl', SYSTEMCTL),
+                           ('home-scope', HOME_SCOPE), ('home', HOME)):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         (self.bin / 'harness.py').write_text(HARNESS)
         (self.bin / 'config.json').write_text(json.dumps({
             'wrapper': str(WRAPPER), 'java': str(self.bin / 'java'), 'instance': self.paths.instance('AresDesktop'),
-            'control': str(self.control)}))
+            'control': str(self.control), 'cgroups': str(self.cgroups)}))
         self.lock['java']['path'] = str(self.bin / 'java')
         pathlib.Path(self.paths.share, desktop.LOCK_NAME).write_text(json.dumps(self.lock))
         desktop.provision(self.paths, self.lock)
         base.make_world(self.paths, self.lock)
         self.environment = [f'HOME={self.paths.home}', f'XDG_RUNTIME_DIR={self.paths.runtime}', 'PATH=/usr/bin:/bin']
         self.process = self.labwc = self.output = None
+        self.credentials = set()
         self.addCleanup(self.stop)
 
     # -- the supervisor under test
 
-    def start(self, keeper=False, labwc_runtime=None, wait=True, **numbers):
+    def start(self, keeper=False, labwc_runtime=None, wait=True, token=None, **numbers):
         """The supervisor, as a process of its own under `env -i` (the machine rules). `keeper`: the session's
         keeper, which starts the supervisor itself. `labwc_runtime`: the stand-in labwc is another session's."""
         self.labwc = subprocess.Popen([str(self.bin / 'labwc')], stdin=subprocess.PIPE, cwd=self.root,
@@ -246,18 +463,23 @@ class GuardianLoopTest(base.Base):
         (self.bin / 'self').chmod(0o755)
         (self.root / 'harness.json').write_text(json.dumps({
             'desktop': str(SUPERVISOR), 'share': self.paths.share, 'numbers': numbers,
+            'control': str(self.control), 'cgroups': str(self.cgroups),
+            'missing-home-layer': str(self.root / 'missing-home-layer.so'),
             **{name: str(self.bin / name) for name in ('prism', 'helper', 'cover', 'view', 'self', 'inhibit',
-                                                        'systemctl')}}))
+                                                        'systemctl', 'home-scope', 'home')}}))
         self.output = open(self.root / 'supervisor.log', 'wb')
-        self.process = subprocess.Popen(
-            ['/usr/bin/env', '-i', *self.environment, f'LABWC_PID={self.labwc.pid}', *harness,
-             *(['session'] if keeper else [])],
-            stdin=subprocess.DEVNULL, stdout=self.output, stderr=subprocess.STDOUT, cwd=self.root)
+        environment = dict(item.split('=', 1) for item in self.environment)
+        environment['LABWC_PID'] = str(self.labwc.pid)
+        if token is not None:
+            environment['ARESOS_VIEW_TOKEN'] = token
+            self.credentials.add(token)
+        self.process = subprocess.Popen([*harness, *(['session'] if keeper else [])], env=environment,
+                                        stdin=subprocess.DEVNULL, stdout=self.output, stderr=subprocess.STDOUT,
+                                        cwd=self.root)
         # The game runs, its hello is accepted (a hello before jvm_started is refused and tried again), and the
         # helper has reported the hub ready.
         if wait:
-            self.wait(lambda: (lambda status: status.get('lifecycle') is True and status['state'] == 'IN_WORLD')(
-                self.status()))
+            self.wait(self.game_ready)
 
     def mine(self, pid):
         """Only a process whose own environment names this test's runtime folder is ever signalled."""
@@ -296,7 +518,14 @@ class GuardianLoopTest(base.Base):
             self.output.close()
 
     def log(self):
-        return (self.root / 'supervisor.log').read_text(errors='replace')
+        try:
+            self.runtime()
+        except FileNotFoundError:
+            pass
+        text = (self.root / 'supervisor.log').read_text(errors='replace')
+        self.assertFalse(any(credential in text for credential in self.credentials),
+                         'supervisor log contained a desktop credential')
+        return text
 
     def wait(self, condition, timeout=20):
         deadline = time.monotonic() + timeout
@@ -314,15 +543,23 @@ class GuardianLoopTest(base.Base):
     def status(self):
         return desktop.request(self.paths, {'op': 'status'}, timeout=5)
 
+    def game_ready(self, timeout=5):
+        status = desktop.request(self.paths, {'op': 'status'}, timeout=timeout)
+        return status.get('lifecycle') is True and status['state'] == 'IN_WORLD'
+
     def save(self, reason='manual', timeout=10):
         return desktop.request(self.paths, {'op': 'save', 'reason': reason}, timeout=timeout)
 
-    def command(self, *words, runtime=None):
+    def command(self, *words, runtime=None, timeout=90):
         """The real `aresos-desktop` command, under `env -i` too: (exit code, stdout, stderr)."""
         environment = self.environment if runtime is None else [
             self.environment[0], f'XDG_RUNTIME_DIR={runtime}', self.environment[2]]
         done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', str(SUPERVISOR), *words],
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, cwd=self.root)
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, cwd=self.root)
+        if words == ('status',) and runtime is None:
+            self.runtime()
+            self.assertFalse(any(value in done.stdout or value in done.stderr for value in self.credentials),
+                             'status output contained a desktop credential')
         return done.returncode, done.stdout, done.stderr
 
     def mode(self, value):
@@ -338,7 +575,478 @@ class GuardianLoopTest(base.Base):
         lines = self.control / 'lines'
         return [json.loads(line) for line in lines.read_text().splitlines()] if lines.exists() else []
 
+    def runtime(self):
+        data = json.loads(pathlib.Path(self.paths.runtime_file).read_text())
+        for key in ('nonce', 'view_token'):
+            if isinstance(data.get(key), str) and data[key]:
+                self.credentials.add(data[key])
+        return data
+
+    def helper_pids(self):
+        pids = {int(path.suffix[1:]) for path in self.control.glob('helper-env.*')}
+        return sorted(pids)
+
+    def helper_env(self, pid):
+        return json.loads((self.control / f'helper-env.{pid}').read_text())
+
+    def assert_helper_token(self, pid, token):
+        self.assertTrue(self.helper_env(pid).get('ARESOS_VIEW_TOKEN') == hashlib.sha256(token.encode()).hexdigest())
+        self.assertTrue(self.runtime()['view_token'] == token)
+
+    def helper_events(self, pid):
+        path = self.control / f'helper-state.{pid}'
+        try:
+            return [json.loads(line) for line in path.read_text().splitlines()]
+        except FileNotFoundError:
+            return []
+
+    def helper_states(self, pid):
+        return [row['state'] for row in self.helper_events(pid) if 'state' in row]
+
+    def first_helper(self):
+        self.wait(lambda: self.helper_pids() and self.helper_states(self.helper_pids()[0]))
+        return self.helper_pids()[0]
+
+    def assert_first_state_kept_nonce(self, helper, nonce):
+        self.wait(lambda: self.helper_states(helper))
+        first = self.helper_states(helper)[0]
+        self.assertIsInstance(first['launch'], dict)
+        self.assertTrue(first['launch']['nonce'] == hashlib.sha256(nonce.encode()).hexdigest())
+        self.assertTrue(self.runtime()['nonce'] == nonce)
+
+    def external_wrapper(self, token=None):
+        instance = self.paths.instance('AresDesktop')
+        environment = dict(item.split('=', 1) for item in self.environment)
+        environment.update(INST_ID='AresDesktop', INST_DIR=instance, LABWC_PID=str(self.labwc.pid))
+        if token is not None:
+            environment['ARESOS_VIEW_TOKEN'] = token
+        process = subprocess.Popen([sys.executable, '-B', str(WRAPPER), str(self.bin / 'java')],
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   env=environment, cwd=pathlib.Path(instance) / 'minecraft')
+
+        def cleanup():
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(5)
+
+        self.addCleanup(cleanup)
+        with process.stdin as source:
+            source.write(b'launch\n')
+        return process
+
+    def native_homes(self):
+        try:
+            starts = (self.control / 'home-starts').read_text().splitlines()
+        except FileNotFoundError:
+            return []
+        return [(int(pid), float(at)) for pid, at in (line.split() for line in starts)]
+
+    def hold_native_home_command(self, step):
+        if step == 'kill':
+            (self.control / 'home-bad-scope').touch()
+        (self.control / f'hold-home-{step}').touch()
+
+    def check_held_native_home_step(self, step, restart):
+        (self.control / 'home-enabled').touch()
+        (self.control / 'prism-idle').touch()
+        # Give the ready checks a shorter budget than the command, then let its bound kill the command.
+        bound = 4.0
+        if not restart:
+            self.hold_native_home_command(step)
+        self.start(wait=False, HOME_RESTART=[0.15, 0.30, 0.60, 1.0],
+                   HOME_CONTROL_WAIT=bound, HOME_SCOPE_WAIT=bound)
+        if restart:
+            self.wait(self.native_homes)
+            pid, _ = self.native_homes()[0]
+            self.hold_native_home_command(step)
+            self.assertTrue(self.mine(pid))
+            os.kill(pid, signal.SIGKILL)
+        held = self.control / f'held-home-{step}'
+        self.wait(lambda: held.is_file() and len(held.read_text().split()) == 2)
+        pid, started = held.read_text().split()
+        self.assertTrue(self.mine(int(pid)))
+        status = desktop.request(self.paths, {'op': 'status'}, timeout=0.75)
+        self.assertTrue(status['ok'])
+        self.assertIsNone(status['jvm_pid'])
+        self.external_wrapper()
+        self.wait(lambda: self.game_ready(timeout=0.75), timeout=1.5)
+        self.assertEqual(desktop.request(self.paths, {'op': 'status'}, timeout=0.75)['jvm_pid'], self.game()[0])
+        self.assertTrue(self.mine(int(pid)), 'the game must be ready before the held command ends')
+        self.wait(lambda: not self.mine(int(pid)), timeout=bound + 1)
+        self.assertGreaterEqual(time.monotonic() - float(started), bound - 0.15)
+        reason = 'query timed out' if step == 'query' else (
+            'kill timed out' if step == 'kill' else 'scope start timed out')
+        self.wait(lambda: len(self.native_homes()) == (2 if restart else 1))
+        self.assertEqual(self.log().count(reason), 1)
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
+        for marker in ('preload-in-home-command', 'token-in-systemctl'):
+            self.assertFalse((self.control / marker).exists(), marker)
+
     # -- the tests
+
+    def test_held_initial_home_query_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('query', restart=False)
+
+    def test_held_initial_home_kill_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('kill', restart=False)
+
+    def test_held_initial_home_launch_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('launch', restart=False)
+
+    def test_held_home_restart_query_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('query', restart=True)
+
+    def test_held_home_restart_kill_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('kill', restart=True)
+
+    def test_held_home_restart_launch_keeps_status_and_game_ready(self):
+        self.check_held_native_home_step('launch', restart=True)
+
+    def test_the_native_home_restarts_after_two_seconds_with_only_standard_fds(self):
+        (self.control / 'home-enabled').touch()
+        self.start(HOME_SCOPE_WAIT=0.25)
+        self.wait(self.native_homes)
+        first, _ = self.native_homes()[0]
+        killed = time.monotonic()
+        self.assertTrue(self.mine(first))
+        os.kill(first, signal.SIGKILL)
+        self.wait(lambda: len(self.native_homes()) == 2, timeout=5)
+        second, started = self.native_homes()[1]
+        self.assertGreaterEqual(started - killed, 2.0)
+        self.assertNotEqual(first, second)
+        self.wait(lambda: sorted(os.listdir(f'/proc/{second}/fd')) == ['0', '1', '2'])
+        self.assertEqual(os.readlink(f'/proc/{second}/fd/0'), '/dev/null')
+        self.assertEqual(os.readlink(f'/proc/{second}/fd/1'), '/dev/null')
+        self.assertEqual(self.log().count('the native home ended'), 1)
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
+        self.process.terminate()
+        self.process.wait(5)
+        self.assertTrue(self.mine(second), 'closing the supervisor must leave the home running')
+
+    def test_a_silent_native_search_ends_the_launched_home_once_through_home_ended(self):
+        # Package 366, step 2b, on the real path: the stand-in helper's acks carry home_silent 1 from now on.
+        (self.control / 'home-enabled').touch()
+        self.start(HOME_SCOPE_WAIT=0.25)
+        self.wait(self.native_homes)
+        first, _ = self.native_homes()[0]
+        self.assertTrue(self.mine(first))
+        helper = self.first_helper()
+        silent_at = time.monotonic()
+        (self.control / 'home-silent').write_text('1')
+        self.wait(lambda: len(self.native_homes()) == 2, timeout=10)
+        second, started = self.native_homes()[1]
+        self.assertFalse(self.mine(first))
+        self.assertGreaterEqual(started - silent_at, 2.0)
+        log = self.log()
+        self.assertEqual(log.count('the native search went silent; sent the native home SIGKILL'), 1)
+        self.assertEqual(log.count('the native home ended'), 1)
+        self.assertEqual(log.count('the native home ended (signal 9); retry in 2 s'), 1)
+        self.assertEqual([row['notice'] for row in self.helper_events(helper) if 'notice' in row],
+                         ['The search stopped responding, so it was restarted.'])
+        # A repeated value does nothing: two more acks carry the same 1, and the fresh home lives on.
+        self.wait(lambda: sum('ack' in row and row['at'] > started for row in self.helper_events(helper)) >= 2,
+                  timeout=5)
+        self.assertTrue(self.mine(second))
+        self.assertEqual(len(self.native_homes()), 2)
+        log = self.log()
+        self.assertEqual(log.count('the native search went silent'), 1)
+        self.assertEqual(log.count('the native home ended'), 1)
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
+
+    def test_a_replacement_adopts_the_native_home_then_rotates_it_for_a_changed_token(self):
+        (self.control / 'home-enabled').touch()
+        self.start(keeper=True, HOME_SCOPE_WAIT=0.25, HOME_KILL_WAIT=0.25)
+        self.wait(self.native_homes)
+        first, _ = self.native_homes()[0]
+
+        def supervisor_pid():
+            return int((self.control / 'supervisors').read_text().splitlines()[-1])
+
+        initial = supervisor_pid()
+        self.assertTrue(self.mine(initial))
+        os.kill(initial, signal.SIGKILL)
+        self.wait(lambda: supervisor_pid() != initial and 'adopted the native home scope' in self.log())
+        self.assertEqual(len(self.native_homes()), 1)
+        self.assertTrue(self.mine(first))
+
+        replacement = supervisor_pid()
+        self.assertTrue(self.mine(replacement))
+        os.kill(replacement, signal.SIGSTOP)
+        (self.control / 'home-ignore-term').touch()
+        current = self.runtime()
+        current['view_token'] = desktop.secrets.token_urlsafe(32)
+        self.credentials.add(current['view_token'])
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(current), 0o600)
+        os.kill(replacement, signal.SIGKILL)
+        self.wait(lambda: len(self.native_homes()) == 2)
+        second, _ = self.native_homes()[1]
+        self.assertFalse(self.mine(first))
+        self.assertTrue((self.control / f'home-term.{first}').exists())
+        self.assertTrue(self.mine(second))
+        initial_env = pathlib.Path(f'/proc/{second}/environ').read_bytes().split(b'\0')
+        self.assertTrue(f"ARESOS_VIEW_TOKEN={current['view_token']}".encode() in initial_env)
+        self.assertTrue(f"ARESOS_DESKTOP_INSTANCE={current['instance']}".encode() in initial_env)
+        self.assertFalse(any(field.startswith(b'ARESOS_LAUNCH_NONCE=') for field in initial_env))
+        self.assertIn('the native home ended for rotation; retry now', self.log())
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
+
+    def test_the_keeper_drops_an_inherited_token_and_the_helper_gets_the_runtime_token(self):
+        inherited = desktop.secrets.token_urlsafe(32)
+        self.start(keeper=True, token=inherited)
+        helper = self.first_helper()
+        env = self.helper_env(helper)
+        token = self.runtime()['view_token']
+        self.assertTrue(token != inherited)
+        self.assert_helper_token(helper, token)
+        self.assertEqual(stat.S_IMODE(os.stat(self.paths.runtime_file).st_mode), 0o600)
+        self.assertFalse('ARESOS_LAUNCH_NONCE' in env)
+        self.assertFalse('ARESOS_SHELL_KEEP_FOREGROUND' in env)
+        self.assertEqual(env['ARESOS_SHELL_HOME_FILE'], str(pathlib.Path(self.paths.state_dir) / 'home.json'))
+        self.assertEqual(env['ARESOS_DESKTOP_INSTANCE'], self.runtime()['instance'])
+        self.assertFalse('ARESOS_VIEW_TOKEN' in self.game()[1])
+        for path in self.control.glob('prism-env.*'):
+            self.assertFalse('ARESOS_VIEW_TOKEN' in json.loads(path.read_text()))
+        self.assertEqual(self.command('stop')[0], 0)
+        self.wait(lambda: self.helper_states(helper)[-1]['launch'] is None)
+        self.assertEqual(self.helper_states(helper)[-1]['world'], 'off')
+        self.assertEqual(self.helper_pids(), [helper])
+        for marker in ('supervisor-inherited-token', 'token-in-view', 'covers-token', 'inhibits-token',
+                       'token-in-systemctl'):
+            self.assertFalse((self.control / marker).exists(), marker)
+        self.log()
+        self.assertEqual(self.command('status')[0], 0)
+
+    def test_a_direct_supervisor_uses_a_saved_token_and_filters_its_inherited_value(self):
+        token = desktop.secrets.token_urlsafe(32)
+        desktop.write_atomic(self.paths.runtime_file, json.dumps(dict(instance='desk-kept', view_token=token)), 0o600)
+        self.start(token=desktop.secrets.token_urlsafe(32))
+        helper = self.first_helper()
+        self.assertTrue((self.control / 'supervisor-inherited-token').exists())
+        self.assert_helper_token(helper, token)
+        self.assertEqual(self.runtime()['instance'], 'desk-kept')
+        self.assertFalse('ARESOS_VIEW_TOKEN' in self.game()[1])
+        for path in self.control.glob('prism-env.*'):
+            self.assertFalse('ARESOS_VIEW_TOKEN' in json.loads(path.read_text()))
+        self.assertEqual(self.command('stop')[0], 0)
+        self.assertEqual(self.command('retry')[0], 0)
+        self.wait(lambda: self.games() == 2 and self.status().get('state') == 'IN_WORLD')
+        for marker in ('token-in-view', 'covers-token', 'inhibits-token', 'token-in-systemctl'):
+            self.assertFalse((self.control / marker).exists(), marker)
+        self.log()
+        self.assertEqual(self.command('status')[0], 0)
+
+    def test_the_keeper_replaces_the_supervisor_and_adopts_the_same_game(self):
+        self.start(keeper=True)
+        helper = self.first_helper()
+        game = self.game()[0]
+        runtime = self.runtime()
+        supervisor = int((self.control / 'supervisors').read_text().splitlines()[0])
+        self.assertTrue(self.mine(helper))
+        os.kill(helper, signal.SIGSTOP)  # EOF or SIGTERM alone could not end a stopped helper
+        self.assertTrue(self.mine(supervisor))
+        os.kill(supervisor, signal.SIGKILL)
+        self.wait(lambda: not self.mine(helper), timeout=1)
+        self.wait(lambda: len(self.helper_pids()) == 2)
+        replacement = self.helper_pids()[-1]
+        self.assert_first_state_kept_nonce(replacement, runtime['nonce'])
+        self.assert_helper_token(replacement, runtime['view_token'])
+        self.wait(lambda: self.status().get('lifecycle') is True)
+        self.assertEqual((self.status()['jvm_pid'], self.games()), (game, 1))
+        self.assertEqual(self.save()['result'], 'saved')
+
+    def test_a_helper_exit_during_a_launch_restarts_with_the_same_nonce(self):
+        self.start(HELPER_RESTART=0.4, HELPER_KILL_WAIT=0.15)
+        helper = self.first_helper()
+        nonce = self.runtime()['nonce']
+        self.assertTrue(self.mine(helper))
+        os.kill(helper, signal.SIGKILL)
+        self.wait(lambda: len(self.helper_pids()) == 2)
+        self.assert_first_state_kept_nonce(self.helper_pids()[-1], nonce)
+        self.assertEqual(self.log().count('the app helper exited'), 1)
+
+    def test_silent_helpers_are_replaced_while_status_and_save_keep_working(self):
+        self.start(HELPER_BEAT=0.10, HELPER_SILENT=0.55, HELPER_RESTART=0.4, HELPER_KILL_WAIT=0.2)
+        for mode in ('silent', 'ignore-term'):
+            with self.subTest(mode=mode):
+                helper = self.helper_pids()[-1]
+                nonce = self.runtime()['nonce']
+                (self.control / f'helper-mode.{helper}').write_text(mode)
+                saved = False
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    status = desktop.request(self.paths, {'op': 'status'}, timeout=0.9)
+                    self.assertTrue(status['lifecycle'])
+                    if not status['helper'] and not saved:
+                        self.assertEqual(self.save()['result'], 'saved')
+                        saved = True
+                    if self.helper_pids()[-1] != helper:
+                        break
+                    time.sleep(0.03)
+                else:
+                    self.fail('the helper was not replaced')
+                self.assertTrue(saved, 'a save completed while the helper was down')
+                self.assertFalse(self.mine(helper))
+                self.assert_first_state_kept_nonce(self.helper_pids()[-1], nonce)
+                self.wait(lambda: any('ack' in event for event in self.helper_events(self.helper_pids()[-1])))
+        self.assertEqual(self.log().count('recycled (no ack to the state beat)'), 2)
+        self.assertNotIn('the app helper exited', self.log())
+
+    def test_the_external_gate_sends_a_new_nonce_and_measures_the_ack(self):
+        self.start()
+        helper = self.first_helper()
+        nonce = self.runtime()['nonce']
+        self.assertEqual(self.command('stop')[0], 0)
+        self.wait(lambda: self.helper_states(helper)[-1]['launch'] is None)
+        self.external_wrapper()
+        self.wait(lambda: self.status().get('lifecycle') is True)
+        new_nonce = self.runtime()['nonce']
+        self.assertTrue(new_nonce != nonce)
+        digest = hashlib.sha256(new_nonce.encode()).hexdigest()
+
+        def gate_ack():
+            events = self.helper_events(helper)
+            state = next((row['state'] for row in events if row.get('state', {}).get('launch')
+                          and row['state']['launch']['nonce'] == digest), None)
+            if state is None:
+                return None
+            return next((row for row in events if row.get('ack') == state['seq']), None)
+
+        self.wait(gate_ack)
+        ack = gate_ack()
+        syncs = [json.loads(line) for line in (self.control / 'syncs').read_text().splitlines()]
+        sync = next(row for row in syncs if row['pid'] == helper and row['seq'] == ack['ack'])
+        elapsed = ack['at'] - sync['at']
+        self.assertGreaterEqual(elapsed, 0)
+        self.assertLess(elapsed, 1)
+        print(f'External gate sync to ack: {elapsed:.3f} s', flush=True)
+
+    def test_the_next_beat_restores_readiness_after_a_new_nonce_ack_is_lost(self):
+        self.start(HELPER_BEAT=0.2)
+        helper = self.first_helper()
+        previous_nonce = self.runtime()['nonce']
+        self.assertEqual(self.command('stop')[0], 0)
+        self.wait(lambda: self.helper_states(helper)[-1]['launch'] is None)
+
+        quiet = self.control / 'quiet'
+        quiet.touch()
+        self.wait((self.control / 'quiet-ack').exists)
+        (self.control / 'drop-next-ack').touch()
+        self.external_wrapper()
+        self.wait(lambda: self.status().get('lifecycle') is True)
+        nonce = self.runtime()['nonce']
+        self.assertTrue(nonce != previous_nonce)
+        quiet.unlink()
+
+        self.wait(lambda: self.status()['windows'] == [])  # the helper sent this after the early readiness
+        status = self.status()
+        self.assertEqual((status['state'], status['ready']), ('STARTING', False))
+        self.wait(lambda: any('dropped_ack' in row for row in self.helper_events(helper)))
+        dropped = next(row['dropped_ack'] for row in self.helper_events(helper) if 'dropped_ack' in row)
+        (self.control / 'hold-after-drop').unlink()
+
+        self.wait(lambda: self.status()['state'] == 'IN_WORLD')
+        self.assertTrue(self.status()['ready'])
+        self.assertEqual(self.helper_pids(), [helper])
+        digest = hashlib.sha256(nonce.encode()).hexdigest()
+        sequences = [state['seq'] for state in self.helper_states(helper)
+                     if state['launch'] and state['launch']['nonce'] == digest]
+        self.assertEqual(sequences[:2], [dropped, dropped])
+        self.assertTrue(any(row.get('ack') == dropped for row in self.helper_events(helper)))
+
+    def test_the_external_wrapper_starts_while_the_helper_stops_acking(self):
+        (self.control / 'prism-idle').touch()
+        self.start(wait=False, HELPER_BEAT=0.10, HELPER_SILENT=1.5, HELPER_RESTART=0.4, HELPER_KILL_WAIT=0.2)
+        helper = self.first_helper()
+        self.wait(lambda: self.helper_states(helper)[-1]['launch'] is not None)
+        self.wait(lambda: any('ack' in row for row in self.helper_events(helper)))
+        (self.control / f'helper-mode.{helper}').write_text('silent')
+        self.external_wrapper(token=desktop.new_token())
+        self.wait(lambda: self.status().get('lifecycle') is True, timeout=1)
+        self.assertEqual(self.helper_pids(), [helper])
+        self.assertNotIn('ARESOS_VIEW_TOKEN', self.game()[1])
+        nonce = self.runtime()['nonce']
+        self.wait(lambda: len(self.helper_pids()) == 2)
+        self.assert_first_state_kept_nonce(self.helper_pids()[-1], nonce)
+
+    def test_a_helper_that_takes_twenty_seconds_to_ack_still_serves(self):
+        (self.control / 'helper-start').write_text('delay')
+        self.start(wait=False)
+        helper = self.first_helper()
+        self.wait(lambda: any('ack' in row for row in self.helper_events(helper)), timeout=25)
+        first, *events = self.helper_events(helper)
+        ack = next(row for row in events if 'ack' in row)
+        self.assertGreaterEqual(ack['at'] - first['at'], 20.0)
+        self.wait(lambda: self.status().get('state') == 'IN_WORLD')
+        self.assertEqual(self.helper_pids(), [helper])
+        self.assertNotIn('recycled', self.log())
+
+    def test_search_is_silent_and_signals_the_helper_only_after_its_handler_is_ready(self):
+        (self.control / 'helper-start').write_text('hold-search-handler')
+        self.start(wait=False)
+        self.wait(lambda: (self.control / 'before-search-handler').exists())
+        helper, = self.helper_pids()
+        self.assertTrue(self.mine(helper))
+        text = pathlib.Path(f'/proc/{helper}/status').read_text()
+        ignored = int(next(line.split()[1] for line in text.splitlines() if line.startswith('SigIgn:')), 16)
+        self.assertTrue(ignored & (1 << (signal.SIGUSR1 - 1)))
+        self.assertEqual(self.command('search', timeout=2), (0, '', ''))
+        self.assertIn('search (Super): no live, acknowledged helper could be signalled', self.log())
+        (self.control / 'install-search-handler').touch()
+        self.wait(self.game_ready)
+        self.assertEqual(self.command('search', timeout=2), (0, '', ''))
+        self.wait(lambda: any(row.get('search') for row in self.helper_events(helper)))
+        self.assertEqual(sum(row.get('search', False) for row in self.helper_events(helper)), 1)
+        self.assertIn('search (Super): signalled the helper', self.log())
+
+    def test_search_is_silent_without_a_supervisor_or_valid_runtime(self):
+        for runtime in (None, '', str(self.root / 'missing-runtime')):
+            with self.subTest(runtime=runtime):
+                self.assertEqual(self.command('search', runtime=runtime, timeout=2), (0, '', ''))
+        self.assertFalse(pathlib.Path(self.paths.run_dir).exists())
+        pathlib.Path(self.paths.run_dir).mkdir()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as refused:
+            refused.bind(self.paths.socket)
+        self.assertEqual(self.command('search', timeout=2), (0, '', ''))
+
+    def test_search_uses_a_one_second_deadline_and_ignores_a_malformed_reply(self):
+        pathlib.Path(self.paths.run_dir).mkdir()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(self.paths.socket)
+            listener.listen()
+            listener.settimeout(2)
+            for reply in (None, b'invalid JSON\n'):
+                with self.subTest(reply=reply):
+                    started = time.monotonic()
+                    with subprocess.Popen([sys.executable, '-B', str(SUPERVISOR), 'search'], cwd=self.root,
+                                          env=dict(item.split('=', 1) for item in self.environment),
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as command:
+                        peer, _ = listener.accept()
+                        with peer, peer.makefile('rb') as request:
+                            peer.settimeout(2)
+                            self.assertEqual(json.loads(request.readline()), {'op': 'search'})
+                            if reply is not None:
+                                peer.sendall(reply)
+                            out, err = command.communicate(timeout=max(0, 2 - (time.monotonic() - started)))
+                            self.assertEqual((command.returncode, out, err), (0, b'', b''))
+                    elapsed = time.monotonic() - started
+                    self.assertLess(elapsed, 2)
+                    if reply is None:
+                        self.assertGreaterEqual(elapsed, 0.9)
+
+    def test_a_helper_that_never_acks_is_recycled_after_its_first_ack_allowance(self):
+        (self.control / 'helper-start').write_text('never')
+        self.start(wait=False, HELPER_FIRST_ACK=1.3, HELPER_BEAT=0.1, HELPER_RESTART=0.4, HELPER_KILL_WAIT=0.2)
+        helper = self.first_helper()
+        self.wait(lambda: self.status().get('lifecycle') is True, timeout=1.2)
+        self.assertEqual(self.helper_pids(), [helper])
+        self.assertNotIn('recycled', self.log())
+        self.wait(lambda: len(self.helper_pids()) == 2)
+        self.assertIn('recycled (no first ack)', self.log())
+        self.assert_first_state_kept_nonce(self.helper_pids()[-1], self.runtime()['nonce'])
 
     def test_the_game_gets_the_gate_says_hello_and_a_save_is_confirmed(self):
         self.start()
@@ -365,7 +1073,7 @@ class GuardianLoopTest(base.Base):
                                         {'op': 'save_world', 'id': 3, 'reason': 'update'}])
         self.assertEqual(self.save('nonsense')['error'], 'bad_reason')
         self.assertEqual(len(self.asked()), 3)
-        self.assertNotIn(env['ARESOS_LAUNCH_NONCE'], self.log())
+        self.assertTrue(self.runtime()['nonce'] not in self.log())
 
     def test_what_the_game_answers_decides(self):
         self.start()
@@ -438,7 +1146,7 @@ class GuardianLoopTest(base.Base):
         self.assertIs(self.status()['lifecycle'], True)  # the game's own channel stands
         self.assertEqual(self.save()['result'], 'saved')
         self.assertEqual(self.log().count('refused a lifecycle hello'), 2)
-        self.assertNotIn(runtime['nonce'], self.log())
+        self.assertTrue(runtime['nonce'] not in self.log())
         self.assertEqual((self.control / 'hellos').read_text().count('hello'),
                          1 + self.log().count('no game is running that its launcher wrapper reported'))
 
@@ -502,7 +1210,7 @@ class GuardianLoopTest(base.Base):
         self.assertEqual((code, self.status()['reason'], self.games()), (0, 'guard', 0))
         (self.control / 'guard').write_text('active\n')
         self.assertEqual(self.command('retry')[0], 0)
-        self.wait(lambda: self.status()['state'] == 'IN_WORLD')
+        self.wait(self.game_ready)
         self.assertEqual(self.games(), 1)
         self.assertIn('the shutdown guard (aresos-guardian.service) is not active (inactive)', self.log())
 
@@ -841,6 +1549,30 @@ class GuardianLoopTest(base.Base):
         self.assertIsNone(self.labwc.poll())
         self.assertEqual(self.last_stop(), (False, 'logout', 'saved', 'exited', 143))
 
+    def test_logout_keeps_its_windows_deadline_when_the_helper_is_recycled(self):
+        self.start(HELPER_BEAT=0.10, HELPER_SILENT=0.5, LOGOUT_WINDOWS_WAIT=1.4)
+        self.windows()
+        helper = self.first_helper()
+        (self.control / 'hold-windows').touch()
+        result = []
+        start = time.monotonic()
+        logout = threading.Thread(target=lambda: result.append(self.command('logout')), daemon=True)
+        logout.start()
+        self.wait(lambda: (self.control / f'helper-windows.{helper}').exists(), timeout=3)
+        self.assertTrue(self.status()['stopping'])
+        (self.control / f'helper-mode.{helper}').write_text('silent')
+        logout.join(3)
+        self.assertFalse(logout.is_alive())
+        self.assertLess(time.monotonic() - start, min(3, desktop.STOP_BUDGET))
+        (code, out, error), = result
+        self.assertEqual((code, out), (1, ''))
+        self.assertIn('can no longer tell whether an app is open', error)
+        self.assertEqual(self.last_stop(), (False, 'logout', 'saved', 'exited', 143))
+        self.assertIsNone(self.status()['windows'])
+        self.assertIsNone(self.labwc.poll())
+        log = self.log()
+        self.assertLess(log.index('recycled (no ack'), log.index('no logout (apps_unknown)'))
+
     def test_a_labwc_of_another_runtime_folder_is_never_watched_or_signalled(self):
         other = self.root / 'other-run'
         other.mkdir()
@@ -1006,7 +1738,9 @@ class GuardianLoopTest(base.Base):
         self.assertIn(f'moved the world folder {old} to AresHub', self.log())
         self.assertEqual(self.status()['leftovers'], [])
         self.assertEqual(self.command('retry')[0], 0)  # the home it became opens
-        self.wait(lambda: self.status()['state'] == 'IN_WORLD')
+        # The stand-in helper reports the world ready as soon as a launch exists, so IN_WORLD alone can come before the
+        # new stand-in game has recorded itself (seen on a hosted runner, B365); its lifecycle hello comes after that.
+        self.wait(self.game_ready)
         self.assertEqual(self.games(), 2)
         fd = desktop.take_desktop_lock(self.paths)  # the new game's wrapper holds the lock the move had taken
         self.assertIsNone(fd)

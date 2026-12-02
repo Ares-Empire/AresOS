@@ -198,13 +198,12 @@ class GateTest(GuardianBase):
 
     def test_prism_the_helper_and_the_windows_never_get_it(self):
         environ = {'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime, 'PATH': '/usr/bin', GATE: '1'}
-        sup = desktop.Supervisor(self.paths, self.lock, self.runner, clock=lambda: self.now[0],
-                                 wall=lambda: self.wall[0], nvidia=False, environ=environ)
+        sup = self.supervisor(environ=environ)
         sup.start()
         self.run_game(sup)
         (_, prism_env), = self.runner.prisms
         self.assertNotIn(GATE, prism_env)
-        for _, _, helper_env in self.runner.helpers:
+        for _, helper_env in self.runner.helpers:
             self.assertNotIn(GATE, helper_env)
         # The message windows and the covers start from session_environment() too (Runner.show_view, start_cover).
         self.assertNotIn(GATE, desktop.session_environment(environ))
@@ -673,7 +672,8 @@ class StopTest(StopBase):
         self.assertEqual(self.runner.signals, ['SIGTERM'])
         self.end_game(sup, pid, 143)
         self.assertEqual((replies[0]['ok'], sup.stop), (True, None))
-        self.assertGreater(sup.deadline(), 1.0)  # and nothing of the stop is left due: the loop sleeps
+        self.assertIsNone(sup.stop)
+        self.assertGreater(sup.deadline(), 0.0)  # the loop sleeps until the next helper beat
 
     def test_every_end_after_a_stop_is_stopped_and_three_in_a_row_never_latch(self):
         for status, close in ((143, 'exited'), (0, 'failed'), (-9, 'failed'), (137, 'failed'), (None, 'failed'),
@@ -1115,10 +1115,8 @@ class SessionBase(StopBase):
     """A session with a labwc of its own, and what the helper said about the app windows."""
 
     def supervisor(self, nvidia=False):
-        return desktop.Supervisor(self.paths, self.lock, self.runner, clock=lambda: self.now[0],
-                                  wall=lambda: self.wall[0], nvidia=nvidia,
-                                  environ={'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
-                                           'LABWC_PID': '77'})
+        return super().supervisor(nvidia=nvidia, environ={
+            'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime, 'LABWC_PID': '77'})
 
     def session(self, labwc='watched', game=True, windows=0, names=()):
         """A session whose supervisor got LABWC_PID 77: (supervisor, the game's PID, its lifecycle peer). The
@@ -1337,7 +1335,8 @@ class SessionTest(SessionBase):
         self.runner.helper_alive = False
         sup.on_helper_exit(1)
         self.assertEqual(self.stop(sup, 'logout')[0]['error'], 'apps_unknown')
-        sup.restart_helper()  # the new helper has not said yet
+        self.advance(desktop.HELPER_RESTART)
+        sup.tick()  # the new helper has not said yet
         self.assertEqual((self.runner.helper_alive, sup.app_windows()), (True, None))
         self.assertEqual((peer.sent, self.runner.signals, self.runner.labwc_signals), ([], [], 0))
 
@@ -1483,7 +1482,7 @@ class SessionTest(SessionBase):
         self.assertEqual((stored['latched'], stored['consecutive'], stored['stop']['kind'], stored['stop']['close']),
                          (False, 0, 'restart', 'exited'))
         self.run_game(sup)  # the new launch is admitted
-        self.assertEqual(sup.app_windows(), None)  # its new helper has not said yet
+        self.assertEqual(sup.app_windows(), [])  # the session helper kept tracking across the restart
 
     def test_a_restart_with_an_app_open_or_unknown_starts_below_it(self):
         for windows in (1, None):
@@ -1494,7 +1493,7 @@ class SessionTest(SessionBase):
             self.assertEqual((replies[0]['ok'], replies[0]['restart']), (True, 'started'), windows)
             self.assertEqual((len(self.runner.prisms), len(self.runner.covers), sup.launch.automatic),
                              (2, covers, True))  # as an automatic restart does: no cover over his app
-            self.assertEqual(self.runner.helpers[-1][2].get('ARESOS_SHELL_KEEP_FOREGROUND'), '1')
+            self.assertTrue(self.runner.helper_packets[-1][-1]['launch']['keep_foreground'])
 
     def test_a_restart_that_cannot_stop_cleanly_starts_no_second_game(self):
         # The save is not confirmed: the game keeps running and the window says so.
@@ -1557,12 +1556,20 @@ class SessionTest(SessionBase):
             self.assertIn('Minecraft keeps running and nothing is lost.', text)
             self.assertIn(reason, desktop.STICKY)  # it stays until `retry`
         helper = desktop.message('RECOVERY', 'helper', '', self.lock, desktop.Persisted())
-        self.assertIn('Type  restart  and press Enter to save your home and start both again.', helper)
+        self.assertIn('30 seconds, and this window closes by itself when it is back.', helper)
+        self.assertNotIn('Type  restart', helper)
         rc = (base.CONFIG / 'usr/share/aresos/desktop-view.bashrc').read_text(encoding='utf-8')
         self.assertIn('restart() { /usr/libexec/aresos-desktop restart; }', rc)
         self.assertNotIn('logout', rc)  # bash's own word; the message window offers retry and restart only
         source = (base.CONFIG / 'usr/libexec/aresos-desktop').read_text(encoding='utf-8')
-        self.assertEqual(source.count('pidfd_send_signal('), 2)  # Java's and labwc's watched pidfds, nothing else
+        # Java's, labwc's and the native home's watched pidfds, nothing else (the home's: B365 part D's rotation,
+        # approved by linux-aresos on 2026-11-30).
+        self.assertEqual(source.count('pidfd_send_signal('), 3)
+        runner = next(node for node in ast.parse(source).body
+                      if isinstance(node, ast.ClassDef) and node.name == 'Runner')
+        signal_home = next(node for node in runner.body
+                           if isinstance(node, ast.FunctionDef) and node.name == 'signal_home')
+        self.assertIn('pidfd_send_signal(', ast.get_source_segment(source, signal_home))
         self.assertNotIn("'--exit'", source)  # never `labwc --exit`
 
 

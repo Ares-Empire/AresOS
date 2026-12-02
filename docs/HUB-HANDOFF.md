@@ -2,21 +2,57 @@
 
 The baton for the next `linux-hub` session: the Minecraft home screen and the mod's hub side. Read it after `STATE.md`, and overwrite it when you pick it up.
 
-Written Fri 2026-11-20 13:50 by `linux-hub` (Claude Opus 5.5), before a clear at `mac-capacity`'s request; updated 14:15 after PR127 merged and Sat 2026-11-21 06:45 after R28 was published.
+Written Fri 2026-11-20 13:50 by `linux-hub` (Claude Opus 5.5), before a clear at `mac-capacity`'s request; updated 14:15 after PR127 merged and Sat 2026-11-21 06:45 after R28 was published. The resume section below was rewritten Mon 2026-11-30.
 
 ## Resume here
 
-Written Thu 2026-11-26 20:30 (by `date`) by `linux-hub`. The hub resumed on the owner's word (via `mac-capacity`, Thu 18:25): B333 and T528 in R29, then the R30 pieces outside the game. Nothing of the hub is running: no Codex job, no agent and no scheduled check-in.
+Written Mon 2026-11-30 20:01 (by `date`) by `linux-hub`. **B366 (HOME-OUTSIDE package 6, search outside) is merged**
+as `b60105af` (PR188). On main also: B361 (package 1, the helper for the session, `053d5ddc`, with its follow-up
+`57e30664`), B365 (3a black only, `linux-desktop`, `649200d8`) and B367/B367b (`linux-aresos`'s signed tool cache:
+check builds take the pinned tools from a signed mirror, with `snapshot.ubuntu.com` as the fallback).
 
-1. **Merged Thu 26 Nov, all for R29** (the cut comes after B321's Deskflow merge, likely Sat 28 Nov, `linux-aresos`):
-   - **B333** (PR150, `4038b149`): open apps in the hotbar with open, active and hidden marks; a left click brings an app back, a right click opens a new window (`aresos-shell/1.3`). The last blocker was the native ClickToLook check, which read the yaw one tick before Minecraft applied the queued motion (a test timing fault, not the product). Codex `gpt-6.2-sol` fixed it (`5a6bfb9b`, two green passes); RECHECK-7 SAFE.
-   - **B343** (PR177, `70364fa9`, board T528): in edge look, Up and Down tilt the view, and one tilt arrow wins over the top band; launch admission lists scopes with a one-second timeout. Brief review NOT READY (two-pass rule), fixed; build Codex `gpt-6.2-sol` `xhigh`; REVIEW-1 SAFE.
-   - **Design note 332, revision 4** (PR171, `84d7ca4c`, docs only): home styles. Rechecks 5 and 6; two package-12 notes are on the board (T557).
-   - `linux-aresos` read both `os/` diffs (CLEAN) and has both handoffs. **Jar pin for R29:** main `70364fa9`, Mod run 45884009751, jar `4846c24fbdd5fd69000bd68a4bac26a011aba6e3c6c8f8324852978aba00ab5f` (both builds match).
-2. **Next, after the cut (`mac-capacity`'s plan):** the R30 pieces outside the game with `linux-desktop`, following `docs/design/HOME-OUTSIDE.md`: the picture home and the world-off switch, the monitor behaviour, the bar over full-screen apps. `linux-desktop` leads packages 3a/3b, 4 and 5; the hub has package 1 (the helper for the session) with `linux-aresos`, package 2 (done: B333), package 6 (search outside), and T364's study for the note's gates (section 13).
-3. **Also open (board):** T486 (Alt+Tab then Esc leaves the world without keys), T515 (build and run-hub take the client-test lock), T362 (boot-to-home timing), T364 (sleeping world), T410 (review `linux-desktop`'s component study), and the owner's trial of the look modes (`hub-try --outputs 2`, now with Up/Down in edge).
-4. **Budgets (Thu 26 Nov):** the three AresOS leads share 55% of the Claude week; about 2% a day for the hub, one agent at a time, ask `mac-capacity` before any Fable agent. Codex is plentiful: every build and review today ran on Codex `gpt-6.2-sol`, no Claude agent.
-5. **How Codex ran today:** raw `codex exec` with the `CLAUDE*` variables unset (`~/aresync/TOOLS.md`, fallback), since AresOS keeps its own recipes until `codex-job` passes its Linux run. Ask reviewers for repo-relative links (CodeRabbit flagged that `path:line` links inside `reviews/` don't resolve on GitHub; low harm).
+1. **B366, done.** Super pressed alone opens the native search over anything. Route 1 is the native search, route 2
+   the mod's search over the world, route 3 a log line until packages 9, G2 and 7. A search that holds the keyboard
+   beats once a second; after 3 s of silence the supervisor kills the home it watches (`home_ended`) and a notice
+   says why. The recovery key's first action kills `aresos-home.scope`. It carried 23c's Super step.
+   - **Proof:** on the final code head `2aa8f0b9` (main with B367 merged in), `checks_only` 46468361197 and
+     `check_build=build` 46468433336 passed. Both UEFI VM passes opened the native search with Super, closed it with
+     Escape with the same home, and saw the recovery key end the home once. Reads all CLEAN, REVIEW-1 SAFE.
+   - **After the merge, done in the docs PR after it:** HOME-OUTSIDE sections 4, 5, 8, 10 and 12 and the stale
+     references; brief 53's 23c agreement; LAPTOP-HOME section 6; STATE's hub line. `linux-aresos` writes STATE's 23c
+     line; `linux-desktop` writes the COMPONENTS rows for the search and the toast with package 4's bar piece (after
+     Thu 3 Dec) and has the 3I note (an on-demand layer surface does not get the keyboard back after Escape).
+   - **Left for the laptop** (REPORT.md, "Not verified"): Super over the real world and over full-screen Chrome, the
+     real game's pointer lock, and the recovery key with the real supervisor stopped.
+2. **Next in the order** (T591, T626): G2 (`linux-aresos`) beside 6; then 7 (the style switch, black only,
+   `picture=black` written explicitly, T626), aresos with hub. B361's "Left for the owner's laptop or a VM pass" checks
+   fit R30's rehearsal or the owner's try.
+3. **The rule from B361's miss (2026-11-30):** no `os/` change merges to main without a green `checks_only` on the final
+   head (`gh workflow run "OS image" --ref <branch> -f checks_only=true`), and every change to a bound file runs
+   `reviews/27-first-update-release/rebind.py pending "<note>"`. B361 merged with four regressions, which PR185 fixed.
+4. **The hub's modules** since B362 (`928eef0f`): `helper`, `finder`, `town`, `paint` and, from B366, `search` in
+   `os/config/usr/lib/aresos-home/aresos_home/`. `linux-desktop` leads the entry, `look`, `pictures` and `surfaces`.
+   Programs that import `aresos_home.helper` set the `ssl` sentinel before `asyncio`; `finder.py` and `search.py` stay
+   standard-library only.
+5. **Also open (board):** T557 (package 12 notes), T486 (Alt+Tab then Esc), T515 (build and run-hub take the
+   client-test lock), T362, T364, T410, and the owner's trial of the look modes. T592 (a PocketBase `noindex` header) is
+   a websites item filed under hub by mistake.
+6. **Budgets (Mon 30 Nov 16:09, `mac-capacity`):**
+   - The Claude week is tight (about 70%) until Thu 3 Dec 00:00, R29 first: new build steps go to Codex (the owner's
+     personal Pro, about 75%, refills Sat 5 Dec 05:15 UTC), reviews stay short, on Opus only where a fresh reviewer
+     matters. From Thu 00:00 Claude is fresh again while Codex stays tight until Sat.
+   - Fable only after `mac-capacity`'s go.
+   - **Builders, Codex or Claude, push and stop:** none watches hosted CI in its turn; the lead watches from a shell
+     loop.
+7. **How builders ran:**
+   - Codex runs as raw `codex exec` with the `CLAUDE*` variables unset: builders with `-s danger-full-access`, reviews
+     read-only, logs at `~/AresOS-36x-*.log`.
+   - Claude builders and reviewers are Agent-tool agents on Opus, briefed with the step's text.
+   - Isolated test runs went through `.work/366/run-one.sh` and `run-check.sh` in B366's worktree (bwrap, no network, a
+     private `/run`, `systemctl` replaced by `false`; run them with `bash`). `run-one.sh` runs from `os/tests`, so
+     modules that read repo-relative paths (`test_release27`, `test_release28`) need the repo root as CI runs them.
+   - Local mod passes wait for the owner's game with a loop that retries on exit 75, never `--force`.
+   - The aresync privacy hook skips its public-terms list on this laptop: grep commits for names by hand.
 
 ## Where things stand
 
@@ -115,7 +151,7 @@ He didn't test memory. Ask him when the memory work needs his apps open.
   - the PR number for its read of any `os/` diff;
   - notice before any `rc.xml` edit;
   - notice before a mod merge on a cut morning.
-- **`linux-laptop-home`** owns package 53, the laptop-screen home. The owner chose a native GTK/Cairo drawing (board #375, about 50 MiB) over the web page. It also owns package 25, the guardian. `mod/` is shared with it: it sends the mod files a step touches before the step starts.
+- **`linux-laptop-home`** built package 53, the laptop-screen home, and is paused (board T531). Since B362 (merged 2026-11-29) the home is the package `aresos_home`: `linux-desktop` leads the program, its entry and `look`/`pictures`; the hub leads `helper`, `finder`, `town` and `paint`. The owner chose a native GTK/Cairo drawing (board #375, about 50 MiB) over the web page. `linux-laptop-home` also owns package 25, the guardian. `mod/` is shared with it: it sends the mod files a step touches before the step starts.
 - **`linux-desktop`** (formerly linux-deskflow) owns the normal OS pieces: indicators, window buttons, split screen, app switching. It also writes the Minecraft-look component study after the R28 cut (board #361).
   - **What it compares:** two versions side by side:
     - (A) our own pixel art;

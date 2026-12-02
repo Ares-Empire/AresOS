@@ -13,10 +13,10 @@
 ## Who works where
 
 - `linux-aresos` — OS image, install and update docs, release B331 (R29), package 43 and the 23c brief.
-- `linux-desktop` — B321 Deskflow image integration, the look and window components and the desktop-side pieces of B332.
+- `linux-desktop` — B321 Deskflow in the image merged for R30 (6dfdb91a; its guard takeover B321b merged 24cb377b, so the second-core limit is closed; B368, the labwc stage's Fedora updates-archive fallback, merged 12e847a2), the native home (B365 merged; package 6's surfaces merged with B366), the look and window components (next: the bar and status icons piece, T478) and the desktop-side pieces of B332.
 - `linux-tools` — Control, Chrome capability packages 28/28a/28b, the R29 Chrome first-use handoff and owner trial.
 - `linux-laptop-home` — B334a hosted test bench and later B334 tiers, plus package 53's trial after 23c.
-- `linux-hub` — Minecraft home and mod (B333 and B343 merged for R29), the R30 pieces outside the game with `linux-desktop` (HOME-OUTSIDE), B328 prototype trial and T364 sleeping-world study.
+- `linux-hub` — Minecraft home and mod (B333 and B343 merged for R29), the R30 pieces outside the game with `linux-desktop` (HOME-OUTSIDE; B361, the helper for the session, and B366, search outside with Super, merged for R30), B328 prototype trial and T364 sleeping-world study.
 
 ## Owner decisions in force
 

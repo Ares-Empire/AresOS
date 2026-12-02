@@ -1365,7 +1365,7 @@ class FixRoundOneTest(unittest.TestCase):
             def run(*argv, **kwargs):
                 events.append(argv[-1])
                 if argv[-1] == 'status':
-                    return dict(returncode=0, stdout=json.dumps(state))
+                    return dict(returncode=0, stdout=json.dumps(state), stderr='')
                 self.assertEqual(kwargs, {'timeout': 10})
                 if failed_explain:
                     raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
