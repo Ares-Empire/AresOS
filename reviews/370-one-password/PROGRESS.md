@@ -1,13 +1,16 @@
 # B370 step 1: the check after an update's restart
 
-Branch `pkg/370-after-update`, from main `c9d9a57f`. Design: `briefs/370-one-password-update.md` on the design branch, revision 4 (`3b33c0ab`), section 5. Built by a Claude agent on Opus 5.5.
+Branch `pkg/370-after-update`, from main `c9d9a57f`. Design: `briefs/370-one-password-update.md` on the design branch, revision 4 (`3b33c0ab`), section 5. Built by a Claude agent on Opus 5.5. Review 1's fixes 1 to 7 ([FIXES-1.md](FIXES-1.md)) are in, by another agent on Opus 5.5; they follow the design's `81485ca4`.
 
 ## Done
 
 - `os/config/usr/libexec/aresos-after-update` (root, Python standard library) and `aresos-after-update.service`.
 - Enabled in `os/build.sh`. `os/ci/image-checks.sh` pins the whole unit, its owner and mode, that nothing else names it, and runs the program once in the image ("nothing due").
 - `os/policy/updater-allowlist.json` has its row (PLAN-GAP 1). `os/ci/release_diff.py` has the reasons, the enable link and the audit row (PLAN-GAP 2).
-- The lead's probe: `os/ci/overlay/after_update_probe.py`, action `after-update-probe`, asked by `os/ci/vm.py` in both VM passes right after the console keymap. It requires the unit's own run at boot, then starts a transient root service with every setting of the shipped unit and runs the tools' six read-only commands plus the program's own two questions (the desktop's status as the ordinary user, the guardian). It names what was refused, and fails when SELinux does not enforce.
+- The lead's probe: `os/ci/overlay/after_update_probe.py`, action `after-update-probe`, asked by `os/ci/vm.py` in both VM passes right after the console keymap. Three parts:
+  1. The unit's own run at boot: after `graphical.target`, nothing due.
+  2. A transient root service with every setting of the shipped unit asks the tools' read-only questions (also `findmnt`, localed, `pgrep`, the boot entries) and the program's own two (the desktop's status as the ordinary user, the guardian). It names what was refused, and fails when SELinux does not enforce.
+  3. The shipped unit once more with a change to check: stand-in tools of version 8 and an `outcome.json` of an earlier boot. It must write `health.json` with `pass`, the running digest, root's owner and modes, and no SELinux refusal. The desktop's true answer there is `SETUP` with the reason `setup`, so `healthy`. Everything is removed, and the probe checks that.
 - Tests: `os/tests/test_after_update.py`.
 
 ## Left, for the lead
@@ -21,24 +24,27 @@ Branch `pkg/370-after-update`, from main `c9d9a57f`. Design: `briefs/370-one-pas
 2. **There is no release 30 profile in `release_diff.py`.** Classifier29 is bound to release 29's sources. The entries wait as `AFTER_UPDATE_*` beside the profiles; the release branch must use them, also for `updater-allowlist.json`.
 3. **`check` needs two more fixed words** than `pass`, `stop`, `busy`: `not-supported` (tools older than 8 or of another form, nothing was called) and `time-limit` (the 4 minutes ran out). Both give `not-yet`.
 4. **A first installation is not supported.** Its entry leads to `tools/at`, not `tools-<fingerprint>/at`, and the rule allows only the second form. After a fresh install the result stays `not-yet` until the tools are updated once. The laptop has the second form.
+5. **The VM guest's `.origin` file names no digest** (fix 7). bootc-image-builder installs it as `localhost/aresos:vm`, as the recorded `backend.json` of earlier passes shows. So for the due run a copy that names the digest bootc reports lies over it as a bind mount. The deployment is not changed. Without it the result there could only be `not-yet`.
 
 ## Decisions the code doesn't show
 
 - **A pass needs more than exit status 0:** also the tools' own line `PASS check after-start`, because an `at` emptied by a power cut ends with 0 too. **Step 4 must keep that line as `main()` prints it today.**
 - **No pass** when the change or the running digest is not known, or when the change was made in this same boot (`made_in` is the running boot): an owner command began it after the check. The journal is never overruled: when it exists, the next start is due.
 - `unknown` counts like `open`. Other statuses are not listed, so a later tools version can add one.
-- "At most 5 times, a minute apart" is read as five calls and four pauses. The longest way is then about 14.5 minutes, under the unit's 15; a test adds it up.
+- "At most 5 times, a minute apart" is read as five calls and four pauses, and fewer when a whole check (4 minutes) would no longer end within 13 minutes of the program's start. So no check is cut short by the time others took, and every way ends within 14 of the unit's 15 minutes; a test goes through them.
+- The tools' link is followed once, also when the check was busy. If the other command was a tools install, the old toolset has moved away and the result is `stop` until the next start (known limit in FIXES-1.md).
+- `desktop` has one more word: `setup-failed`, for `SETUP` with any reason but `setup`, `setup_cancelled` and `setup_closed`.
+- **Step 2 must always write `made_in` as a boot id and `status` in lower-case words with hyphens.** Without them `outcome.json` counts as unusable: due, and never a pass.
+- The entry in `/run/ostree-booted` is compared byte by byte, without PyGObject. A later ostree that writes it differently gives an unknown release, so `not-yet`, and the log says why.
 - Exit status of the program: 0 when the result was written, whatever it says; 1 when it could not be written (the unit then shows as failed).
 - `lines` are the tools' last 100 lines, 500 characters each, control characters replaced. `check` prints no disk serials today (`records` does); nothing filters them.
 - `python3 -I` in the first line, and `PYTHONNOUSERSITE=1` for the status command: no Python module of the ordinary user is loaded.
 
 ## Tests run on the laptop (natively, one module at a time)
 
-All passed, 2026-12-02. `checkout_sources` failed once, before `vm.py`'s new bytes were in the pending list, and passes since.
+All passed, 2026-12-02 and 12-03.
 
-- New: `after_update` (65).
-- With the final code: `checkout_sources`, `owner_equality`, `owner_sources`, `release28`, `aresos_guardian`, `labwc_stage`, `keyboard_release`, `console_keymap`, `guardian_vm`, `vm_search_check`, `shell_assertions`, `everyday_account`, `control_vm`, `release28_rehearsal`, `release29_rehearsal`, `keyboard_vm`, `journal_ready`, `input_portal_layers`, `bench_dispatch`, `owner_path`, `toolchain_mirror`, `release29_workflow`, `tools_local_wiring`, `ci_step_environment`, `ci_api_permissions`, `aresos_shell_icons`, `release_squash_binding`.
-- Before the probe was added (it changes nothing they read): `audit`, `check_build`, `control_image`, `r29_image`, `release27`, `release28_control`, `release29`, `owner_login`, `aresos_labwc_rc`.
-- `aresos_desktop`: only its seven classes about the image, the CI guest and the session files (27 tests).
-- `systemd-analyze verify` on the unit with its program replaced by `/usr/bin/true`: no complaint. As the ordinary user on R29, `running_digest()` reads the laptop's real `.origin` file and gives R29's digest.
+- With the fixes: `after_update` (78 tests), `checkout_sources`, `console_keymap`, `guardian_vm`, `vm_search_check`, `everyday_account`, `shell_assertions`, `control_vm`, `journal_ready`, `ci_step_environment`, `ci_api_permissions`, `input_portal_layers`, `release29_workflow`, `release_squash_binding`, `audit`, `owner_sources`, `owner_equality`, `aresos_guardian`, `release29`, `release28`. No bound file changed, so the pending list stays as it is. 73 single lines of the program and the probe were broken in a copy; the tests caught 72, and the last one changes nothing.
+- As the ordinary user on R29, `running_digest()` reads the laptop's real `/run/ostree-booted` and gives R29's digest.
+- By the first builder, before the fixes: `owner_login`, `aresos_labwc_rc`, `labwc_stage`, `keyboard_release`, `keyboard_vm`, `bench_dispatch`, `owner_path`, `toolchain_mirror`, `tools_local_wiring`, `aresos_shell_icons`, `check_build`, `control_image`, `r29_image`, `release27`, `release28_control`, `release28_rehearsal`, `release29_rehearsal`, and of `aresos_desktop` the seven classes about the image, the CI guest and the session files. `systemd-analyze verify` had no complaint about the unit, which has not changed.
 - Not run: the three forbidden modules, the full ways-back model, the whole suite.
