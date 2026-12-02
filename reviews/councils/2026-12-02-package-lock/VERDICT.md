@@ -48,3 +48,18 @@ plan check on brief 368b covers the lead's own choices below.
   brief proves them before anything depends on them.
 
 GAPS-FOUND (the lock's package source). Design settled: C.
+
+## After the plan check (2026-12-02, `reviews/368b-package-store/PLAN-CHECK-1.md`)
+
+The check asked for changes, and the brief now has them. What that changes in this verdict:
+
+- **Point 2 above is dropped.** A record written by the filling job could make a false "stable" claim that every byte check
+  accepts. A reviewed receipt in the repo, next to the Deskflow pin, is the proof instead. Only Deskflow can ever come from
+  testing, so it is the only package that needs one.
+- **Point 3 above:** the copy no longer has to come out with the same digest when it is made again. The lead saves one exact
+  copy outside GitHub, which is simpler.
+- **Not taken over:** running the filling job only from a protected branch. Anyone who can push a branch to this repo can
+  already write a workflow with the same permission, so the restriction would protect nothing. The protection is that a build
+  accepts only a reviewed digest and checks every file against the lock. The job's code is reviewed before its first run.
+- **Not taken over:** an extra hosted `release`-mode build in this package. Release 30's dry run is that build, and it runs
+  before anything is published.
