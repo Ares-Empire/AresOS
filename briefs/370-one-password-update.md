@@ -1,287 +1,328 @@
 # B370: one password per update
 
-Design, written 2026-12-02 on main `c9d9a57f` by a Claude agent on Opus 5.5. Made by reading code and git only. No owner tool, `sudo`, ostree, bootc, rpm-ostree or efibootmgr command ran, and no window opened.
+Design, revision 2, 2026-12-02, by a Claude agent on Opus 5.5. Revision 1 is commit `532efbcc`, on main `c9d9a57f`. This revision follows the council's verdict of the same day, READY WITH THESE FIXES ([verdict](../reviews/councils/2026-12-02-one-password-update/VERDICT.md), F1 to F11). Made by reading code, git and the laptop's own logs as `ares`. No owner tool, `sudo`, ostree, bootc, rpm-ostree or efibootmgr command ran, and no window opened.
 
-`owner.py` means `os/owner-tools/owner.py` on main (tools version 7). `43:` means the branch `origin/pkg/43-aresos-command`, and its design note is `43:reviews/43-aresos-command/DESIGN.md`. "The line" is the new generated line `update-routine` (section 1).
+`owner.py` means `os/owner-tools/owner.py` on main (tools version 7). A bare `:1280` is a line in it. `43:` means the branch `origin/pkg/43-aresos-command`. "The line" is the new generated line `update-routine` (section 1). "A change" is one `update`, `previous`, `forward`, `rollback` or `keep-stock`. Its journal is `/var/lib/ares/records/outcome-pending.json` (`OUTCOME`, `:78`).
 
 ## What the owner does when release 30 comes
 
-1. Claude says AresOS 30 is ready and what it brings. He says go.
-2. One window opens: `AresOS owner tools 1a2b3c4d: update to AresOS 30`. He compares the 8 characters with line 1 of his bookmarked page on the phone, as today, and types his password. **That is the only password.**
-3. He keeps using the laptop. Claude installs the new tools, checks the system, downloads and verifies the release, prepares it, and saves the records. If anything stops, Claude shows him the line and nothing restarts.
-4. Claude asks "AresOS 30 is ready. Restart now?" On his yes the laptop saves Minecraft, shows black for a moment and restarts. There is no window. He can also say "later" and restart from the menu when he likes; that finishes the update just as well.
-5. **F12 and "Bazzite"** once, as today, or no key at all if he says yes to call 1.
-6. AresOS 30 starts and checks itself within a few minutes. He types nothing. When he opens Claude, Claude reads the result and tells him.
+1. Claude says AresOS 30 is ready and what it brings. It also says three things: once the update is prepared, a normal shutdown tries to finish it. AresOS 28 is removed then, and 29 stays. Keep the laptop plugged in, because the screen can stay black for up to 10 minutes. He says go.
+2. One item appears on his phone: "AresOS 30 is not confirmed yet", with what to do if Windows or the old version appears. It stays there until the update is confirmed.
+3. One window opens: `AresOS owner tools 1a2b3c4d: update to AresOS 30`. He compares the 8 characters with line 1 of his bookmarked page on the phone, as today, and types his password. **That is the only password.**
+4. He keeps using the laptop. Claude installs the new tools, checks the system, downloads and verifies the release and prepares it. If anything stops, Claude shows him the line and there is no restart question until Claude has looked at the cause.
+5. Claude asks "AresOS 30 is ready. Restart now?" and asks him to save open documents. On his yes the laptop saves Minecraft, shows black for a moment and restarts. There is no window. He can also say "later" and restart from the menu when he likes.
+6. **F12 and "Bazzite"** once, as today.
+7. AresOS 30 starts and checks itself within a few minutes. He types nothing. When he opens Claude, Claude reads the result, tells him and closes the phone item. **While the item is there, the update is not confirmed.**
 
-Gone compared with today: every password after the first, the text console, the Terminal app that had to stay open, saving Minecraft by hand (that was for leaving R28; R29 has the shutdown guard, `os/config/usr/lib/systemd/system/aresos-guardian.service:29` at R29's source commit `6731aafe`), and the typing test after each update.
+Gone compared with today: every password after the first, the text console, the Terminal app that had to stay open, saving Minecraft by hand (R29 has the shutdown guard, `os/config/usr/lib/systemd/system/aresos-guardian.service`), and the typing test after each update.
 
 Still his and typed at the console: a new registry token (`at login`), keyboard layout changes, going back to an older system, the first installation.
 
 ## The decisions in short
 
-| | Decision |
-|---|---|
-| D1 | One password approves one fixed root script: verify the new tools, install them, `check`, `update`, `export`. It stops at the first STOP. It is a generated line like `tools-routine`, not a new program. |
-| D2 | The line runs the rehearsed word `update`, not package 43's `newest`. The password then has one meaning: install the release these tools carry. |
-| D3 | The approval stays bound by the tools fingerprint: 8 characters in the window, 64 in the script, and the tools carry the release's exact digest and signer. |
-| D4 | The restart is a question without a password. Claude runs the ordinary restart as `ares`. No receipt and no new word. |
-| D5 | The check after the restart is a root-owned one-shot in the image. It runs only while the tools' own change journal is open and writes a result `ares` can read. |
-| D6 | That does not break "no passwordless bypass": `ares` can neither start it nor choose what it does, and it changes nothing but the tools' records. |
-| D7 | `check` stops asking for a terminal (package 43's D19). Without it D5 cannot work. |
-| D8 | A one-time start (BootNext) is sound and recommended, as a last, separable step. It is the owner's call. |
-| D9 | From package 43 only D19, one line of D18 and the generated `check-routine` ride now. The `aresos` command waits until after R30. |
-| D10 | Proof is R30's own VM rehearsal walking exactly this route, with a cut during the update and refused passwords. No separate VM run. |
+| | Decision | Verdict |
+|---|---|---|
+| D1 | One password approves one fixed root script: verify and install the new tools, `check`, `update`. It stops at the first STOP. It is a generated line like `tools-routine`, not a new program. | stands, F7 |
+| D2 | The line runs the rehearsed word `update`, not package 43's `newest`. | stands |
+| D3 | One approval covers one fingerprint. Every word after `install` runs from exactly that toolset and refuses if another one is current. | F3 |
+| D4 | The restart is a question without a window. Claude runs the ordinary restart as `ares`. | stands, F10 |
+| D5 | Every change has an id and a kept outcome that `ares` can read. | F1 |
+| D6 | A failed update is repeated only by Help. The guard is in the tools. | F2 |
+| D7 | A failed finish at shutdown is never recorded as `confirmed`. | F6 |
+| D8 | A root one-shot in the image runs `check` after the restart. It stays due until a good result is published for that change. | F4 |
+| D9 | The health result also needs an answer from the desktop. It never changes the change's outcome. | F5 |
+| D10 | `check` stops asking for a terminal (package 43's D19). | stands |
+| D11 | F12 stays for R30. | F9 |
+| D12 | Silence means not confirmed: one phone item from the go until the confirmation. | F8 |
+| D13 | Proof is R30's own VM rehearsal walking this route. | stands |
 
 ## 1. What the one password approves (D1 to D3)
 
-**The line.** `bootstrap.py` gains `update_routine()` beside `tools_routine()` (`os/owner-tools/bootstrap.py:119`), through the same `routine()` (`:106`), which starts `sudo -k -A` with the window. Its script is the folder block that exists (`verification()`, `:63`), then:
+**The line.** `bootstrap.py` gains `update_routine()` beside `tools_routine()` (`os/owner-tools/bootstrap.py:119`), through the same `routine()` (`bootstrap.py:106`), which starts `sudo -k -A` with the window. Its script is the folder block that exists (`verification()`, `bootstrap.py:63`), then:
 
 ```bash
 bash ./at install
+t=/var/lib/ares/tools-<64 characters>/at
 trap "echo STOP after install: check refused, no update was begun" ERR
-/var/lib/ares/at check | tee "$p/checked"
-if grep -q "Update to .* was not applied" "$p/checked"; then
-  echo "STOP after check: the last update did not finish, nothing was begun, get Help"; exit 1; fi
+$t check
 trap "echo STOP in update: read the STOP above, do not restart" ERR
-/var/lib/ares/at update
-trap "echo STOP after update: the release is ready, the records were not copied" ERR
-/var/lib/ares/at export
+$t update
 ```
 
-`install`, `check` and `title` in one window is what `tools-routine` does and what passed in 22d's and R29's rehearsals (`os/ci/release29_walk.py:339-366`). This adds two words that were rehearsed at the console.
-
-- **Can one root process do it all?** One root shell can. One Python process cannot: `install` replaces the program that runs, and the new version must do the rest. Each word keeps its own lock, checks, records and STOP (`owner.py:2886-2961`).
-- **No separate `title`.** `check` and `update` both end in the title's lines and save it (`:2022`, `:1850`). Fewer steps, same output.
-- **Nothing half done at a STOP.** `install` puts the old tools back or finishes (`settle_tools`, `:2484`). `check` changes only records. `update` makes every check before it stages, checks again after verifying the signature (`:1804-1810`), and its stop routine removes exactly its own staged release (`:1852-1917`).
+- **One root shell, not one Python process.** `install` replaces the program that runs, and the new version must do the rest. Each word keeps its own lock, checks, records and STOP (`:2886-2961`).
+- **No `title` and no `export`.** `check` and `update` both end in the title's lines and save it (`:2022`, `:1850`). After a pass an export in `/run/ares-records` (`os/owner-tools/media.py:16`) is lost at the restart, and after a STOP it is never reached. The full records stay in `/var/lib/ares/records`. `export-routine` stays for failures.
 - **Why `check` before `update`.** It is the last point where an unhealthy system stops the route with nothing staged.
-- **The `grep`.** `was not applied` shows once, in the first word that runs (`:1327-1330`), and "Help decides each repeat" (`docs/EMERGENCY.md`, "Failed or bad update"). Without the guard the line would read that message in `check` and repeat the failed update seconds later. With it the first run stops and tells. A later go repeats it on purpose. From R30 on the automatic check usually shows the message first, so Claude reads its result before proposing a go (section 5). A unit test holds the pattern equal to the tools' text.
-- **Running the line again is safe.** Tools already installed: a no-op (`:2649`). Release already staged: `update` stops with "waits for the restart … nothing changed" (`:1629`). Release already running: PASS, nothing changed (`:1800`).
+- **Nothing half done at a STOP.** `install` puts the old tools back or finishes (`settle_tools`, `:2484`). `check` changes only records. `update` checks again after verifying the signature (`:1804-1810`), and its stop routine removes exactly its own staged release (`:1852-1917`).
+- **Running the line again is safe.** Tools already installed: a no-op (`:2649`). Release already staged: `update` stops with "waits for the restart … nothing changed" (`:1629`). Release already running: PASS, nothing changed (`:1800`). The last attempt was not applied: the guard refuses (section 3).
+- **The output goes to a file from the start:** `~/.local/state/aresos/update-30.log`, opened by Claude's shell and not a pipe to Claude. If Claude's session ends, the next one reads the file (F11).
 
-**Why `update` and not `newest` (D2).** `newest` picks between installing and going forward by the state it finds (`43:DESIGN.md`, D2). Take a bad R30, a return to R29, and a repaired R31: `newest` would first switch him back to the bad R30 and need a second go, while `update` installs R31 over R29. Behind a window that says "update to AresOS 31", only the second is what he approved. The owner decided on 2026-11-14 that `update` may do this if he is told before the restart (`STATE.md:79`). The tools print the removal (`owner.py:1843-1849`), and Claude must repeat it in the restart question. `update` has also been walked in every release rehearsal; `newest` has never run in a VM.
+**One approval, one fingerprint (F3).** Today every word ends at `/var/lib/ares/at`, a link to the current toolset (`:2355`). If another approved window installed newer tools between the line's words, the line would go on with those. So the line names its own toolset folder. The check that this folder is still the current one exists (`:2920`), but it runs after `settle_tools()` (`:2906`), which can write. `main()` gets the same check directly after `owner_lock()` as well: the program lies in a `tools-<fingerprint>` folder, the entry names another toolset → the existing STOP, with nothing settled. The later check stays, because `settle_tools()` can itself undo an unfinished install. `install` is exempt: it runs from the private copy in `/run`.
 
-**How the approval stays bound (D3).**
-1. He compares 8 characters in the window with `docs/OWNER-TOOLS.md` on `main`, on his phone, from his own bookmark. Unchanged.
-2. The script compares all 64 characters of the same fingerprint before any bundle code runs.
-3. That fingerprint covers `release.json`, which holds the release's digest and signer (`os/owner-tools/bundle.py:12`). `update` verifies the signature for that digest (`owner.py:1806`) and refuses another staged one.
+**How the approval stays bound.** He compares 8 characters in the window with `docs/OWNER-TOOLS.md` on `main`, on his phone, from his own bookmark. The script compares all 64 before any bundle code runs. That fingerprint covers `release.json`, which holds the release's digest and signer (`os/owner-tools/bundle.py:12`). `update` verifies the signature for that digest (`:1806`) and refuses another staged one. The known limit stays the one he accepted (`docs/INSTALL.md:288`): the window cannot prove which command is behind it.
 
-So the one compare covers tools and release. The known limit stays the one he already accepted (`docs/INSTALL.md:288`): the window cannot prove which command is behind it.
+**Why `update` and not `newest` (D2).** Take a bad R30, a return to R29 and a repaired R31: `newest` would first switch him back to the bad R30. `update` installs R31 over R29, which is what the window says. The owner decided on 2026-11-14 that `update` may remove a newer installed version if he is told before the restart (`STATE.md:79`).
 
-**Rejected:**
-- Reusing a password for several commands (a `sudo` ticket): against "sudo asks every time" (`STATE.md:36`).
-- A `NOPASSWD` or polkit rule for the tools: a passwordless bypass by definition.
-- A new tools word that does check, update and export in one process: a second composite beside 43's, a new state for the model, and it still could not contain `install`.
-- A root service that takes one approval and works through a queue: a permanent root listener for something a ten-line script does.
+**Rejected:** a `sudo` ticket for several commands, a `NOPASSWD` rule or a polkit rule for the tools (against "sudo asks every time" and "no passwordless bypass", `STATE.md:36`). A root service that works through a queue of approvals (a permanent root listener for something a ten-line script does). The root script restarting by itself at the end: he could be in the middle of something, and he answered on 2026-11-16 that asking is "the common way".
 
-## 2. The restart without a second password (D4)
+## 2. The record of a change (D5, F1)
 
-**The inner `reboot` needs no replacement.** Of everything `reboot()` verifies (`owner.py:1971-1983`), the line has just verified all but one:
+**What is wrong today.** When a change is closed, `archive()` (`:1280-1285`) writes a private copy and deletes the journal. After that nothing shows the result again, and `ares` can never read it. In `title()` the journal is even closed before the refreshed title is saved (`:1551`, `:1560`).
 
-| `reboot()` checks | In the line |
-|---|---|
-| no layout trial, tools idle, deployment list as journalled | `may_stage` before staging; `qualified_state` and the list compare after it |
-| saved title fresh | `update` saves it as its last step (`:1850`) |
-| disks and firmware entry | `disk_record` in `may_change` and in `check` |
-| no tools stick attached (`:1980`) | **not covered** |
+**Two files, one writer each,** in `/var/lib/aresos-change/` (`root:root`, 0755). `/var/lib` is `root:root` 0755, so `ares` can read them but neither change, replace nor rename them. `/var/lib/ares` is 0700 and stays as it is.
 
-Claude covers the last one without root: it reads the disk labels with `lsblk` before it asks, and asks him to unplug a stick called ARESTOOLS.
+| File (0644) | Written by | Holds |
+|---|---|---|
+| `outcome.json` | the tools only | the latest change: open, or how it ended |
+| `health.json` | the image's one-shot only (section 5) | the latest check after a start, for one change and one running release |
 
-**The command** is `/usr/bin/systemctl --no-ask-password reboot`, as `ares`, in his desktop session. `os/ci/polkit-review.json:115-118` pins that the image allows `ares` this without a password. With `--no-ask-password` it fails instead of opening a surprise window, and then he restarts from the menu.
+`outcome.json`: `schema` (`aresos-change1`), `change` (the id), `word`, `reference`, `digest`, `status`, `made_in` (boot id of the change), `boot` (boot id when this status was written), `time` (UTC), `finish` (section 4, or null). No disk serials and no paths of his.
 
-**Why no receipt.** The line's last PASS and the open journal (`records/outcome-pending.json`, with the staged list in it) already are one. A second file would repeat them and bind nothing, because any restart finishes a staged update, the menu's as much as Claude's. `reboot()` never guarded that.
+| `status` | Meaning | Closed at today |
+|---|---|---|
+| `open` | made or being made, not confirmed | new: written by `intend()`, after `:1359` |
+| `confirmed` | a later start runs the target, and its finish was clean | `title()` `:1551` (`check` and `records` end in it, `:2022`, `:1572`); `intend()` `:1350` |
+| `confirmed-with-finish-error` | as above, but the finish reported an error (section 4) | new, in the same two places |
+| `not-applied` | the list is as before the change. For `update` this is only found after a restart, because its own boot returns earlier (`:1317-1326`) | `outcome()` `:1328` |
+| `stopped-not-applied` | the update stopped cleanly in its own boot | `stop_update()` `:1906` |
+| `refused-before-change` | a reorder's own checks refused | `start_next()` `:1664` |
+| `retried`, `applied-not-restarted`, `in-place-not-started` | a new change took its place | `intend()` `:1350`, names in `ARCHIVES` `:1343` |
 
-**What can change between the two:**
-- *The deployment list, the title, a layout trial:* only root can, with a new password. `ares` is refused rpm-ostree's actions even with one (`os/config/usr/share/polkit-1/rules.d/00-aresos-maintenance.rules:6-11`).
-- *A stick plugged in afterwards:* possible. The tools stick holds only data; the guide already says what to do if one is forgotten (`docs/INSTALL.md`, section 8).
-- *Hours pass, or the laptop sleeps:* no effect; the staged release waits.
-- *Power is lost:* the staged release is gone and R29 starts (section 5).
+- **These five calls of `archive()` are every place where a journal is closed.** `outcome()` is reached by every word that reads the list: `title` `:1532`, `reboot` `:1976`, `check` `:1989`, `switch` `:1752`, `survey()` `:1605`, `survey_installed()` `:1598`, and the tools install through `system_ready(resolve=True)` (`:2626`, `:2714`). So the change sits in `archive()` and `intend()`, and no caller can forget it.
+- **The tools install before publication writes nothing.** It already replaces `archive` with a no-op (`:2624`), so `outcome.json` stays untouched while the old tools could still come back.
+- **The writer** is `save()` (`:1398`): temporary file, fsync, rename, folder sync. It gains a mode (0600 stays the default), and a new `publish()` uses it on the public folder the way `refusal_record()` uses it on another one (`:2880`). `publish()` makes the folder if it is missing and refuses one that is a link, not root's or writable by others. `main()` sets umask 077 (`:2887`), so both modes are set explicitly. The folder is a module constant like `LOCK`, and tests replace it where they replace `HOME`.
+- **The id** is a new field `change` in the journal, a random `uuid4` hex written by `intend()`. A new intent always gets a new id, also after `retried`. The journal's schema stays `change1`, because `journalled()` (`:766`) ignores extra fields.
+- **A journal of tools version 7 (or 2) has no id.** `archive()` then uses `old-` and the first 32 characters of the SHA-256 of the stored journal (canonical JSON, without `finish`). Closing the same journal twice after a cut gives the same id. Version 7 never wrote `outcome.json`, so such a change first shows there when it is closed.
+- **Every `check`, `title` and `records` can say it again.** With no journal open they print one line from `outcome.json`, if it is root's: `Last change: update to …: confirmed, written 2026-12-10 19:04 UTC`. The card "Failed or bad update" needs that confirmation, and today a second check cannot show it (`docs/EMERGENCY.md`, "was not applied shows only once"). With a journal open that line is left out.
+- **Exports need no change (F7).** `private_records()` copies only `/var/lib/ares` (`media.py:72-82`). The new files lie outside it, so an already used stick sees no changed file.
 
-None of these needs a password to guard against it.
+**Order of writes, and what a power cut leaves.**
+- Begin, in `intend()`: B1 the old change is closed (C1 to C3). B2 the new journal with its id. B3 `outcome.json` says `open`. Only then does anything get staged or reordered.
+- Close: C0 (only `title()`) the refreshed title. C1 the private archive `<time>-outcome-<status>.json`. C2 `outcome.json`. C3 the journal is deleted. Then the one-shot: H1 `health.json`.
 
-**Rejected:** a second window (what he asked to lose); the root script restarting by itself at the end (the tools allow an hour for the work, so he could be in the middle of something; offered as call 2); a root timer that restarts later (a new mechanism, the same surprise).
+| Cut between | What is there | What the next command does |
+|---|---|---|
+| B1 and B2 | no journal; the old outcome; nothing changed | `update` starts normally |
+| B2 and B3 | journal with the new id; `outcome.json` shows the older change; nothing staged | after the restart any word closes it as `not-applied` and publishes the new id |
+| B3 and the finished record | journal (intent) and `open` | as today: the deployment list decides (`:1287`). Staged and finished at shutdown: `completion()` (`:1362`) makes the record. Otherwise `not-applied` after the restart |
+| C0 and C1 | fresh title; journal; `open` | closes normally; the one-shot is due |
+| C1 and C2 | archive; journal; `open` | closes again. A second archive with the same id is harmless |
+| C2 and C3 | archive; the new status; journal | closes again and rewrites time and boot. If a cleanly stopped update is cut here, the next start calls it `not-applied`, and Help decides |
+| C3 and H1 | closed, no health for this id | the one-shot is due at the next start (section 5) |
 
-**Package 43's call 5** ("the restart is a step of its own") keeps its point: it stays a question and needs his yes. It loses only its window.
+If a write of C1 or C2 fails (a full disk), the word STOPs and the journal stays open. When `intend()` closes a confirmed change because a new word begins, there is no C0: the new word's own last step saves the title.
 
-## 3. The check after the restart (D5 to D7)
+## 3. A failed update is not repeated by itself (D6, F2)
+
+**The rule.** `docs/EMERGENCY.md`, "Failed or bad update", says Help decides each repeat. `update` enforces it under the lock, after `may_stage()` (`:1803`) and before the login and the signature check:
+1. Read every `*-outcome-*.json` in the records. Keep the changes with word `update` and this release's digest.
+2. A change among them that was closed as `not-applied` is **unanswered** unless a later change names its id in the field `again`. The open journal counts too.
+3. Any unanswered one: `STOP: The last update to … was not applied after a restart. Help decides a repeat; nothing was changed`. A record that cannot be read is also a STOP.
+
+`update again` collects the unanswered ids, writes them into its own journal as `again: [...]` and continues. It waives only this refusal. If that attempt is not applied either, its own id is unanswered, so each yes of Help allows one attempt.
+- `previous` or `forward` in between clears nothing, because the archives stay. A clean stop, for example a network failure, is `stopped-not-applied` and needs no Help, as the tools say today (`:1917`).
+- The records decide by id, not by the newest file name. The names carry the clock, which two systems set on this laptop. The result is the one the verdict asks for.
+- The line's `install` or `check` may be the word that finds `not-applied`. The guard reads the archive, so it does not matter which one did.
+
+**The word.** `main()` accepts exactly `update again` (and section 5's `check after-start`) beside `layout`'s extra words (`:2896-2912`). `login` does not ask the guard: Help's repeat can need a new token.
+
+**Help's window.** `update-again-routine`, label `AresOS owner tools 1a2b3c4d: repeat the update to AresOS 30`. The tools are installed already, so its script has no folder block: `$t check`, then `$t update again`, with the traps of the line. A failed update costs two passwords in all, the first go and the repeat.
+
+## 4. A failed finish is not a success (D7, F6)
+
+**What happens at shutdown.** `ostree-finalize-staged.service` writes the new boot entries and then cleans up. If it fails it leaves a marker (`os/manifest/ci/13/zero-cost/ostree-src_libostree_ostree-sysroot-deploy.c:4148-4188`). Early in the next start `ostree-boot-complete.service` reads the marker, deletes it and fails with its text (same file, lines 4227 to 4233). So the new release can run although its finish failed. Seen on the laptop after the real R29 update (2026-12-02, read as `ares`): the unit is loaded and was skipped, `ActiveState=inactive`, because there was no marker. The boot before has "Finalized deployment" and "Cleanup complete".
+
+**The gate.** Before `confirmed` is written, in `title()` and in `intend()`, the tools read `systemctl show ostree-boot-complete.service` (`LoadState`, `ActiveState`, `Result`).
+- **Not failed:** `confirmed`.
+- **Failed in this start:** `title()` has saved the title (C0). It then stores the error in the journal's field `finish` and STOPs: `The update to … runs, but finishing it at the last shutdown reported an error: …; get help`. The journal stays open. The line cannot go on to `update`, because its `check` stops. `previous`, `forward` and `rollback` work as before: a way back is never blocked by this.
+- **A later start:** the marker is gone and the unit is clean again. Without memory the tools would now write `confirmed`. Because `finish` is in the journal, the change closes as `confirmed-with-finish-error`. `intend()` uses the same name when a new change takes the place of such a journal, also in the failed start itself.
+
+**What is only recorded.** For a staging change the tools also read what the finalizer said in the boot that made the change: `journalctl -b <boot id> -u ostree-finalize-staged.service -u bootc-finalize-staged.service`. `finish` holds `boot_complete` (`clean`, `failed`, `unknown`), `finalizer` (`complete`, `incomplete`, `no-log`) and at most 500 characters of error text. `not-applied` gets the same field, since it often names the reason. A missing log is noted and blocks nothing. The journal's boot id has dashes, and `journalctl -b` refuses that form ("Invalid argument", tried on the laptop), so they are removed first. An unknown boot exits 1, which is `no-log`.
+
+## 5. The check after the restart (D8 to D10)
 
 **What it is.** Two small files in R30's image:
-- `aresos-after-update.service`: a one-shot, enabled, with `ConditionPathExists=/var/lib/ares/records/outcome-pending.json`. It starts after `graphical.target`, the console keymap unit and greetd, with `DefaultDependencies=no`, the pattern of `aresos-console-keymap.service:6-7`, so it can never hold up the desktop.
-- `/usr/libexec/aresos-after-update`: a short root-owned script. It waits up to 5 minutes for the session's program (`pgrep -u ares -x aresos-desktop`; the session logs in by itself, `os/config/etc/greetd/config.toml:4`), then runs `/usr/bin/bash /var/lib/ares/at check`. After a pass it runs `records`. After a STOP it waits a minute and runs `check` once more, in case another owner command or a deployment tool was busy. It writes boot id, time, the output of every `check` and only PASS or STOP of `records` to `/var/lib/aresos-after-update/last.txt` (root-owned, readable, written whole by rename).
+- `/usr/lib/systemd/system/aresos-after-update.service`, a one-shot wanted by `graphical.target`, after the pattern of `aresos-console-keymap.service:6-9`. `DefaultDependencies=no`, `RequiresMountsFor=/var/lib/ares`, `After=graphical.target aresos-console-keymap.service greetd.service ostree-boot-complete.service`, `Conflicts=shutdown.target`, `Before=shutdown.target`, `TimeoutStartSec=15min`, `TimeoutStopSec=10s`. It runs after the desktop's target, so it can never hold it up, and a shutdown ends it at once.
+- `/usr/libexec/aresos-after-update`, a root-owned Python program (0755).
 
-**Why the journal is the trigger.** `update`, `previous`, `forward` and `rollback` open it before they change anything (`intend`, `owner.py:1345`). `check` closes it once the target runs (`:1549-1552`). So the unit runs on the first start after a change, runs again on later starts only while the change is unconfirmed, and is otherwise skipped without starting a process. There is no marker to write, expire or clean up, and it serves every later change too.
+**Whether it is due is decided in the script, not by a systemd condition.** A path condition cannot express "no good result for the latest change", and a skipped unit says nothing. The script starts at every boot, reads three small files, is done in a moment when nothing is due, and writes one line to the system log for every decision:
 
-**Why this does not break "no passwordless bypass" (D6).** The decision protects against root doing something because a program of his asked. Here:
-- `ares` cannot start it: `manage-units` asks for the admin password (`os/ci/polkit-review.json:73-76`), and only root can create the journal.
-- `ares` cannot choose what runs. The unit and script are image files, the tools are root-only files installed under his password, and the script passes no argument or path from outside.
-- It changes no system state. `check` and `records` write the tools' private records and nothing else.
-- The only influence `ares` has is the one it has in a window too: whether a process of his called `aresos-desktop` runs.
-- It opens nothing: the file holds release names, deployment ids and PASS or STOP. Disk serials stay out, because `records` prints them (`:1571`) and its output is dropped.
-
-It runs because of the change he approved, not because of a stored approval. No password, ticket or token outlives the line.
-
-**Why in the image and not in the tools.** Tools would have to write a unit into `/etc`, which ostree merges into the new release and leaves in the old one: a new kind of write to both systems, with its own cleanup. An image file comes with the release that needs it, is compared file by file in the release diff, and leaves with it. The price: the unit exists only in R30 and later. If R29 comes back after a failed update, Claude uses the `check-routine` window (a second password, in the failure case only).
-
-**Why a script of the image starts the tools.** SELinux is enforcing on the laptop. A unit that executes a file under `/var/lib` directly is the classic refusal; a program in `/usr/libexec` that lets bash read `at` avoids it. The VM must show it (section 7).
-
-**D7, the terminal.** Main's `check` requires a `foot` process of `ares` (`owner.py:2017`), so today it fails in the normal desktop. `43:os/owner-tools/owner.py:2158-2165` asks for the desktop's own program where the image has it. That is reviewed, it applies unchanged (section 6), and the unit cannot pass without it.
-
-**The typing test goes.** `check`'s last line and the guide ask him to type `yz-/!ü` in the console and the terminal after each update. `check` already reads the loaded console keys and every boot entry's keymap (`:1992-2007`). The physical test stays for fresh installs and layout changes, where it proves something new.
-
-**Rejected:**
-- *A second window after the restart:* a command or go from him after each update, which is what he asked to lose.
-- *Only what `ares` can read:* it would show which release runs. It cannot refresh the saved boot-menu title, read the boot entries and console keys, or close the journal. Claude may use it as a quick first look.
-- *Leaving it to the next update's `check`:* the tools allow it, but his emergency title would stay provisional for weeks.
-- *`systemd-run` at password time:* transient units do not survive a restart.
-
-## 4. F12 (D8, the owner's call 1)
-
-**What it would do.** After everything else has passed, a new tools word `start-once` tells the firmware "start this entry next time, once" (BootNext). The normal order is not touched and Windows stays first. This is a new kind of write to boot settings, so it needs his yes (`CLAUDE.md`, "Owner decides"; `STATE.md:30`). It respects "never make Linux first" (`docs/INSTALL.md:212`) and the polkit rule that the next boot changes only by the release route or an explicit `sudo`.
-
-**Evidence for it:**
-- The VM harness starts every installed Linux this way. It writes the same 2-byte BootNext while Windows stays first (`os/ci/two_disk_vm.py:59-94`) and then requires that the firmware used it up and changed nothing else (`os/ci/disk_audit.py:294-312`). 11n and qualification 21 passed those audits (`docs/INSTALL-STATUS.md:37`, `:40`), as has every release rehearsal since.
-- The tools already find the right entry by its device path on each run, not by a name or a remembered number. They set aside Lenovo's own `Fedora` entry and require exactly one other, the installer's `Bazzite` (`owner.py:1087-1137`). Their reader already accepts a `BootNext` line (`:1111`), so no other word trips over it.
-- On this laptop efibootmgr has changed boot entries before, with his OK. Deleting Lenovo's `Fedora` entry on 2026-11-08 worked, and the firmware made it again at the next start (`briefs/15f-lenovo-firmware-entry.md`).
-
-**Evidence that is missing:** nobody has used BootNext on this Lenovo. The VM's firmware is another one with a single Linux entry, and the harness writes the value from outside, not from Linux.
-
-**What happens if it goes wrong:**
-
-| Case | Result |
+| Found | Due |
 |---|---|
-| The firmware ignores it | Windows starts. The update is finished already. Restart, F12 → Bazzite, as today |
-| AresOS does not start | By the UEFI rules the firmware deletes BootNext before it starts the entry, so the next power-on is Windows |
-| Power is lost before the restart | The next power-on goes to AresOS once, in the old release (the staged one is gone) |
-| He says "later" and shuts down | The next power-on finishes into AresOS, once, instead of Windows |
-| The firmware never uses it up | AresOS would keep starting. `check` prints a warning when a BootNext is still set, and Help removes it |
+| the journal exists, or `outcome.json` says `open`, cannot be read or is not root's | yes |
+| `health.json` has result `pass` for this change id **and** the running digest | no: `nothing due: change … was checked in boot …` |
+| `outcome.json` exists, any other `health.json` or none | yes |
+| neither journal nor `outcome.json` | no: `no change was ever recorded` |
 
-**The word.** It requires a change that waits for the restart and no stick, takes the number from `firmware_entry` in the same run, sets BootNext, reads the firmware back and requires that nothing but BootNext changed. If it cannot set it, it says `press F12` and passes, because the update itself is fine. If anything else changed it stops for Help.
+So a console `title`, a cut or a first start that was too short cannot silence it. The running digest comes from the deployment's `.origin` file, found through `ostree=` in `/proc/cmdline`. That is plain file reading and works as `ares` too (tried on the laptop: it shows R29's digest).
 
-**Recommendation: yes, in R30.** The update's restart is the cheapest possible first try, because every failure in the first two rows ends where he is today. It stays build step 4 and drops out without touching the rest. **Rejected:** Linux first in the order (the owner's decision); `kexec` (skips the firmware, unproven with the NVIDIA driver and the shutdown step that finishes the update); systemd's "next boot" choices (they need another boot loader).
+**What it does when it is due:**
+1. Ask the desktop every 5 seconds until it answers at all, for at most 5 minutes.
+2. Run `/usr/bin/bash /var/lib/ares/at check after-start`, whatever step 1 said, with a limit of 4 minutes. Only exit status 75 (another owner command is busy) is repeated, at most 5 times, a minute apart. Every other STOP stands until the next start.
+3. Go on asking the desktop until it has settled, until 5 minutes after step 1 began, and at least once.
+4. Read `outcome.json` again, because the check may have closed the change, and write `health.json` whole by temporary file, fsync and rename.
 
-## 5. If something goes wrong
+**`check after-start`** is `check` with one difference, made in `main()` under the lock and before `settle_tools()` (`:2904-2906`). If `tools-update-intent.json` exists, its `phase` must be `complete` and the entry must name its toolset. Otherwise it STOPs: `A tools installation is unfinished; the update line or Help finishes it`. Judged by the phase, because the file stays there after a finished install (`:2739`). So no installed program is ever repaired or switched without a password. `owner_lock()` (`:97`) raises its own kind of STOP for a busy lock, and the program then exits with 75 instead of 1.
 
-The journal, the stop routine and the cards stay the authority. The general rule stays too: after a STOP Claude copies every line to him, asks for his go, then runs only the export line, and nothing restarts.
+**The desktop must answer (F5).** The supervisor refuses every user but its own (`os/config/usr/libexec/aresos-desktop:4950-4954`). So the script runs `/usr/libexec/aresos-desktop status` as `ares` (user, group and a fixed environment with `HOME` and `XDG_RUNTIME_DIR=/run/user/1001`, 15 seconds). Tried on the laptop as `ares` with only that environment: `ok: true`, `IN_WORLD`. That command exits 0 for an error reply too (`aresos-desktop:5534-5536`), so the reply itself is judged:
+
+| Reply | Judgement |
+|---|---|
+| `ok: true`, state `IN_WORLD`, `SETUP` or `AUTH_REQUIRED` | healthy (account setup counts) |
+| `ok: true`, `RECOVERY` with reason `quit` | healthy: he closed Minecraft (`aresos-desktop:2681`) |
+| `ok: true`, `STARTING` | not settled yet, ask again. A start that hangs becomes `RECOVERY` after 120 seconds (`START_TIMEOUT`, `aresos-desktop:237`) |
+| any other `RECOVERY` reason, `STOPPING`, no reply, `ok` not true | not healthy, ask again until the deadline |
+
+`aresos-guardian.service` must be active too. The reply comes from a process of `ares`, so the script compares its words with these fixed lists and copies none of them into the root file.
+
+**`health.json`:** `schema` (`aresos-health1`), `change`, `digest` (the running release), `boot`, `time`, `result`, `check` (`pass`, `stop`, `busy`), `desktop` (`healthy` or one fixed word for what was missing), `guardian`, `lines` (what `check` printed; no disk serials). `pass`: the check passed, the desktop is healthy, the guardian is active. `stop`: the check stopped, and its STOP is in `lines`. `not-yet`: anything else; the change's outcome is untouched by it. If the time limit or a shutdown ends the script there is no new file. That reads as not confirmed, and the unit is due again.
+
+**How Claude reads it.** By change and digest, never by boot (F4). A small reader beside `bootstrap.py`, `os/owner-tools/result.py`, is not in the payload and runs as `ares` from the checkout with the announced digest. It answers one of these, with the release that runs now:
+
+| Answer | Needs |
+|---|---|
+| confirmed | `outcome.json`: word `update`, the announced digest, `confirmed`. `health.json`: the same change id, the same digest, `pass` |
+| runs, but the finish reported an error | the same with `confirmed-with-finish-error`; Help looks, and he is told |
+| under way, or waiting for the restart | `open`, and `made_in` is the running boot |
+| did not finish | `not-applied`; or `open` from an earlier boot, an older release runs and the new one is not installed |
+| stopped before any change | `stopped-not-applied` |
+| not confirmed yet | everything else, with what is missing |
+
+So a result from yesterday's start still counts, an old PASS of an earlier release never does, and R29 running beside R30's files is seen at once. Files that are not root's are refused.
+
+**D10, the terminal.** Main's `check` requires a `foot` process of `ares` (`:2017`), so today it fails in the normal desktop. `43:os/owner-tools/owner.py:2158-2165` asks for the desktop's own program where the image has it. That is reviewed and applies unchanged. The line that asks for a typing test (`:2023`) goes: `check` already reads the loaded console keys and every boot entry's keymap (`:1992-2006`). The physical test stays for fresh installs and layout changes.
+
+**Why this does not break "no passwordless bypass".** `ares` cannot start it (`manage-units` asks for the admin password, `os/ci/polkit-review.json:73-76`), create the journal or the two files, or choose what runs. Unit and script are image files, the tools were installed under his password, and the only argument is fixed. It changes the tools' records and the two files, nothing else. A half-finished tools install is refused, not repaired. What his desktop answers decides the health line alone.
+
+**Why in the image and not in the tools.** Tools would have to write a unit into `/etc`, which ostree merges into the new release and leaves in the old one. An image file comes with the release that needs it and leaves with it. The price: it exists only in R30 and later. On R29 after a failed update Claude reads `outcome.json` and the running release without a password. **Rejected:** a second window after the restart (what he asked to lose); `records` in the one-shot (`check` already checks the disks and refreshes the title); `systemd-run` at password time (transient units do not survive a restart).
+
+## 6. The restart and the phone item (D4, D11, D12)
+
+**Before the go (F8).** Claude says what the story's step 1 says, names the release that goes (readable without root from the installed `.origin` files), and asks for the registry token's expiry date.
+
+**At the go, before the window opens,** Claude posts one `board ask` under `aresos`. It is the update's only push: "AresOS 30 is not confirmed yet. If Windows appears: restart, F12, Bazzite. If the old version appears or the screen looks wrong: open Claude and say 'check the update'." Only three things close it: the reader says confirmed, he has seen a failure, or he pressed Cancel in the window. The restart question stays in the chat and repeats the title's lines and the removal that the tools printed (`:1843-1849`).
+
+**The restart (F10).** After his yes Claude looks once more, without root: no process of `/var/lib/ares/…/owner.py` runs, and no disk is labelled ARESTOOLS (`lsblk`). Then `/usr/bin/systemctl --no-ask-password reboot` as `ares`. The image allows this without a password (`os/ci/polkit-review.json:115-118`). A refusal (something blocks the shutdown) is told to him in words. The update stays staged, and he restarts from the menu when it is resolved. `reboot()` in the tools (`:1971-1983`) also compares the saved title and the disks. The line has just done both, and only root can change them. There is no receipt and no second window: any restart finishes a staged update, the menu's as much as Claude's.
+
+**After any STOP** there is no restart question until Claude has looked at the cause. He has already heard that an ordinary shutdown tries to finish a staged update.
+
+**F12 stays (F9).** R30 writes no boot setting. Telling the firmware "AresOS once" (BootNext) is the known idea, and nobody has tried it on this Lenovo: the VM harness writes it from outside (`os/ci/two_disk_vm.py:59-94`). After R30, one supervised try on the laptop with his OK decides whether it is ever built. Linux first in the boot order stays ruled out by the owner.
+
+## 7. If something goes wrong
+
+After a STOP Claude copies every line to him, asks for his go, then runs only the export line, and nothing restarts. The phone item stays open in every row except Cancel.
 
 | Where | State of the laptop | What he sees | What Claude may do next |
 |---|---|---|---|
-| Folder step (no window) stops | nothing changed | "STOP tools folder" | find out why; a new go |
-| Cancel, no answer for 10 minutes, wrong password | nothing ran | window gone; a wrong password brings it back first | ask again on a new go |
-| Fingerprint or file differs | nothing installed | "STOP bootstrap" | Help |
-| Cut or power loss during the tools install | old or new tools, whole | restart → R29 | the same line; it continues or repeats |
+| Cancel, no answer for 10 minutes, wrong password | nothing ran | window gone; a wrong password brings it back first | Cancel closes the item; ask again on a new go |
+| The folder step (no window) stops, or a fingerprint or file differs | nothing installed | "STOP tools folder" or "STOP bootstrap" | find out why, then a new go; Help |
+| Power loss during the tools install | old or new tools, whole | R29 after F12 | the same line; it continues or repeats |
+| Other tools became current during the line | the line's word stops, nothing settled or staged | "not the installed entry" | find out which go was newer |
 | `check` stops | new tools; nothing staged | "STOP after install" | export line; Help |
-| Registry login missing or expired | new tools; nothing staged | the tools' login message | he types `at login` with a new token at the console; then the line |
-| Signature, network or time limit | nothing staged, or "stopped safely" | the STOP line | the line again later, on a new go |
-| Claude's session or the desktop ends during the line | before staging: nothing staged. During it: the tools stop the update themselves (`owner.py:1822-1841`) | R29 as before | `check-routine`, then the line on a new go |
-| The update process is killed hard, same boot | journal open; `check` stops with "was interrupted" | that STOP | Help; `update` by itself at the console continues it (`owner.py:1319-1324`) |
-| Power loss before the restart | R29, nothing staged | R29 after F12 | the line stops once with "the last update did not finish"; Help decides the repeat |
-| `export` stops | release ready | "STOP after update" | tell him; the restart question still applies, since the copy is only for Help |
+| Registry login missing or expired | new tools; nothing staged | the tools' login message | he types `at login` at the console; then the line |
+| Signature, network or time limit | nothing staged, `stopped-not-applied` | the STOP line | the line again later, on a new go |
+| Saving the record or title fails after staging | the release is staged, the change is open | "STOP in update" | no restart question; Help looks first. He knows what a shutdown does |
+| Claude's session ends during the line | **the update may be ready with nobody watching.** The output goes to a file, and a lost reader stops nothing (`say()`, `:512`). If the whole desktop session ends, a signal may reach the tools, and then they stop the update themselves (`:1822-1841`) | the item on his phone | the next session reads the log file and `outcome.json`, then asks the restart question or reports the STOP |
+| The update process is killed hard, same start | journal open; `check` stops with "was interrupted" | that STOP | Help; `update` at the console continues it (`:1319-1324`) |
+| Power loss before the restart, or an empty battery | R29, nothing staged, `open` until a word runs | R29 after F12 | the reader says "did not finish"; Help decides; then `update-again-routine`. The plain line would stop at `update` |
 | Shutdown hangs | finishing the update | black screen | the 10-minute rule, unchanged |
-| Power is lost while it shuts down | the old or the new system starts; the journal tells which (`docs/INSTALL-REFERENCE.md:66`) | either one | the check's result decides; anything but a confirmation is the card |
-| Windows starts instead | update finished or not; nothing lost | Windows | restart, F12 → Bazzite |
-| R30 does not start | R29 and Bazzite still in the menu | card "Failed or bad update" | his phone has the title Claude posted before the restart |
-| R30 starts, the check stops | R30 runs; journal open; the check repeats at each start | nothing on the screen; Claude tells him | read `last.txt`; export line on his go; Help |
-| R30 starts, no `last.txt` for this start | unknown | nothing | `check-routine`: a second password |
-| R29 comes back by itself | "was not applied" or "in place and has not started" | R29's desktop | `check-routine`; the card decides |
+| Power loss while it shuts down | the old or the new system starts (`docs/INSTALL-REFERENCE.md:66`) | either one | the reader's answer decides |
+| The finish fails before the new boot entries | R29 starts; `not-applied` with the error text | R29 | Help, with the text from `outcome.json` |
+| The finish fails after them | R30 runs; the check STOPs; the change stays open | nothing on the screen; Claude tells him | Help looks. The next start closes it as `confirmed-with-finish-error` |
+| Windows starts instead, or R30 does not start | finished or not; nothing lost; R29 and Bazzite still in the menu | the item says what to do; card "Failed or bad update" | restart, F12 → Bazzite; the title's lines are in the chat and on the board |
+| R30 runs, the check stops | change open or closed, health `stop`; checked again at each start | nothing on the screen; Claude tells him | export line on his go; Help |
+| R30 runs, the desktop does not answer | change `confirmed`, health `not-yet`; checked again at each start | the recovery window, if there is one | look at the desktop; the deployment is fine |
+| R30 runs, no health for this change | not confirmed yet | the item | wait 15 minutes after the start, then `check-routine` |
+| R29 comes back by itself | `open`, R30 missing or not running | R29's desktop; the item | the reader, without a password; the card decides |
 
-**Claude's own duties in the guide:** keep the line's output in a file, so that another session can pick up; post the title's lines and "AresOS 30 is waiting for a restart" to the board before the restart question (`docs/INSTALL.md:290` already asks for the title); check that no other session is in the middle of work; leave a note for the topic's next session to read `last.txt`; read `last.txt` before proposing any new go.
+**Claude's duties in the guide:** the item before the window; the output file; no other session in the middle of work at the restart; a note for the topic's next session; the reader before any new go, and no new go while the one-shot still runs.
 
-## 6. Package 43
+## 8. Package 43
 
-**Fact that decides the route:** since 43 branched (`89801940`), main has not changed `owner.py`, `at`, `media.py`, `bootstrap.py`, `bundle.py` or `os/release/`. 43's hunks in them apply as they are. Only its payload, history, pins, guides and some tests conflict.
+Since 43 branched (`89801940`), main has not changed `owner.py`, `at`, `media.py`, `bootstrap.py`, `bundle.py` or `os/release/`, so its hunks there still apply. Only its payload, history, pins, guides and some tests conflict.
 
 | Part of 43 | Now | Why |
 |---|---|---|
-| D19, `check` without a terminal, with its test | **take** | needed by section 3; reviewed |
-| D18, root steps never read the caller's folder | **take one line**: `cd /` in `at`, with its own test | `check-routine` starts in Claude's folder; the child steps inherit `/`. The line itself runs in its root-only copy. The other two layers change six release scripts and wait |
-| `check-routine` (step 5a) | **take** | the window for the failure cases in section 5 |
-| `reboot-routine` (step 5a) | **drop** | section 2 |
-| `newest`, `newest-routine`, release numbers, the model's new word | later | D2; the window's number comes from `release.json`'s `tag` (`29-…`), which main has |
-| D7, one window per word | **changed**: true for single words; an update is one window for the whole go | the owner, 2026-12-02 |
-| Call 5, the restart | **changed**: still a question, no window | the owner, 2026-12-02 |
-| The `aresos` command, its helper, Control's moved wrapper, guide box | after R30, as its own package | nothing in an update needs it. Until the in-image updater (`STATE.md:101`) every release brings new tools and so needs the fingerprint window anyway |
-| 43's own VM run (its step 6) | later, with `newest` | R30's rehearsal covers what rides now |
+| D19, `check` without a terminal, with its test | **take** | section 5 needs it |
+| D18, root steps never read the caller's folder | **take one line**, `cd /` in `at`, with its test | `check-routine` starts in Claude's folder. The other two layers change six release scripts and wait |
+| `check-routine` (step 5a) | **take** | the window for failure cases |
+| `reboot-routine`, "one window per word", a window for the restart | **drop** | the owner, 2026-12-02: one password for the whole go |
+| `newest`, the `aresos` command, its helper, Control's moved wrapper, its VM run | after R30, as its own package | nothing in an update needs them |
 
-**How R30 gets there from R29:** R29 has no `aresos` update command and needs none. The line comes from the announced commit's `os/owner-tools/commands.json`, as `tools-routine` does (`bootstrap.py:44`), and installs tools version 8 with the fixed `check` first. R30's image brings the unit that checks its first start.
+**How R30 gets there from R29:** the line comes from the announced commit's `os/owner-tools/commands.json`, as `tools-routine` does (`bootstrap.py:44`). Its first word installs tools version 8 over version 7, and version 8 does the rest. R30's image brings the one-shot for its own first start.
 
-**If R30 must be cut sooner than this can be built:** steps 1 and 3 alone already give one password up to the restart and one more for the check after it.
-
-## 7. Proof (D10)
+## 9. Proof (D13)
 
 **Unit tests**
-- *The line:* its exact text, label rule and length (`os/tests/test_owner_bootstrap.py`). The real script body run in a scratch folder with a stand-in `at`: for a STOP at each of the four words no later word runs and the right message shows; the `was not applied` guard; a rerun. The guard's pattern equals the tools' text.
-- *D19 and `at`:* 43's `test_owner_session_program.py`, and the `at`-alone test of `test_owner_cwd.py`.
-- *The image script,* with stand-ins for `at` and `pgrep`: pass; STOP then pass; STOP twice; no session after 5 minutes; a cut while writing keeps the old file; no text of `records` in the file.
-- *The unit:* its condition names the file the tools write (`OUTCOME`), it is enabled, and nothing waits for it. Same form as the guard's rows in `os/ci/image-checks.sh:55-67`.
-- *`start-once`:* the installer's entry beside Lenovo's; two candidates; a write that fails; a readback with a changed order; nothing waiting.
+- *Record (F1):* each of the five closing paths leaves the right `status`, id and boot. A cut after every one of B1 to B3 and C0 to C3, with the next word's result as in section 2's table. Journals of version 7 (code taken from `c9d9a57f`) and version 2, open in each state, close with a stable `old-` id. Folder and file modes under umask 077. A linked, foreign or writable folder refuses. A stick used before still takes an export after a closed change.
+- *Guard (F2):* not applied then `update`; with `previous`, `forward` or a tools install in between; a clean stop; `again` not applied, then `update`; `again` stopped cleanly, then `update`; an unreadable archive; another digest.
+- *Finish (F6):* unit failed, skipped, missing; the second start; `previous` as the next change; no log; dashes removed.
+- *Entry (F3):* tools 9 published between the line's `check` and `update` → STOP with the tools folders, the entry and the journal byte-equal. `check after-start` with the tools journal at each phase → the same. Exit 75 only for a busy lock.
+- *Lines:* exact text, label rule and length. The real script body in a scratch folder with a stand-in `at`: a STOP at each word runs no later word and prints the right message.
+- *One-shot:* every row of the due table and of the reply table, with stand-ins for `at` and `status`; a keeper whose supervisor never answers; a slow start that answers in time; busy then pass; killed while writing keeps the old file; a reply with strange or huge text leaves none of it in `health.json`.
+- *Reader:* a second start the next day, an old PASS of an earlier release, R29 running with R30's files, an update under way, files not owned by root.
+- *Image:* the unit's lines, enabled, nothing waits for it; the form of the guard's rows in `os/ci/image-checks.sh:55-67`.
 
-**The ways-back model** needs no new state. The automatic check is the word `check`, which the model already tries in every state, including right after each restart (`os/tests/ways_back_ledger.py:308`). Added: at the first start after any change, `check` either closes the journal or leaves it as it was. The line is a sequence of existing words. `start-once` is one more word that leaves every deployment and journal unchanged. The sources change, so the hosted full model must pass on the same head.
+**The ways-back model** (`os/tests/ways_back_ledger.py`).
+- **The outcome record is not a new state.** `outcome.json`, the id and `health.json` follow from the journal and the archives, and no word decides by them. `check after-start` is the word `check`, which the model already tries in every state. Added: at the first start after any change `check` closes the journal or leaves it as it was.
+- **The guard is a new state:** one yes/no in the ledger and its key `reduced()`, "this bundle's last update is unanswered". `update` then refuses, the new word `update again` clears it, and no other word reads it. The invariant added: every way back works the same with it set.
+- **The finish error is not added to it.** It only changes how a change closes. A fixed table test covers it for a running newest AresOS, a running older one and running stock: `check`, `title` and `records` stop after saving the title, and every other word behaves as without it.
+- The full model has 967,215 states and takes 12 to 21 of its 35 minutes on hosted runners (`.github/workflows/os-image.yml`, the model job). The yes/no applies only where the bundle is not installed, so it should stay under double. Step 3 measures it and raises the limit if needed. If it more than doubles, the guard gets its own small exploration instead.
 
-**One throwaway image build** (`check_build=build`, no OK needed) for the two image files.
+**One throwaway image build** (`check_build=build`, no OK needed) for the unit and script.
 
-**R30's rehearsal** starts from the laptop's state (R29 by tools version 7, R28 older, Bazzite pinned) and extends R29's walk and 22d's window driver (`os/ci/release29_walk.py`, `os/ci/tools_local.py`). R29's whole run took about 2 hours, so there is room.
+**R30's rehearsal** starts from the laptop's state (R29 by tools version 7, R28 older, Bazzite pinned) and extends R29's walk and 22d's window driver (`os/ci/release29_walk.py:329-366`, `os/ci/tools_local.py`).
 
 | Stage | What | Must show |
 |---|---|---|
-| 1 | The line, refused three ways: Cancel, no answer, three wrong passwords | nothing ran, tools and list unchanged |
-| 2 | The line with the password, then a hard reset while `update` has its journal open and no record yet (the cut watcher's idea, `os/ci/owner_vm.py:1841`) | R29 starts, nothing staged; the next run of the line stops once with "the last update did not finish" |
-| 3 | The line again, whole | one window, `PASS install`, `check`, `update`, `export`; no terminal was looked for; `sudo -n true` refuses afterwards; not restarted |
-| 4 | The restart command as `ares` from his session | no window; the guard saved; Windows still first |
-| 5 | First start of R30, nobody types | `last.txt` carries this boot's id, `PASS check` and "confirmed after the restart"; the journal is closed; no `sudo` in the log; `ares` cannot start the unit or write the file |
-| 6 | One more start | the unit is skipped, `last.txt` unchanged |
-| 7 | `previous` at the console; on R29 `check-routine` in the window; `forward`; R30 again | "Return … confirmed" on R29 by the window; "Forward … confirmed" on R30 by itself |
-| 8 | If call 1 is yes: the starts of stages 5 and 7 use the BootNext that Linux wrote | the harness writes none there, accepts only the tools' value, sees it used up; the closing Windows starts are unattended as today |
+| 1 | The line, refused three ways: Cancel, no answer, three wrong passwords | nothing ran; tools and list unchanged; no public files |
+| 2 | The line with the password, then a hard reset while `update` has its journal open (the cut watcher's idea, `os/ci/owner_vm.py:1841`) | `outcome.json` is `open`; R29 starts, nothing staged; the reader says "did not finish" without root; the line again stops at `update` with Help's message and nothing staged |
+| 3 | `update-again-routine`, its caller killed during staging | one window; the output file is complete; expected: the update finishes and waits. If it stops cleanly instead, section 7's row changes before the pin and the line runs again |
+| 4 | The restart as `ares` from his session, first with a blocking inhibitor, then without | refused in words and still staged; then no window, the world saved, "Finalized deployment" and "Cleanup complete" in the log, Windows still first |
+| 5 | First start of R30, nobody types | `confirmed` and health `pass` with one change id and R30's digest; journal closed; the reader says confirmed; no `sudo` in the log; `ares` can neither start the unit nor write, replace or rename the files; no SELinux refusal |
+| 6 | One more start | "nothing due" in the log; both files unchanged |
+| 7 | `previous` at the console; on R29 `check-routine` in the window | "Return … confirmed"; `outcome.json` names R29 |
+| 8 | `forward`; the harness writes ostree's failure marker before the restart; R30 starts; one more start | first start: the unit failed, the check STOPs, health `stop`, the journal open with the error. Second start: `confirmed-with-finish-error`, health `pass`, and the reader does not say confirmed |
 
-On the laptop, R30's update is the first real use. Lenovo's BootNext, the length of the download and the window above his real game are seen only there.
-
-## JUDGMENT-CALLs for the owner
-
-**1. No F12 at the restart of an update?**
-- **A (recommended):** AresOS tells the laptop once per update "start AresOS next time". After that one start Windows is the default again. If your Lenovo ignores it, Windows appears and you press F12 as today; nothing is lost. If you say "later" and shut down, the next power-on goes to AresOS once.
-- **B:** keep pressing F12 and choosing Bazzite.
-- It is a small change to the laptop's boot settings, made each time inside the window you approve. It has never been tried on your laptop, only in the test machine.
-
-**2. Restart: ask first, or go by itself?**
-- **A (recommended):** Claude asks "Restart now?" when the update is ready, which can be well after your go. If you said "and restart when it's ready" with your go, it does not ask again.
-- **B:** always restart by itself when ready. Fewer words, but it can close what you are doing.
-
-**3. The line in the window.**
-- **A (recommended):** `AresOS owner tools 1a2b3c4d: update to AresOS 30`
-- **B:** `AresOS owner tools 1a2b3c4d: install these tools, then update AresOS`
-- Your rule stays the same: compare the 8 characters with your phone. A change after the test run costs a new test run, so please say now.
+The marker in stage 8 is made by the harness, so it proves the tools' reaction, not a real failed finish. On the laptop, R30's update is the first real use.
 
 ## Build steps
 
-Each is sized for one fresh agent (about 250k tokens). Steps 1, 3, 4 and 5 live on R30's release branch. The payload's fingerprint is pinned in `docs/OWNER-TOOLS.md`, and `main`'s copy is what he sees on his phone, so it must not change before R30 is announced. Step 2 merges to `main` before R30's cut.
+Each is one fresh agent (about 250k tokens). `docs/OWNER-TOOLS.md` on `main` is what he sees on his phone, and tests tie it to the payload (`os/tests/test_owner_equality.py:244`). So every change of the tools lives on R30's release branch until the announcement. Until that branch exists, steps 2 to 5 stack on `pkg/370-tools` and merge into it. Each of them ends with the payload and pins regenerated and its test modules green. The fingerprint is final only at the cut. A changed file that a rehearsal has bound goes through `rebind.py pending`, as for every `os/` change.
 
-| Step | What | Needs |
-|---|---|---|
-| 0 | The lead: move R29's row in `docs/INSTALL-STATUS.md` to "on the laptop". While a row says "VM REHEARSAL PASSED; NOT ON THE LAPTOP", a test refuses waiting tools and guide changes (`os/tests/test_checkout_sources.py:26`). Put the three calls to the owner | — |
-| 1 | Tools version 8: D19 and `cd /` from 43; `update-routine` and `check-routine` in `bootstrap.py`; `commands.json`; payload, pins and waiting list; the line's tests | 0, call 3 |
-| 2 | The image's unit and script, enabled in `os/build.sh`; image checks, release-diff reasons, tests; one throwaway build | — |
-| 3 | Guides: one new first box in step 8 of `docs/INSTALL.md` (go, window, question, result), the old boxes kept as the emergency way; the cards in `docs/EMERGENCY.md`; the terminal and R28 save reminders that no longer apply; `docs/INSTALL-STATUS.md`; their tests | 1, 2 |
-| 4 | `start-once`: the word, its tests, the last line of `update-routine`, the warning in `check`, the model's row, the harness rule for a BootNext that Linux wrote | call 1 is yes; 1 |
-| 5 | R30's rehearsal walk with the stages above, its host walk and receipts | 1 to 4 |
-| then | R30 as R29 went: cut, private upload, the payload with R30's digest, checks and full model on one head, the rehearsal, final review, pin, announcement | |
+| Step | Branch | What and files | Must prove | Needs |
+|---|---|---|---|---|
+| 0 | main | The lead: merge PR 200 (R29 is on the laptop). Until then a test refuses waiting tools and guide changes (`os/tests/test_checkout_sources.py:26`) | — | — |
+| 1 | **main, before the cut** | The one-shot: unit, `/usr/libexec/aresos-after-update`, `os/build.sh`, `os/ci/image-checks.sh`, reasons in `os/ci/release_diff.py`, its tests. Interfaces as fixed here: folder, fields, `check after-start`, exit 75 | due table, reply table, cuts; a throwaway build | — |
+| 2 | release | The record of a change: `save`, `publish`, `archive`, `intend`, the order in `title`, the "Last change" line in `owner.py`; version 8 in `history.json`; compatibility tests | F1: every closing path, every cut, old journals; the full model with unchanged counts | 0 |
+| 3 | release | The two gates: `update again` and the finish error in `owner.py`; the model's new yes/no; the table test | F2 and F6; the full model within its time | 2 |
+| 4 | release | Entry and check: the early entry check, `check after-start`, exit 75, D19, the typing line, `cd /` in `at` | F3 and the tools side of F4: nothing settled or switched | 3 |
+| 5 | release | The lines: `update-routine`, `update-again-routine`, `check-routine` in `bootstrap.py`; `commands.json`; `result.py` | exact lines and labels, stops at each word, the reader's table; the folder and field names equal step 1's | 1, 4 |
+| 6 | release | Guides: one new first box in step 8 of `docs/INSTALL.md`, the old boxes kept as the emergency way; the cards in `docs/EMERGENCY.md`; reminders that no longer apply; `docs/INSTALL-STATUS.md`; tests for the phone item and its closing rule | every quoted line equals the generated one | 5 |
+| 7 | release | R30's rehearsal walk with the stages above, its host walk and receipts (`os/ci/`) | host walk green; then the rehearsal | 1, 5, 6 |
+| then | release | R30 as R29 went: cut, private upload, the payload with R30's digest, checks and full model on one head, the rehearsal, final review, pin, announcement | | 7 |
 
-**Order:** 2 first, since it can merge now and is useful from any route. Then 1, 3, 4, 5 on the release branch. Package 43's remainder follows R30.
+**Order:** 1 and 2 can run side by side. 3, 4 and 5 follow one after the other, because they change the same file and payload. The owner is shown the window's line before the rehearsal (he is not asked).
 
-**Review:** updates and boot are the high-stakes kind: several finders across both model families, and a refuter per blocking finding, for steps 1, 2 and 4 together. Step 3 gets one fresh reviewer. Step 5 gets one, with the rehearsal as its evidence.
+**Review:** steps 1 to 5 are the high-stakes kind, each reviewed alone: finders from both model families and a refuter per blocking finding. Then one read of steps 1 to 5 together, for the interfaces. Step 6 gets one fresh reviewer, step 7 one, with the rehearsal as its evidence.
+
+**If R30 must be cut sooner:** step 1 can wait for R31. The price is one `check-routine` window after the restart. Steps 2 to 5 belong together.
 
 ## Known limits, with their harm
 
-1. **The window cannot prove the command behind it.** Unchanged and accepted in 22d. One password now covers more words, but a tricked Claude could already do anything with it.
-2. **An expired registry token shows only after the password.** Harm: new tools, no update, one console visit and a second password. Claude asks for the token's expiry date before the go.
-3. **The result waits until a Claude session reads it.** Harm: a STOP after the restart can go unnoticed for a while; the laptop still runs. A message on the desktop is a later piece.
-4. **No automatic check on R29** after a failed update or a return. Harm: one more window, only then.
-5. **A hard-killed staging in the same boot** is continued at the console or with Help, not by the line. Harm: rare, one typed command.
-6. **The console keyboard is no longer typed after each update.** Harm: a fault that `check` cannot see would show only when the console is needed. The rehearsal types on the same image's console, and F12 → Windows stays.
-7. **A stick plugged in between Claude's look and the restart.** Harm: at most the firmware lists it once more.
+1. **The window cannot prove the command behind it.** Accepted in 22d. Git replacement refs and an oversized tools folder belong here too: both need a hostile program that already runs as the owner.
+2. **An expired registry token** shows only after the password. Harm: a console visit, a new token and several passwords. Claude asks for its expiry date before the go.
+3. **The result waits until a Claude session reads it.** Harm: none silent, because the phone item stays until then.
+4. **No automatic check on R29** after a failed update or a return. The reader needs no password there; a full check costs one window.
+5. **Accepted by the lead:** an owner command started at an open root console while the restart question waits (needs a second person or his own hands; no shutdown inhibitor is built). The removal Claude announced is not compared again under the staging lock (only another approved change could alter it, and the tools print the real one). No automatic cleanup when saving the title fails after staging (the STOP blocks the restart question, and he knows what a shutdown does).
+6. **A hard-killed staging in the same start** is continued at the console or with Help, not by the line.
+7. **A finish error is missed** if R30's first start is cut before any check ran, since ostree deletes its marker at once. `finish` then still says that the old boot's log shows no clean end, and the reader prints that. Harm: leftover files in `/boot`.
+8. **The console keyboard is no longer typed after each update.** A fault that `check` cannot see would show only when the console is needed. The rehearsal types on the same image's console.
+9. **A go in the first minutes after a start** can meet the one-shot's lock and stop. Harm: a second password. Claude waits for the one-shot first.
 
 ## Open points for the lead
 
-1. **SELinux and a root service.** That `rpm-ostree`, `bootc`, `dumpkeys` and `sfdisk` answer a system service as they answer `sudo` follows from reading, not from a run. The throwaway build or the VM must show it before step 5 relies on it.
-2. **The Lenovo and BootNext** (section 4): only the laptop can tell.
-3. **Claude's session and polkit.** Restart without a password holds for an active local session. Whether a Claude started through phone Remote Control, or while the text console is in front, counts as one is not shown by the repository. The fallback is the menu's restart.
-4. **What `ares` can read without root** about the deployments (for a quick look before `last.txt`) was not tried.
-5. **How long the line takes on the laptop** is unknown; the tools allow 30 minutes each for verifying and staging (`owner.py:82`).
-6. **R29's state on the laptop** comes from the lead's brief for this design; `STATE.md` and `docs/INSTALL-STATUS.md` on main still say R28.
-7. **Who reviews this design.** It changes the approved update route and adds a root service. The owner's rule sends a changed system design to a council; the lead decides whether the usual pair (one Claude and one Codex review) is enough here.
+1. **F6 needed an addition.** The verdict's gate asks only about the current start. ostree deletes the marker, so one restart later the same change would have become `confirmed`. Section 4 keeps the error in the journal and closes with a status of its own. Please confirm `confirmed-with-finish-error`; the alternative is that Help must close it by a word, which is a new word and a possible dead end.
+2. **Smaller readings of the verdict.** F2 decides by id instead of "latest" by time: same results, no trust in the clock. F4 needs a fixed argument, because only the tools can look under their own lock: `check after-start`, with exit status 75 for a busy lock. F5: `STARTING` counts only once it has settled, or a desktop that crashes a minute later would pass; `RECOVERY` is healthy only with the reason `quit`.
+3. **SELinux and a root service.** That `rpm-ostree`, `bootc`, `dumpkeys` and `systemctl` answer a system service as they answer `sudo` follows from reading, not from a run. Step 1's build runs no owner tools, so stage 5 of the rehearsal is the first proof unless the lead adds a short VM probe after step 4.
+4. **Claude's session and polkit.** Restart without a password holds for an active local session. Whether a Claude started from the phone counts as one is not shown. The fallback is the menu's restart.
+5. **Unknown until it is tried:** whether a killed caller really leaves the update running (read from code; rehearsal stage 3 decides it), and how long the line takes on the laptop (the tools allow 30 minutes each for verifying and staging, `:82`).
