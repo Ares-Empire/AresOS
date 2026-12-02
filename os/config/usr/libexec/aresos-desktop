@@ -2448,14 +2448,18 @@ class Supervisor:
     def end_wait(self):
         """A stop while the start still waits for the internet (package 371) ends that start: nothing runs yet, and the
         answer "Nothing to stop" must still be true when the wait would have ended. SIGTERM ends the script with its
-        wait; a Prism that it became at this very moment ends by it as well. Its end then says nothing any more."""
+        wait; a Prism that it became at this very moment ends by it as well. Its end then says nothing any more. A launch
+        that a game already took (a Prism that was open started it meanwhile) is no wait any more."""
         launch = self.launch
-        if launch is None or not launch.waiting or launch.prism_exit is not None:
+        if launch is None or not launch.waiting or launch.accepted or launch.prism_exit is not None:
             return
         LOG.info('launch %s: ended while it waited for the internet', launch.id)
         self.runner.end_prism(launch.prism)
         self.launch = None
-        self.save_runtime()
+        try:
+            self.save_runtime()
+        except OSError as error:  # the stop or the retry goes on
+            LOG.error('the ended launch could not be taken out of the runtime file: %s', error)
 
     def on_prism_exit(self, code):
         launch = self.launch

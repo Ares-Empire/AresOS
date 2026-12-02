@@ -436,6 +436,34 @@ class StopDuringTheWaitTest(guardian.SessionBase):
         self.assertNotEqual(sup.launch.id, launch.id)
         self.assertTrue(sup.launch.waiting)
 
+    def test_a_game_that_took_the_launch_during_the_wait_is_no_wait_any_more(self):
+        # A Prism that was open already: he pressed Launch there while the script waited.
+        sup, launch = self.waiting()
+        ok, reply = sup.on_jvm_start(self.jvm_request())
+        self.assertTrue(ok, reply)
+        self.runner.lock_held = True
+        sup.retry()
+        self.assertEqual(self.runner.prisms_ended, [])
+        self.assertIs(sup.launch, launch)
+        self.assertEqual(json.loads(pathlib.Path(self.paths.runtime_file).read_text())['launch'], launch.id)
+
+    def test_a_start_whose_script_has_ended_is_not_ended_again(self):
+        sup, launch = self.waiting()
+        sup.on_prism_exit(127)
+        self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'prism_failed'))
+        self.stop(sup)
+        self.assertEqual(self.runner.prisms_ended, [])
+        self.assertIs(sup.launch, launch)
+
+    def test_a_full_disk_does_not_stop_the_stop(self):
+        sup, launch = self.waiting()
+        with mock.patch.object(sup, 'write_runtime', side_effect=OSError(28, 'No space left on device')), \
+                mock.patch.object(desktop.LOG, 'error') as logged:
+            self.stopped(sup)
+            sup.tick()
+        self.assertEqual((self.runner.prisms_ended, sup.launch, sup.stop), ([launch.prism], None, None))
+        logged.assert_called_once()
+
     def test_a_logout_ends_the_session_and_no_game_starts_after_the_wait(self):
         sup, _ = self.waiting()
         replies = self.stop(sup, 'logout')

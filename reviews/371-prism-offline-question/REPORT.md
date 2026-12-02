@@ -82,7 +82,7 @@ Before the change, at the brief's commit, the first five passed too.
 | `test_everyday_account` | 37 OK |
 | `test_checkout_sources` | 10 OK |
 | `test_guardian_vm` | 21 OK (20 before) |
-| `test_aresos_prism_start` (new) | 19 OK, in 13 s |
+| `test_aresos_prism_start` (new) | 22 OK, in 13 s |
 | `test_aresos_guardian` | 110 OK |
 | `test_aresos_cover`, `test_aresos_shell_guardian`, `test_r29_image`, `test_release28`, `test_release29`, `test_shell_assertions`, `test_control_image`, `test_control_vm` | 12, 30, 10, 94, 46, 10, 49, 110 OK |
 
@@ -164,6 +164,14 @@ Finding 4 is the limit above. Finding 2 was right: before this package a `stop` 
 unanswered, and now the home would have started by itself 10 s later. So a `stop`, a `logout` and a shutdown during the wait
 end it (`end_wait`, with one new field on the launch, `waiting`), and a `retry` replaces it (finding 5). Six mutations of
 these lines, six caught; `test_a_stop_during_the_wait_for_the_internet_ends_the_start` runs it with real processes.
+
+**The second fix check** of `a2f660d3` (the same model, fresh: `REVIEW-3.md`) found two mistakes in those new lines, both fixed
+with a test:
+- a `retry` could end a start that a Prism which was open already had taken over meanwhile (`launch.accepted`);
+- a runtime file that cannot be written (a full disk) could end the supervisor in the middle of a `stop`.
+
+Accepted from it: a `logout` that is refused at its very last look, because an app has just opened, has already ended the
+wait. The session goes on with the *quit* window, and `retry` starts the home.
 
 **One more known limit** (the OS lead): where NetworkManager never says `full` although the internet works, for example
 behind a filter that blocks its test address, every start waits 10 s and then starts offline. On this laptop it says
