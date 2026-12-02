@@ -152,3 +152,10 @@ pushed against the top maximizes. The left, right and bottom edges still give ha
 
 - For the lead: is the labwc patch worth a package now, or after the owner has used the new settings for a while?
 - For the owner: did you click the Terminal's bar just before you grabbed it?
+
+## Hosted runs and merging main (by the lead)
+
+- `46979187909` (`checks_only`) on `37bf062c`, before the fix round: success.
+- `46992197540` (`checks_only`) on `ea040299`, the reviewed code: its result is in the pull request.
+- Main was merged afterwards. Only the notes in `os/manifest/ci/16/pending-rebind.json` conflicted, and both sides' notes are
+  kept. Each listed hash matches the checkout, and `test_checkout_sources` and `test_aresos_labwc_rc` pass.
