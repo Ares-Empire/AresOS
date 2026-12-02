@@ -10,8 +10,9 @@ just before.
 - `os/config/usr/share/aresos/labwc/rc.xml`:
   - `doubleClickTime` is 350 ms (labwc's default is 500). A press 350 ms or more after a click now drags the window.
   - The outer snapping range is 2 px (default 10). A title bar that touches the top of the screen can now be moved sideways.
-- `os/ci/image-checks.sh` and `os/tests/test_aresos_labwc_rc.py` pin both settings. The binding table's pending list has the
-  new `rc.xml` and `image-checks.sh`.
+- `os/ci/image-checks.sh` and `os/tests/test_aresos_labwc_rc.py` check both settings. The image copies the checkout's `rc.xml`
+  byte for byte. The active binding table covers `rc.xml`, whose current hash is in the pending list. `image-checks.sh` is
+  outside the active binding table.
 - `os/tests/indicator-harness/run.sh drag` is the new test (`title_drag.py`). It starts the real Terminal (foot with the argv
   of `terminal.json`, app id `aresos.terminal`, which the `foot` window rule doesn't match) above a stand-in home. The other
   windows are the test client with the same app id. It records the window's state and rectangle after every event.
@@ -37,6 +38,8 @@ rectangle. Times are from the first press to the second.
 | 5. From there to the middle of the screen | floating, moves | the same |
 | 6. A maximized window dragged 15 px / 25, 100, 160 px | stays / comes loose | the same |
 | 7. Where a window opens that no rule names | centred, a second one a step lower. The Terminal's bar is at y 280 to 320. Only a window as big as the screen touches the top (y 2 to 42) | the same |
+| Drop 5 px inside the monitor seam | preview, then tiles | the same |
+| Drop 5 px inside an outer side edge | preview, then tiles | no preview, stays floating |
 
 So cases 1 to 4 maximize by accident, and 5 to 7 don't. The top edge can't be what happened to the Terminal where it opens.
 
@@ -45,22 +48,62 @@ pushed against the top maximizes. The left, right and bottom edges still give ha
 
 ## What it costs
 
-- A double-click slower than 350 ms from press to press no longer maximizes. Nothing else happens then, and the maximize
-  button and the drag to the top still work.
-- A drag snaps at the left, right and bottom only when the pointer is pushed against the edge. 10 px away was enough before.
-  labwc has one range for all outer edges. The edge between two screens keeps its 10 px.
+- A deliberate touchpad double-tap 350 to 499 ms apart now leaves the window floating. The maximize button and drag to the
+  top still work. A click followed by a press to drag within 350 ms can still maximize on the second press (373b).
+- On a touchpad, lifting with the pointer 5 px short of an outer side can leave the window floating without a preview.
+  Labwc uses the 2 px range for both preview and drop at all outer edges. The edge between two screens keeps its 10 px range.
 
 ## Verified
 
 - `LABWC_IMAGE=localhost/aresos-labwc:321c HARNESS_IMAGE_TAG=373 os/tests/indicator-harness/run.sh image`: built. The
   harness's labwc matches `os/labwc/labwc.lock.json`.
-- `run.sh drag` on today's `rc.xml`: 14 checks fail, all in cases c and 1 to 4. The two full runs of these cases gave the same
-  verdicts. With the fix: 38 PASS lines, exit 0.
+- The original `run.sh drag` checks gave 14 expected failures on the old `rc.xml` and 38 passes with the fix. Fix round 1
+  replaces the saved drag logs with the expanded runs below.
 - `run.sh frame` with the fix: all 8 groups pass, exit 0 (`evidence/fixed/frame-results.txt`).
 - `python3 -B -m unittest discover -s os/tests -p <module>`, one at a time: `test_aresos_labwc_rc.py` 3 OK,
   `test_everyday_account.py` 37 OK, `test_aresos_shell_guardian.py` 30 OK, `test_release29.py` 46 OK,
   `test_checkout_sources.py` 10 OK. From `test_aresos_desktop.py` 16 tests OK, among them those that read `rc.xml`.
 - The `rc.xml` assertions of `image-checks.sh`, run against the checkout's file: pass.
+
+## Fix round 1
+
+- The XML tests reject mixed-case duplicate sections and comments inside the two settings' value nodes. The drag harness
+  checks the full translated rectangle and labels 250 ms click-then-drag gestures as known gaps. It checks both the preview
+  and drop geometry 5 px inside the monitor seam and 5 px inside an outer side. Each drag run records the staged `rc.xml`
+  digest and foot RPM version in `versions.txt`.
+- The first harness run sampled the seam before labwc drew the preview. The final runs hold the pointer past the 500 ms
+  preview delay before releasing. [Labwc 0.9.6 defaults](https://github.com/labwc/labwc/blob/0.9.6/src/config/rcxml.c#L1423-L1428)
+- `python3 -B -m unittest discover -s os/tests -p test_aresos_labwc_rc.py -v` printed `Ran 5 tests in 0.007s` and `OK`.
+  `test_rejects_comments_inside_values` and `test_rejects_later_case_insensitive_sections` both printed `ok` after checking
+  that malformed copies raise the expected assertion.
+- `python3 -B -m unittest discover -s os/tests -p test_checkout_sources.py -k test_every_active_source_binding_replays_checkout_including_crlf -v`
+  printed `Ran 1 test in 0.687s` and `OK`. The pending `rc.xml` digest still matches the checkout.
+- `LABWC_IMAGE=localhost/aresos-labwc:321c HARNESS_IMAGE_TAG=373-fix-1 os/tests/indicator-harness/run.sh image`
+  printed `Successfully tagged localhost/aresos-indicator-harness:373-fix-1`. Build and replay verified that labwc's loaded
+  SHA-256 `52cd76e644e8cec4922959648e4096e5fbcc4643b0d8db8d8fa335cee709a402` matches the lock.
+- With that image tag, `os/tests/indicator-harness/run.sh drag .work/373-fix-1/verified/fixed` gave 40 passes.
+  The same harness, staged under `.work/373-fix-1/old/` with `rc.xml` from `17d7e1c5`, ran `drag .work/373-fix-1/verified/today`
+  and gave 25 passes and 15 expected failures. Ten were second presses, four were top-edge releases, and the new outer drop
+  failed because it showed the preview and tiled. Both runs printed `foot-1.27.0-1.fc44.x86_64` and passed all 25 isolation checks.
+
+  ```text
+  indicator harness: evidence in .work/373-fix-1/verified/fixed, exit 0
+  PASS 4 drop 5 px inside the monitor seam shows a preview and tiles
+  PASS 4 drop 5 px inside the outer left edge shows no preview and stays floating
+  indicator harness: evidence in .work/373-fix-1/verified/today, exit 1
+  PASS 4 drop 5 px inside the monitor seam shows a preview and tiles
+  FAIL 4 drop 5 px inside the outer left edge shows no preview and stays floating
+  ```
+
+- The scratch harness ran `drag .work/373-fix-1/verified/narrow-seam` with `<range inner="2" outer="2" />`. It gave 39
+  passes and `FAIL 4 drop 5 px inside the monitor seam shows a preview and tiles`, exit 1. The seam drop stayed floating
+  with no preview.
+- An in-memory change to the recorded rectangle printed `Translated drag rectangle accepted; a 1 px resize at the same top-left rejected.`
+- `bash -n os/tests/indicator-harness/in-container.sh`, Python AST parsing of `title_drag.py`, and `git diff --check` all exited 0.
+- The build's lowest sampled available memory was `4497 MiB`. Each replay ran in its own rootless container, one at a time.
+  `podman image rm --no-prune` removed only the two `373-fix-1` images. The container inventory matched its starting snapshot.
+  `find .work -type f -size +500M` returned no files.
+- Frame mode's inputs and assertions were untouched in this round. Its saved eight-group result is from the original run.
 
 ## Not verified
 
@@ -91,6 +134,9 @@ pushed against the top maximizes. The left, right and bottom edges still give ha
      The frame mode was not run on it.
    - **What it costs:** a third locked patch, a new labwc build with new pins in `labwc.lock.json`, and a fresh review of code
      every click goes through. Maximizing by double-click then happens when the button comes up, not when it goes down.
+   - **Before adopting it:** associate the pending action with the original mouse button and a lifetime-tracked target.
+     Motion past the limit must cancel the action even when there is no drag binding. Only run a still-pending action when
+     its own button is released, so releasing another button cannot clear or fire it.
    - **Upstream:** their current code has the same check as 0.9.6. They fixed a related case (labwc issue 1657, the first
      click inside the app). A maintainer there lowers `doubleClickTime` to 200 and says a better solution would be ideal.
      Issue 2687 (a click that slips becomes a drag) is open, with a 1 px snapping range suggested as the way around it.

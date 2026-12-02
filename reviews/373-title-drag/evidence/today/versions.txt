@@ -1,4 +1,4 @@
-a85eca5cfb5c248a2871900c04098d207efd8b1dbc11bf18cc67c88cc4ad794e
+bfe7f748d50b6b95b85472e016d670aa4e0743e2db17c14869c37c6284ec84a3
 labwc-0.9.6-1.fc44.aresos2.x86_64
 wlroots0.19-0.19.3-1.fc44.x86_64
 gtk4-4.22.5-2.fc44.x86_64
@@ -14,5 +14,7 @@ ee6257dbbeff0bf07e9205cf02a2cb4e1da9568e8d6c6f16c1c15e57c243055c  /opt/harness/r
 1572a902087e504384d96b6f9b1a8a4c1a316c57c0312953d86a7001ceabb69e  /usr/libexec/aresos-settings
 db9cbd091617048a145d249daa2b815fe7083be6ab66ac26626e21a4e01c3e82  /usr/share/fonts/aresos/Jersey10-Regular.ttf
 Jersey10-Regular.ttf: "Jersey 10" "Regular"
+foot-1.27.0-1.fc44.x86_64
+30b71a81ecccebb5fed996437cf9d614bb4498a94790616b53e52137b5bf35b1  /harness/rc.xml
 HARNESS_LABWC /usr/bin/labnag loaded_sha256 5538d4c5a6989c2c4ec826c76c1e7901ea0b4fc8f4bcc5e7e76472480d7bff49 matches the lock
 HARNESS_LABWC /usr/bin/labwc loaded_sha256 52cd76e644e8cec4922959648e4096e5fbcc4643b0d8db8d8fa335cee709a402 matches the lock
