@@ -110,3 +110,18 @@ PYTHONPATH=os/tests python3 .work/fixes-368b/old-script-tests.py \
 `PYTHONPATH=os/tests python3 .work/fixes-368b/old-workflow-test.py WorkflowShapeTest.test_the_new_mode_runs_its_own_job_in_its_own_queue`
 loaded the unmodified workflow from the same commit, found `os-image-R` where `os-package-store-R` was expected, and
 exited 1 with `Ran 1 test in 0.022s` and `FAILED (failures=1)`.
+
+## The first fill (2026-12-03, dispatched and checked by the lead)
+
+Run `46995015365` on the reviewed commit `3291567b`: success in about four minutes.
+
+- `PACKAGE_STORE_SOURCE`: 13 files from `fedora`, 17 from `updates`, the two Java files from `archive`, none from testing.
+- `LOCKED_RPMS_CHECKED 32 files, all signed by 36f612dcf27f7d1a48a835e4dbfcf71c6d9f90a6`
+- `PACKAGE_STORE_BUILT` and `PACKAGE_STORE_PUSHED` name the same digest:
+  `ghcr.io/ares-empire/aresos@sha256:25773011c89dfdef95749f830674c7576765d49a6491623d97eba54b33e0519f`
+  (tag `lock-62f7d0f57b88-46995015365-1`).
+- The script found the package private before and after the push. An anonymous token request afterwards answered
+  `UNAUTHORIZED`.
+- 108 GB were free after "Make room".
+
+**Step 2 pins this digest in `os/Containerfile`.**
