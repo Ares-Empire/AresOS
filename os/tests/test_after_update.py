@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import select
+import shutil
 import signal
 import stat
 import struct
@@ -27,7 +28,7 @@ sys.path[:0] = [str(ROOT / path) for path in ('os/tests', 'os/ci', 'os/ci/overla
 import after_update_probe as probe
 import audit
 import checks
-import owner
+import owner as owner_module
 import release_diff as rd
 
 R29, R30 = ('sha256:' + pair * 32 for pair in ('29', '30'))
@@ -1001,8 +1002,8 @@ class ImageTest(unittest.TestCase):
         self.assertEqual((program.BOOTED, program.DEPLOYMENTS), ('/run/ostree-booted', '/sysroot/ostree/deploy/default/deploy'))
         self.assertEqual(program.BOOT_ID, '/proc/sys/kernel/random/boot_id')
         # The journal is the tools' own.
-        self.assertEqual(program.HOME, str(owner.HOME))
-        self.assertEqual(program.JOURNAL, f'{owner.HOME}/records/{owner.OUTCOME}.json')
+        self.assertEqual(program.HOME, str(owner_module.HOME))
+        self.assertEqual(program.JOURNAL, f'{owner_module.HOME}/records/{owner_module.OUTCOME}.json')
 
     def block(self, name):
         return (ROOT / 'os/ci/image-checks.sh').read_text().split(f"<<'{name}'\n", 1)[1].split(f'\n{name}', 1)[0]
@@ -1099,11 +1100,14 @@ class ProbeTest(unittest.TestCase):
             dict(path='/dev/vda1', type='part', mountpoints=['/boot/efi']),
             dict(path='/dev/vda3', type='part', mountpoints=['/var', '/sysroot', '/etc'])])])
 
-    def asked(self, **answers):
+    ENTRY = 'title AresOS\noptions root=UUID=x ostree=/ostree/boot.1/0 rw\n'
+
+    def asked(self, entries=(ENTRY, ENTRY), **answers):
         """main() in the transient service; answers replace a command's (exit status, stdout, stderr)."""
         calls, output = [], io.StringIO()
         good = {'rpm-ostree': (0, '{}', ''), 'bootc': (0, '{}', ''), 'dumpkeys': (0, 'keycode 21 = +z', ''),
-                'efibootmgr': (0, 'BootCurrent: 0001', ''), 'lsblk': (0, json.dumps(self.DISKS), ''), 'sfdisk': (0, '{}', '')}
+                'efibootmgr': (0, 'BootCurrent: 0001', ''), 'lsblk': (0, json.dumps(self.DISKS), ''),
+                'sfdisk': (0, '{}', ''), 'findmnt': (0, '{}', ''), 'busctl': (0, '{}', ''), 'pgrep': (0, '4711', '')}
         good.update({name.replace('_', '-'): answer for name, answer in answers.items()})
 
         def run(argv, **options):
@@ -1119,8 +1123,16 @@ class ProbeTest(unittest.TestCase):
             'ticks = iter(range(0, 1000, 10))\n'
             'time = type("Clock", (), dict(monotonic=lambda: next(ticks), sleep=lambda seconds: None))\n')
         files = {probe.PROGRAM: source, '/sys/fs/selinux/enforce': '1', '/proc/self/attr/current': 'a:b:c:s0\0'}
-        with mock.patch.object(probe.subprocess, 'run', run), contextlib.redirect_stdout(output), \
-                mock.patch.object(probe.pathlib.Path, 'read_text', lambda path: files[str(path)]):
+        real = pathlib.Path.read_text
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(probe.subprocess, 'run', run), \
+                mock.patch.object(probe, 'SYSROOT', pathlib.Path(folder)), \
+                mock.patch.object(probe, 'ENTRIES', pathlib.Path(folder) / 'entries'), \
+                mock.patch.object(probe.pathlib.Path, 'read_text', lambda path: files.get(str(path)) or real(path)), \
+                contextlib.redirect_stdout(output):
+            (probe.SYSROOT / 'ostree/boot.1/0').mkdir(parents=True)
+            probe.ENTRIES.mkdir()
+            for number, text in enumerate(entries):
+                (probe.ENTRIES / f'ostree-{number}.conf').write_text(text)
             probe.main()
         self.calls = calls
         found = json.loads(output.getvalue())
@@ -1129,14 +1141,24 @@ class ProbeTest(unittest.TestCase):
 
     def test_every_command_of_the_check_is_asked_with_the_programs_environment(self):
         self.assertEqual(self.asked(), {})
-        self.assertEqual([argv[0] for argv, _ in self.calls],
-                         ['rpm-ostree', 'bootc', 'dumpkeys', 'efibootmgr', 'lsblk', 'sfdisk'])
+        self.assertEqual([argv[0] for argv, _ in self.calls], [
+            'rpm-ostree', 'bootc', 'dumpkeys', 'efibootmgr', 'lsblk', 'findmnt', 'findmnt', 'findmnt', 'busctl', 'pgrep',
+            'sfdisk'])
         self.assertEqual(self.calls[-1][0], ('sfdisk', '--json', '/dev/vda'))
         for _, options in self.calls:
             self.assertEqual((options['env'], options['cwd'], options['stdin']), (load().AS_ROOT['env'], '/', -3))
         owner = (ROOT / 'os/owner-tools/owner.py').read_text()
-        for argv, _ in self.calls[:4]:
+        for argv in (*[argv for argv, _ in self.calls[:4]], self.calls[9][0]):
             self.assertIn(', '.join(repr(word) for word in argv), owner)
+        # These two are called with variables or over several lines: the tools' own code gives the words.
+        host = mock.Mock()
+        host.json.return_value = dict(filesystems=[dict(source='/dev/vda1', target='/boot', fstype='ext4')])
+        owner_module.mount_record(host, '--mountpoint', '/boot')
+        self.assertEqual(host.json.call_args.args, self.calls[6][0])
+        names = ('VConsoleKeymap', 'VConsoleKeymapToggle', 'X11Layout', 'X11Model', 'X11Variant', 'X11Options')
+        host.json.return_value = dict(data=[{name: dict(data='') for name in names}])
+        owner_module.Tools.keyboard(types.SimpleNamespace(host=host))
+        self.assertEqual(host.json.call_args.args, self.calls[8][0])
 
     def test_the_refused_command_is_named(self):
         for answers, name, reason in (
@@ -1147,6 +1169,11 @@ class ProbeTest(unittest.TestCase):
                 (dict(sfdisk=(1, '', 'cannot open')), 'sfdisk --json /dev/vda', 'cannot open'),
                 (dict(sfdisk=FileNotFoundError(2, 'gone')), 'sfdisk --json /dev/vda', 'gone'),
                 (dict(lsblk=(0, '{"blockdevices": []}', '')), 'sfdisk --json', 'no single system disk'),
+                (dict(busctl=(0, 'a{sv} 1', '')), ' '.join(probe.COMMANDS[8]), 'not JSON'),
+                (dict(pgrep=(1, '', '')), 'pgrep -u ares -x labwc', 'exit status 1'),
+                (dict(entries=()), 'the boot entries', 'there are none'),
+                (dict(entries=(self.ENTRY, 'options quiet')), 'the boot entries', 'ostree-1.conf: '),
+                (dict(entries=(self.ENTRY.replace('boot.1', 'boot.0'),)), 'the boot entries', 'No such file'),
                 (dict(desktop='no-answer'), 'aresos-desktop status as ares', 'no-answer'),
                 (dict(guardian='not-active'), 'systemctl show aresos-guardian.service', 'not-active')):
             with self.subTest(name=name):
@@ -1160,16 +1187,21 @@ class ProbeTest(unittest.TestCase):
                                                      ('Description', 'Documentation', 'ExecStart', 'WantedBy')])
         self.assertIn('--property=DefaultDependencies=no', probe.settings(UNIT_PATH))
 
-    def check(self, rows, enforcing='1', said='nothing due: no change was ever recorded\n', status='0'):
+    def check(self, rows, enforcing='1', said='nothing due: no change was ever recorded\n', status='0', target='4'):
         commands = []
 
         def command(*args, timeout=30):
             commands.append(args)
-            return {'systemctl': f'Result=success\nExecMainStatus={status}\nExecMainExitTimestampMonotonic=5\n',
+            if args[:3] == ('systemctl', 'show', 'graphical.target'):
+                return f'ActiveEnterTimestampMonotonic={target}\n'
+            return {'systemctl': f'Result=success\nExecMainStatus={status}\nExecMainStartTimestampMonotonic=4\n'
+                                 'ExecMainExitTimestampMonotonic=5\n',
                     'journalctl': said, 'systemd-run': json.dumps(dict(enforcing=enforcing, context='c', rows=rows))}[args[0]]
         with mock.patch.object(probe, 'command', command), \
-                mock.patch.object(probe.settings, '__defaults__', (str(UNIT_PATH),)):
+                mock.patch.object(probe.settings, '__defaults__', (str(UNIT_PATH),)), \
+                mock.patch.object(probe, 'due_run', return_value=dict(health=dict(result='pass'))) as due:
             result = probe.check()
+        due.assert_called_once_with()
         self.assertEqual(commands[-1][-4:-1], ('/usr/bin/python3', '-I', '-B'))
         return result
 
@@ -1178,9 +1210,18 @@ class ProbeTest(unittest.TestCase):
         self.assertTrue(self.check(good)['stdout'].startswith('AFTER_UPDATE_PROBE_PASSED 1 '))
         with self.assertRaisesRegex(AssertionError, 'was refused: dumpkeys -C: exit status 1'):
             self.check([*good, dict(command='dumpkeys -C', refused='exit status 1')])
-        for changes in (dict(enforcing='0'), dict(said=''), dict(status='1')):
+        # The last two: started before graphical.target was reached, or it never was.
+        for changes in (dict(enforcing='0'), dict(said=''), dict(status='1'), dict(target='5'), dict(target='0')):
             with self.subTest(changes=changes), self.assertRaises(AssertionError):
                 self.check(good, **changes)
+
+    def test_the_due_run_uses_the_programs_real_places_and_expects_its_environment(self):
+        program = load()
+        self.assertEqual((str(probe.TOOLS), str(probe.CHANGES), str(probe.BOOT_ID), probe.OWNER),
+                         (program.HOME, program.CHANGES, program.BOOT_ID, (0, 0)))
+        self.assertEqual((str(probe.SYSROOT) + '/ostree/deploy/default/deploy', str(probe.ENTRIES)),
+                         (program.DEPLOYMENTS, '/boot/loader/entries'))
+        self.assertEqual(probe.SAID, ['PASS check after-start', '0 {HOME} {PATH}'.format(**program.AS_ROOT['env'])])
 
     def test_the_wiring(self):
         with mock.patch.object(probe, 'check', return_value=dict(fixture=True)):
@@ -1189,6 +1230,135 @@ class ProbeTest(unittest.TestCase):
                       (ROOT / 'os/ci/overlay/Containerfile').read_text())
         vm = (ROOT / 'os/ci/vm.py').read_text()
         self.assertLess(vm.index("request('after-update-probe')"), vm.index("keys(['meta_l'])"))
+
+
+class DueRunTest(Case):
+    """The VM pass's due run: the probe's own stand-in tools and records, the shipped program, and stand-ins for systemd,
+    mount, the journal and bootc."""
+    CONTEXT = 'system_u:system_r:unconfined_service_t:s0'
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.home)
+        self.origin.write_text('[origin]\ncontainer-image-reference=ostree-unverified-registry:localhost/aresos:vm\n')
+        self.before = self.origin.read_bytes()
+        self.reply = dict(ok=True, state='SETUP', reason='setup')
+        self.denied, self.after_the_run, self.commands = [], lambda: None, []
+        self.patch(AS_ROOT=dict(env=dict(self.program.AS_ROOT['env'], PATH=f'{self.root}/bin:/usr/bin')))
+        # What `id` says there: the stand-in runs as root in the unit's domain.
+        (self.root / 'bin').mkdir()
+        self.stand_in(self.root / 'bin/id', [f'test "$1" = -u && echo 0 || echo {self.CONTEXT}'])
+        for name, value in dict(TOOLS=self.home, CHANGES=self.changes, SYSROOT=self.root / 'sysroot',
+                                BOOT_ID=self.root / 'boot_id', OWNER=(os.getuid(), os.getgid()), command=self.command,
+                                SAID=['PASS check after-start', f'0 /root {self.root}/bin:/usr/bin']).items():
+            patcher = mock.patch.object(probe, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def command(self, *args, timeout=30):
+        self.commands.append(args)
+        if args[0] == 'bootc':
+            name, serial = self.deployment.name.split('.')
+            return json.dumps(dict(status=dict(booted=dict(
+                image=dict(imageDigest=R30), ostree=dict(checksum=name, deploySerial=int(serial), stateroot='default')))))
+        if args[0] == 'cp':
+            return subprocess.run(args, check=True, capture_output=True, text=True).stdout
+        if args[0] == 'mount':
+            self.assertEqual(args, ('mount', '--bind', str(self.home / 'origin'), str(self.origin)))
+            self.origin.rename(self.root / 'under the mount')
+            shutil.copy2(self.home / 'origin', self.origin)
+            return ''
+        if args[0] == 'umount':
+            (self.root / 'under the mount').replace(self.origin)
+            return ''
+        if args[0] == 'journalctl':
+            return ('a line\n-- cursor: s=1;i=2\n' if '--show-cursor' in args else
+                    '\n'.join([*self.log.splitlines(), *([] if '--unit=' + UNIT in args else self.denied)])
+                    if '--after-cursor=s=1;i=2' in args else '')
+        if args[:2] == ('systemctl', 'start'):
+            self.answers(self.reply)
+            self.ended = self.start()[0]
+            self.after_the_run()
+            return ''
+        if args[:2] == ('systemctl', 'show'):
+            return f'Result={"exit-code" if self.ended else "success"}\nExecMainStatus={self.ended}\n'
+        if args[0] == 'runuser':
+            return json.dumps(self.reply)
+        self.assertEqual(args, ('systemctl', 'stop', UNIT))
+        return ''
+
+    def gone(self):
+        self.assertEqual((self.home.exists(), self.changes.exists()), (False, False))
+        self.assertEqual(self.origin.read_bytes(), self.before)
+
+    def test_the_shipped_program_writes_a_pass_for_the_stand_ins_and_nothing_is_left(self):
+        found = probe.due_run()
+        self.gone()
+        self.assertEqual({key: found['health'][key] for key in ('change', 'digest', 'boot', 'result', 'check', 'desktop')},
+                         dict(change=probe.CHANGE, digest=R30, boot=BOOT, result='pass', check='pass', desktop='healthy'))
+        self.assertEqual(found['health']['lines'][-1], self.CONTEXT)
+        self.assertIn(f'check due: change {probe.CHANGE} was never checked after a start', found['said'])
+        self.assertIn(('systemctl', 'start', UNIT), self.commands)
+        # The program is over before its records go, and the mount goes before the file it shows.
+        self.assertEqual([args[:2] for args in self.commands[-2:]], [('systemctl', 'stop'), ('umount', str(self.origin))])
+
+    def test_anything_else_than_the_whole_result_fails_and_nothing_is_left(self):
+        def edited(**fields):
+            return lambda: self.publish('health.json', dict(self.health(), **fields))
+
+        avc = 'AVC avc:  denied  { write } for  pid=7 comm="%s" scontext=%s tclass=file permissive=0'
+        before, after = {
+            'a crashed setup': lambda: self.reply.update(reason='setup_crashed'),
+            'another state than the true one': lambda: self.reply.update(state='IN_WORLD'),
+            'no guardian': lambda: self.patch(ask_guardian=lambda: 'not-active'),
+            'another running system than bootc\'s': lambda: self.booted.write_bytes(booted(0, 0)),
+            'refused by name': lambda: self.denied.append(avc % ('aresos-after-up', 'system_u:system_r:init_t:s0')),
+            'refused by context': lambda: self.denied.append(avc % ('bash', self.CONTEXT)),
+        }, {
+            'another digest': edited(digest=R29),
+            'another change': edited(change=CHANGE),
+            'another boot': edited(boot=BEFORE),
+            'another user': edited(lines=['PASS check after-start', '1001 /root /usr/bin', self.CONTEXT]),
+            'a closed file': lambda: (self.changes / 'health.json').chmod(0o600),
+            'a closed folder': lambda: self.changes.chmod(0o700),
+            'a file left over': lambda: (self.changes / '.health.json.new').touch(),
+            'a failed unit': lambda: setattr(self, 'ended', 1),
+        }
+        for name, change in {**before, **after}.items():
+            with self.subTest(name=name):
+                self.setUp()
+                if name in before:
+                    change()
+                else:
+                    self.after_the_run = change
+                with self.assertRaises(AssertionError):
+                    probe.due_run()
+                self.gone()
+        self.setUp()
+        self.after_the_run = lambda: (self.changes / 'health.json').unlink()
+        with self.assertRaises(FileNotFoundError):
+            probe.due_run()
+        self.gone()
+        self.setUp()
+        self.denied.append(avc % ('chcon', 'system_u:system_r:tuned_t:s0'))  # another program's, as every start has some
+        probe.due_run()
+
+    def test_records_that_are_already_there_are_never_touched(self):
+        for folder in (self.home, self.changes):
+            folder.mkdir()
+            with self.assertRaisesRegex(AssertionError, 'of its own'):
+                probe.due_run()
+            self.assertEqual(os.listdir(folder), [])
+            folder.rmdir()
+        self.assertEqual({args[0] for args in self.commands}, {'bootc'})
+
+    def test_what_stays_behind_fails_the_pass(self):
+        real = self.command
+
+        def command(*args, timeout=30):
+            return '' if args[0] == 'umount' else real(*args, timeout=timeout)
+        with mock.patch.object(probe, 'command', command), self.assertRaisesRegex(AssertionError, 'not gone'):
+            probe.due_run()
 
 
 if __name__ == '__main__':

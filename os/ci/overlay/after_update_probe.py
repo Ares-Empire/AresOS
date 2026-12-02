@@ -1,13 +1,21 @@
-"""Package 370, for the disposable CI guest only: does the enforcing system answer a root service as it answers sudo?
+"""Package 370, for the disposable CI guest only: aresos-after-update.service on a real, enforcing system.
 
-aresos-after-update.service will run the owner tools' check in a service of its own. The guest has no installed tools,
-so this asks the same read-only questions from a transient root service with exactly that unit's settings and the
-program's own environment, and names every command that was refused. It also needs the unit's own run at this boot.
+1. The unit's own run at this boot: behind graphical.target, and nothing was due.
+2. Does the system answer a root service as it answers sudo? The guest has no installed tools, so this asks the tools'
+   read-only questions from a transient root service with exactly that unit's settings and the program's own
+   environment, and names every command that was refused.
+3. The shipped unit once more with a change to check: with stand-in tools and records, which are gone afterwards.
+
 Importing this changes nothing.
 """
 import configparser
+import contextlib
 import json
+import os
 import pathlib
+import re
+import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -16,11 +24,32 @@ import types
 UNIT = 'aresos-after-update.service'
 UNIT_FILE = '/usr/lib/systemd/system/' + UNIT
 PROGRAM = '/usr/libexec/aresos-after-update'
-# What the tools' `check` reads (os/owner-tools/owner.py). sfdisk follows, on the disk that lsblk shows.
+# What the tools' `check` reads (os/owner-tools/owner.py). sfdisk follows, on the disk that lsblk shows, and the boot
+# entries.
 COMMANDS = (('rpm-ostree', 'status', '--json'), ('bootc', 'status', '--json'),
             ('dumpkeys', '-C', '/dev/tty3', '--keys-only'), ('efibootmgr', '-v'),
             ('lsblk', '--json', '--tree', '--bytes', '--output',
-             'PATH,TYPE,MODEL,SERIAL,SIZE,PTUUID,PARTUUID,PARTTYPE,START,LOG-SEC,MOUNTPOINTS'))
+             'PATH,TYPE,MODEL,SERIAL,SIZE,PTUUID,PARTUUID,PARTTYPE,START,LOG-SEC,MOUNTPOINTS'),
+            *(('findmnt', '--json', '--list', '--mountpoint', mount, '--output', 'SOURCE,TARGET,FSTYPE')
+              for mount in ('/boot/efi', '/boot', '/sysroot')),
+            ('busctl', '--system', '--json=short', 'call', 'org.freedesktop.locale1', '/org/freedesktop/locale1',
+             'org.freedesktop.DBus.Properties', 'GetAll', 's', 'org.freedesktop.locale1'),
+            ('pgrep', '-u', 'ares', '-x', 'labwc'))
+
+# The places the program reads and writes, and who owns them there.
+TOOLS, CHANGES = pathlib.Path('/var/lib/ares'), pathlib.Path('/var/lib/aresos-change')
+SYSROOT, ENTRIES = pathlib.Path('/sysroot'), pathlib.Path('/boot/loader/entries')
+BOOT_ID = pathlib.Path('/proc/sys/kernel/random/boot_id')
+OWNER = (0, 0)
+CHANGE, EARLIER_BOOT = '370' + 'c' * 29, '00000000-0000-4000-8000-000000000370'
+# The stand-in for the tools' entry, and what it has to say when it runs as root with the program's environment.
+ENTRY = """#!/usr/bin/bash
+test "$*" = 'check after-start' || exit 2
+echo 'PASS check after-start'
+echo "$(id -u) $HOME $PATH"
+id -Z
+"""
+SAID = ['PASS check after-start', '0 /root /usr/sbin:/usr/bin:/sbin:/bin']
 
 
 def settings(path=UNIT_FILE):
@@ -56,12 +85,24 @@ def ask(argv, options):
         refused = 'no output: ' + result.stderr[-1000:]
     elif argv[0] == 'efibootmgr' and result.stderr:
         refused = 'wrote to stderr, which the tools refuse: ' + result.stderr[-1000:]
-    elif '--json' in argv:
+    elif any(word.startswith('--json') for word in argv):
         try:
             json.loads(result.stdout)
         except ValueError:
             refused = 'its output is not JSON'
     return dict(command=' '.join(argv), refused=refused), result.stdout
+
+
+def boot_entries():
+    """Every boot entry is read and its link leads to a deployment's folder, as in the tools' resolved_bls()."""
+    refused, paths = None, sorted(ENTRIES.glob('*.conf'))
+    try:
+        for path in paths:
+            link, = re.findall(r'^options .*\bostree=(\S+)', path.read_text(), re.MULTILINE)
+            (SYSROOT / link.lstrip('/')).resolve(strict=True)
+    except (OSError, ValueError) as error:
+        refused = f'{path}: {error}'
+    return dict(command='the boot entries', refused=refused if paths else 'there are none')
 
 
 def main():
@@ -78,6 +119,7 @@ def main():
         rows.append(dict(command='sfdisk --json', refused=f'lsblk shows no single system disk: {error!r}'))
     else:
         rows.append(ask(('sfdisk', '--json', disk), program.AS_ROOT)[0])
+    rows.append(boot_entries())
     # The program's own two questions: as the ordinary user over his supervisor's socket, and to systemd.
     program.SETTLE = 60
     desktop = program.wait_for_desktop(program.time.monotonic(), lambda word: word == program.HEALTHY)
@@ -94,13 +136,17 @@ def command(*args, timeout=30):
     return result.stdout
 
 
+def shown(unit, *names):
+    return dict(line.split('=', 1) for line in
+                command('systemctl', 'show', unit, *('--property=' + name for name in names)).splitlines() if '=' in line)
+
+
 def own_run():
-    """The shipped unit's own run at this boot: it ended well and said that nothing was due."""
-    names = ('Result', 'ExecMainStatus', 'ExecMainExitTimestampMonotonic')
+    """The shipped unit's own run at this boot: after graphical.target, it ended well and said that nothing was due."""
     deadline = time.monotonic() + 60
     while True:
-        shown = command('systemctl', 'show', UNIT, *('--property=' + name for name in names))
-        values = dict(line.split('=', 1) for line in shown.splitlines() if '=' in line)
+        values = shown(UNIT, 'Result', 'ExecMainStatus', 'ExecMainStartTimestampMonotonic',
+                       'ExecMainExitTimestampMonotonic')
         if values.get('ExecMainExitTimestampMonotonic', '0') != '0':
             break
         assert time.monotonic() < deadline, f'{UNIT} did not run at this boot: {values}'
@@ -108,7 +154,76 @@ def own_run():
     said = command('journalctl', '-b', '-u', UNIT, '-o', 'cat', '--no-pager')
     assert (values['Result'], values['ExecMainStatus']) == ('success', '0') \
         and 'nothing due: no change was ever recorded' in said.splitlines(), (values, said)
-    return values
+    target = shown('graphical.target', 'ActiveEnterTimestampMonotonic')
+    assert 0 < int(target['ActiveEnterTimestampMonotonic']) <= int(values['ExecMainStartTimestampMonotonic']), (
+        UNIT + ' did not start after graphical.target', target, values)
+    return dict(values, graphical_target=target)
+
+
+def put(path, text, mode):
+    path.write_text(text)
+    path.chmod(mode)
+
+
+def due_run():
+    """The shipped unit's whole way when a check is due: it calls the installed tools and writes health.json.
+
+    The guest was installed by the image's name, so its .origin file names no digest; a release's does. For this run a
+    copy that names the digest bootc knows lies over it (a bind mount). The deployment itself is not changed.
+    """
+    booted = json.loads(command('bootc', 'status', '--json'))['status']['booted']
+    name, digest = booted['ostree'], booted['image']['imageDigest']
+    origin = SYSROOT / f'ostree/deploy/{name["stateroot"]}/deploy/{name["checksum"]}.{name["deploySerial"]}.origin'
+    before, boot = origin.read_bytes(), BOOT_ID.read_text().strip()
+    assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES), 'this guest has tools or records of its own'
+    with contextlib.ExitStack() as undo:
+        toolset = TOOLS / ('tools-' + 'f' * 64)
+        for folder, mode in ((TOOLS, 0o700), (TOOLS / 'records', 0o700), (toolset, 0o700), (CHANGES, 0o755)):
+            folder.mkdir()
+            if folder in (TOOLS, CHANGES):
+                undo.callback(shutil.rmtree, folder)
+            folder.chmod(mode)
+        put(toolset / 'at', ENTRY, 0o700)
+        put(toolset / 'history.json', json.dumps(dict(tools_version=8, releases=[])), 0o600)
+        (TOOLS / 'at').symlink_to(toolset.name + '/at')
+        put(CHANGES / 'outcome.json', json.dumps(dict(
+            schema='aresos-change1', change=CHANGE, word='update', reference='localhost/aresos@' + digest, digest=digest,
+            status='confirmed', made_in=EARLIER_BOOT, boot=boot, time='2026-12-02T00:00:00Z', finish=None)), 0o644)
+        named = TOOLS / 'origin'
+        command('cp', '--preserve=all', str(origin), str(named))  # with its owner, mode and label
+        named.write_text('[origin]\ncontainer-image-reference=ostree-unverified-registry:localhost/aresos@'
+                         + digest + '\n')
+        command('mount', '--bind', str(named), str(origin))
+        undo.callback(command, 'umount', str(origin))
+        cursor = command('journalctl', '--lines=1', '--show-cursor', '--output=cat', '--no-pager').rsplit(
+            '-- cursor: ', 1)[1].strip()
+        undo.callback(command, 'systemctl', 'stop', UNIT)
+        command('systemctl', 'start', UNIT, timeout=420)  # longer than a desktop that never settles takes
+        command('journalctl', '--sync')
+        since = ('journalctl', '--after-cursor=' + cursor, '--output=cat', '--no-pager')
+        said, journal = command(*since, '--unit=' + UNIT).splitlines(), command(*since).splitlines()
+        values = shown(UNIT, 'Result', 'ExecMainStatus')
+        health = json.loads((CHANGES / 'health.json').read_text())
+        files = {path.name: (info.st_uid, info.st_gid, oct(stat.S_IMODE(info.st_mode)))
+                 for path in (CHANGES, *sorted(CHANGES.iterdir())) for info in [path.lstat()]}
+        # What is true at this point of the pass, asked without the program: a first start, with no account.
+        reply = json.loads(command('runuser', '-u', 'ares', '--', 'env', '-i', 'HOME=/var/home/ares',
+                                   'XDG_RUNTIME_DIR=/run/user/1001', '/usr/libexec/aresos-desktop', 'status'))
+    assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES) and origin.read_bytes() == before, (
+        'the stand-ins are not gone')
+    found = dict(values=values, health=health, files=files, said=said,
+                 desktop=[reply.get('state'), reply.get('reason')])
+    expected = dict(schema='aresos-health1', change=CHANGE, digest=digest, boot=boot, result='pass', check='pass',
+                    desktop='healthy', guardian='active')
+    assert values == dict(Result='success', ExecMainStatus='0') and found['desktop'] == ['SETUP', 'setup'] \
+        and {key: health.get(key) for key in expected} == expected and health['lines'][:-1] == SAID, (expected, found)
+    assert files == {CHANGES.name: (*OWNER, '0o755'), 'health.json': (*OWNER, '0o644'),
+                     'outcome.json': (*OWNER, '0o644')}, found
+    # The last line is the stand-in's SELinux context, which is the program's too.
+    refused = [line for line in journal if 'avc:' in line and 'denied' in line
+               and ('ares' in line or health['lines'][-1] in line)]
+    assert not refused, ('SELinux refused something', refused, found)
+    return found
 
 
 def check():
@@ -120,8 +235,10 @@ def check():
     refused = [f'{row["command"]}: {row["refused"]}' for row in found['rows'] if row['refused'] is not None]
     assert not refused, 'a root service with the settings of ' + UNIT + ' was refused: ' + '; '.join(refused)
     assert found['enforcing'] == '1', ('SELinux does not enforce in this guest, so the probe proves nothing', found)
-    return dict(returncode=0, stdout=f'AFTER_UPDATE_PROBE_PASSED {len(found["rows"])} questions from {found["context"]}\n',
-                own_run=own, settings=used, probe=found)
+    due = due_run()
+    return dict(returncode=0, stdout=f'AFTER_UPDATE_PROBE_PASSED {len(found["rows"])} questions from {found["context"]}; '
+                                     f'{due["health"]["result"]} for a due change\n',
+                own_run=own, settings=used, probe=found, due_run=due)
 
 
 if __name__ == '__main__':
