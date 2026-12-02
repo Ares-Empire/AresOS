@@ -12,16 +12,22 @@ IMAGE_CHECKS = (OS / 'ci/image-checks.sh').read_text()
 
 
 class ResolveRequestsTest(unittest.TestCase):
-    def test_layer_shell_is_in_all_four_resolve_commands(self):
+    def test_layer_shell_inventory_and_candidate_use_the_locked_architecture(self):
         script = (OS / 'ci/check-resolve.sh').read_text().replace('\\\n', ' ')
         inventory = script.split('section packages\n', 1)[1].split('section filesystem', 1)[0]
         transaction = script.split('section transaction-preview\n', 1)[1].split('section available', 1)[0]
-        available = script.split('section available\n', 1)[1].split('section existing-lock-availability', 1)[0]
-        candidate = script.split('names=()\n', 1)[1].split('resolve_deskflow_candidate', 1)[0]
+        available = script.split('section available\n', 1)[1].split('} >', 1)[0]
+        candidate = script.split('mapfile -t names < /tmp/lock-requests.txt\n', 1)[1].split('resolve_deskflow_candidate', 1)[0]
         self.assertRegex(inventory, r'rpm -q [^\n]*\bgtk4-layer-shell\b')
         self.assertRegex(transaction, r'install --assumeno [^\n]*\bgtk4-layer-shell\b')
         self.assertRegex(available, r'repoquery [^\n]*\bgtk4-layer-shell\b')
-        self.assertIn('names+=(gtk4-layer-shell.x86_64)', candidate)
+        self.assertNotIn('names+=', candidate)
+        lock = json.loads((OS / 'packages.lock.json').read_text())
+        layer_shell = [row['nevra'] for row in lock['packages'] if row['nevra'].startswith('gtk4-layer-shell-')]
+        self.assertEqual(len(layer_shell), 1)
+        self.assertTrue(layer_shell[0].endswith('.x86_64'))
+        self.assertRegex(script, r'if ! python3 -I -B /tmp/aresos/ci/resolve_lock.py [^\n]+> /tmp/lock-requests.txt'
+                                 r'[^\n]*; then\n    cat [^\n]+\n    exit 1\nfi')
         self.assertIn('resolve_deskflow_candidate "$mode" /tmp/ares-rpms "${names[@]}"', script)
 
 

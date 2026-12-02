@@ -8,11 +8,19 @@ case $mode in
     resolve|resolve-deskflow-stable) ;;
     *) echo "Unknown resolution mode: $mode" >&2; exit 2 ;;
 esac
+# The evidence folder is uploaded, even when a repository or a pin stops resolution.
+trap 'rm -rf /evidence/labwc-resolved' EXIT
 source /tmp/aresos/deskflow-rpm.sh
 out=/evidence/resolve
 mkdir -p "$out"
 section() { printf '\n===== %s\n' "$*"; }
 show() { for file in "$@"; do printf -- '--- %s\n' "$file"; cat "$file" 2>&1; done; }
+
+if ! python3 -I -B /tmp/aresos/ci/resolve_lock.py /tmp/aresos/packages.lock.json /tmp/aresos/ci/renew.txt \
+    "${fedora_repos[@]}" > /tmp/lock-requests.txt 2> "$out/lock-availability.txt"; then
+    cat "$out/lock-availability.txt" >&2
+    exit 1
+fi
 
 # Informational only: a lookup outage must never change the reviewed pin or
 # fail resolution. Keep both the console line and the uploaded evidence.
@@ -181,38 +189,17 @@ PY
     section providers
     while read -r requirement; do
         printf -- '--- %s\n' "$requirement"
-        dnf5 --disable-repo='*' --enable-repo=fedora --enable-repo=updates repoquery --latest-limit=1 \
+        dnf5 "${fedora_repos[@]}" repoquery --latest-limit=1 \
             --whatprovides "$requirement" --qf '%{name}\n'
     done < "$chrome/unsatisfied.txt" | tee "$chrome/providers.txt"
     section transaction-preview
-    dnf5 --disable-repo='*' --enable-repo=fedora --enable-repo=updates --setopt=install_weak_deps=False \
+    dnf5 "${fedora_repos[@]}" \
         install --assumeno util-linux-script qrencode brightnessctl gtk4-layer-shell.x86_64 "$chrome/google-chrome.rpm"
     section available
-    dnf5 --disable-repo='*' --enable-repo=fedora --enable-repo=updates repoquery \
+    dnf5 "${fedora_repos[@]}" repoquery \
         --qf '%{full_nevra} %{repoid}\n' util-linux-script util-linux-core util-linux qrencode brightnessctl \
         liberation-fonts foot labwc greetd grim fcft libsfdo utf8proc wlroots0.19 xdg-desktop-portal-wlr \
         greetd-selinux gtk4-layer-shell
-    section existing-lock-availability
-    # The candidate below requests each locked NEVRA Fedora still serves. Its
-    # updates repository keeps only the newest build, so a vanished pin is
-    # requested by name and architecture instead: the candidate renews only
-    # the pins that vanished, as the build cannot use them any more.
-    : > /tmp/lock-requests.txt
-    python3 -c 'import json; [print(p["nevra"]) for p in json.load(open("/tmp/aresos/packages.lock.json"))["packages"]]' |
-        while read -r nevra; do
-            if [[ $nevra == deskflow-* ]]; then
-                printf 'Deskflow uses its exact gate pin below: %s\n' "$deskflow_nevra"
-                continue
-            fi
-            if dnf5 --disable-repo='*' --enable-repo=fedora --enable-repo=updates repoquery -q "$nevra" | grep -q .; then
-                printf 'available %s\n' "$nevra"
-                printf '%s\n' "$nevra" >> /tmp/lock-requests.txt
-            else
-                printf 'MISSING %s\n' "$nevra"
-                python3 -c 'import sys; body, arch = sys.argv[1].rsplit(".", 1); print(body.rsplit("-", 2)[0] + "." + arch)' \
-                    "$nevra" >> /tmp/lock-requests.txt
-            fi
-        done
 } > "$out/fedora.txt" 2>&1
 
 # Package 23: Java 25 from Fedora, Prism Launcher (not in Fedora: checked
@@ -223,10 +210,10 @@ PY
     rpm -qa 'java-*' 'jre-*' 'javapackages*' | sort
     ls -la /usr/lib/jvm 2>&1
     section java-available
-    dnf5 --disable-repo='*' --enable-repo=fedora --enable-repo=updates repoquery \
+    dnf5 "${fedora_repos[@]}" repoquery \
         --qf '%{full_nevra} %{repoid}\n' java-25-openjdk java-25-openjdk-headless java-latest-openjdk-headless
     section prism-in-fedora
-    dnf5 --disable-repo='*' --enable-repo=fedora --enable-repo=updates repoquery \
+    dnf5 "${fedora_repos[@]}" repoquery \
         --qf '%{full_nevra} %{repoid}\n' prismlauncher 'prismlauncher*' 'PrismLauncher*' polymc
     echo "prism query exit=$?"
     section prism-bundle
@@ -255,14 +242,8 @@ PY
     head -60 /tmp/prism-home/.local/share/PrismLauncher/prismlauncher.cfg
 } > "$out/pkg23.txt" 2>&1
 
-# Candidate lock: the existing exact inputs (a vanished pin by name and
-# architecture, see existing-lock-availability) plus package 23's Java 25 and
-# package 323's gtk4-layer-shell (x86_64 only: by name, dnf also fetches the
-# i686 build and its multilib chain), resolved exactly as build.sh does.
-names=()
-while read -r spec; do names+=("$spec"); done < /tmp/lock-requests.txt
-names+=(java-25-openjdk-headless)
-names+=(gtk4-layer-shell.x86_64)
+# Candidate lock: the exact inputs, with each vanished or selected pin requested by name and architecture.
+mapfile -t names < /tmp/lock-requests.txt
 {
     printf 'Requested: %s %s\n' "${names[*]}" "$deskflow_nevra"
     rm -rf /tmp/ares-rpms
@@ -300,6 +281,4 @@ cat "$out/deskflow.txt"
     python3 -I /tmp/aresos/labwc/stage.py resolve /tmp/aresos/labwc /evidence/labwc-resolved "$out"
     echo "labwc resolve exit=$?"
 } > "$out/labwc.txt" 2>&1
-# The evidence folder is uploaded: the candidate is the result, the packages are not.
-rm -rf /evidence/labwc-resolved
 echo 'Resolution finished; see evidence/resolve/'
