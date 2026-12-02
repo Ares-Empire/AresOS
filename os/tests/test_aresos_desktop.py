@@ -864,10 +864,12 @@ class LaunchTest(unittest.TestCase):
     def test_prism_runs_in_its_own_scope_with_the_b5_memory_target(self):
         self.assertEqual(desktop.prism_command(LOCK, 'abc123', 'AresHub'), [
             '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=aresos.slice',
-            '--unit=aresos-desktop-abc123.scope', '--',
+            '--unit=aresos-desktop-abc123.scope', '--', '/usr/libexec/aresos-prism-start',
             '/usr/bin/prismlauncher', '--launch', 'AresDesktop', '--world', 'AresHub'])
-        self.assertEqual(desktop.prism_command(LOCK, 'abc123')[-3:], ['/usr/bin/prismlauncher', '--launch',
-                                                                      'AresDesktop'])
+        # Package 371: a setup start has no world, needs the sign-in window and is Prism alone.
+        self.assertEqual(desktop.prism_command(LOCK, 'abc123'), [
+            '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=aresos.slice',
+            '--unit=aresos-desktop-abc123.scope', '--', '/usr/bin/prismlauncher', '--launch', 'AresDesktop'])
         # Review 1, finding 4: the memory target sits on the JVM's own scope, which the wrapper creates.
         self.assertEqual(desktop.game_scope('abc123'), [
             '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--slice=aresos.slice',
@@ -4831,7 +4833,7 @@ class SessionFilesTest(unittest.TestCase):
             self.assertNotIn('shell=True', text)
             self.assertNotIn('execvp', text)
         for command in desktop.VIEW_COMMAND + [desktop.PRISM, desktop.SYSTEMD_RUN, desktop.HELPER, desktop.SELF,
-                                               desktop.WRAPPER, desktop.COVER]:
+                                               desktop.WRAPPER, desktop.COVER, desktop.PRISM_START]:
             if command.startswith('-'):
                 continue
             self.assertTrue(command.startswith('/usr/'), command)
@@ -5927,6 +5929,89 @@ class LoopTest(Base):
         self.wait(lambda: sup.state == 'AUTH_REQUIRED')
         time.sleep(1)
         self.assertEqual(len([l for l in self.log.read_text().splitlines() if l.startswith('--launch')]), 1)
+
+    def prism_waits_for_the_internet(self, limit='10'):
+        """Package 371: the real aresos-prism-start in front of the Prism stand-in, as prism_command() puts it. Only its
+        nmcli is a stand-in, which answers with the returned file (and, for one test, its limit is shorter)."""
+        answer = self.root / 'connectivity'
+        answer.write_text('limited\n')
+        nmcli, script = self.root / 'bin/nmcli', self.root / 'bin/aresos-prism-start'
+        nmcli.write_text(f'#!/bin/sh\ncat {answer}\n')
+        source = (CONFIG / 'usr/libexec/aresos-prism-start').read_text()
+        for old, new in (('/usr/bin/nmcli', str(nmcli)), ('timeout -s KILL 10 ', f'timeout -s KILL {limit} ')):
+            self.assertEqual(source.count(old), 1)
+            source = source.replace(old, new)
+        script.write_text(source)
+        for path in (nmcli, script):
+            path.chmod(0o755)
+        stand_in = desktop.prism_command
+        patch = mock.patch.object(desktop, 'prism_command',
+                                  lambda *args: [str(script)] + stand_in(*args))
+        patch.start()
+        self.addCleanup(patch.stop)
+        with open(self.paths.prism_config, 'a') as output:
+            output.write('LastOfflinePlayerName=Some_Player_9\n')
+        return answer
+
+    def process(self, pid):
+        """(its command line, its parent's PID, its environment)"""
+        parts = [pathlib.Path(f'/proc/{pid}/{name}').read_bytes().decode() for name in ('cmdline', 'stat', 'environ')]
+        return parts[0].split('\0')[:-1], int(parts[1].rsplit(')', 1)[1].split()[1]), parts[2]
+
+    def test_the_process_that_waits_for_the_internet_becomes_prism(self):
+        answer = self.prism_waits_for_the_internet()
+        sup = self.loop.supervisor
+        self.thread.start()
+        self.wait(lambda: sup.launch is not None and sup.launch.prism is not None)
+        launch, pid = sup.launch, sup.launch.prism.pid
+        self.wait(lambda: str(self.root / 'bin/aresos-prism-start') in self.process(pid)[0])
+        time.sleep(0.5)
+        self.assertEqual((sup.state, launch.accepted, self.launches()), ('STARTING', False, []))
+        self.assertTrue(sup.cover)
+        answer.write_text('full\n')
+        self.wait(lambda: launch.jvm_pid is not None)
+        self.assertIs(sup.launch, launch)
+        self.assertEqual(self.launches(), ['--launch AresDesktop --world AresHub'])
+        # The PID the supervisor follows is Prism now, and the game's wrapper is its child.
+        self.assertEqual(launch.prism.pid, pid)
+        self.assertIn(str(self.root / 'bin/prism'), self.process(pid)[0])
+        self.assertEqual(self.process(self.process(launch.jvm_pid)[1])[1], pid)
+        self.ready_file.touch()
+        self.wait(lambda: sup.state == 'IN_WORLD')
+        self.assertEqual(json.loads(pathlib.Path(self.paths.runtime_file).read_text())['jvm_pid'], launch.jvm_pid)
+        self.end_jvm(0)
+        self.wait(lambda: launch.prism_ended is not None)
+        self.assertEqual(launch.prism_exit, 0)
+        self.assertIn(b'aresos-prism-start: the internet is there', launch.output)
+
+    def test_without_the_internet_prism_gets_the_saved_name_and_nothing_inherits_it(self):
+        self.prism_waits_for_the_internet(limit='1')
+        sup = self.loop.supervisor
+        self.thread.start()
+        self.wait(lambda: sup.launch is not None and sup.launch.jvm_pid is not None)
+        self.assertEqual(self.launches(), ['--launch AresDesktop --world AresHub --offline Some_Player_9'])
+        for pid in (sup.launch.prism.pid, sup.launch.jvm_pid):
+            environment = self.process(pid)[2]
+            self.assertIn('FAKE_LOG=', environment)
+            self.assertNotIn(desktop.OFFLINE_NAME_VARIABLE, environment)
+            self.assertNotIn('Some_Player_9', environment)
+
+    def test_sigterm_during_the_wait_for_the_internet_is_prisms_own_end(self):
+        answer = self.prism_waits_for_the_internet()
+        sup = self.loop.supervisor
+        self.thread.start()
+        self.wait(lambda: sup.launch is not None and sup.launch.prism is not None)
+        pid = sup.launch.prism.pid
+        self.wait(lambda: str(self.root / 'bin/aresos-prism-start') in self.process(pid)[0])
+        time.sleep(0.3)
+        os.kill(pid, signal.SIGTERM)
+        self.wait(lambda: sup.state == 'RECOVERY', timeout=3)
+        self.assertEqual((sup.reason, sup.detail, sup.launch.prism_exit), ('prism_failed', 'exit -15', -15))
+        self.assertEqual(self.launches(), [])
+        answer.write_text('full\n')
+        self.assertTrue(desktop.request(self.paths, {'op': 'retry'})['ok'])
+        self.wait(lambda: sup.launch.jvm_pid is not None)
+        self.assertEqual(self.launches(), ['--launch AresDesktop --world AresHub'])
 
     def test_other_users_and_malformed_requests_are_refused(self):
         self.thread.start()

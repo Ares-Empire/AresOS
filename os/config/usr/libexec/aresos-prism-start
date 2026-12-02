@@ -1,0 +1,36 @@
+#!/bin/sh
+# Package 371: aresos-desktop puts this in front of Prism for a start with a world: `aresos-prism-start <command...>`.
+#
+# At power-on Prism is ready a second or two before the Wi-Fi is. Without the internet it opens its "launching in
+# offline mode" question and waits for a click, so the home does not start. This waits until NetworkManager says
+# `full`, for at most 10 s, and then becomes the command (the same PID):
+#   - with the internet, unchanged: a start after an update may have to download something, which needs an online one;
+#   - without it, with `--offline <name>`, which asks nothing, if the supervisor found the name he accepted before;
+#   - without it and without a name, unchanged: Prism asks once, and saves the name.
+# The name comes in ARESOS_PRISM_OFFLINE_NAME and never as an argument: systemd writes a scope's command line into the
+# journal. It is never printed, and the command does not inherit the variable.
+
+# SIGTERM ends the wait as it would end Prism, and takes the waiting child with it: first timeout, so that it starts
+# nothing more, then everything in the process group it made.
+trap 'kill -KILL "$!" "-$!" 2> /dev/null; trap - TERM; kill -TERM "$$"' TERM
+read -r begin _ < /proc/uptime
+# One child holds the whole wait, and KILL ends all of it at the limit, also an nmcli that hangs. nmcli translates its
+# answer, hence LC_ALL. Missing, failing, or any answer but `full` (portal, limited, none, unknown): asked again.
+/usr/bin/timeout -s KILL 10 /usr/bin/sh -c 'until state=$(LC_ALL=C /usr/bin/nmcli -g CONNECTIVITY general status) &&
+    [ "$state" = full ]; do /usr/bin/sleep 0.25; done' > /dev/null 2>&1 &
+if wait "$!" 2> /dev/null; then
+    found='the internet is there, starting as usual'
+elif [ -n "$ARESOS_PRISM_OFFLINE_NAME" ]; then
+    set -- "$@" --offline "$ARESOS_PRISM_OFFLINE_NAME"
+    found='no internet, starting offline'
+else
+    found='no internet and no saved offline name, starting as usual'
+fi
+trap - TERM
+unset ARESOS_PRISM_OFFLINE_NAME
+read -r end _ < /proc/uptime
+took=$((${end%.*}${end#*.} - ${begin%.*}${begin#*.}))
+# For the supervisor's log. If the supervisor has ended, nobody reads this and SIGPIPE ends the script here: a wait
+# never starts a Prism after its session.
+printf 'aresos-prism-start: %s (after %d.%02d s)\n' "$found" "$((took / 100))" "$((took % 100))"
+exec "$@"
