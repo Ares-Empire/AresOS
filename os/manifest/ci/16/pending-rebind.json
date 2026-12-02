@@ -49,7 +49,8 @@
     "331 rehearsal fix checks the Terminal shell working directory.",
     "331 rehearsal fix decodes login dependencies and tolerates transient Chrome first-use replies.",
     "331 rehearsal fix opens the Terminal through the hub's launch path and checks session identity.",
-    "331 rehearsal fix waits for SETUP and a listening app helper, watches a late foot from its first appearance, and requires the Chrome start tab in C6."
+    "331 rehearsal fix waits for SETUP and a listening app helper, watches a late foot from its first appearance, and requires the Chrome start tab in C6.",
+    "331 rehearsal fix reads the R29 tools receipt against the reader's own record listing, as R28's walk does."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [

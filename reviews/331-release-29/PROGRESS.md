@@ -2591,3 +2591,100 @@ inputs, so a new baseline receipt comes before the third qualifying walk.
 - **Caps** (mac-capacity OK 19:3x): `release-29` 2 → 3 (the brief's limit of three qualifying rehearsals),
   `checks` 15 → 16, `release-29-baseline` 11 → 12, `minute_cap` 3970 → 4595. Publish caps stay 0. If rehearsal 3
   fails, stop and tell mac-capacity before any cap change; the choice goes to the owner.
+
+## Rehearsal 3 failed: the receipt reader's paths (2026-12-02)
+
+- **Run** 46757068402 on `7791009e`, the third and last qualifying rehearsal the brief allows. It got further than
+  any before: R28's `at check` passed, and the tools routine ran in the owner's session through the hub's Terminal
+  and printed `Tools updated from version 5 to 7`.
+- **Stop:** `os/ci/release29_walk.py:375`, the tools receipt read, with the guest's
+  `AssertionError: Ambiguous owner command records` (`owner_vm.diagnostic_reader`). Evidence:
+  `.work/331-rehearsal-46757068402/two-disk/` (`r29-before-tools-state.json`, `owner-record-list.json`,
+  `r29-tools-receipt.txt`).
+- **Cause** (the lead checked it): `install()` handed the reader `state()`'s records, names relative to
+  `/var/lib/ares` (`records/20261201T232508.996251Z-tools-update.json`), while the reader compares `str(p)` of its
+  own absolute paths (`/var/lib/ares/records/…`). Nothing matched, so the three earlier tools-update receipts (v1 to
+  v2 on the laptop route, then R27's v2 to v4 and v4 to v5) counted as new beside the R29 one. The fifth defect of
+  one kind: R29's walk differing from R28's proven walk (`release28_walk.stage_update` takes
+  `vm.diagnostic_reader()`'s own listing; so do `tools_local.py` and `owner_vm.Console.run`). Rehearsal 3's own
+  `r28-v4-records.json` shows that form, `/var/lib/ares/records/20261201T233645.388027Z-tools-update.json` (v2 to
+  v4), and its `r28-tools-receipt` passed.
+- **Fix** (`404d7fca`): `install()` takes the reader's own listing right after `r29-before-tools`
+  (`r29-before-tools-records`) and passes it to the receipt read, as R28 does. The receipt assertions and
+  `owner_vm.diagnostic_reader` are unchanged.
+- **Tests** (`test_release29_rehearsal.py`, 42 → 44). The route model's record folders are now real files (root,
+  0700 and 0600) read by the real reader text: the three earlier tools-update receipts, other records, a stopped
+  login's diagnostics and a `.new` temporary file; each routine writes its own check and title records, and the
+  install its receipt. `state()` answers relative names, the reader its absolute paths. Before, the model returned a
+  canned receipt for any reader text, so both sides agreed when the guest's didn't.
+  - `test_the_tools_receipt_is_the_one_new_record_after_three_earlier_updates`: the listing is absolute, holds the
+    three earlier receipts, exactly one tools-update record is new, and the receipt is it (5 → 7, v5 → candidate).
+  - `test_the_receipt_read_gets_the_readers_own_listing_never_state_names`: the reader is called with no listing,
+    then with that listing and `tools-update`; the same reader given `state()`'s names stops with rehearsal 3's
+    message.
+  - Against `7791009e`'s walk both new tests and `test_full_route_preserves_home_and_audits_every_start` fail with
+    `Ambiguous owner command records`.
+
+**Scan** of the walk from `install()` on, against R28's walk and the shared helpers (the lead's sharpened item 3:
+every step R29 does differently from R28, or a helper fed another form). Real data from rehearsal 3 checked
+offline where it exists.
+
+| Step | Difference from R28 | Outcome |
+| --- | --- | --- |
+| Receipt listing | `state()` names instead of the reader's own | Fixed: R28's call pattern |
+| Receipt fields | none (R28's `r28-tools-receipt` passed in the same run) | Same |
+| Routine output | exact line `Tools updated from version 5 to 7` instead of a substring | Kept: owner.py prints it as its own line; passed in rehearsal 3 |
+| Guide line 1 | own check in `routine()` instead of `r28.Walk.compare` | Kept: `compare` is fixed to v4 and version 5, so it cannot name the v7, mismatch or v5 bundles; passed in rehearsal 3 |
+| Deployment reads | `shape()` wraps `vm.deployment_shape` and adds bootc slot, reference and pin checks | Kept: run against rehearsal 3's `release-28-confirmed` and `r28-update-staged` snapshots, it passes |
+| First R29 start | `vm.sw.booted_digest(snapshot['bootc'])` before the order is known | Kept: R28 still running is the failed-update card; the same `sha256:<hex>` form as rpm-ostree's digest |
+| Title | `title()` parses pin, INVALID and boot menu lines | Kept: passes on rehearsal 3's `release-28-title` and `r28-update-title` results |
+| Update lines | also requires the rollback, retirement and pin lines | Kept: the formats of rehearsal 3's `r28-update` result and owner.py:1841-1846 |
+| Boot confirmation | the no-foot STOP check runs before the confirming check (R28 ran it after) | Kept: in v5's `check()` only its final `title()` archives the confirmation, after the foot read that stops it, so the next check confirms |
+| previous, forward | none: same commands, lines and queued shapes | Same |
+| Reboots | `save_gate` and `desktop_health` before some reboots | Kept: R29-only gates |
+| Console commands | the candidate's commands.json after the tools update | Kept: the owner words are the same `/var/lib/ares/at <word>` lines |
+| Home | `prism_started=True` at every later start (R28 only at final-28) | Kept: R28's strict compare was for R27, which has no desktop; every later R29-walk start runs Prism |
+| Terminal, session, Control, sites | hub launch; R28's SESSION, CHECK_CONTROL and validators with stricter options | Kept: rehearsal 2's fix; all ran on R28 at `r29-starting-28` in rehearsal 3 |
+
+R29-only steps read against v5's owner.py and v4's bootstrap (the candidate's code): the replays' folder line needs
+the commit on `origin/main` and the checkout at it (the walk detaches there); the refusals print
+`STOP: Installed tools are version 7; refusing version 7 (downgrade or same version)` on stdout; the identical
+bundle prints `Tools already installed; nothing changed` and its `manifest SHA256` line; the export line is
+media.py:116's; both sites hashes are hex (`sha256sum` and the checker), the checker's owner `[0, 250]` is the fixed
+`aresos-tools` gid. No further defect found.
+
+Left as they are:
+- `test_owner_walk.Release28Local` answers `r28-v4-records` with `state()`'s relative names and the R28 receipt
+  without reading the listing: the same agreeing fixture, in R28's tests. R28's call pattern is proven
+  (`r28-tools-receipt` passed in rehearsal 3) and the R29 model no longer uses these answers.
+- Not checkable before a rehearsal: everything on an R29 start (session '29', first use, Control with sites) and the
+  queued shapes of previous and forward, for which no real snapshot exists yet.
+
+**Local verification:**
+- `python3 -B reviews/27-first-update-release/rebind.py pending "331 rehearsal fix reads the R29 tools receipt against the reader's own record listing, as R28's walk does."`
+  printed `pending: 36 bound files differ from the active bindings, 0 removed`.
+- `python3 -B reviews/331-release-29/walk-host.py` printed `PASS historical R29 baseline through confirmed R28 with tools v5`
+  and `PASS package 331 synthetic baseline and candidate host walk with 324 sources`; `host-walk.json` changed only in
+  the hashes of `release29_walk.py` and `test_release29_rehearsal.py`. `step4-probes.json` differed only in synthetic
+  request IDs, ports and the CRX ID (35 lines, equal once those are masked) and was restored.
+- `git diff 7791009e --stat` was empty for `os/owner-tools`, `os/manifest/release.json`, `os/manifest/releases`,
+  `control`, `docs` and both rehearsal ledgers. `git diff --check 7791009e` passed. No file in `.work` is over 500 MB.
+- No hosted dispatch.
+
+`python3 -m unittest discover -s os/tests -p '<module>.py'`, one at a time:
+
+| Module | Result |
+| --- | --- |
+| `test_release29_rehearsal.py` | 44 tests in 89.5s, OK |
+| `test_release29_workflow.py` | 31 tests in 3.0s, OK |
+| `test_checkout_sources.py` | 10 tests in 1.4s, OK |
+| `test_ways_back_probe.py` | 57 tests in 167.7s, OK |
+| `test_tools_local_wiring.py` | 42 tests in 62.4s, OK |
+| `test_release28_rehearsal.py` | 44 tests in 38.6s, OK |
+| `test_ways_back_compatibility.py` | 21 tests in 64.8s, OK |
+| `test_owner_equality.py` | 12 tests in 100.3s, OK |
+| `test_owner_walk.py` | 40 tests in 679.2s, OK |
+
+The fix changes `release29_walk.py`, a bound baseline input, so a new baseline receipt comes before any further
+qualifying walk. Rehearsal 3 was the brief's last allowed qualifying rehearsal: whether there is a fourth (and its
+caps) is the owner's decision; nothing was dispatched and no cap or ledger changed.

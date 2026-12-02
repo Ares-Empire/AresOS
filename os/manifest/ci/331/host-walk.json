@@ -383,7 +383,7 @@
       "path": "os/ci/release29_probes.py"
     },
     {
-      "sha256": "3fb88549246616babbfa81ae24f2857a8c47a8b66a0c04515cc4ab6e9e94975d",
+      "sha256": "a7742ef1435df75653b32e26409687f79e5cc6fa74e1e21162e1b485086be5a4",
       "path": "os/ci/release29_walk.py"
     },
     {
@@ -1343,7 +1343,7 @@
       "path": "os/tests/test_release28_rehearsal.py"
     },
     {
-      "sha256": "38e45f8d56560d77f557eb65bdcfa6ce58b3d4845c300a693308acac77c6538f",
+      "sha256": "d1bc31a9c6f46d0fe5adbf494a41bd8f885021f4a92758f05c01f4d3c0cac9e2",
       "path": "os/tests/test_release29_rehearsal.py"
     },
     {
