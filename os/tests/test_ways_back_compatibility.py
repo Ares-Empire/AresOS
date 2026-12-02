@@ -155,9 +155,9 @@ def installation(state, *, stick=None):
 
 
 def v5_stick():
-    # Replacing just the data must reconstruct the exact historical v5 bundle.
+    # Replacing the data and the program (changed since in version 8) must reconstruct the exact historical v5 bundle.
     files = {name: r28.git('show', TOOLS_V5_COMMIT + ':' + PAYLOAD + '/' + name, source=ROOT)
-             for name in ('history.json', 'release.json')}
+             for name in ('history.json', 'release.json', 'owner.py')}
     return None, None, (), files
 
 
@@ -536,8 +536,8 @@ class PublicationTest(unittest.TestCase):
             result = replace(path, target)
             hit('replace')
             return result
-        def saved(obj, name, value):
-            result = save(obj, name, value)
+        def saved(obj, name, value, *mode):
+            result = save(obj, name, value, *mode)
             hit('save')
             return result
         with patch.object(owner.shutil, 'copy2', side_effect=copied), patch.object(pathlib.Path, 'replace', replaced), \
@@ -551,8 +551,8 @@ class PublicationTest(unittest.TestCase):
             with patch.object(version2(), 'boot_id', return_value='old-boot'):
                 original = write_old_change(legacy, 'previous', 'intent')
             save = owner.Tools.save
-            def cut(obj, name, value):
-                result = save(obj, name, value)
+            def cut(obj, name, value, *mode):
+                result = save(obj, name, value, *mode)
                 if name == owner.TOOLS_JOURNAL:
                     raise PowerCut('first new tools journal, before publication')
                 return result
@@ -689,8 +689,8 @@ class CompatibilityRevertsTest(unittest.TestCase):
         changed = mutated(owner.update_tools, "dict(schema='tools-update1'", "dict(schema='tools-update3'")
         with installation(listed((OLDER, 'S'), OLDER)) as (harness, home, run, fingerprint, previous, host):
             save = owner.Tools.save
-            def cut(obj, name, value):
-                result = save(obj, name, value)
+            def cut(obj, name, value, *mode):
+                result = save(obj, name, value, *mode)
                 if name == owner.TOOLS_JOURNAL:
                     raise PowerCut('first new tools journal')
                 return result

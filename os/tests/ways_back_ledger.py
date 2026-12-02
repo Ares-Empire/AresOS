@@ -285,8 +285,9 @@ def transition(s, event):
     if stage and any(n[0] == s.running for n in s.repairs):
         return result(stop='layout abandon')
     archived = {'target-boot-confirmed': 'confirmed', 'selection-applied': 'applied-not-restarted',
-                'in-place-not-started': 'in-place-not-started', 'retry': 'retried'}
-    if j:
+                'in-place-not-started': 'in-place-not-started'}
+    # An interrupted staging that goes on in the same boot is the same change (B370): nothing is closed.
+    if j and outcome != 'retry':
         archives.append(archived[outcome])
     j = Journal(word, 'staging' if stage else 'reorder', 'intent', target, s.running, s.rows)
     s = replace(s, journal=j)
@@ -442,6 +443,11 @@ def invariants(s, predicted=None):
                 assert not proof.stop
                 finished = step(proof.state, ('finish', 'full'))
                 assert not finished.stop and not finished.state.trial, 'proof/finish cannot end trial'
+    if s.journal and not s.journal.same_boot:
+        # B370: the first check after a start closes the open change or leaves it as it was
+        # (an intent whose change is in place is recorded; nothing else about it moves).
+        left = checked.state.journal
+        assert left is None or replace(left, phase=s.journal.phase) == s.journal, ('check altered an open change', s, checked)
     for row, event in destinations(s):
         selected = step(s, event)
         assert not selected.stop, ('destination refuses', row, s, selected)

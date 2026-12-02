@@ -933,8 +933,10 @@ class OwnerPathTest(unittest.TestCase):
         self.assertIn(run_link, signed_update)
         self.assertIn('VM REHEARSAL PASSED; ON THE LAPTOP SINCE 2026-12-02**', signed_update)
         self.assertNotIn('The laptop still runs R28', text)
-        fingerprint = hashlib.sha256((ROOT/'os/owner-tools/payload/SHA256SUMS').read_bytes()).hexdigest()
-        self.assertIn(f'Tools fingerprint `{fingerprint}`', signed_update)
+        # The tools that rehearsal ran, from its own bindings: the payload here has moved on (version 8).
+        fingerprint, = {row['sha256'] for table in bindings['tables'] for row in table['sources']
+                        if row['path'] == 'os/owner-tools/payload/SHA256SUMS'}
+        self.assertIn(f'Tools fingerprint `{fingerprint}` (version 7)', signed_update)
         announced, = [line for line in text.splitlines() if line.startswith('- **R28 ')]
         self.assertTrue(announced.endswith('Published privately on 2026-11-19 and rehearsed in the VM on 2026-11-21 (signed-update row below). '
                                            'The laptop ran it from 2026-11-21 to 2026-12-02 after the step 8 update. '

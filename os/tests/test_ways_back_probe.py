@@ -1162,7 +1162,7 @@ class RehearsalWalkTest(unittest.TestCase):
         # The boot menu without a record: the neutral line and no cause.
         neutral = [row['lines'] for row in self.rows if row['stage'] == 'menu-stock-check'][0]
         self.assertIn(names['S'] + ' runs; ' + names['R27'] + ' starts next; this start was not the default', neutral)
-        self.assertFalse([line for line in neutral if 'confirmed' in line or 'in place' in line or 'not applied' in line])
+        self.assertFalse([line for line in neutral if 'confirmed after the restart' in line or 'in place' in line or 'not applied' in line])
         # The cut: the reorder in place, the journal still the intent, one hard reset; the check on stock records and confirms it.
         cut = result['cut']
         self.assertEqual((cut['order'], cut['running'], cut['journal_holds'], cut['journal']['word'], cut['journal']['status']),

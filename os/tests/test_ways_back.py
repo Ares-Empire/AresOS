@@ -648,7 +648,7 @@ class JournalTest(Unchanged, unittest.TestCase):
             lines = tools.title()
             self.assertIn('Rollback to ' + owner.image_reference(row('S')) + ' confirmed after the restart', lines)
             self.assertEqual((journal(store), archived(store)), (None, ['confirmed']))
-            self.assertFalse(any('confirmed' in line for line in tools.title()))
+            self.assertFalse(any('confirmed after the restart' in line for line in tools.title()))
 
     def test_applied_nothing_waits_is_its_own_outcome_and_the_next_start_decides(self):
         for choice, word in ((None, 'done'), (1, 'elsewhere')):
@@ -684,7 +684,7 @@ class JournalTest(Unchanged, unittest.TestCase):
             tools.reboot()
             # A later start of the target confirms it, with no command typed in between.
             restart(tools, host, choice=2)
-            self.assertFalse(any('confirmed' in line for line in tools.title()))
+            self.assertFalse(any('confirmed after the restart' in line for line in tools.title()))
             restart(tools, host)
             self.assertIn('Return to ' + R13 + ' confirmed after the restart', tools.title())
 
@@ -724,7 +724,7 @@ class JournalTest(Unchanged, unittest.TestCase):
                 if choice == 0:
                     self.assertIn(reference + ' confirmed after the restart', lines)
                     self.assertEqual((journal(store), archived(store)), (None, ['confirmed']))
-                    self.assertFalse(any('confirmed' in line for line in tools.title()))
+                    self.assertFalse(any('confirmed after the restart' in line for line in tools.title()))
                 else:
                     self.assertIn(reference + ' is in place and has not started yet', lines)
                     self.assertFalse(any('confirmed' in line or 'fail' in line.lower() for line in lines), lines)
@@ -740,10 +740,10 @@ class JournalTest(Unchanged, unittest.TestCase):
                 for choice in (None, 0, 1, 2):  # no restart yet; then a start of each row
                     with self.subTest(word=word, point=point, choice=choice), laptop(listed(order, running)) as (tools, host, store):
                         real_save = owner.Tools.save
-                        def save(obj, name, value):
+                        def save(obj, name, value, *mode):
                             if point == 'record' and name == owner.OUTCOME and value.get('status') == 'recorded':
                                 raise OSError('injected failure writing the record')
-                            return real_save(obj, name, value)
+                            return real_save(obj, name, value, *mode)
                         if point != 'record':
                             host.interrupt = ('start-next', point)
                         with patch.object(owner.Tools, 'save', new=save), self.assertRaises((owner.Stop, OSError)):

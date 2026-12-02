@@ -2255,7 +2255,8 @@ def ways_back_rehearsal(audit, media, password, hashed, ares_password, version_2
         menu = walk.restart(console, 'forward-27d', take='S')
     with walk.boot('menu-stock', 'S', 'the plain Bazzite row taken in the boot menu', menu=menu) as (guest, console):
         # Rule 8's neutral line, and no cause named.
-        walk.check(console, 'menu-stock', never=('confirmed', 'in place', 'not finished', 'was not applied', 'interrupted'))
+        # 'confirmed' alone is said again: version 8 prints how the last change ended while none is open (B370).
+        walk.check(console, 'menu-stock', never=('confirmed after the restart', 'in place', 'not finished', 'was not applied', 'interrupted'))
         walk.move(console, 'keep-stock', 'owner-keep-stock', settled='applied')
         walk.restart(console, 'menu-stock')
     with walk.boot('stock-2', 'S', 'restart with no choice') as (guest, console):

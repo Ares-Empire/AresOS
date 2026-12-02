@@ -340,6 +340,8 @@ def route(state, bundle_history=H21, target=None, wheel=False, signed=None, logi
         tools.save('network-verified', {})
         tools.boot = ['boot-1']
         stack.enter_context(patch.object(owner, 'boot_id', side_effect=lambda: tools.boot[0]))
+        # The readable copy of the latest change goes beside the fixture's home, never to this host's /var/lib.
+        stack.enter_context(patch.object(owner, 'CHANGES', root / 'aresos-change'))
         auth = root / 'auth.json'
         if login:
             encoded = base64.b64encode(b'synthetic:fixture-only').decode()
@@ -459,7 +461,7 @@ class ShapeTest(unittest.TestCase):
 class HistoryTest(unittest.TestCase):
     def test_reviewed_history_ends_with_the_pinned_release_and_r13_is_not_wheel(self):
         value = owner.lineage(PAYLOAD)
-        self.assertEqual(value['tools_version'], 7)
+        self.assertEqual(value['tools_version'], 8)
         self.assertEqual(value['releases'][:1], H13)
         release_27 = json.loads(R27_RECORD.read_text())
         self.assertEqual(value['releases'][1], dict(reference=release_27['reference'],
@@ -735,7 +737,11 @@ class OutcomeTest(unittest.TestCase):
             self.assertFalse((store / (owner.OUTCOME + '.json')).exists())
             receipt, = store.glob('*-outcome-confirmed.json')
             self.assertEqual(json.loads(receipt.read_text())['confirmed_state'], host.state)
-            self.assertNotIn('confirmed', ' '.join(tools.check()))
+            # A later check says it again from the readable copy, as a fact with its date, not as a new confirmation.
+            again = tools.check()
+            self.assertNotIn('confirmed after the restart', ' '.join(again))
+            line, = [line for line in again if line.startswith('Last change: ')]
+            self.assertRegex(line, '^Last change: update to ' + R21 + r': confirmed, written \d{4}-\d\d-\d\d \d\d:\d\d UTC$')
 
     def test_lost_finalization_is_archived_and_commands_continue_without_help(self):
         for command in ('check', 'title', 'records', 'reboot', 'layout', 'rollback', 'previous', 'keep-stock', 'update'):
@@ -809,10 +815,10 @@ class IntentTest(unittest.TestCase):
         with route(start, wheel=kind != 'update') as (tools, host, store), patch.object(owner, 'finalizer_masks', return_value=[]):
             command = tools.update if kind == 'update' else tools.previous
             real_save = owner.Tools.save
-            def save(obj, name, value):
+            def save(obj, name, value, *mode):
                 if point == 'record' and name == owner.OUTCOME and value.get('status') == 'recorded':
                     raise OSError('injected failure writing the record')
-                return real_save(obj, name, value)
+                return real_save(obj, name, value, *mode)
             if point != 'record':
                 host.interrupt = ('update' if kind == 'update' else 'start-next', point)
             with patch.object(owner.Tools, 'save', new=save), self.assertRaises((owner.Stop, OSError)):
@@ -936,6 +942,10 @@ class LockTest(unittest.TestCase):
             real_stat = pathlib.Path.stat
             stack.enter_context(patch.object(pathlib.Path, 'stat', lambda p, *a, **kw:
                 SimpleNamespace(st_uid=0, st_mode=0o40700) if p == home else real_stat(p, *a, **kw)))
+            # The readable copy's folder and file are this process's, as root's are on the laptop; their modes are real.
+            real_lstat, changes = pathlib.Path.lstat, owner.CHANGES
+            stack.enter_context(patch.object(pathlib.Path, 'lstat', lambda p:
+                SimpleNamespace(st_uid=0, st_mode=real_lstat(p).st_mode) if p in (changes, changes / 'outcome.json') else real_lstat(p)))
 
             def run(*argv):
                 out = io.StringIO()
@@ -1060,6 +1070,7 @@ class ToolsUpdateTest(unittest.TestCase):
             writer.save('prepared', prepared())
             host = ToolsHost(fixture(), usb, state or pair())
             stack.enter_context(patch.object(owner, 'HOME', home))
+            stack.enter_context(patch.object(owner, 'CHANGES', root / 'aresos-change'))
             stack.enter_context(patch.object(owner.sys.stdin, 'isatty', return_value=True))
             stack.enter_context(patch.object(owner.Tools, 'processes', lambda self: []))
             self.private = stack.enter_context(patch.object(owner, 'private_tree'))
@@ -1212,7 +1223,7 @@ class ToolsUpdateTest(unittest.TestCase):
         steps = []
         with self.installation() as (home, run, fingerprint, old, host):
             original = owner.Tools.save
-            with patch.object(owner.Tools, 'save', new=lambda obj, name, value: (steps.append(name), original(obj, name, value))[1]):
+            with patch.object(owner.Tools, 'save', new=lambda obj, name, value, *mode: (steps.append(name), original(obj, name, value, *mode))[1]):
                 run()
         self.assertEqual(steps, ['tools-update-intent'] * 4 + [steps[4], 'tools-update-intent'])
         # Every file copy, every rename (six journal and record writes, the new
@@ -1235,7 +1246,7 @@ class ToolsUpdateTest(unittest.TestCase):
                     hook = patch.object(pathlib.Path, 'replace', new=lambda p, t: (real(p, t), hit())[0])
                 else:
                     real = owner.Tools.save
-                    hook = patch.object(owner.Tools, 'save', new=lambda obj, name, value: (real(obj, name, value), hit())[0])
+                    hook = patch.object(owner.Tools, 'save', new=lambda obj, name, value, *mode: (real(obj, name, value, *mode), hit())[0])
                 with hook, self.assertRaises(OSError):
                     run()
                 run()
@@ -1692,7 +1703,7 @@ class ToolsUpdateTest(unittest.TestCase):
                     seen.append(('scan', self.legacy_attempts(home)))
                 return scan(where)
             real = owner.Tools.save
-            def save(obj, name, value):
+            def save(obj, name, value, *mode):
                 if name == 'tools-update-intent' and value.get('phase') == 'retire':
                     seen.append(('publish', self.legacy_attempts(home)))
                 return real(obj, name, value)
