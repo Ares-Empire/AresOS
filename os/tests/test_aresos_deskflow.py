@@ -7,6 +7,7 @@ offscreen pairing prompt. The real openssl makes the certificate.
 
 The takeover tests (brief 321b) show no dialog, so they also run without PySide6, on deskflow_guard.py's stand-in.
 """
+import errno
 import json
 import fcntl
 import io
@@ -349,6 +350,14 @@ class TakeoverTest(GuardTestCase):
                 pass
         self.assertTrue(select.select([pidfd], [], [], 5)[0], 'the test core did not exit')
 
+    def pidfd_open_error(self, pid):
+        try:
+            pidfd = os.pidfd_open(pid)
+        except OSError as error:
+            return error.errno
+        os.close(pidfd)
+        return None
+
     def show_process(self, pid):
         (self.proc / str(pid)).symlink_to(Path('/proc') / str(pid), target_is_directory=True)
 
@@ -531,6 +540,11 @@ class TakeoverTest(GuardTestCase):
             tid = int(other.stdout.readline())
         self.assertNotEqual(tid, other.pid)
         thread = self.identity(tid)
+        answer = self.pidfd_open_error(tid)
+        if answer == errno.EINVAL:
+            self.skipTest('pidfd_open answers EINVAL on this kernel for a thread that is not a group leader; '
+                          "the guard expects ENOENT, as the image's kernel answers")
+        self.assertEqual(answer, errno.ENOENT, "pidfd_open's answer for a thread that is not a group leader")
         self.write_record(self.identity(os.getpid()) + thread)
 
         with patch.object(signal, 'pidfd_send_signal') as send:
