@@ -2857,3 +2857,10 @@ A full review on `5bbad38b` (qualified head `e271e635` plus the step 11 record):
   - the pre-merge equality check of the merge tree against `e271e635`;
   - hosted checks on the pin PR's final head;
   - the announcement names the save cover and the save gate (T421's line).
+
+## Lead: merge check and the last checks allowance (2026-12-02)
+
+- MERGE-CHECK.md (Opus, API credit, $1.58): **SAFE for `b0721d6c`**. Every R29 guard, selector, permission and cap
+  still applies; main's tool-mirror job is excluded from the R29 routes. Known limits and R30 items are in
+  REPORT.md's addendum.
+- Caps: `checks` 19 → 20, `minute_cap` 6290 → 6390, for the pin PR's final-head checks. Publish caps stay 0.

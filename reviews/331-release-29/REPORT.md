@@ -262,3 +262,13 @@ The final-head hosted check still needs a reviewed checks allowance. Package 331
 > Announced commit `<merge commit on main>`
 >
 > Tools v7 fingerprint `4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8`
+
+## Addendum: the merge check (the lead, 2026-12-02)
+
+The step 12 merge of main (`b747b7ea`) was checked by a fresh Opus reviewer (MERGE-CHECK.md; $1.58): **SAFE for
+`b0721d6c`**. R30 items from it:
+- Test the R29 routes' exclusion of `toolchain-cache` and `deskflow` modes (test_release29_workflow.py:98,
+  test_toolchain_mirror.py:1491).
+- Run the Prism credential check on the full output before trimming (checks.py:167-173), and patch
+  `read_desktop_runtime` in test_control_vm so it never reads a live runtime file.
+- R29's own format 2 tool mirrors are no longer read after the merge (loud and cheap; R29 is published).
