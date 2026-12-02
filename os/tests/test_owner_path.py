@@ -38,7 +38,7 @@ LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(([^\s)]+)\)')
 # means the clause ends the line.
 STEP8_RECORD = (
     ('This is the **single current gate/status table**', 'table**, ',
-     "as of **2026-11-21**, based on the retained reports, the owner decision in brief 16, the maintainer's checks "
+     "as of **2026-12-02**, based on the retained reports, the owner decision in brief 16, the maintainer's checks "
      "of Stage A's and Stage B's records, the step 4 result supplied in brief 15g, the step 5–7 records the "
      "maintainer checked on 2026-11-08/09 and the step 8 update records the maintainer checked on 2026-11-13 "
      "(brief 27b), plus the laptop tools session supplied by the lead on 2026-11-17 and the laptop's update to "
@@ -916,6 +916,18 @@ class OwnerPathTest(unittest.TestCase):
         previous = json.loads((ROOT/'os/manifest/releases/27.json').read_text())['reference']
         self.assertIn('**R27 (previous):** `' + previous + '`', text)
         self.assertIn('**R28 (on the laptop):** `' + laptop + '`', text)
+        current_link = '[current manifest](../os/manifest/release.json)'
+        summary, = [line for line in text.splitlines() if current_link in line]
+        self.assertEqual(re.findall(r'`(ghcr\.io/[^`]+)`', summary), [current])
+        bindings = json.loads((ROOT/'os/manifest/ci/331/source-bindings.json').read_text())
+        run = bindings['run']
+        run_link = f'[rehearsal run {run.rsplit("/", 1)[-1]}]({run})'
+        signed_update, = [line for line in text.splitlines()
+                          if line.startswith('| Signed update on an existing AresOS install (package 331) |')]
+        self.assertIn(run_link, summary)
+        self.assertIn(run_link, signed_update)
+        fingerprint = hashlib.sha256((ROOT/'os/owner-tools/payload/SHA256SUMS').read_bytes()).hexdigest()
+        self.assertIn(f'Tools fingerprint `{fingerprint}`', signed_update)
         announced, = [line for line in text.splitlines() if line.startswith('- **R28 ')]
         self.assertTrue(announced.endswith('Published privately on 2026-11-19 and rehearsed in the VM on 2026-11-21 (signed-update row below). '
                                            'The laptop runs it since 2026-11-21, reached through the step 8 update route, '

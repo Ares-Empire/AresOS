@@ -22,14 +22,14 @@ spec.loader.exec_module(rebind)
 PENDING = ROOT / 'os/manifest/ci/16/pending-rebind.json'
 STATUS = ROOT / 'docs/INSTALL-STATUS.md'
 SUMS = ROOT / 'os/owner-tools/payload/SHA256SUMS'
-# A status row that rests on a VM rehearsal the laptop has not run yet (packages 22c and 22d).
+# A status row that rests on a VM rehearsal the laptop has not run yet.
 REHEARSED = 'VM REHEARSAL PASSED; NOT ON THE LAPTOP'
 # While such a row stands, nothing under these may wait (package 22c's review 8, finding 3): they are what the
 # laptop gets (the tools, the release scripts, the guides he follows). A waiting harness or test file changes how a
 # rehearsal runs, not what the laptop gets, and waits for the next rehearsal as before (package 27b).
 MUST_NOT_WAIT = ('os/owner-tools/', 'os/release/', 'docs/')
 # The field of each rehearsal's result (its run's *-rehearsal-result.json) that names the tools it rehearsed.
-REHEARSED_TOOLS = {'22c': 'tools_version_3', '22d': 'tools'}
+REHEARSED_TOOLS = {'22c': 'tools_version_3', '22d': 'tools', '331': 'tools'}
 
 
 def pending_rebind():
@@ -99,8 +99,9 @@ def active_record(root):
 
 
 def rehearsal_result(root, run):
-    """The committed result of rehearsal run <run>: reviews/<package>/runs/<mode>-<run>/<mode>-rehearsal-result.json."""
-    found = sorted((root / 'reviews').glob(f'*/runs/*-{run}/*-rehearsal-result.json'))
+    """The committed result or qualification receipt of rehearsal run <run>."""
+    found = sorted(path for suffix in ('rehearsal-result', 'qualification')
+                   for path in (root / 'reviews').glob(f'*/runs/*-{run}/*-{suffix}.json'))
     assert len(found) == 1, f'Rehearsal run {run} has {len(found)} committed results, not one'
     return json.loads(found[0].read_text())
 
@@ -135,8 +136,9 @@ def check_rehearsed_rows(status, waiting, active, result_of, payload):
             ': add the field of its result that names the tools it rehearsed to REHEARSED_TOOLS (test_checkout_sources.py)')
         result = result_of(runs[0])
         field = REHEARSED_TOOLS[package]
-        assert field in result, says.format(package) + f', but the result of run {runs[0]} names no {field}'
-        rehearsed = result[field]
+        tools_result = result['deployment'] if package == '331' else result
+        assert field in tools_result, says.format(package) + f', but the result of run {runs[0]} names no {field}'
+        rehearsed = tools_result[field]
         assert result['status'] == 'passed', says.format(package) + f', but run {runs[0]} did not pass'
         named = re.findall(r'Tools fingerprint `([0-9a-f]{8,64})', row)
         assert len(named) == 1 and rehearsed.startswith(named[0]), says.format(package) + (
@@ -168,7 +170,7 @@ class CheckoutSourcesTest(unittest.TestCase):
         self.assertEqual(walk['sources'],record['tables'][0]['sources'])
         self.assertIn('os/tests/test_owner_staged_release.py',{row['path'] for row in walk['sources']})
         if package!='16':
-            earlier = {'27': '16', '22c': '27', '22d': '22c', '42': '22d'}[package]
+            earlier = {'27': '16', '22c': '27', '22d': '22c', '42': '22d', '331': '42'}[package]
             old=json.loads((ROOT/'os/manifest/ci'/earlier/'source-bindings.json').read_text())
             self.assertEqual([t['name'].replace('package'+earlier,'package'+package) for t in old['tables'][1:]],
                              [t['name'] for t in record['tables'][1:]])
@@ -217,14 +219,15 @@ class CheckoutSourcesTest(unittest.TestCase):
             guide.write_text('later guide\n')
             self.assertEqual(rebind.changed(root), checkout.records(root, ['guide.md']))
 
-    def test_release28_rejects_a_record_from_another_package(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            record = root / 'os/manifest/ci/42/source-bindings.json'
-            record.parent.mkdir(parents=True)
-            record.write_text(json.dumps(dict(package='27', tables=[])))
-            with self.assertRaisesRegex(AssertionError, 'Binding record package differs from its directory: 42'):
-                checkout.active_tables(root)
+    def test_rejects_a_binding_record_from_another_package(self):
+        for package, wrong in (('42', '27'), ('331', '42')):
+            with self.subTest(package=package), tempfile.TemporaryDirectory() as temporary:
+                root = pathlib.Path(temporary)
+                record = root / 'os/manifest/ci' / package / 'source-bindings.json'
+                record.parent.mkdir(parents=True)
+                record.write_text(json.dumps(dict(package=wrong, tables=[])))
+                with self.assertRaisesRegex(AssertionError, f'Binding record package differs from its directory: {package}'):
+                    checkout.active_tables(root)
 
     def test_every_active_source_binding_replays_checkout_including_crlf(self):
         tables = checkout.active_tables(ROOT)
