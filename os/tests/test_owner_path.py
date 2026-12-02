@@ -42,19 +42,20 @@ STEP8_RECORD = (
      "of Stage A's and Stage B's records, the step 4 result supplied in brief 15g, the step 5–7 records the "
      "maintainer checked on 2026-11-08/09 and the step 8 update records the maintainer checked on 2026-11-13 "
      "(brief 27b), plus the laptop tools session supplied by the lead on 2026-11-17 and the laptop's update to "
-     "R28, which the lead ran with the owner on 2026-11-21.",
+     "R28, which the lead ran with the owner on 2026-11-21. The R29 update record draws on the lead's tools and "
+     "deployment checks, the journal and Minecraft log, and the owner's console report on 2026-12-02.",
      ' Historical results'),
     ('- **R13 (earlier):**', '13.json)). ',
      "Installed on the laptop at step 6 and ran there until the owner's step 8 update on 2026-11-13; it was the "
      "laptop's rollback until the update to R28 on 2026-11-21, which removed it from the laptop.",
      ' Its VM evidence'),
-    ('- **R27 (previous):**', 'REPORT.md)). ',
-     "The laptop ran it from 2026-11-13 to 2026-11-21, reached through the step 8 update route; since the update "
-     "to R28 it is the laptop's rollback, with the corrected stock still pinned.",
+    ('- **R27 (earlier):**', 'REPORT.md)). ',
+     "The laptop ran it from 2026-11-13 to 2026-11-21 after the step 8 update. It was the rollback until the "
+     "update to R29 on 2026-12-02, which removed it from the laptop.",
      ''),
     ('| **Physical installation** |', '| ',
      '**R13 installed; steps 4–7 passed 2026-11-08/09, step 7 with two items OPEN; step 8 update to R27 passed '
-     '2026-11-13, to R28 2026-11-21**',
+     '2026-11-13 and to R28 on 2026-11-21, R29 booted after step 8 on 2026-12-02**',
      ' |'),
     ('| Stage C —', 'stay OPEN under Early hardware. ',
      "**Step 8 PASSED 2026-11-13** (board #189, [brief 27b](../briefs/27b-laptop-update-record.md)), the first "
@@ -65,7 +66,8 @@ STEP8_RECORD = (
      " Send each step's record"),
     ('| Update route (packages 22 and 27) |', '| Update route (packages 22 and 27) | ',
      '**R27 PUBLISHED; VM REHEARSAL PASSED; USED ONCE ON THE LAPTOP 2026-11-13** | '
-     '**R27 on the laptop 2026-11-13 to 2026-11-21, R13 its rollback; R27 published privately**',
+     '**R27 published privately, ran on the laptop 2026-11-13 to 2026-11-21 with R13 as rollback, '
+     'and was removed in the R29 update**',
      ' | '),
     ('| Update route (packages 22 and 27) |', 'REPORT.md)). ',
      "On the laptop step 8 is the owner's own step; the owner ran it once on 2026-11-13, guided (Stage C row): "
@@ -908,14 +910,14 @@ class OwnerPathTest(unittest.TestCase):
     def test_historical_results_cannot_be_read_as_current_release_qualification(self):
         text = documents()['INSTALL-STATUS.md']
         current = json.loads((ROOT/'os/manifest/release.json').read_text())['reference']
-        laptop = json.loads((ROOT/'os/manifest/releases/28.json').read_text())['reference']
+        previous = json.loads((ROOT/'os/manifest/releases/28.json').read_text())['reference']
         historical = json.loads((ROOT/'os/manifest/ci/11n/b-1/release.json').read_text())['reference']
         self.assertNotEqual(current, historical)
         self.assertIn('**R06 (historical):** `' + historical + '`', text)
         earlier = json.loads((ROOT/'os/manifest/releases/13.json').read_text())['reference']
-        previous = json.loads((ROOT/'os/manifest/releases/27.json').read_text())['reference']
-        self.assertIn('**R27 (previous):** `' + previous + '`', text)
-        self.assertIn('**R28 (on the laptop):** `' + laptop + '`', text)
+        r27 = json.loads((ROOT/'os/manifest/releases/27.json').read_text())['reference']
+        self.assertIn('**R27 (earlier):** `' + r27 + '`', text)
+        self.assertIn('**R28 (previous):** `' + previous + '`', text)
         current_link = '[current manifest](../os/manifest/release.json)'
         summary, = [line for line in text.splitlines() if current_link in line]
         self.assertEqual(re.findall(r'`(ghcr\.io/[^`]+)`', summary), [current])
@@ -930,8 +932,8 @@ class OwnerPathTest(unittest.TestCase):
         self.assertIn(f'Tools fingerprint `{fingerprint}`', signed_update)
         announced, = [line for line in text.splitlines() if line.startswith('- **R28 ')]
         self.assertTrue(announced.endswith('Published privately on 2026-11-19 and rehearsed in the VM on 2026-11-21 (signed-update row below). '
-                                           'The laptop runs it since 2026-11-21, reached through the step 8 update route, '
-                                           'with R27 as its rollback and the corrected stock still pinned.'))
+                                           'The laptop ran it from 2026-11-21 to 2026-12-02 after the step 8 update. '
+                                           "It is the laptop's rollback since the update to R29."))
         self.assertIn('**R13 (earlier):** `' + earlier + '`', text)
         rows = [[v.strip() for v in line.strip('|').split('|')]
                 for line in section(text, 'current-gates').splitlines() if line.startswith('| ')]
@@ -1843,7 +1845,8 @@ class OwnerPathTest(unittest.TestCase):
         bindings = json.loads((ROOT/'os/manifest/ci/22c/source-bindings.json').read_text())
         # 22d carried 22c's ways back onto the laptop; version 3's fingerprint stays historical.
         for value in ('**BUILT AND REVIEWED; VM REHEARSAL PASSED; ON THE LAPTOP 2026-11-17 (IN VERSION 4); CALM TEST OPEN**',
-                      'Ways back on the laptop since 2026-11-17: in tools version 4 (same R27 release history), in version 5 since 2026-11-21',
+                      'Ways back on the laptop since 2026-11-17: in tools version 4 (same R27 release history), '
+                      'in version 5 from 2026-11-21 and in version 7 since 2026-12-02',
                       'Tools fingerprint `2084c786…`', 'version 3 itself never went on the laptop',
                       "package 22d's version 4 (next row) brought these ways back over version 2 on 2026-11-17",
                       '(../reviews/22c-ways-back-after-update/REPORT.md)', '**VM rehearsal passed**',
@@ -1894,8 +1897,8 @@ class OwnerPathTest(unittest.TestCase):
         self.assertEqual(status.splitlines().index(row) - 1,
                          next(i for i, line in enumerate(status.splitlines()) if line.startswith('| Ways back after an update (package 22c) |')))
         update = next(line for line in status.splitlines() if line.startswith('| Update route (packages 22 and 27) |'))
-        self.assertIn("the laptop's tools were version 4 (`dcbc375f…`) from 2026-11-17 (package 22d, two rows below) "
-                      "and are version 5 since 2026-11-21 (signed-update row above).", update)
+        self.assertIn("The laptop's tools were version 4 (`dcbc375f…`) from 2026-11-17 (package 22d, two rows below), "
+                      "version 5 from 2026-11-21 and version 7 since 2026-12-02 (signed-update rows above).", update)
         self.assertNotIn(fingerprint, update)
         menu = next(line for line in status.splitlines() if line.startswith('| LOQ shortcuts and recovery menu |'))
         self.assertIn('**OPEN**', menu)

@@ -2,8 +2,8 @@
 
 ## Now
 
-- The laptop runs R28 with R27 as rollback, corrected stock Bazzite pinned and owner tools v5. The real home has had its first try-out. [Install status](docs/INSTALL-STATUS.md) · [Hub findings](docs/HUB-HANDOFF.md)
-- R29 is in preparation. See [the OS lead's handoff](HANDOFF.md) for the cut and release gates. Check live Git and PR state at session start. Update this page when a decision or the queue changes. Git and `reviews/` hold completed work.
+- The laptop runs R29 since 2026-12-02 with R28 as rollback, corrected stock Bazzite pinned and owner tools v7. The real home has had its first try-out. [Install status](docs/INSTALL-STATUS.md) · [Hub findings](docs/HUB-HANDOFF.md)
+- The next release is R30. See [the OS lead's handoff](HANDOFF.md) for the cut and release gates. Check live Git and PR state at session start. Update this page when a decision or the queue changes. Git and `reviews/` hold completed work.
 - Notify the other leads before changing shared `rc.xml` bindings, helper app listings or cut inputs. The OS lead reads every other session's `os/` diff before merge. The hub sends the merged mod SHA and reproducible jar hash from main's Mod run, and the OS lead renews the pin at the cut.
 - Stay in your own worktree. Use a noreply Git identity and keep the privacy check enabled. Never force-push, push `pre-rewrite/*`, or bypass hooks with `--no-verify`. Builders never merge or push to `main`.
 - On the laptop, keep heavy work to one run at a time. Use the locked headless dev scripts for Minecraft. Keep windows, input and test clients out of the owner's session and leave the real Minecraft folder and Lunar Client alone. Run only named affected `os/tests` modules, one at a time. Never run `test_owner_update.py` on the laptop, since it reaches the real updater. Use hosted checks for the full suite. [Agent rules](AGENTS.md)
