@@ -133,3 +133,10 @@ exists in G2), 1836 (bound to the login), 1845 (`screens` shows `waits` with pac
 For package 7: `set home picture` must work when the keeper has given up and the lock is free, or a world that keeps
 killing the supervisor leaves him no way out. `docs/EMERGENCY.md` gets one line: after going back to the previous
 release the world starts again.
+
+## After the council
+
+The corrected note was checked twice on 2026-12-03. `CHECK.md` (Claude Opus, fresh, at `8230c39c`): READY, seven passages to
+make clearer. `CHECK-2.md` (Codex `gpt-6.2-sol`, high, fresh, on those seven at `db16b15d`): three of them could be read in a way
+that does harm. The note now has its sentences, with one addition to C1: a `logout` that joins a `restart` drops the
+restart too, as a `stop` does, and is told whether the logout happened.
