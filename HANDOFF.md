@@ -23,7 +23,7 @@ Baton from `linux-aresos`, 2026-12-02. Read after [STATE.md](STATE.md) and overw
 - Read every other session's `os/` diff before its merge. B321b is read and clean (2026-12-02).
 - No `os/` change merges without a green `checks_only` run on its final head. A change to a bound file runs `rebind.py pending`.
 - `docs/OWNER-TOOLS.md` on main is what the owner compares on his phone. It must not change before R30 is announced.
-- The repository secret `GHCR_READ_TOKEN` was set on 2026-11-07 and is due around 7 December. The owner renews it; the rehearsal and release jobs need it.
+- The repository secret `GHCR_READ_TOKEN` was set on 2026-11-07. An older note says it expires around 7 December, which nobody has confirmed. The owner renews it only if a run hits it (owner, 2026-12-02), so let a short job that uses it run before R30's first long one.
 
 ## The owner's own steps, still open
 
