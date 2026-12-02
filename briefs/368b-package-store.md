@@ -72,16 +72,16 @@ private, an anonymous pull is refused, and the digest matches. The lead also sav
      recorded preview shows 11 of them (`reviews/23-minecraft-starts/runs/resolve-43466199049/candidate.txt:153-200`).
 6. **Resolve stays live.** `resolve` and `resolve-deskflow-stable` keep using live Fedora data, and `os/deskflow-rpm.sh` keeps
    working for both. Fix the probe in `check-resolve.sh` that writes `MISSING` when the query itself failed, and don't let an
-   unavailable repo be skipped.
+   unavailable repo be skipped. Add one way to renew a pin that Fedora still serves: `os/ci/renew.txt` lists the NEVRAs to
+   replace (empty on `main`), and resolve requests those by name and architecture, exactly as it does for a vanished pin.
 7. `os/README.md`: replace the paragraph on vanished pins with the renewal below and with how to restore a lost store.
 
 ## How a pin is renewed afterwards (for `os/README.md`)
 
 1. Before each cut, the lead compares the installed versions with Fedora's stable ones and its security advisories, and notes
    "renew" or "not now, because …" for each difference.
-2. `check_build=resolve` keeps every pin that Fedora still serves. So the lead first removes the chosen rows from the lock on
-   the branch and names the new versions. Step 2.6 adds the smallest way to name them and documents it. The lead then commits
-   the reviewed rows.
+2. The lead lists the pins to replace in `os/ci/renew.txt` on a branch and runs `check_build=resolve`, which proposes the new
+   rows. The lead commits the reviewed rows and empties the list again.
 3. `check_build=package-store` on that branch fills a new store. The old one stays.
 4. The same pull request changes the lock and the digest in `os/Containerfile`. A new Deskflow also needs its pin, its receipt
    and its check in `os/ci/image-checks.sh`. A new Java may need tests that name the old rows
