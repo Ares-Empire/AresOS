@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 """Package 368b: are these RPM files exactly the ones packages.lock.json locks, signed by Fedora?
 
-  python3 -I locked_rpms.py <packages.lock.json> <folder>
+  python3 -I locked_rpms.py <packages.lock.json> <folder> [release|throwaway]
+  python3 -I locked_rpms.py transaction <packages.lock.json> <google-chrome.lock.json> <before> <after>
 
 The job that fills our private package store runs this on the store image before it pushes it, and the image build runs
 it on the files it is about to install. It stands alone in the image build context (os/ci is not there) and needs only
@@ -22,6 +23,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 
 # Fedora's own file (fedora-gpg-keys): one primary key, no subkeys. The fingerprint is the one Fedora publishes. Both
 # values are public; the secret scanner takes them for credentials.
@@ -80,12 +82,15 @@ def rpm_tool(*command):
 
 
 def require_exact_files(pins, folder):
+    if folder.is_symlink():
+        raise Refusal(f'{folder} is a link')
     entries = list(os.scandir(folder))
     names = {entry.name for entry in entries}
     if names != set(pins):
         raise Refusal(f'{folder} does not hold exactly the locked files: not in the lock {sorted(names - set(pins))}, '
                       f'missing {sorted(set(pins) - names)}')
-    odd = sorted(entry.name for entry in entries if not entry.is_file(follow_symlinks=False))
+    odd = sorted(entry.name for entry in entries
+                 if not entry.is_file(follow_symlinks=False) or entry.stat(follow_symlinks=False).st_nlink != 1)
     if odd:
         raise Refusal(f'{folder} holds something that is not a plain file (a link, for example): {odd}')
 
@@ -125,15 +130,68 @@ def check(lock, folder):
             require_signature(folder / name, nevra, keyring)
             print(f'LOCKED_RPM {nevra} {digest}', flush=True)
     print(f'LOCKED_RPMS_CHECKED {len(pins)} files, all signed by {KEY_FINGERPRINT}', flush=True)
+    return pins
+
+
+def require_stable_deskflow(pins, receipt, kind):
+    deskflow = [pin for pin in pins.values() if NEVRA.fullmatch(pin[0])[1] == 'deskflow']
+    try:
+        proof = json.loads(receipt.read_text())
+        if (proof['repo'] == 'updates' and re.fullmatch(r'[1-9][0-9]*', proof['run'])
+                and deskflow == [(full_nevra(proof['nevra']), proof['sha256'])]):
+            print(f'DESKFLOW_STABLE_RECEIPT run={proof["run"]} nevra={deskflow[0][0]} sha256={deskflow[0][1]}')
+            return
+    except (OSError, ValueError, KeyError, TypeError, Refusal):
+        pass
+    message = (f'{receipt.name} has no stable updates receipt for the locked Deskflow RPM. '
+               'Run check_build=resolve-deskflow-stable and review the receipt.')
+    if kind == 'release':
+        raise Refusal(message)
+    print(f'DESKFLOW_STABLE_UNCONFIRMED {message} Continuing throwaway build.')
+
+
+def check_transaction(lock, chrome_lock, before, after):
+    base, installed = (Counter(pathlib.Path(path).read_text().splitlines()) for path in (before, after))
+    expected = Counter(nevra for nevra, _ in load_lock(lock).values())
+    expected[full_nevra(json.loads(pathlib.Path(chrome_lock).read_text())['nevra'])] += 1
+    added = Counter(full_nevra(nevra) for nevra in (installed - base).elements())
+    if added != expected:
+        raise Refusal(f'install did not add {sorted((expected - added).elements())}; '
+                      f'unexpected additions {sorted((added - expected).elements())}')
+    versions = {}
+    for nevra in added:
+        name, epoch, version, release, arch = NEVRA.fullmatch(nevra).groups()
+        versions.setdefault((name, arch), []).append(f'{epoch}:{version}-{release}')
+    removed = sorted((base - installed).elements())
+    for nevra in removed:
+        match = NEVRA.fullmatch(nevra)
+        if match:
+            name, epoch, version, release, arch = match.groups()
+            old = f'{epoch or 0}:{version}-{release}'
+            if any(rpm_tool('rpm', '--eval', f'%{{lua:print(rpm.vercmp("{old}", "{new}"))}}') == (0, '-1\n')
+                   for new in versions.get((name, arch), [])):
+                continue
+        raise Refusal(f'unexpected removal {nevra}: only older versions of added packages of the same architecture may go')
+    print(f'LOCKED_RPM_TRANSACTION {added.total()} additions (including Chrome), {len(removed)} older replacements')
 
 
 def main(argv):
-    if len(argv) != 3:
-        print(__doc__, file=sys.stderr)
-        return 2
     try:
-        check(*argv[1:])
-    except Refusal as refusal:
+        if len(argv) == 6 and argv[1] == 'transaction':
+            check_transaction(*argv[2:])
+        elif len(argv) == 3:
+            check(*argv[1:])
+        elif len(argv) == 4 and argv[3] in ('release', 'throwaway'):
+            lock, folder, kind = argv[1:]
+            try:
+                pins = check(lock, folder)
+            except (Refusal, OSError) as error:
+                raise Refusal(f'{error}. Check the pinned store; see os/ci/pull-package-store.sh and os/README.md.') from error
+            require_stable_deskflow(pins, pathlib.Path(lock).with_name('deskflow-stable.json'), kind)
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    except (Refusal, OSError) as refusal:
         print(f'LOCKED_RPMS_REFUSED {refusal}', file=sys.stderr)
         return 1
     return 0

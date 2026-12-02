@@ -4208,11 +4208,13 @@ class ImageBuildTest(unittest.TestCase):
         labwc_base = json.loads((ROOT / 'os/labwc/labwc.lock.json').read_text())['base']['reference']
         portal_toolchain = (ROOT / 'os/input-portal/toolchain.env').read_text()
         portal_builder, = re.findall(r'^BUILDER_IMAGE=(\S+)$', portal_toolchain, re.M)
+        store, = re.findall(r'^FROM (ghcr\.io/ares-empire/aresos@sha256:[0-9a-f]{64}) AS locked-packages$', containerfile, re.M)
         # The workflow checks the first FROM against the pinned base; it stays first.
         self.assertEqual(stages, [['FROM', base, 'AS', 'source'],
                                   ['FROM', self.BUILDER, 'AS', 'mod'], ['FROM', base, 'AS', 'labwc-inputs'],
                                   ['FROM', labwc_base, 'AS', 'labwc'],
-                                  ['FROM', portal_builder, 'AS', 'input-portal'], ['FROM', base, 'AS', 'packages'],
+                                  ['FROM', portal_builder, 'AS', 'input-portal'], ['FROM', store, 'AS', 'locked-packages'],
+                                  ['FROM', base, 'AS', 'packages'],
                                   ['FROM', 'packages', 'AS', 'aresos']])
         source_stage = containerfile.split(' AS source\n', 1)[1].split('\nFROM ', 1)[0]
         self.assertIn('RUN bash /tmp/aresos-mod/build.sh source "$ARESOS_SOURCE_REVISION" /source', source_stage)
@@ -4531,6 +4533,7 @@ class ModJarPinTest(unittest.TestCase):
             work = pathlib.Path(tempfile.mkdtemp(dir=self.root))
             (work / 'os/ci').mkdir(parents=True)
             shutil.copy(ROOT / 'os/ci/check-build.sh', work / 'os/ci/check-build.sh')
+            (work / 'os/ci/pull-package-store.sh').write_text('test "$1" = check\necho "package-store check" >> sudo-args\n')
             # The image checks are where these stand-ins stop the script.
             (work / 'os/ci/check-image.sh').write_text('echo "$@" > check-image-args\nexit 3\n')
             stubs = work / 'bin'
@@ -4544,7 +4547,9 @@ class ModJarPinTest(unittest.TestCase):
             env = {'PATH': f'{stubs}:/usr/bin:/bin', 'STUB_LINE': line, **({'GITHUB_JOB': job} if job else {})}
             result = subprocess.run(['bash', 'os/ci/check-build.sh', 'build'], cwd=work, env=env, capture_output=True,
                                     text=True, timeout=60)
-            build = (work / 'sudo-args').read_text().splitlines()[0]
+            preflight, build, *_ = (work / 'sudo-args').read_text().splitlines()
+            self.assertEqual(preflight, 'package-store check')
+            self.assertTrue(build.startswith('podman build --pull=missing '))
             images = work / 'check-image-args'
             return result, build, images.read_text().split() if images.exists() else None
 

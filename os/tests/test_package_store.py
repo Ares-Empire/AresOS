@@ -132,12 +132,12 @@ class LockedRpmsTest(unittest.TestCase):
     def write_lock(self, files):
         self.lock.write_text(json.dumps(dict(packages=[dict(nevra=n, sha256=digest(data)) for n, data in files.items()])))
 
-    def check(self):
+    def check(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.multiple(locked_rpms, KEY=self.fedora.public, KEY_SHA256=digest(self.fedora.public.read_bytes()),
                                  KEY_FINGERPRINT=self.fedora.fingerprint), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = locked_rpms.main(['locked_rpms.py', str(self.lock), str(self.folder)])
+            code = locked_rpms.main(['locked_rpms.py', str(self.lock), str(self.folder), *args])
         return code, out.getvalue(), err.getvalue()
 
     def refused(self, *words):
@@ -249,10 +249,33 @@ class LockedRpmsTest(unittest.TestCase):
         (self.folder / name).unlink()
         (self.folder / name).mkdir()
         self.refused('not a plain file', name)
+        (self.folder / name).rmdir()
+        (self.folder / name).hardlink_to(target)
+        self.refused('not a plain file', name)
+        linked_store = self.tmp / 'linked-store'
+        linked_store.symlink_to(self.folder, target_is_directory=True)
+        with self.assertRaisesRegex(locked_rpms.Refusal, 'is a link'):
+            locked_rpms.require_exact_files(locked_rpms.load_lock(self.lock), linked_store)
 
     def test_another_key_file_is_refused(self):
         with mock.patch.object(type(self.fedora.public), 'read_bytes', lambda path: b'reviewed'):
             self.refused("is not Fedora 44's reviewed key file")
+
+    def test_receipt_is_required_only_for_release_after_the_same_file_checks(self):
+        release, checked, error = self.check('release')
+        self.assertEqual(release, 1)
+        self.assertIn('LOCKED_RPMS_CHECKED', checked)
+        self.assertIn('Run check_build=resolve-deskflow-stable', error)
+        throwaway, checked, error = self.check('throwaway')
+        self.assertEqual((throwaway, error), (0, ''))
+        self.assertIn('LOCKED_RPMS_CHECKED', checked)
+        self.assertIn('DESKFLOW_STABLE_UNCONFIRMED', checked)
+        (self.folder / locked_rpms.file_name(self.NEVRAS[0])).unlink()
+        for kind in ('release', 'throwaway'):
+            code, checked, error = self.check(kind)
+            self.assertEqual((code, checked), (1, ''))
+            self.assertIn('missing [', error)
+            self.assertIn('os/ci/pull-package-store.sh', error)
 
     def test_a_lock_that_does_not_name_exact_files_is_refused(self):
         good = dict(nevra='plain-1.0-1.fc44.x86_64', sha256='a' * 64)
@@ -514,8 +537,72 @@ class PinnedStoreTest(unittest.TestCase):
                 self.pinned(text)
 
     def test_the_real_containerfile_is_readable(self):
-        pinned = package_store.pinned_store(ROOT / 'os/Containerfile')
-        self.assertTrue(pinned is None or pinned.startswith(STORE + '@sha256:'))
+        containerfile = ROOT / 'os/Containerfile'
+        pinned = package_store.pinned_store(containerfile)
+        self.assertRegex(pinned, STORE + r'@sha256:[0-9a-f]{64}$')
+        stages = re.findall(r'^FROM (\S+) AS (\S+)$', containerfile.read_text(), re.M)
+        base = json.loads((ROOT / 'os/manifest/base.json').read_text())['reference']
+        self.assertEqual(stages[0], (base, 'source'))
+        self.assertIn((pinned, 'locked-packages'), stages)
+        self.assertIn((base, 'packages'), stages)
+
+
+class InstallTest(unittest.TestCase):
+    def test_release_accepts_the_real_receipt_and_refuses_a_mismatched_one(self):
+        os_dir = ROOT / 'os'
+        pins = locked_rpms.load_lock(os_dir / 'packages.lock.json')
+        receipt = os_dir / 'deskflow-stable.json'
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            locked_rpms.require_stable_deskflow(pins, receipt, 'release')
+        proof = json.loads(receipt.read_text())
+        self.assertIn(f'DESKFLOW_STABLE_RECEIPT run={proof["run"]} nevra={proof["nevra"]}', out.getvalue())
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / receipt.name
+            for change in (dict(nevra=proof['nevra'].replace('-0:', '-1:')), dict(sha256='a' * 64),
+                           dict(repo='updates-testing'), dict(run='')):
+                with self.subTest(change=change):
+                    path.write_text(json.dumps(proof | change))
+                    with self.assertRaisesRegex(locked_rpms.Refusal, 'no stable updates receipt'):
+                        locked_rpms.require_stable_deskflow(pins, path, 'release')
+                    with contextlib.redirect_stdout(out := io.StringIO()):
+                        locked_rpms.require_stable_deskflow(pins, path, 'throwaway')
+                    self.assertIn('DESKFLOW_STABLE_UNCONFIRMED', out.getvalue())
+
+    @unittest.skipUnless(shutil.which('rpm'), 'requires RPM version ordering')
+    def test_transaction_reports_exact_additions_and_only_older_same_arch_replacements(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock, chrome_lock, before, after = (pathlib.Path(folder) / name for name in ('lock', 'chrome', 'before', 'after'))
+            new = ['lib-example-1.10-1.x86_64', 'lib-example-2:1.0-1.i686', 'tool-1.1-1.noarch']
+            chrome = 'google-chrome-stable-157.0.8103.50-1.x86_64'
+            lock.write_text(json.dumps({'packages': [{'nevra': nevra, 'sha256': 'a' * 64} for nevra in new]}))
+            chrome_lock.write_text(json.dumps({'nevra': chrome}))
+
+            def transaction(old, installed):
+                before.write_text('\n'.join(old + ['base-1-1.x86_64']) + '\n')
+                after.write_text('\n'.join(installed + ['base-1-1.x86_64']) + '\n')
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = locked_rpms.main(['locked_rpms.py', 'transaction', *map(str, (lock, chrome_lock, before, after))])
+                return code, out.getvalue(), err.getvalue()
+
+            old = ['lib-example-1.9-10.x86_64', 'lib-example-1:9.9-3.i686', 'tool-1.1~rc1-1.noarch']
+            installed = [*new, chrome]
+            self.assertEqual(transaction(old, installed),
+                             (0, 'LOCKED_RPM_TRANSACTION 4 additions (including Chrome), 3 older replacements\n', ''))
+            for previous, current, expected in (
+                    (old, installed[1:], 'install did not add [\'lib-example-0:1.10-1.x86_64\']'),
+                    (old, installed[:-1], 'install did not add [\'google-chrome-stable'),
+                    (old, installed + ['extra-1-1.x86_64'], 'unexpected additions [\'extra'),
+                    (old, installed + [installed[0]], 'unexpected additions [\'lib-example'),
+                    (old + ['other-1-1.x86_64'], installed, 'unexpected removal other-1-1.x86_64'),
+                    (['tool-1.0-1.x86_64'], installed, 'unexpected removal tool-1.0-1.x86_64'),
+                    (['lib-example-1:1.0-1.x86_64'], installed, 'unexpected removal lib-example-1:1.0-1.x86_64'),
+                    (['lib-example-0:1.10-1.x86_64'], installed, 'unexpected removal lib-example-0:1.10-1.x86_64')):
+                with self.subTest(previous=previous, current=current):
+                    code, out, error = transaction(previous, current)
+                    self.assertEqual((code, out), (1, ''))
+                    self.assertIn(expected, error)
 
 
 HOST_UTILITIES = ('python3', 'jq', 'sha256sum', 'mkdir', 'rm', 'rmdir', 'grep', 'cat')
@@ -533,7 +620,8 @@ if tool in utilities:
     os.execv(shutil.which(tool, path=os.environ['PATH'].partition(':')[2]), [tool, *args])
 state = json.loads(path.read_text())
 auth = pathlib.Path(state['auth'])
-state['calls'].append(dict(command=[tool, *args], token=token, signed_in=auth.exists()))
+signed_in = auth.exists() or any(auth.parents[1].glob('aresos-package-pull.*/auth.json'))
+state['calls'].append(dict(command=[tool, *args], token=token, signed_in=signed_in))
 path.write_text(json.dumps(state))
 
 def finish(result):
@@ -548,13 +636,15 @@ if what == 'podman login --authfile':
         finish(dict(exit=125, err='Error: logging into "ghcr.io": invalid username/password'))
     pathlib.Path(args[2]).write_text('signed in')
 elif tool == 'podman' and args[0] in ('pull', 'build', 'run'):
+    if '--authfile' in args:
+        assert pathlib.Path(args[args.index('--authfile') + 1]).is_file()
     step = args[0] if args[0] != 'run' else next(a for a in ('package_store.py', 'locked_rpms.py') if any(a in x for x in args))
     if args[0] == 'build':
         state['containerfile'] = pathlib.Path(args[args.index('--file') + 1]).read_text()
         path.write_text(json.dumps(state))
     finish(state['podman'].get(step, {}))
 elif what == 'podman image inspect':
-    finish(dict(out=state['pulled'] + '\n'))
+    finish(state['podman'].get('inspect', dict(out=state['pulled'] + '\n')))
 elif tool == 'gh':
     assert token == ['GH_TOKEN'], token
     assert os.environ['GH_TOKEN'] == state['token']
@@ -586,7 +676,8 @@ class ScriptTest(unittest.TestCase):
         self.checkout, self.runner_temp, tools = (self.tmp / name for name in ('checkout', 'runner-temp', 'tools'))
         self.runner_temp.mkdir()
         tools.mkdir()
-        for name in ('os/ci/package-store.sh', 'os/ci/package_store.py', 'os/locked_rpms.py', 'os/labwc/stage.py',
+        for name in ('os/ci/package-store.sh', 'os/ci/pull-package-store.sh', 'os/ci/package_store.py',
+                     'os/locked_rpms.py', 'os/labwc/stage.py',
                      'os/packages.lock.json', 'os/manifest/base.json'):
             (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.checkout / name)
@@ -615,7 +706,7 @@ class ScriptTest(unittest.TestCase):
     def containerfile(self, text):
         (self.checkout / 'os/Containerfile').write_text('FROM scratch\n' + text)
 
-    def run_script(self, command, **changes):
+    def run_script(self, command, script='package-store.sh', **changes):
         (self.tmp / 'state.json').write_text(json.dumps(self.state))
         log = self.tmp / 'programs.jsonl'
         log.write_text('')
@@ -623,7 +714,7 @@ class ScriptTest(unittest.TestCase):
         token = {'GH_TOKEN': 'job-token'} if command in ('pull', 'push') else {}
         if command == 'push':
             (self.checkout / '.work/package-store').mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(['bash', 'os/ci/package-store.sh', command], cwd=self.checkout, capture_output=True, text=True,
+        result = subprocess.run(['bash', f'os/ci/{script}', command], cwd=self.checkout, capture_output=True, text=True,
                                 env=self.environment | token | changes)
         state = json.loads((self.tmp / 'state.json').read_text())
         self.built_from = state.get('containerfile')
@@ -692,6 +783,48 @@ class ScriptTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.refused(command, 'PACKAGE_STORE_REFUSED', 'exactly one digest')
                 self.assertEqual(self.commands, [])
+
+    def test_build_pull_uses_rootful_storage_and_cleans_up_before_the_tokenless_check(self):
+        reference = f'{STORE}@{self.digest}'
+        self.containerfile(f'FROM {reference} AS locked-packages\n')
+        self.state['pulled'] = self.digest
+        result = self.run_script('pull', 'pull-package-store.sh', GITHUB_TOKEN='job-token', package_token='unused')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'PACKAGE_STORE_PULLED {reference} (temporary registry sign-in removed)', result.stdout)
+        login, pull, inspect = self.commands
+        auth = pathlib.Path(login[3])
+        self.assertEqual(auth.parents[1], self.runner_temp)
+        self.assertEqual(login, ['podman', 'login', '--authfile', str(auth), '--username', 'someone',
+                                 '--password-stdin', 'ghcr.io'])
+        self.assertEqual(pull, ['podman', 'pull', '--authfile', str(auth), reference])
+        self.assertEqual(inspect, ['podman', 'image', 'inspect', '--format', '{{.Digest}}', reference])
+        self.assertEqual([tool for tool, _ in self.entries if tool in ('sudo', 'podman')], ['sudo', 'podman'] * 3)
+        self.assertFalse([entry for entry in self.entries if entry[1]])
+        result = self.run_script('check', 'pull-package-store.sh')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'PACKAGE_STORE_READY {reference}', result.stdout)
+        self.assertEqual(self.calls, [dict(command=inspect, token=[], signed_in=False)])
+
+    def test_build_pre_pull_refuses_bad_pins_denial_and_wrong_digest(self):
+        reference = f'{STORE}@{self.digest}'
+        for pin, error in (('', 'Pin a package store digest'), (f'FROM {STORE}:lock-1\n', 'Fix the store digest')):
+            with self.subTest(pin=pin):
+                self.containerfile(pin)
+                self.refused('pull', error, script='pull-package-store.sh')
+                self.assertEqual(self.commands, [])
+        self.containerfile(f'FROM {reference} AS locked-packages\n')
+        self.state['login'] = False
+        self.refused('pull', 'cannot sign in', script='pull-package-store.sh')
+        self.state['login'] = True
+        self.state['podman'] = {'pull': dict(exit=125, err='denied')}
+        self.refused('pull', f'Could not pull {reference}', script='pull-package-store.sh')
+        self.state['podman'] = {}
+        self.state['pulled'] = 'sha256:' + 'f' * 64
+        for command in ('pull', 'check'):
+            self.refused(command, f'expected {reference}', 'os/ci/pull-package-store.sh', script='pull-package-store.sh')
+        self.state['podman'] = {'inspect': dict(exit=125)}
+        self.refused('check', 'missing in rootful Podman', 'os/ci/pull-package-store.sh', script='pull-package-store.sh')
+        self.assertEqual(self.verbs(), ['podman image'])
 
     def test_the_build_collects_builds_checks_and_fixes_the_digest_in_this_order_without_a_token(self):
         result = self.run_script('build')
@@ -886,6 +1019,25 @@ class WorkflowTest(unittest.TestCase):
         from test_release28 import inputs, run_name
         world = inputs() | {'github.ref_name': 'main', 'inputs.check_build': 'package-store'}
         self.assertEqual(run_name(world), 'Package store fill (pushes the locked Fedora RPMs, no AresOS image)')
+
+    def test_the_build_modes_pull_in_their_own_read_only_step_before_the_build(self):
+        job = WORKFLOW['jobs']['check-build']
+        self.assertNotIn('env', job)
+        steps = job['steps']
+        pull, = [step for step in steps if 'pull-package-store.sh' in step.get('run', '')]
+        self.assertEqual(pull['run'], 'bash os/ci/pull-package-store.sh')
+        self.assertEqual(pull['env'], {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}'})
+        self.assertNotIn('continue-on-error', pull)
+        build, = [step for step in steps if 'check-build.sh "$CHECK_BUILD_MODE"' in step.get('run', '')]
+        self.assertEqual(build['env'], {'CHECK_BUILD_MODE': '${{ inputs.check_build }}'})
+        self.assertEqual(steps.index(pull) + 1, steps.index(build))
+        for mode in WORKFLOW['on']['workflow_dispatch']['inputs']['check_build']['options']:
+            with self.subTest(mode=mode):
+                self.assertEqual(condition(pull['if'], **{'inputs.check_build': mode}),
+                                 mode in {'build', 'bench', 'control', 'deskflow'})
+        for name, other in WORKFLOW['jobs'].items():
+            if name != 'check-build':
+                self.assertNotIn('pull-package-store.sh', json.dumps(other))
 
 
 if __name__ == '__main__':

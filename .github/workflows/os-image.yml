@@ -275,9 +275,8 @@ jobs:
     # Read-only on purpose: no write permission, no id-token and no other secret
     # than the job token, so this job cannot push, sign or publish the image it
     # builds. actions: read and packages: read are what the release branches' guard step
-    # may reach (test_ci_api_permissions). Only that step and package 367's
-    # fetch step, which only lists and downloads the tool mirror's artifacts,
-    # get the token: the checkout keeps no credentials.
+    # may reach (test_ci_api_permissions). The guard, the tool mirror fetch and
+    # the package store pull get the token. The checkout keeps no credentials.
     permissions:
       contents: read
       packages: read
@@ -331,6 +330,11 @@ jobs:
           image=$(jq -r .reference os/manifest/base.json)
           test "$(awk '/^FROM / {print $2; exit}' os/Containerfile)" = "$image"
           cosign verify --key os/keys/bazzite.pub "$image" > evidence/base-signature.json
+      - name: Pull the pinned Fedora RPM store
+        if: inputs.check_build == 'build' || inputs.check_build == 'bench' || inputs.check_build == 'control' || inputs.check_build == 'deskflow'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash os/ci/pull-package-store.sh
       - name: Resolve or build and check the image in local storage only
         timeout-minutes: 80
         env:

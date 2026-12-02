@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # Throwaway image path (package 21). It builds this checkout's image into the
-# runner's local storage and checks the result. The job has no registry write
-# permission or credentials; nothing is pushed, signed or published.
+# runner's local storage and checks the result. This script receives no registry
+# credentials; nothing is pushed, signed or published.
 set -euo pipefail
 mode=${1-}
 if [[ $mode == bench || $mode == bench-pass ]]; then
@@ -36,6 +36,7 @@ case $mode in
         bash os/ci/build-mod.sh --twice
         ;;
     bench|control|deskflow|build)
+        bash os/ci/pull-package-store.sh check
         # check_build=control (package 18c, B2) builds and checks the same image,
         # then puts the Control test layer on top of the CI layer and makes its
         # disk; the workflow's next step boots it (control-pass, below). Its
@@ -58,7 +59,7 @@ case $mode in
         echo "ARESOS_BUILD_KIND $kind"
         test ! -e os/minecraft/aresos.jar
         revision=$(git rev-parse HEAD)
-        sudo podman build --format=oci --build-arg "ARESOS_SOURCE_REVISION=$revision" \
+        sudo podman build --pull=missing --format=oci --build-arg "ARESOS_SOURCE_REVISION=$revision" \
             --build-arg "ARESOS_BUILD_KIND=$kind" \
             --tag localhost/aresos:check --file os/Containerfile os 2>&1 | tee evidence/build.log
         grep -E "^MOD_SOURCE $revision [0-9a-f]{64}\$" evidence/build.log

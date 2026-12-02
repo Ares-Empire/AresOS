@@ -35,13 +35,16 @@ FROM docker.io/library/rust@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58d
 COPY --from=source /source/os/input-portal/ /src/
 RUN bash /src/build.sh /src /out
 
+FROM ghcr.io/ares-empire/aresos@sha256:25773011c89dfdef95749f830674c7576765d49a6491623d97eba54b33e0519f AS locked-packages
+
 FROM ghcr.io/ublue-os/bazzite-nvidia-open@sha256:ed93d2158a1bcba16b226bfb3ab6391446d11466646188c800b982d709435151 AS packages
 ARG ARESOS_BUILD_KIND=release
 COPY . /tmp/aresos/
 COPY --from=labwc /out/ /tmp/aresos-labwc-rpm/
 # Keep Fedora's labwc and its replacement in one RUN. A metadata-only layer diff can
 # miss the swap when both binaries have the same size, mode and reproducible mtime.
-RUN test ! -e /tmp/aresos/ci && bash /tmp/aresos/build.sh packages "$ARESOS_BUILD_KIND" && \
+RUN --mount=type=bind,from=locked-packages,source=/rpms,target=/run/aresos-package-store,ro \
+    test ! -e /tmp/aresos/ci && bash /tmp/aresos/build.sh packages "$ARESOS_BUILD_KIND" && \
     test ! -e /tmp/aresos/input-portal && \
     python3 -I /tmp/aresos/labwc/stage.py install /tmp/aresos-labwc-rpm /tmp/aresos/labwc && \
     rm -rf /tmp/aresos-labwc-rpm

@@ -350,31 +350,14 @@ PY
 fi
 
 if [[ $1 == packages ]]; then
-    source /tmp/aresos/deskflow-rpm.sh
-    deskflow_repos "${2:-release}"
-    mkdir -p /usr/share/aresos/manifest /tmp/ares-rpms /tmp/ares-chrome
+    store=/run/aresos-package-store
+    python3 -I -B /tmp/aresos/locked_rpms.py /tmp/aresos/packages.lock.json "$store" "${2:-release}"
+    mkdir -p /usr/share/aresos/manifest /tmp/ares-chrome
     rpm -qa --qf '%{NEVRA}\n' | sort > /tmp/base-packages.txt
-    mapfile -t packages < <(python3 - <<'PY'
-import json
-lock = json.load(open('/tmp/aresos/packages.lock.json'))
-assert lock['packages'], 'An exact package lock is required'
-print('\n'.join(p['nevra'] for p in lock['packages']))
-PY
-    )
-    dnf5 "${fedora_repos[@]}" download --resolve --destdir=/tmp/ares-rpms "${packages[@]}"
-    check_deskflow_rpm /tmp/ares-rpms
     python3 - <<'PY'
-import hashlib, json, pathlib, subprocess
-packages = []
-for path in sorted(pathlib.Path('/tmp/ares-rpms').glob('*.rpm')):
-    nevra = subprocess.check_output(['rpm', '-qp', '--qf', '%{NEVRA}', str(path)], text=True)
-    packages.append({'nevra': nevra, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
-actual = {'packages': packages}
+import json, pathlib
 lock = json.loads(pathlib.Path('/tmp/aresos/packages.lock.json').read_text())
-if actual != lock:
-    print(json.dumps(actual, indent=2))
-    raise SystemExit('Package resolution differs from reviewed packages.lock.json')
-pathlib.Path('/usr/share/aresos/manifest/packages.lock.json').write_text(json.dumps(actual, indent=2) + '\n')
+pathlib.Path('/usr/share/aresos/manifest/packages.lock.json').write_text(json.dumps(lock, indent=2) + '\n')
 PY
     # Google Chrome is not in Fedora's repositories. Take Google's exact RPM
     # from its pin and accept it only when the bytes, the name and Google's
@@ -411,7 +394,7 @@ PY
     test -z "$(rpm --eval '%{?_netsharedpath}')"
     printf '%%_netsharedpath %s\n' "$deskflow_entry" > /etc/rpm/macros.aresos-deskflow-entry
     dnf5 --disable-repo='*' --setopt=install_weak_deps=False --setopt=localpkg_gpgcheck=True install -y \
-        /tmp/ares-rpms/*.rpm /tmp/ares-chrome/google-chrome.rpm
+        "$store"/*.rpm /tmp/ares-chrome/google-chrome.rpm
     rm /etc/rpm/macros.aresos-deskflow-entry
     test ! -e "$deskflow_entry"
     test "$(rpm -q --qf '[%{FILESTATES:fstate}|%{FILENAMES}\n]' deskflow | grep -c '^net shared|')" = 1
@@ -612,12 +595,14 @@ print(f'Prism {lock["prism"]["version"]}, Fabric Loader {lock["fabric_loader"]["
       f'{len(lock["mods"])} mods installed from their pins')
 PY
     rpm -qa --qf '%{NEVRA}\n' | sort > /usr/share/aresos/manifest/packages.txt
+    python3 -I -B /tmp/aresos/locked_rpms.py transaction /tmp/aresos/packages.lock.json \
+        /tmp/aresos/google-chrome.lock.json /tmp/base-packages.txt /usr/share/aresos/manifest/packages.txt
     grep -E '^(kernel|kmod-nvidia|akmod-nvidia|nvidia|libnvidia|xorg-x11-drv-nvidia)' /tmp/base-packages.txt > /tmp/drivers-before
     grep -E '^(kernel|kmod-nvidia|akmod-nvidia|nvidia|libnvidia|xorg-x11-drv-nvidia)' /usr/share/aresos/manifest/packages.txt > /tmp/drivers-after
     diff -u /tmp/drivers-before /tmp/drivers-after
     cp /tmp/drivers-after /usr/share/aresos/manifest/kernel-nvidia.txt
     dnf5 clean all
-    rm -rf /tmp/ares-rpms /tmp/ares-chrome
+    rm -rf /tmp/ares-chrome
     exit 0
 fi
 

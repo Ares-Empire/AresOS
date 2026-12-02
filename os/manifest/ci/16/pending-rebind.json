@@ -18,12 +18,13 @@
     "T713: record R29 booted on the laptop, R28 retained as rollback and owner tools version 7; update the status expectations in test_owner_path and test_owner_equality.",
     "T713 review 1: test_owner_path pins R29's laptop label, sentence and status row",
     "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
-    "368b fix round 1: use the private release package and give store fills their own queue"
+    "368b fix round 1: use the private release package and give store fills their own queue",
+    "368b step 2 pulls the pinned Fedora store before building the image"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "84cccc8fa7a22fb72328fd2a2aae617c07816a70a6ae2be5605e3a0ed62206cc",
+      "sha256": "4859115f1e79e0d712f536476cf1c51ece7a87e40cb4ef36e0a426d6f706e5f2",
       "path": ".github/workflows/os-image.yml"
     },
     {

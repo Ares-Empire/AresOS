@@ -1,4 +1,5 @@
 """The input portal source exclusion covers files hidden by later layers."""
+import hashlib
 import pathlib
 import sys
 import tempfile
@@ -27,7 +28,7 @@ class InputPortalLayersTest(unittest.TestCase):
             (image / 'usr/libexec/config.d').mkdir()
             layers = added_layers(inspect(base), inspect(image, base))
             self.assertEqual(layers, [image])
-            scan(layers)
+            scan(layers, {})
 
     def test_hidden_source_and_toolchain_are_refused(self):
         for leak in ('tmp/aresos/input-portal', 'usr/local/bin/rustc', 'opt/crates/Cargo.lock',
@@ -50,10 +51,30 @@ class InputPortalLayersTest(unittest.TestCase):
                     hidden = final / path.parent.relative_to(intermediate)
                     hidden.mkdir(parents=True)
                     (hidden / '.wh..wh..opq').touch()
-                scan([final])
+                scan([final], {})
                 rejected = 'opt/project/target' if 'target' in path.parts else leak
                 with self.assertRaisesRegex(ValueError, rejected):
-                    scan(layers)
+                    scan(layers, {})
+
+    def test_locked_rpms_are_refused_in_an_intermediate_layer(self):
+        rpm = b'\xed\xab\xee\xdbstore file'
+        name = 'lib-1.10-1.fc44.x86_64.rpm'
+        locked = {name: ('lib-0:1.10-1.fc44.x86_64', hashlib.sha256(rpm).hexdigest())}
+        for leak, data in ((f'var/cache/{name}', rpm), ('tmp/renamed', rpm),
+                           ('run/aresos-package-store/file', b'extra')):
+            with self.subTest(leak=leak), tempfile.TemporaryDirectory() as folder:
+                root = pathlib.Path(folder)
+                base, intermediate, final = (root / name for name in ('base', 'intermediate', 'final'))
+                for layer in (base, intermediate, final):
+                    layer.mkdir()
+                path = intermediate / leak
+                path.parent.mkdir(parents=True)
+                path.write_bytes(data)
+                labwc = final / 'labwc-0.9.6-1.aresos2.x86_64.rpm'
+                labwc.write_bytes(b'\xed\xab\xee\xdblocal build')
+                scan([final], locked)
+                with self.assertRaisesRegex(ValueError, 'Locked RPM store material.*' + leak):
+                    scan(added_layers(inspect(base), inspect(final, intermediate, base)), locked)
 
     def test_rejects_an_unexpected_base_chain(self):
         with self.assertRaisesRegex(AssertionError, 'base overlay chain differs'):
