@@ -11,7 +11,8 @@ members' files hold the failure scenarios behind each check. Where they differ f
 
 ## Step 1: the store
 
-A data-only OCI image in the registry, `ghcr.io/ares-empire/aresos-packages`, private. It holds the RPMs of one lock and
+A data-only OCI image in the private release package that exists already, `ghcr.io/ares-empire/aresos`, under a tag of its
+own (`lock-…`). It holds the RPMs of one lock and
 nothing else.
 
 1. **A hosted job fills it.** Add `check_build=package-store` to `os-image.yml` with its own job. It is the only new job with
@@ -37,16 +38,20 @@ nothing else.
    a keyring that holds only that key. The set is exactly the lock's. Step 2 uses the same checking code.
 4. **The push.** Build the image once and push it with its digest preserved. Read the digest back from the registry and
    compare. The tag is `lock-<first 12 hex digits of the lock file's sha256>-<run id>-<run attempt>`, for people to read. If
-   that tag exists, the job stops before the push. On the very first push the package itself doesn't exist yet: tell that
-   apart from a failed sign-in, as `os/ci/publish.sh:41-57` does. Builds use only the digest. Nothing is ever overwritten or
+   that tag exists, the job stops before the push. The job never creates a package: a package the API can't show, or one that
+   isn't private, stops it before anything is pulled or built. Builds use only the digest. Nothing is ever overwritten or
    deleted.
 5. The job prints the digest and where each file came from. The token is used only in the steps that pull the old store and
    push the new one, through an auth file outside the checkout that is deleted afterwards, also on failure
    (`os/ci/registry_auth.py` shows the pattern).
 
 **Stop after step 1's code and report.** After its review, the lead dispatches the run and checks three things: the package is
-private, an anonymous pull is refused, and the digest matches. After this and every later accepted fill, the lead saves an
-exact copy of the image outside GitHub (`skopeo copy --preserve-digests`). Then step 2 starts.
+still private, an anonymous pull is refused, and the digest matches. Then step 2 starts.
+
+**Why the release package and not one of its own** (review 1, 2026-12-03): GitHub's documentation says a package that a job
+token creates takes the visibility of the repository. This repository is public, and a public package can't be made private
+again. The release package is private, this repository's jobs already read and write it with the job token, and everything
+that uses it names an exact digest. Nothing lists, moves or cleans up its tags.
 
 ## Step 2: the build uses it
 
@@ -95,8 +100,9 @@ exact copy of the image outside GitHub (`skopeo copy --preserve-digests`). Then 
 **Deskflow** goes the other way round: first set the new pin in `os/deskflow-rpm.sh`, then run `resolve-deskflow-stable` for
 its receipt, then fill the store. The same pull request updates its check in `os/ci/image-checks.sh`.
 
-**If the store is ever lost,** restore the saved exact copy under the same digest. Without that copy, a branch whose
-Containerfile names no store fills a new one, and its digest is reviewed like a renewal. If a pin is gone everywhere, renew it.
+**If the store is ever lost,** restore the deleted version in the package's settings on GitHub (possible for 30 days).
+Otherwise a branch whose Containerfile names no store fills a new one, and its digest is reviewed like a renewal. If a pin is
+gone everywhere, renew it. Nobody keeps an exact copy outside GitHub: that would need one more personal token.
 
 ## Out of scope
 

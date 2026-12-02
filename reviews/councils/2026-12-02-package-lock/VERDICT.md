@@ -63,3 +63,10 @@ The check asked for changes, and the brief now has them. What that changes in th
   accepts only a reviewed digest and checks every file against the lock. The job's code is reviewed before its first run.
 - **Not taken over:** an extra hosted `release`-mode build in this package. Release 30's dry run is that build, and it runs
   before anything is published.
+
+## After the code review of step 1 (2026-12-03, `reviews/368b-package-store/REVIEW-1-claude.md`)
+
+- **The copy goes into the existing private release package**, not into one of its own. A package that a job of this public
+  repository creates would very probably be public, and that can't be undone. The members wanted a package of its own for
+  narrower grants, but a job token with `packages: write` can write the release package either way.
+- **No exact copy outside GitHub.** It would need one more personal token. Brief 368b has the way back.
