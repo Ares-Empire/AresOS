@@ -175,13 +175,16 @@ wait. The session goes on with the *quit* window, and `retry` starts the home.
 
 **The third fix check** of `eaa2ddf2` (the same model, fresh: `REVIEW-4.md`) confirmed both fixes and named two more cases. The
 lead takes them as known limits instead of adding more lines:
-- **A full disk, the start's cover, and a `stop` during the wait.** If the *quit* decision cannot be written, the supervisor
-  stays in STARTING without a launch, and the cover comes down at its own limit (10 min) instead of after 25 s. It needs a
-  full disk, no internet and a `stop` typed elsewhere (the cover takes no input) inside the same 10 s. Nothing is lost.
-- **A game from a Prism that was open already starts and closes on a confirmed stop while the script still waits,** and the
-  script then starts the home. A stop is confirmed only when the game answers that the home is saved (`step_save`: this
-  script runs only where a world exists), and the laptop's game needs about 11 s from its JVM to the world; the wait is at
-  most 10 s from the launch. If it ever happens, the home starts once too often and a second `stop` closes it.
+- **The *quit* decision cannot be written, under the start's cover, at a `stop` during the wait** (a full disk or a failed
+  `fsync`). The supervisor stays in STARTING without a launch, and the cover comes down at its own limit (10 min) instead
+  of after 25 s. Super+Ctrl+Escape takes it away at once and opens the recovery terminal; `retry` starts the home. The
+  world was never opened.
+- **Two launches of the same home at once:** a Prism that was open already starts the game while the script waits, that
+  game ends within the wait, and a `stop` then finds nothing running. The script can start the home once more. A second
+  `stop` saves and closes it; the lock allows one game at a time.
+
+**The verifier** (Codex `gpt-6.2-astra`, high, fresh: `REVIEW-5.md`) was asked to prove the lead wrong on both. It found shorter
+ways into each (the ones above), called both known limits, and gives the package SAFE at `5b2f44ba`.
 
 **One more known limit** (the OS lead): where NetworkManager never says `full` although the internet works, for example
 behind a filter that blocks its test address, every start waits 10 s and then starts offline. On this laptop it says
