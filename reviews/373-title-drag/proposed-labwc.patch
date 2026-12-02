@@ -1,0 +1,90 @@
+--- a/src/input/cursor.c
++++ b/src/input/cursor.c
+@@ -619,6 +619,26 @@ cursor_get_resize_edges(struct wlr_cursor *cursor, struct cursor_context *ctx)
+ 	return resize_edges;
+ }
+ 
++/*
++ * The second press of a double-click is also how a drag right after a click
++ * begins. Its action runs on release, and a few pixels of hand movement while
++ * the button is down do not turn it into a drag.
++ */
++#define DOUBLE_CLICK_SLACK 5
++static bool double_click_pending;
++static double double_click_x, double_click_y;
++
++static bool
++double_click_holds(struct wlr_cursor *cursor)
++{
++	if (double_click_pending
++			&& (fabs(cursor->x - double_click_x) > DOUBLE_CLICK_SLACK
++			|| fabs(cursor->y - double_click_y) > DOUBLE_CLICK_SLACK)) {
++		double_click_pending = false;
++	}
++	return double_click_pending;
++}
++
+ bool
+ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *sy)
+ {
+@@ -652,7 +672,8 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
+ 			continue;
+ 		}
+ 		if (mousebind->mouse_event == MOUSE_ACTION_DRAG
+-				&& mousebind->pressed_in_context) {
++				&& mousebind->pressed_in_context
++				&& !double_click_holds(seat->cursor)) {
+ 			/*
+ 			 * Use view and resize edges from the press
+ 			 * event (not the motion event) to prevent
+@@ -1012,6 +1033,7 @@ process_release_mousebinding(struct server *server,
+ 			case MOUSE_ACTION_RELEASE:
+ 				break;
+ 			case MOUSE_ACTION_CLICK:
++			case MOUSE_ACTION_DOUBLECLICK:
+ 				if (mousebind->pressed_in_context) {
+ 					break;
+ 				}
+@@ -1084,10 +1106,12 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+ 			case MOUSE_ACTION_CLICK:
+ 				/*
+ 				 * DRAG and CLICK actions will be processed on
+-				 * the release event, unless the press event is
+-				 * counted as a DOUBLECLICK.
++				 * the motion and release events. A press that
++				 * is counted as a DOUBLECLICK can still become
++				 * a DRAG, but is not another CLICK.
+ 				 */
+-				if (!double_click) {
++				if (!double_click || mousebind->mouse_event
++						== MOUSE_ACTION_DRAG) {
+ 					/* Swallow the press event */
+ 					consumed_by_frame_context |=
+ 						mousebind->context == LAB_NODE_FRAME;
+@@ -1100,7 +1124,16 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+ 				if (!double_click) {
+ 					continue;
+ 				}
+-				break;
++				/* Wait for the release: this may be a drag */
++				mousebind->pressed_in_context = true;
++				double_click_pending = true;
++				double_click_x = server->seat.cursor->x;
++				double_click_y = server->seat.cursor->y;
++				consumed_by_frame_context |=
++					mousebind->context == LAB_NODE_FRAME;
++				consumed_by_frame_context |=
++					mousebind->context == LAB_NODE_ALL;
++				continue;
+ 			case MOUSE_ACTION_PRESS:
+ 				break;
+ 			default:
+@@ -1268,6 +1301,8 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
+ 		}
+ 	}
+ 
++	double_click_pending = false;
++
+ 	lab_set_remove(&seat->bound_buttons, button);
+ 
+ 	if (server->input_mode == LAB_INPUT_STATE_MOVE
