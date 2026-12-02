@@ -1,8 +1,9 @@
 # 368b progress
 
-## Done: step 1, the store and the job that fills it
+## Done: step 1 and its first fix round
 
-Nothing has been dispatched and nothing is in the registry. Step 1 needs its review before its first run.
+The store job has never been dispatched. It adds a `lock-…` tag to the existing private release package
+`ghcr.io/ares-empire/aresos`. The fix round needs review before the first run.
 
 - `os/locked_rpms.py`: the check of the locked files. It stands alone, so the image build can call it:
   `python3 -I locked_rpms.py packages.lock.json <folder>`. Fedora 44's key file lies next to it in `os/keys/`.
@@ -14,21 +15,18 @@ Nothing has been dispatched and nothing is in the registry. Step 1 needs its rev
 
 ## Left, in order
 
-1. A full review of step 1 (the brief's "Review").
-2. The lead dispatches `check_build=package-store` on this branch and checks: the package is private, an anonymous pull is
-   refused, the digest matches. Then the lead saves the exact copy outside GitHub.
+1. Review the fixes from the two step 1 reviews.
+2. The lead dispatches `check_build=package-store` on this branch and checks that the package is still private, an anonymous
+   pull is refused, and the digest matches. No exact copy is kept outside GitHub.
 3. Step 2, by a fresh builder.
 
 ## What only the hosted run can show
 
-- The job token may create the package, and the new package is private.
-- The Packages API answers 404 before the first push, and GHCR answers "manifest unknown" for a free tag after it.
-- GHCR gives the same digest back.
+- The job token can read the existing release package's private visibility and add a tag to it.
+- The hosted skopeo gets the definitive "manifest unknown" response from GHCR when it probes a free tag.
+- GHCR gives the same digest back, and the release package stays private and refuses an anonymous pull.
 - The runner has room for the 13 GB base after the four removals.
 - The runner's rootful podman 4.9.3 and skopeo 1.13.3 do what podman 5.8.7 did rootless on the laptop.
-
-If the API check after the first push refuses because the package is not private, the package and its tag exist already.
-Nothing is deleted by the job: the lead decides.
 
 ## What the code doesn't show
 
@@ -38,8 +36,8 @@ Nothing is deleted by the job: the lead decides.
 - `repoquery` and `rpm` write epoch 0 as `0:`, the lock leaves it out, file names have no epoch. `full_nevra()` in
   `os/locked_rpms.py` writes it out; step 2 can use it for the Deskflow receipt.
 - In the store image the files are under `/rpms`.
-- `package-store.sh pull` goes on when the Containerfile names no store, because that is a first fill. The image build's
-  own pull must stop there.
+- `package-store.sh pull` checks the release package even when the Containerfile names no store. Once that check passes,
+  a fill with no pin gets its files from Fedora. The image build's own pull in step 2 must stop at a missing pin.
 - **Two RPM versions read the signature.** In the image build and the store job it is rpm 6 in the base, which prints the
   whole fingerprint. The hosted tests run with Ubuntu's rpm 4.18, which prints only its last 8 digits. What decides is the
   keyring with only Fedora 44's key and the exit code of rpmkeys. The printed line is a second look.
@@ -53,3 +51,62 @@ Nothing is deleted by the job: the lead decides.
 - A run on the laptop with the real sources on 2026-12-02: 13 files from `fedora`, 17 from `updates`, the 2 replaced Java
   files from the archive, all byte-identical to the 32 checked files. With that image mounted as the old store and no
   network, all 32 came from the store.
+
+## Fix round 1
+
+1. Both pull and push require the Packages API to show the existing private release package. HTTP 404 stops the job,
+   including when there is no pin. The push probes the exact tag and proceeds on the single `manifest unknown` diagnostic.
+   The test fixture uses the runner version's non-terminal skopeo log format. [Skopeo inspect](https://github.com/containers/skopeo/blob/v1.13.3/cmd/skopeo/inspect.go#L89-L105) · [Manifest lookup](https://github.com/containers/image/blob/v5.26.2/docker/docker_client.go#L821-L834)
+2. The script keeps the token in an unexported variable. Only `gh api` gets it in the environment, and `podman login`
+   receives it on stdin. The tests inspect subprocesses on entry, including the stand-in for `sudo`.
+3. Store fills use `os-package-store-{ref}`. The workflow test pins the bench, tool mirror and image queue names too.
+4. The fill keeps its files in `.work/package-store` and the auth file in the runner's temporary directory. The exit trap
+   and final sign-out still cover cleanup.
+5. The hosted checks and the plan for keeping the copy are recorded above.
+
+### Commands and output
+
+- `python3 reviews/27-first-update-release/rebind.py pending '368b fix round 1: use the private release package and give store fills their own queue'`
+  printed `pending: 18 bound files differ from the active bindings, 0 removed`.
+- `bash -n os/ci/package-store.sh` and `git diff --check` exited 0 with no output.
+
+Ran `python3 -m unittest discover -s os/tests -p '<file>'` for each file below, one at a time, with `TMPDIR` set to the
+worktree's `.work/`.
+
+| File | Output |
+| --- | --- |
+| `test_package_store.py` | `Ran 47 tests in 13.379s`, `OK` |
+| `test_ci_api_permissions.py` | `Ran 4 tests in 8.795s`, `OK` |
+| `test_owner_staged_release.py` | `Ran 7 tests in 0.079s`, `OK` |
+| `test_release27.py` | `Ran 41 tests in 7.610s`, `OK` |
+| `test_release29_workflow.py` | `Ran 31 tests in 2.728s`, `OK` |
+| `test_toolchain_mirror.py` | `Ran 61 tests in 66.434s`, `OK` |
+| `test_checkout_sources.py` | `Ran 10 tests in 1.164s`, `OK` |
+| `test_ways_back_probe.py` | `Ran 57 tests in 149.316s`, `OK` |
+| `test_release28.py` | `Ran 94 tests in 68.920s`, `OK` |
+| `test_bench_dispatch.py` | `Ran 7 tests in 0.263s`, `OK` |
+
+The package-store repository-failure fixtures also printed `repository unavailable` four times.
+
+### Regression proof
+
+The scratch harness copied the unmodified `38295d53:os/ci/package-store.sh` into each test's stand-in checkout. This
+command exited 1 with `Ran 4 tests in 6.247s` and `FAILED (failures=10)`.
+
+```bash
+PYTHONPATH=os/tests python3 .work/fixes-368b/old-script-tests.py \
+  ScriptTest.test_push_refuses_package_404_even_when_the_registry_has_the_tag \
+  ScriptTest.test_pull_requires_a_visible_private_package_with_or_without_a_pin \
+  ScriptTest.test_every_answer_but_a_free_tag_in_a_private_package_stops_before_the_push \
+  ScriptTest.test_only_gh_gets_the_token_in_its_environment_at_program_entry
+```
+
+- After a package 404, the test reported `'skopeo copy' unexpectedly found`.
+- The old pull returned 0 for 404 and public responses. It printed `PACKAGE_STORE_NONE` without a pin and
+  `PACKAGE_STORE_PULLED` with a pin.
+- Both `name unknown` and the ambiguous `denied: manifest unknown` produced `PACKAGE_STORE_PUSHED`.
+- The subprocess entry assertion saw `('python3', ['GH_TOKEN'])` on pull and `('sudo', ['GH_TOKEN'])` on push.
+
+`PYTHONPATH=os/tests python3 .work/fixes-368b/old-workflow-test.py WorkflowShapeTest.test_the_new_mode_runs_its_own_job_in_its_own_queue`
+loaded the unmodified workflow from the same commit, found `os-image-R` where `os-package-store-R` was expected, and
+exited 1 with `Ran 1 test in 0.022s` and `FAILED (failures=1)`.
