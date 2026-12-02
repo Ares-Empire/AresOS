@@ -30,10 +30,11 @@ import time
 
 ROOT = 0
 HOME = '/var/lib/ares'                                   # the owner tools' private folder (0700)
+RECORDS, LATEST = 'records', 'last-change.json'          # in it: the latest change, open or closed
 JOURNAL = HOME + '/records/outcome-pending.json'         # a change that is not closed yet
 CHANGES = '/var/lib/aresos-change'                       # what the ordinary user may read (0755)
-OUTCOME, HEALTH = 'outcome.json', 'health.json'
-OUTCOME_SCHEMA, HEALTH_SCHEMA = 'aresos-change1', 'aresos-health1'
+HEALTH = 'health.json'
+CHANGE_SCHEMA, HEALTH_SCHEMA = 'aresos-change1', 'aresos-health1'
 BOOTED = '/run/ostree-booted'                            # what ostree wrote down once, when this system started
 DEPLOYMENTS = '/sysroot/ostree/deploy/default/deploy'    # the installed systems' folders
 BOOT_ID = '/proc/sys/kernel/random/boot_id'
@@ -129,6 +130,7 @@ def own_file(folder, name, others=0o022):
 
 
 def parsed(raw):
+    """The JSON object in these bytes."""
     try:
         value = json.loads(raw.decode('utf-8'))
     except (ValueError, RecursionError):
@@ -138,14 +140,9 @@ def parsed(raw):
     return value
 
 
-def published(name, schema, **forms):
-    """A record of the public folder, or None when there is none. `forms`: the fields that decide something, beside the
-    change."""
-    try:
-        with own_folder(CHANGES) as folder:
-            value = parsed(own_file(folder, name))
-    except FileNotFoundError:
-        return None
+def record(raw, schema, **forms):
+    """One of the records about a change. `forms`: the fields that decide something, beside the change itself."""
+    value = parsed(raw)
     if value.get('schema') != schema:
         raise Unusable('it has another schema')
     for field, form in dict(forms, change=CHANGE_ID).items():
@@ -154,8 +151,28 @@ def published(name, schema, **forms):
     return value
 
 
-def read_outcome():
-    return published(OUTCOME, OUTCOME_SCHEMA, status=STATUS, made_in=BOOT)
+def read_latest():
+    """The latest change, or None when none was ever recorded.
+
+    From the tools' private record. They copy it for the ordinary user as outcome.json, and a copy that could not be
+    written is out of date: it must not silence the check, so it is never read here, and never written either.
+    """
+    try:
+        with own_folder(HOME, 0o077) as home, own_folder(RECORDS, 0o077, home) as records:
+            raw = own_file(records, LATEST, 0o077)
+    except FileNotFoundError:
+        return None
+    return record(raw, CHANGE_SCHEMA, status=STATUS, made_in=BOOT)
+
+
+def read_health():
+    """What this program wrote last, or None."""
+    try:
+        with own_folder(CHANGES) as folder:
+            raw = own_file(folder, HEALTH)
+    except FileNotFoundError:
+        return None
+    return record(raw, HEALTH_SCHEMA, boot=BOOT)
 
 
 def write_health(value):
@@ -224,12 +241,12 @@ def started_folder(raw):
     size = width(len(raw))
     table = number(raw[-size:])
     ends = [number(raw[at:at + size]) for at in range(table, len(raw), size)]
-    # The second half: narrower numbers would not have been enough.
+    # The second half, also for an entry below: narrower numbers would not have been enough.
     need(ends[-1:] == [table] and width(table + len(ends) * (size // 2)) == size)
     before, found = 0, []
     for end in ends:
         start = aligned(raw, before)
-        need(start < end <= table)
+        need(start < end)  # in order; the last is the table's own place, so none lies after it
         entry, before = raw[start:end], end
         size = width(len(entry))
         data, key_end = entry[:-size], number(entry[-size:])
@@ -279,20 +296,20 @@ def journal_exists():
 
 
 def due(digest):
-    """(whether the check is due, why). The journal comes first: outcome.json is only a copy of what the tools know."""
+    """(whether the check is due, why). The journal comes first: a change is open as long as it is there."""
     if journal_exists():
         return True, 'the tools have an open change'
     try:
-        outcome = read_outcome()
+        latest = read_latest()
     except Unusable as error:
-        return True, f'{OUTCOME} cannot be used: {error}'
-    if outcome is None:
+        return True, f'{LATEST} cannot be used: {error}'
+    if latest is None:
         return False, 'no change was ever recorded'
-    change = outcome['change']
-    if outcome['status'] in ('open', 'unknown'):
-        return True, f'change {change} is {outcome["status"]}'
+    change = latest['change']
+    if latest['status'] in ('open', 'unknown'):
+        return True, f'change {change} is {latest["status"]}'
     try:
-        health = published(HEALTH, HEALTH_SCHEMA, boot=BOOT)
+        health = read_health()
     except Unusable as error:
         return True, f'change {change} has no usable {HEALTH}: {error}'
     if health is None:
@@ -452,12 +469,12 @@ def wait_for_desktop(begun, enough):
     return word
 
 
-def result_of(check, desktop, guardian, outcome, digest, boot):
+def result_of(check, desktop, guardian, latest, digest, boot):
     if check == 'stop':
         return 'stop'
     # A change of this same boot began after the check or beside it, so this start says nothing about it.
     if check == 'pass' and desktop == HEALTHY and guardian == 'active' and digest is not None \
-            and outcome is not None and outcome['made_in'] != boot:
+            and latest is not None and latest['made_in'] != boot:
         return 'pass'
     return 'not-yet'
 
@@ -489,12 +506,12 @@ def main():
     log(f'desktop after the check: {desktop}; guardian: {guardian}')
     # Read again: the check may have closed the change.
     try:
-        outcome = read_outcome()
+        latest = read_latest()
     except Unusable as error:
-        outcome = None
-        log(f'{OUTCOME} cannot be used: {error}')
-    result = result_of(check, desktop, guardian, outcome, digest, boot)
-    change = outcome['change'] if outcome is not None else None
+        latest = None
+        log(f'{LATEST} cannot be used: {error}')
+    result = result_of(check, desktop, guardian, latest, digest, boot)
+    change = latest['change'] if latest is not None else None
     try:
         write_health(dict(schema=HEALTH_SCHEMA, change=change, digest=digest, boot=boot,
                           time=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),

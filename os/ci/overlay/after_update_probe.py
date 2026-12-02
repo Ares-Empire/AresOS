@@ -223,9 +223,9 @@ def due_run():
         put(toolset / 'at', ENTRY, 0o700)
         put(toolset / 'history.json', json.dumps(dict(tools_version=8, releases=[])), 0o600)
         (TOOLS / 'at').symlink_to(toolset.name + '/at')
-        put(CHANGES / 'outcome.json', json.dumps(dict(
+        put(TOOLS / 'records/last-change.json', json.dumps(dict(
             schema='aresos-change1', change=CHANGE, word='update', reference='localhost/aresos@' + digest, digest=digest,
-            status='confirmed', made_in=EARLIER_BOOT, boot=boot, time='2026-12-02T00:00:00Z', finish=None)), 0o644)
+            status='confirmed', made_in=EARLIER_BOOT, boot=boot, time='2026-12-02T00:00:00Z', finish=None)), 0o600)
         named = TOOLS / 'origin'
         command('cp', '--preserve=all', str(origin), str(named))  # with its owner, mode and label
         named.write_text('[origin]\ncontainer-image-reference=ostree-unverified-registry:localhost/aresos@'
@@ -260,8 +260,8 @@ def due_run():
                     desktop='healthy', guardian='active')
     assert values == dict(Result='success', ExecMainStatus='0') and found['desktop'] == expected['desktop'] \
         and {key: health.get(key) for key in expected} == expected and health['lines'][:-1] == SAID, (expected, found)
-    assert files == {CHANGES.name: (*OWNER, '0o755'), 'health.json': (*OWNER, '0o644'),
-                     'outcome.json': (*OWNER, '0o644')}, found
+    # And no outcome.json: the tools alone write that.
+    assert files == {CHANGES.name: (*OWNER, '0o755'), 'health.json': (*OWNER, '0o644')}, found
     # Only this run's own processes: others in the same SELinux domain are refused things too.
     refused = [line for line in journal if 'avc:' in line and 'denied' in line
                and processes.intersection(re.findall(r'\bpid=(\d+)', line))]

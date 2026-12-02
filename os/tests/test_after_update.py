@@ -119,8 +119,10 @@ class Case(unittest.TestCase):
         self.program = load()
         self.real = {name: getattr(self.program, name) for name in ('run', 'AS_ARES', 'ask_guardian')}
         self.home, self.changes = self.root / 'lib/ares', self.root / 'lib/aresos-change'
-        (self.home / 'records').mkdir(parents=True)
-        for path in (self.home, self.home / 'records'):
+        self.records = self.home / 'records'
+        self.latest = self.records / 'last-change.json'
+        self.records.mkdir(parents=True)
+        for path in (self.home, self.records):
             path.chmod(0o700)
         self.deployments = self.root / 'sysroot/ostree/deploy/default/deploy'
         self.deployments.mkdir(parents=True)
@@ -175,10 +177,14 @@ class Case(unittest.TestCase):
         path.chmod(mode)
         return path
 
-    def outcome(self, status='confirmed', **fields):
-        return self.publish('outcome.json', dict(dict(
-            schema='aresos-change1', change=CHANGE, word='update', reference='ghcr.io/ares-empire/aresos@' + R30,
-            digest=R30, status=status, made_in=BEFORE, boot=BEFORE, time='2026-12-10T19:04:00Z', finish=None), **fields))
+    def changed(self, status='confirmed', **fields):
+        """The tools' private record of the latest change. Its public copy could not be written: there is an older one."""
+        value = dict(schema='aresos-change1', change=CHANGE, word='update', reference='ghcr.io/ares-empire/aresos@' + R30,
+                     digest=R30, status=status, made_in=BEFORE, boot=BEFORE, time='2026-12-10T19:04:00Z', finish=None)
+        self.copy = self.publish('outcome.json', dict(value, change=OLDER, status='confirmed'))
+        self.latest.write_text(json.dumps(dict(value, **fields)))
+        self.latest.chmod(0o600)
+        return self.latest
 
     def good_health(self, **fields):
         return self.publish('health.json', dict(dict(
@@ -244,7 +250,7 @@ class DueTest(Case):
         return self.program.due(digest)
 
     def test_an_existing_journal_is_due_whatever_the_public_files_say(self):
-        self.outcome()
+        self.changed()
         self.good_health()
         self.assertFalse(self.due()[0])
         self.open_journal()
@@ -256,52 +262,79 @@ class DueTest(Case):
         self.assertTrue(self.due()[0])
 
     def test_a_journal_that_cannot_be_looked_for_is_due(self):
-        self.outcome()
+        self.changed()
         self.good_health()
         with mock.patch.object(self.program.os, 'lstat', side_effect=PermissionError(13, 'denied')):
             self.assertTrue(self.due()[0])
 
-    def test_an_open_or_unknown_outcome_is_due_even_with_a_good_result(self):
+    def test_the_public_copy_decides_nothing(self):
+        """It can be out of date, broken or missing: the private record decides, and the copy is left as it is."""
+        current = self.changed().read_text()
+        self.good_health(change=OLDER)
+        # As it stands in every other test too: the copy names an older change that was confirmed and checked.
+        self.assertEqual(self.due(), (True, f'change {CHANGE} has no good result for the running release'))
+        self.changed('open')
+        self.good_health()
+        for text in (current, 'not json', None):
+            self.copy.unlink()
+            if text is not None:
+                self.copy.write_text(text)
+            with self.subTest(text=text):
+                self.assertEqual(self.due(), (True, f'change {CHANGE} is open'))
+                self.start()
+                self.assertEqual(self.health()['change'], CHANGE)
+                self.assertEqual(self.copy.read_text() if self.copy.exists() else None, text)
+            self.copy.write_text('')
+        self.changed()
+        self.good_health()
+        self.copy.write_text(current.replace('confirmed', 'open'))
+        self.assertFalse(self.due()[0])
+        self.latest.unlink()
+        self.assertEqual(self.due(), (False, 'no change was ever recorded'))
+
+    def test_an_open_or_unknown_change_is_due_even_with_a_good_result(self):
         self.good_health()
         for status in ('open', 'unknown'):
-            self.outcome(status)
+            self.changed(status)
             self.assertEqual(self.due(), (True, f'change {CHANGE} is {status}'))
 
-    def test_an_outcome_that_cannot_be_used_is_due(self):
+    def test_a_change_that_cannot_be_used_is_due(self):
         self.good_health()
         for text in ('', 'not json', '[]', '"text"', '{}', '[' * 100_000, '\udcff'.encode('utf-8', 'surrogateescape'),
                      ' ' * (64 * 1024) + '{}'):
             with self.subTest(text=text[:20]):
-                self.publish('outcome.json', '')
-                (self.changes / 'outcome.json').write_bytes(text if isinstance(text, bytes) else text.encode())
+                self.changed().write_bytes(text if isinstance(text, bytes) else text.encode())
                 needed, why = self.due()
                 self.assertTrue(needed)
-                self.assertIn('outcome.json cannot be used', why)
+                self.assertIn('last-change.json cannot be used', why)
         for fields in (dict(schema='aresos-change2'), dict(change=None), dict(change='a' * 31), dict(change='../' + 'a' * 32),
                        dict(change=CHANGE + '\n'), dict(status=None), dict(status=''), dict(status='Open'),
                        dict(status='open '), dict(status=['open']), dict(made_in=None), dict(made_in=''),
                        dict(made_in='yesterday'), dict(made_in=BEFORE + '\n'), dict(made_in=[BEFORE])):
             with self.subTest(fields=fields):
-                self.outcome(**fields)
+                self.changed(**fields)
                 needed, why = self.due()
                 self.assertTrue(needed)
-                self.assertIn('outcome.json cannot be used', why)
+                self.assertIn('last-change.json cannot be used', why)
         for field in ('schema', 'change', 'status', 'made_in'):
             with self.subTest(missing=field):
-                path = self.outcome()
+                path = self.changed()
                 self.assertFalse(self.due()[0])
                 value = json.loads(path.read_text())
                 del value[field]
                 path.write_text(json.dumps(value))
                 self.assertTrue(self.due()[0])
 
-    def test_an_outcome_or_folder_that_is_not_only_roots_is_due(self):
+    def test_a_record_or_folder_that_is_not_only_roots_is_due(self):
         self.good_health()
-        path = self.outcome()
-        for change, undo in ((lambda: path.chmod(0o664), lambda: path.chmod(0o644)),
-                             (lambda: path.chmod(0o646), lambda: path.chmod(0o644)),
-                             (lambda: self.changes.chmod(0o775), lambda: self.changes.chmod(0o755)),
-                             (lambda: self.changes.chmod(0o757), lambda: self.changes.chmod(0o755)),
+        path = self.changed()
+        # Nobody else may even read it or enter its folders.
+        for change, undo in ((lambda: path.chmod(0o640), lambda: path.chmod(0o600)),
+                             (lambda: path.chmod(0o604), lambda: path.chmod(0o600)),
+                             (lambda: self.records.chmod(0o750), lambda: self.records.chmod(0o700)),
+                             (lambda: self.records.chmod(0o701), lambda: self.records.chmod(0o700)),
+                             (lambda: self.home.chmod(0o750), lambda: self.home.chmod(0o700)),
+                             (lambda: self.home.chmod(0o701), lambda: self.home.chmod(0o700)),
                              (lambda: self.patch(ROOT=os.getuid() + 1), lambda: self.patch(ROOT=os.getuid()))):
             self.assertFalse(self.due()[0])
             change()
@@ -310,9 +343,9 @@ class DueTest(Case):
             self.assertIn('only root\'s', why)
             undo()
 
-    def test_a_link_a_pipe_or_a_folder_in_place_of_the_outcome_is_due(self):
+    def test_a_link_a_pipe_or_a_folder_in_place_of_the_record_is_due(self):
         self.good_health()
-        path = self.outcome()
+        path = self.changed()
         elsewhere = self.root / 'elsewhere.json'
         path.rename(elsewhere)
         for make in (lambda: path.symlink_to(elsewhere), lambda: path.symlink_to('/nowhere'), lambda: os.mkfifo(path),
@@ -321,24 +354,28 @@ class DueTest(Case):
             self.assertTrue(self.due()[0])
             path.rmdir() if path.is_dir() else path.unlink()
 
-    def test_a_link_in_place_of_the_folder_is_due(self):
+    def test_a_link_in_place_of_a_folder_is_due(self):
         self.good_health()
-        self.outcome()
-        self.changes.rename(self.root / 'elsewhere')
-        self.changes.symlink_to(self.root / 'elsewhere')
-        needed, why = self.due()
-        self.assertTrue(needed)
-        self.assertIn('not an ordinary folder', why)
+        self.changed()
+        for folder in (self.records, self.home):
+            folder.rename(self.root / 'elsewhere')
+            folder.symlink_to(self.root / 'elsewhere')
+            needed, why = self.due()
+            self.assertTrue(needed)
+            self.assertIn('not an ordinary folder', why)
+            folder.unlink()
+            (self.root / 'elsewhere').rename(folder)
+            self.assertFalse(self.due()[0])
 
     def test_a_good_result_for_this_change_and_this_release_is_enough(self):
         self.good_health()
         for status in ('confirmed', 'confirmed-with-finish-error', 'not-applied', 'stopped-not-applied',
                        'refused-before-change', 'applied-not-restarted', 'in-place-not-started'):
-            self.outcome(status)
+            self.changed(status)
             self.assertEqual(self.due(), (False, f'change {CHANGE} was checked in boot {BEFORE}'))
 
     def test_any_other_result_is_due(self):
-        self.outcome()
+        self.changed()
         self.assertEqual(self.due(), (True, f'change {CHANGE} was never checked after a start'))
         for fields in (dict(result='stop'), dict(result='not-yet'), dict(result=True), dict(change=OLDER), dict(digest=R29),
                        dict(digest=None), dict(schema='aresos-health2'), dict(change=None), dict(boot='yesterday'),
@@ -352,10 +389,15 @@ class DueTest(Case):
         self.assertTrue(self.due(None)[0], 'an unknown release must not match an unknown release')
 
     def test_a_result_that_is_not_only_roots_is_due(self):
-        self.outcome()
+        self.changed()
         path = self.good_health()
-        path.chmod(0o666)
-        self.assertTrue(self.due()[0])
+        for wrong, mode, right in ((path, 0o666, 0o644), (self.changes, 0o775, 0o755), (self.changes, 0o757, 0o755)):
+            self.assertFalse(self.due()[0])
+            wrong.chmod(mode)
+            needed, why = self.due()
+            self.assertTrue(needed)
+            self.assertIn('has no usable health.json', why)
+            wrong.chmod(right)
         path.rename(self.root / 'elsewhere.json')
         path.symlink_to(self.root / 'elsewhere.json')
         self.assertTrue(self.due()[0])
@@ -371,7 +413,7 @@ class DueTest(Case):
     def test_a_start_with_nothing_due_asks_nobody_and_writes_one_line(self):
         self.assertEqual(self.start(), (0, ['nothing due: no change was ever recorded']))
         self.assertFalse(self.changes.exists())
-        self.outcome()
+        self.changed()
         before = self.good_health().read_bytes()
         self.assertEqual(self.start(), (0, [f'nothing due: change {CHANGE} was checked in boot {BEFORE}']))
         self.assertEqual((self.changes / 'health.json').read_bytes(), before)
@@ -452,6 +494,8 @@ class RunningReleaseTest(Case):
             'ends out of order': ends(54, 108, 76, 132, 164, 188), 'an end twice': ends(54, 54, 108, 132, 164, 188),
             'an end after the data': ends(54, 76, 108, 132, 250, 188), 'the last end after the file': ends(54, 76, 108, 132, 164, 255),
             'an end left out': ends(54, 76, 108, 132, 188), 'the last end left out': ends(54, 76, 108, 132, 164),
+            # Its last two bytes say that the table begins one byte before the end, and that byte is the entry's true end.
+            'something after the last entry': own.ljust(54 * 256, b'\0') + bytes([54]),
             'something between the entries': record(own, *OTHERS, fill=b'\1'),
             'something between a key and its value': record(folder_entry(7, 8, fill=b'\1'), *OTHERS),
             'the same in another entry': record(own, entry(b'x', b'b', b'\1', fill=b'\1')),
@@ -547,7 +591,7 @@ class RunningReleaseTest(Case):
             self.program.running_digest()
 
     def test_an_unknown_release_is_due_and_never_passes(self):
-        self.outcome()
+        self.changed()
         self.good_health()
         self.origin.unlink()
         status, log = self.start()
@@ -792,7 +836,7 @@ class ToolsTest(Case):
         self.refused('not an ordinary folder')
 
     def test_a_start_with_old_tools_is_not_confirmed_and_stays_due(self):
-        self.outcome('open')
+        self.changed('open')
         (self.at.parent / 'history.json').write_text('{"tools_version": 7, "releases": []}')
         status, log = self.start()
         self.assertEqual(status, 0)
@@ -807,8 +851,8 @@ class StartTest(Case):
 
     def setUp(self):
         super().setUp()
-        self.outcome('open')
-        self.closes = (f"sed -i 's/\"status\": \"open\"/\"status\": \"confirmed\"/' {self.changes}/outcome.json; " + PASSED)
+        self.changed('open')
+        self.closes = (f"sed -i 's/\"status\": \"open\"/\"status\": \"confirmed\"/' {self.latest}; " + PASSED)
         self.check_does(self.closes)
 
     def result(self, *keys):
@@ -827,6 +871,7 @@ class StartTest(Case):
                                       lines=['PASS check after-start', 'pin yes; transaction idle']))
         self.assertEqual(stat.S_IMODE((self.changes / 'health.json').stat().st_mode), 0o644)
         self.assertEqual(sorted(os.listdir(self.changes)), ['health.json', 'outcome.json'])
+        self.assertEqual(json.loads(self.copy.read_text())['change'], OLDER)  # the copy is the tools' to renew
         # The next start has nothing to do; another release does.
         self.assertEqual(self.start()[1], [f'nothing due: change {CHANGE} was checked in boot {BOOT}'])
         self.starts(self.deployments / ('c' * 64 + '.1'))
@@ -834,7 +879,8 @@ class StartTest(Case):
 
     def test_the_first_run_makes_the_folder_readable_and_only_roots(self):
         """A journal of older tools: no public file exists, and the caller's umask is the tools' strict one."""
-        (self.changes / 'outcome.json').unlink()
+        self.latest.unlink()
+        self.copy.unlink()
         self.changes.rmdir()
         self.open_journal()
         os.umask(0o077)
@@ -846,7 +892,7 @@ class StartTest(Case):
                          dict(result='stop', check='stop', change=None, lines=['STOP: the change is not in place']))
 
     def test_a_passed_check_without_a_known_change_is_not_a_pass(self):
-        (self.changes / 'outcome.json').unlink()
+        self.latest.unlink()
         self.open_journal()
         self.check_does(PASSED)
         self.start()
@@ -860,7 +906,7 @@ class StartTest(Case):
         self.assertEqual(self.clock.waits, [5] * 60)          # five minutes, and the check runs all the same
         self.assertEqual(len(self.calls(self.desktop)), 62)   # and it is asked once more after the check
         self.assertEqual(len(self.calls(self.at)), 1)
-        self.assertEqual(json.loads((self.changes / 'outcome.json').read_text())['status'], 'confirmed')
+        self.assertEqual(json.loads(self.latest.read_text())['status'], 'confirmed')
         self.assertTrue(self.program.due(R30)[0])
 
     def test_a_slow_start_that_settles_in_time(self):
@@ -876,7 +922,7 @@ class StartTest(Case):
                             (dict(ok=True, state='SETUP', reason='setup_crashed'), 'setup-failed'),
                             (dict(ok=True, state='STOPPING'), 'stopping')):
             with self.subTest(word=word):
-                self.outcome('open')
+                self.changed('open')
                 self.clock.waits.clear()
                 # Healthy before the check is not enough.
                 self.answers(dict(ok=True, state='IN_WORLD'), reply)
@@ -920,7 +966,7 @@ class StartTest(Case):
         """A toolset file that a power cut emptied also ends with 0."""
         for body in ('', 'echo "PASS check"', 'echo "x PASS check after-start"'):
             with self.subTest(body=body):
-                self.outcome('open')
+                self.changed('open')
                 self.check_does(body or ':')
                 self.start()
                 self.assertEqual(self.result('result', 'check'), dict(result='stop', check='stop'))
@@ -929,7 +975,7 @@ class StartTest(Case):
         """`at` printed it and failed afterwards: at the copy of the record, for one."""
         for status in (1, 2, 127, 137):
             with self.subTest(status=status):
-                self.outcome('open')
+                self.changed('open')
                 self.check_does(f'echo "PASS check after-start"; exit {status}')
                 self.start()
                 self.assertEqual(self.result('result', 'check', 'lines'),
@@ -938,7 +984,7 @@ class StartTest(Case):
     def test_the_checks_time_limit(self):
         for said in ('looking at the disks', 'PASS check after-start'):
             with self.subTest(said=said):
-                self.outcome('open')
+                self.changed('open')
                 self.patch(time=time, CHECK_LIMIT=0.5, KILL_GRACE=1)
                 self.check_does(f'echo "{said}"; sleep 60')
                 status, log = self.start()
@@ -1000,6 +1046,17 @@ class StartTest(Case):
             self.assertEqual(seconds, 240)
             self.assertLessEqual(at + seconds - begun, self.program.LIMIT)
 
+    def test_no_pause_before_a_check_that_cannot_come(self):
+        def run(argv, seconds, limit, **options):
+            if argv[0] != '/usr/bin/bash':
+                return 0, b'{"ok": true, "state": "IN_WORLD"}'
+            self.clock.now += 230
+            return 75, b''
+        self.patch(run=run)
+        self.start()
+        self.assertEqual(self.clock.waits, [60])
+        self.assertEqual(self.result('result', 'check'), dict(result='not-yet', check='busy'))
+
     def test_a_pause_that_lasts_too_long_starts_no_check_that_no_longer_fits(self):
         given = []
 
@@ -1044,7 +1101,7 @@ class StartTest(Case):
                       dict(ok=True, state='IN_WORLD', instance=mark), {mark: mark},
                       dict(ok=True, state=mark * 100_000), mark, mark * 100_000, '{"ok": true, "' + mark):
             with self.subTest(reply=str(reply)[:60]):
-                self.outcome('open')
+                self.changed('open')
                 self.answers(reply)
                 self.start()
                 self.assertNotIn(mark, (self.changes / 'health.json').read_text())
@@ -1057,22 +1114,22 @@ class StartTest(Case):
     def test_a_change_that_begins_while_this_runs_gets_no_pass(self):
         """An owner command after the check: this start says nothing about its change."""
         newer = 'c' * 32
-        self.check_does(f"sed -i -e 's/{CHANGE}/{newer}/' -e 's/{BEFORE}/{BOOT}/' {self.changes}/outcome.json; " + PASSED)
+        self.check_does(f"sed -i -e 's/{CHANGE}/{newer}/' -e 's/{BEFORE}/{BOOT}/' {self.latest}; " + PASSED)
         self.start()
         self.assertEqual(self.result('result', 'check', 'change'), dict(result='not-yet', check='pass', change=newer))
 
     def test_the_change_is_the_one_the_check_left(self):
-        """A cut left the copy at an older change; the check closes the real one and renews the copy."""
-        self.outcome('confirmed', change=OLDER)
+        """A cut left the record at an older change; the check closes the real one and renews the record."""
+        self.changed('confirmed', change=OLDER)
         self.open_journal()
-        self.check_does(f"rm {self.program.JOURNAL}; sed -i 's/{OLDER}/{CHANGE}/' {self.changes}/outcome.json; " + PASSED)
+        self.check_does(f"rm {self.program.JOURNAL}; sed -i 's/{OLDER}/{CHANGE}/' {self.latest}; " + PASSED)
         self.start()
         self.assertEqual(self.result('result', 'change'), dict(result='pass', change=CHANGE))
 
-    def test_an_outcome_that_breaks_during_the_check_gets_no_pass(self):
-        self.check_does(f'echo x > {self.changes}/outcome.json; ' + PASSED)
+    def test_a_record_that_breaks_during_the_check_gets_no_pass(self):
+        self.check_does(f'echo x > {self.latest}; ' + PASSED)
         status, log = self.start()
-        self.assertIn('outcome.json cannot be used: it is not JSON', log)
+        self.assertIn('last-change.json cannot be used: it is not JSON', log)
         self.assertEqual(self.result('result', 'change'), dict(result='not-yet', change=None))
 
     def test_only_root_runs_it(self):
@@ -1083,7 +1140,7 @@ class StartTest(Case):
 
 class WriteTest(Case):
     def test_a_folder_that_is_not_only_roots_is_never_written(self):
-        self.outcome('open')
+        self.changed('open')
         for prepare in (lambda: self.changes.chmod(0o777), self.linked):
             prepare()
             before = sorted(os.listdir(self.changes))
@@ -1100,14 +1157,14 @@ class WriteTest(Case):
         self.changes.symlink_to(self.root / 'elsewhere')
 
     def test_a_foreign_folder_is_never_written(self):
-        self.outcome('open')
+        self.changed('open')
         self.patch(ROOT=os.getuid() + 1)
         with self.assertRaises(self.program.Unusable):
             self.program.write_health(dict(result='pass'))
         self.assertEqual(os.listdir(self.changes), ['outcome.json'])
 
     def test_links_in_the_folder_are_replaced_and_never_followed(self):
-        self.outcome('open')
+        self.changed('open')
         elsewhere = self.root / 'elsewhere'
         elsewhere.write_text('untouched')
         for name in ('health.json', '.health.json.new'):
@@ -1150,7 +1207,7 @@ class WriteTest(Case):
         self.assertEqual(os.listdir(self.changes), ['health.json'])
 
     def test_a_full_disk_keeps_the_old_file_and_is_said(self):
-        self.outcome('open')
+        self.changed('open')
         old = self.good_health().read_bytes()
         with mock.patch.object(self.program.os, 'fsync', side_effect=OSError(28, 'No space left on device')):
             status, log = self.start()
@@ -1168,11 +1225,11 @@ class ImageTest(unittest.TestCase):
         program = load()
         self.assertEqual((program.ROOT, program.HOME, program.JOURNAL),
                          (0, '/var/lib/ares', '/var/lib/ares/records/outcome-pending.json'))
-        self.assertEqual((program.CHANGES, program.OUTCOME, program.HEALTH),
-                         ('/var/lib/aresos-change', 'outcome.json', 'health.json'))
+        self.assertEqual((program.CHANGES, program.HEALTH), ('/var/lib/aresos-change', 'health.json'))
         self.assertEqual((program.BOOTED, program.DEPLOYMENTS), ('/run/ostree-booted', '/sysroot/ostree/deploy/default/deploy'))
         self.assertEqual(program.BOOT_ID, '/proc/sys/kernel/random/boot_id')
-        # The journal is the tools' own.
+        # The journal is the tools' own, and so is the record of the latest change beside it (step 2 writes it).
+        self.assertEqual(f'{program.HOME}/{program.RECORDS}/{program.LATEST}', f'{owner_module.HOME}/records/last-change.json')
         self.assertEqual(program.HOME, str(owner_module.HOME))
         self.assertEqual(program.JOURNAL, f'{owner_module.HOME}/records/{owner_module.OUTCOME}.json')
 
@@ -1615,7 +1672,15 @@ class DueRunTest(Case):
 
         def still_listed():  # its own file again, and a mount on it
             (self.root / 'under the mount').replace(self.origin)
-        for unmount in (lambda: None, same_bytes, still_listed):
+
+        def other_bytes():  # its own file without a mount, but written to
+            still_listed()
+            same_bytes()
+            self.origin.write_bytes(self.before + b'x')
+
+        def nothing():
+            pass
+        for unmount in (nothing, same_bytes, still_listed, other_bytes):
             self.setUp()
             real = self.command
 
@@ -1624,7 +1689,7 @@ class DueRunTest(Case):
             with self.subTest(unmount=unmount.__name__), mock.patch.object(probe, 'command', command), \
                     self.assertRaisesRegex(AssertionError, 'not gone'):
                 probe.due_run()
-            self.assertEqual(self.origin.read_bytes() == self.before, unmount.__name__ != '<lambda>')
+            self.assertEqual(self.origin.read_bytes() == self.before, unmount in (same_bytes, still_listed))
 
 
 if __name__ == '__main__':
