@@ -4,8 +4,8 @@
 interrupted logout, no world that starts again after a stop, no yesterday's quit in today's login. Later steps add the
 part he can't reach yet: OFF, `world off` and `world on`.
 
-**Design:** `docs/design/GATE-2-OFF.md`, decided by a council (`reviews/councils/2026-12-02-gate-2/VERDICT.md`, its fresh
-check in `CHECK.md`). The note says what to build. This brief says in which pieces and what each must show. Where the
+**Design:** `docs/design/GATE-2-OFF.md`, decided by a council (`reviews/councils/2026-12-02-gate-2/VERDICT.md`, the
+checks beside it). The note says what to build. This brief says in which pieces and what each must show. Where the
 two disagree, the note wins; say so in the report. Line numbers in the note are from `6042e67e`; follow the names.
 
 **Lead:** `linux-hub`. `linux-aresos` reads every diff in `os/` before merge. The design is settled: a builder who finds it
@@ -60,8 +60,8 @@ wait comes with its step):
 1. **Operations:** `stop`, `restart`, `logout`, a shutdown, his quit, a crash. **Starts:** a running game; Prism loading,
    before and after the wrapper was accepted; a restart due; after his quit; a window that waits for him (sign-in, first
    setup); a latch.
-2. **Joins:** a shutdown into each kind of stop, a `stop` into a `restart`, a second `stop`. Each before the save answer, after
-   the recorded SIGTERM and after the 60 s overrun.
+2. **Joins:** a shutdown into each kind of stop, a `stop` and a `logout` into a `restart`, a `restart` and a `logout` into a `stop`, a
+   second `stop`. Each before the save answer, after the recorded SIGTERM and after the 60 s overrun.
 3. **Cuts:** every `write_atomic` (before the rename and after it), every `unlink`, every call to the runner, Java's exit,
    its exit record, the lock's release, and at rest after the answer. The successor dies at its own cuts as well (one
    more level is enough).
