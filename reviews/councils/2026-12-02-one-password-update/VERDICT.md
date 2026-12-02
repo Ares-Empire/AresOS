@@ -43,3 +43,10 @@ One password for tools, check and update. The line is a generated one like `tool
 - F12: no question now (F9).
 - Ask before the restart: he answered on 2026-11-16 ("Yes this is the common way"). It stays a question.
 - The window's line: `AresOS owner tools <8 characters>: update to AresOS 30`, after his own wish for plain "update" and version numbers. He is shown it before the rehearsal.
+
+## The lead's answers to revision 2's open points (2026-12-02)
+
+1. **`confirmed-with-finish-error` is right.** The running digest proves the release, and the finish error stays on record and STOPs in the start that saw it. A later start may close it under that name. It must never read as plain `confirmed`.
+2. The smaller readings are accepted: F2 links attempts by change id; `update again` has its own window line; F4 is `check after-start` with its own status for a busy lock; in F5 `STARTING` counts only once it has settled, and `RECOVERY` only with the reason `quit`.
+3. **Add a probe to build step 1.** Its throwaway build's VM pass runs the tools' read-only commands (`rpm-ostree status --json`, `bootc status --json`, `dumpkeys`, `sfdisk --json`, `efibootmgr -v`, `lsblk`) from a root service with the one-shot's settings, on the enforcing system. A refusal there would change the design, so it must show before step 2 is far along.
+4. Restarting from a Claude started on the phone: the menu's restart is enough as the fallback.
