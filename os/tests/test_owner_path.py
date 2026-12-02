@@ -918,9 +918,12 @@ class OwnerPathTest(unittest.TestCase):
         r27 = json.loads((ROOT/'os/manifest/releases/27.json').read_text())['reference']
         self.assertIn('**R27 (earlier):** `' + r27 + '`', text)
         self.assertIn('**R28 (previous):** `' + previous + '`', text)
+        self.assertIn('**R29 (on the laptop):** `' + current + '`', text)
         current_link = '[current manifest](../os/manifest/release.json)'
         summary, = [line for line in text.splitlines() if current_link in line]
         self.assertEqual(re.findall(r'`(ghcr\.io/[^`]+)`', summary), [current])
+        self.assertTrue(summary.endswith('The laptop runs it since 2026-12-02 after the step 8 update, '
+                                         'with R28 as rollback and stock still pinned.'))
         bindings = json.loads((ROOT/'os/manifest/ci/331/source-bindings.json').read_text())
         run = bindings['run']
         run_link = f'[rehearsal run {run.rsplit("/", 1)[-1]}]({run})'
@@ -928,6 +931,8 @@ class OwnerPathTest(unittest.TestCase):
                           if line.startswith('| Signed update on an existing AresOS install (package 331) |')]
         self.assertIn(run_link, summary)
         self.assertIn(run_link, signed_update)
+        self.assertIn('VM REHEARSAL PASSED; ON THE LAPTOP SINCE 2026-12-02**', signed_update)
+        self.assertNotIn('The laptop still runs R28', text)
         fingerprint = hashlib.sha256((ROOT/'os/owner-tools/payload/SHA256SUMS').read_bytes()).hexdigest()
         self.assertIn(f'Tools fingerprint `{fingerprint}`', signed_update)
         announced, = [line for line in text.splitlines() if line.startswith('- **R28 ')]
