@@ -99,10 +99,10 @@ $t update
 
 **Order of writes, and what a power cut leaves.**
 - **Begin,** in `intend()`: B1 an older open change is closed (K1, K2). B2 the new journal with its id, one save. Then the copy is renewed. Only then does anything get staged or reordered.
-- **Close:** K0 (only `title()`) the refreshed title. K1 the journal is saved once more with a field `closed`: the final status, boot, time and `finish`. K2 the journal file is renamed to its archive `<time>-outcome-<status>.json` and the folder is synced. Then the copy is renewed. Today's copy-then-delete goes.
-- **The first thing every word does with a journal,** in `outcome()` before any other rule: if it carries `closed`, do K2 and go on as without a journal. The status is kept as it was written.
+- **Close:** K0 (only `title()`) the refreshed title. K1 the journal is saved once more with a field `closed`: the final status, boot, time and `finish`. Then the copy is renewed from it. K2 the journal file is renamed to its archive `<time>-outcome-<status>.json` and the folder is synced. Today's copy-then-delete goes. The copy comes before K2 on purpose: as long as the journal is there, the one-shot is due, so a cut can never leave neither a journal nor a current copy (a journal of version 7 has no copy yet).
+- **The first thing every word does with a journal,** in `outcome()` before any other rule: if it carries `closed`, renew the copy, do K2 and go on as without a journal. The status is kept as it was written.
 - **K2 stays inside `archive()`,** which the tools install replaces with a no-op before publication (`:2624`). So its preflight reads a `closed` journal as "no journal" and renames nothing.
-- **The copy:** `publish()` builds `outcome.json` from the open journal (`open`), or from the change the same word has just filed. If there is no journal and the copy still says `open` for some id, it looks for the archive with that id. It never picks an archive by its date, because this laptop's clock can be an hour ahead in the first seconds of a start (seen in the log of 2026-12-02). An archive it cannot read is skipped, and the copy then says `unknown`, which the reader takes as not confirmed. It writes only if something differs. It runs after B2, after K2 and at the end of every word that reads the list. If it cannot be written (a full disk), the word says so in a note and STOPs after its own work; nothing in the journal depends on it.
+- **The copy:** `publish()` builds `outcome.json` from the open journal (`open`), or from the change the same word has just filed. If there is no journal and the copy still says `open` for some id, it looks for the archive with that id. It never picks an archive by its date, because this laptop's clock can be an hour ahead in the first seconds of a start (seen in the log of 2026-12-02). An archive it cannot read is skipped, and the copy then says `unknown`, which the reader takes as not confirmed. It writes only if something differs. It runs after B2, between K1 and K2, and at the end of every word that reads the list. If it cannot be written (a full disk), the word says so in a note and STOPs after its own work; nothing in the journal depends on it.
 
 | Cut between | What is there | What the next command does |
 |---|---|---|
@@ -110,9 +110,9 @@ $t update
 | B2 and the copy | journal; the copy shows the older change; nothing staged | after the restart any word closes it as `not-applied` and renews the copy |
 | B2 and the finished record | journal (intent) | as today: the deployment list decides (`:1287`). Staged and finished at shutdown: `completion()` (`:1362`) makes the record. Otherwise `not-applied` after the restart |
 | K0 and K1 | fresh title; open journal | closes normally; the one-shot is due |
-| K1 and K2 | journal with `closed` | files it under the written status, also a clean stop or a refusal |
-| K2 and the copy | archive; the copy still says `open` | renews the copy. The one-shot is due, because the copy says `open` |
-| the copy and the health result | closed, no health for this id | the one-shot is due at the next start (section 5) |
+| K1 and the copy | journal with `closed`; the copy says `open`, shows an older change, or is missing | renews the copy and files the journal under the written status, also a clean stop or a refusal |
+| the copy and K2 | journal with `closed`; the current copy | files the journal |
+| K2 and the health result | closed, no health for this id | the one-shot is due at the next start (section 5) |
 
 **A copy that is out of date can't give a false "confirmed".** The reader asks for one release: the announced digest must be in the copy and in `health.json`, and it must be the one that runs. An older change names another release, and after a failed repeat the old release runs.
 
@@ -160,7 +160,7 @@ When `intend()` closes a confirmed change because a new word begins, there is no
 | `outcome.json` exists, any other `health.json` or none | yes |
 | neither journal nor `outcome.json` | no: `no change was ever recorded` |
 
-So a console `title`, a cut or a first start that was too short cannot silence it. The running digest comes from the deployment's `.origin` file, found through `ostree=` in `/proc/cmdline`. That is plain file reading and works as `ares` too (tried on the laptop: it shows R29's digest).
+So a console `title`, a cut or a first start that was too short cannot silence it. The running digest comes from the `.origin` file of the deployment that was started. `/run/ostree-booted`, written once at the start, holds its folder's device and inode (`backing-root-device-inode`); the deployment folder with exactly these two numbers is the running one. Not the `ostree=` link in `/proc/cmdline`: the installed systems share one kernel, so ostree turns that link to another of them when their order changes in the same boot. Plain file reading, which works as `ares` too (tried on the laptop on 2026-12-02: the numbers are R29's folder, and all three systems have the same kernel folder).
 
 **What it does when it is due:**
 1. Ask the desktop every 5 seconds until it answers at all, for at most 5 minutes.
@@ -174,7 +174,8 @@ So a console `title`, a cut or a first start that was too short cannot silence i
 
 | Reply | Judgement |
 |---|---|
-| `ok: true`, state `IN_WORLD`, `SETUP` or `AUTH_REQUIRED` | healthy (account setup counts) |
+| `ok: true`, state `IN_WORLD` or `AUTH_REQUIRED`, or `SETUP` with the reason `setup`, `setup_closed` or `setup_cancelled` | healthy (account setup counts) |
+| `ok: true`, `SETUP` with any other reason (`setup_crashed`, `setup_unfinished`, unknown) | not healthy, ask again until the deadline |
 | `ok: true`, `RECOVERY` with reason `quit` | healthy: he closed Minecraft (`aresos-desktop:2681`) |
 | `ok: true`, `STARTING` | not settled yet, ask again. A start that hangs becomes `RECOVERY` after 120 seconds (`START_TIMEOUT`, `aresos-desktop:237`) |
 | any other `RECOVERY` reason, `STOPPING`, no reply, `ok` not true | not healthy, ask again until the deadline |
@@ -321,11 +322,12 @@ Each is one fresh agent (about 250k tokens). `docs/OWNER-TOOLS.md` on `main` is 
 3. **The result waits until a Claude session reads it.** Harm: none silent, because the phone item stays until then.
 4. **No automatic check on R29** after a failed update or a return. The reader needs no password there; a full check costs one window.
 5. **Accepted by the lead:** an owner command started at an open root console while the restart question waits (needs a second person or his own hands; no shutdown inhibitor is built). The removal Claude announced is not compared again under the staging lock (only another approved change could alter it, and the tools print the real one). No automatic cleanup when saving the title fails after staging (the STOP blocks the restart question, and he knows what a shutdown does).
-6. **A hard-killed staging in the same start** is continued at the console or with Help, not by the line.
-7. **A finish error is missed** if R30's first start is cut before any check ran, since ostree deletes its marker at once. `finish` then still says that the old boot's log shows no clean end, and the reader prints that. Harm: leftover files in `/boot`.
-8. **Power lost while the tools clean up after a clean stop** (a network failure) and before they have written that down: the next start calls the update `not-applied`. Harm: Help has to say yes to the repeat, one more window.
-9. **The console keyboard is no longer typed after each update.** A fault that `check` cannot see would show only when the console is needed. The rehearsal types on the same image's console.
-10. **A go in the first minutes after a start** can meet the one-shot's lock and stop. Harm: a second password. Claude waits for the one-shot first.
+6. **The desktop's answer comes from a process of `ares`.** A program running as him could fake it. Harm: a broken desktop, which he sees himself, counts as checked; the release, the boot entries and the tools' check don't depend on it.
+7. **A hard-killed staging in the same start** is continued at the console or with Help, not by the line.
+8. **A finish error is missed** if R30's first start is cut before any check ran, since ostree deletes its marker at once. `finish` then still says that the old boot's log shows no clean end, and the reader prints that. Harm: leftover files in `/boot`.
+9. **Power lost while the tools clean up after a clean stop** (a network failure) and before they have written that down: the next start calls the update `not-applied`. Harm: Help has to say yes to the repeat, one more window.
+10. **The console keyboard is no longer typed after each update.** A fault that `check` cannot see would show only when the console is needed. The rehearsal types on the same image's console.
+11. **A go in the first minutes after a start** can meet the one-shot's lock and stop. Harm: a second password. Claude waits for the one-shot first.
 
 ## Settled by the lead
 
