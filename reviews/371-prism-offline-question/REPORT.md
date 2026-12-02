@@ -173,6 +173,16 @@ with a test:
 Accepted from it: a `logout` that is refused at its very last look, because an app has just opened, has already ended the
 wait. The session goes on with the *quit* window, and `retry` starts the home.
 
+**The third fix check** of `eaa2ddf2` (the same model, fresh: `REVIEW-4.md`) confirmed both fixes and named two more cases. The
+lead takes them as known limits instead of adding more lines:
+- **A full disk, the start's cover, and a `stop` during the wait.** If the *quit* decision cannot be written, the supervisor
+  stays in STARTING without a launch, and the cover comes down at its own limit (10 min) instead of after 25 s. It needs a
+  full disk, no internet and a `stop` typed elsewhere (the cover takes no input) inside the same 10 s. Nothing is lost.
+- **A game from a Prism that was open already starts and closes on a confirmed stop while the script still waits,** and the
+  script then starts the home. A stop is confirmed only when the game answers that the home is saved (`step_save`: this
+  script runs only where a world exists), and the laptop's game needs about 11 s from its JVM to the world; the wait is at
+  most 10 s from the launch. If it ever happens, the home starts once too often and a second `stop` closes it.
+
 **One more known limit** (the OS lead): where NetworkManager never says `full` although the internet works, for example
 behind a filter that blocks its test address, every start waits 10 s and then starts offline. On this laptop it says
 `full`.
