@@ -53,6 +53,10 @@ token creates takes the visibility of the repository. This repository is public,
 again. The release package is private, this repository's jobs already read and write it with the job token, and everything
 that uses it names an exact digest. Nothing lists, moves or cleans up its tags.
 
+- **One visibility for the whole package.** If the owner ever makes the images public, the stored RPMs become public with them.
+  They are Fedora's own packages and may be passed on.
+- **Nothing resolves a release or the store by tag.** The pull script in step 2 takes only the digest from `os/Containerfile`.
+
 ## Step 2: the build uses it
 
 1. **The stage.** `os/Containerfile` names the store by digest as a stage. Bazzite stays the first `FROM`. The `packages`
