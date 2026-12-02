@@ -2688,3 +2688,21 @@ Left as they are:
 The fix changes `release29_walk.py`, a bound baseline input, so a new baseline receipt comes before any further
 qualifying walk. Rehearsal 3 was the brief's last allowed qualifying rehearsal: whether there is a fourth (and its
 caps) is the owner's decision; nothing was dispatched and no cap or ledger changed.
+
+## Lead: rehearsal 3, the owner's answer and rehearsal 4's caps (2026-12-02)
+
+- **Rehearsal 3** (46757068402, `7791009e`), the brief's last allowed, got furthest: R28's `at check`; the tools
+  routine in the owner's session (loginuid 1001, sessionid 1, the hub's app scope) with "Tools updated from version
+  5 to 7". It stopped at the receipt read: relative vs absolute record paths. Fixed in `404d7fca` (Opus), R28's
+  way.
+- **The owner's answer** (board T703, in the owner's own tab, relayed by mac-capacity 2026-12-02): "Yes, up to two
+  more". Rehearsals 4 and 5 may run. If a run fails on the image or the tools themselves (not the harness), stop
+  and tell mac-capacity.
+- **Fix check** (FIXCHECK-REHEARSAL-5.md; Codex Sol, read-only): **SAFE for `91f51692`**. It checked the reader
+  offline against rehearsal 3's real record names. Known limits:
+  - The final game-scope probe can pass without observing `RECOVERY/killed`; placement and `memory.high` still
+    hold. R30: poll for it.
+  - The R29 boot and return legs still need a real run.
+- **Caps for rehearsal 4 only:** `release-29` 3 → 4, `checks` 16 → 17, `release-29-baseline` 12 → 13,
+  `minute_cap` 4595 → 5220. Rehearsal 5 stays in reserve for a further harness fix, with its own caps commit.
+  Publish caps stay 0.
