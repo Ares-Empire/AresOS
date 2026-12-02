@@ -50,3 +50,19 @@ One password for tools, check and update. The line is a generated one like `tool
 2. The smaller readings are accepted: F2 links attempts by change id; `update again` has its own window line; F4 is `check after-start` with its own status for a busy lock; in F5 `STARTING` counts only once it has settled, and `RECOVERY` only with the reason `quit`.
 3. **Add a probe to build step 1.** Its throwaway build's VM pass runs the tools' read-only commands (`rpm-ostree status --json`, `bootc status --json`, `dumpkeys`, `sfdisk --json`, `efibootmgr -v`, `lsblk`) from a root service with the one-shot's settings, on the enforcing system. A refusal there would change the design, so it must show before step 2 is far along.
 4. Restarting from a Claude started on the phone: the menu's restart is enough as the fallback.
+
+## After confirm check 2: the design is READY (the lead's decision, 2026-12-02)
+
+Confirm check 2 (Codex gpt-6.2-sol xhigh, on `387613fd`) said CHANGES-NEEDED with six findings, again about cuts between two steps. A third round would go one level deeper into code that does not exist yet, so the lead settled them by harm, and the steps' own reviews (both model families, with the code and the cut tests) are the next check.
+
+| Finding | Decision |
+|---|---|
+| `previous` cut before the copy is renewed: the copy still says R30 confirmed | No harm: R30 was confirmed, it runs, and the return never happened. |
+| A wrong clock picks the wrong archive | Taken: the copy finds the archive by the change's id, never by date. |
+| A cut during the cleanup after a clean stop | Known limit 8: one more yes from Help. |
+| An unreadable archive stops `check` before `update again` | Taken: it is skipped, and the copy says `unknown`. Archives of version 7 need no id here: the guard asks only for this bundle's own release, which version 7 never installed. |
+| The one-shot reads one toolset and starts another | Taken: the link is resolved once, and that toolset's own `at` is started. The version number in between steps 2 and 4 exists only on the branch. |
+| A finish error is lost if the first check stops early | Taken: it is stored before any other check. |
+| K2 in the tools install's preflight | Taken: K2 stays inside `archive()`, which the preflight already replaces. |
+
+For every review of steps 1 to 5: look hardest at these places, and at each pair of writes in the table of section 2.

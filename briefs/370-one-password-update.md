@@ -101,7 +101,8 @@ $t update
 - **Begin,** in `intend()`: B1 an older open change is closed (K1, K2). B2 the new journal with its id, one save. Then the copy is renewed. Only then does anything get staged or reordered.
 - **Close:** K0 (only `title()`) the refreshed title. K1 the journal is saved once more with a field `closed`: the final status, boot, time and `finish`. K2 the journal file is renamed to its archive `<time>-outcome-<status>.json` and the folder is synced. Then the copy is renewed. Today's copy-then-delete goes.
 - **The first thing every word does with a journal,** in `outcome()` before any other rule: if it carries `closed`, do K2 and go on as without a journal. The status is kept as it was written.
-- **The copy:** `publish()` builds `outcome.json` from the open journal (`open`), else from the newest archived change, and writes it only if it differs. It runs after B2, after K2 and at the end of every word that reads the list. If it cannot be written (a full disk), the word says so in a note and STOPs after its own work; nothing in the journal depends on it.
+- **K2 stays inside `archive()`,** which the tools install replaces with a no-op before publication (`:2624`). So its preflight reads a `closed` journal as "no journal" and renames nothing.
+- **The copy:** `publish()` builds `outcome.json` from the open journal (`open`), or from the change the same word has just filed. If there is no journal and the copy still says `open` for some id, it looks for the archive with that id. It never picks an archive by its date, because this laptop's clock can be an hour ahead in the first seconds of a start (seen in the log of 2026-12-02). An archive it cannot read is skipped, and the copy then says `unknown`, which the reader takes as not confirmed. It writes only if something differs. It runs after B2, after K2 and at the end of every word that reads the list. If it cannot be written (a full disk), the word says so in a note and STOPs after its own work; nothing in the journal depends on it.
 
 | Cut between | What is there | What the next command does |
 |---|---|---|
@@ -139,7 +140,7 @@ When `intend()` closes a confirmed change because a new word begins, there is no
 
 **The gate.** Before `confirmed` is written, in `title()` and in `intend()`, the tools read `systemctl show ostree-boot-complete.service` (`LoadState`, `ActiveState`, `Result`).
 - **Not failed:** `confirmed`.
-- **Failed in this start:** `title()` has saved the title (K0). It then stores the error in the journal's field `finish` and STOPs: `The update to … runs, but finishing it at the last shutdown reported an error: …; get help`. The journal stays open. The line cannot go on to `update`, because its `check` stops. `previous`, `forward` and `rollback` work as before: a way back is never blocked by this.
+- **Failed in this start:** the error goes into the journal's field `finish` as soon as `outcome()` finds the change in place after a restart, before any other check can STOP (the keyboard check comes before `title()`, `:1985-2007`). `title()` saves the title (K0) and STOPs: `The update to … runs, but finishing it at the last shutdown reported an error: …; get help`. The journal stays open. The line cannot go on to `update`, because its `check` stops. `previous`, `forward` and `rollback` work as before: a way back is never blocked by this.
 - **A later start:** the marker is gone and the unit is clean again. Without memory the tools would now write `confirmed`. Because `finish` is in the journal, the change closes as `confirmed-with-finish-error`. `intend()` uses the same name when a new change takes the place of such a journal, also in the failed start itself.
 
 **What is only recorded.** For a staging change the tools also read what the finalizer said in the boot that made the change: `journalctl -b <boot id> -u ostree-finalize-staged.service -u bootc-finalize-staged.service`. `finish` holds `boot_complete` (`clean`, `failed`, `unknown`), `finalizer` (`complete`, `incomplete`, `no-log`) and at most 500 characters of error text. `not-applied` gets the same field, since it often names the reason. A missing log is noted and blocks nothing. The journal's boot id has dashes, and `journalctl -b` refuses that form ("Invalid argument", tried on the laptop), so they are removed first. An unknown boot exits 1, which is `no-log`.
@@ -163,7 +164,7 @@ So a console `title`, a cut or a first start that was too short cannot silence i
 
 **What it does when it is due:**
 1. Ask the desktop every 5 seconds until it answers at all, for at most 5 minutes.
-2. Run `/usr/bin/bash /var/lib/ares/at check after-start`, whatever step 1 said, with a limit of 4 minutes. Only with tools version 8 or later, read from the `history.json` of the toolset that `/var/lib/ares/at` points to. Version 7 would repair an unfinished tools installation before it refuses the unknown argument. Otherwise it calls nothing and the result is `not-yet`. Only exit status 75 (another owner command is busy) is repeated, at most 5 times, a minute apart. Every other STOP stands until the next start.
+2. Run `/usr/bin/bash /var/lib/ares/at check after-start`, whatever step 1 said, with a limit of 4 minutes. Only with tools version 8 or later, read from the `history.json` of the toolset that `/var/lib/ares/at` points to. The script resolves the link once, reads that toolset's `history.json` and starts that toolset's own `at`, never the link again. Version 7 would repair an unfinished tools installation before it refuses the unknown argument. Otherwise it calls nothing and the result is `not-yet`. Only exit status 75 (another owner command is busy) is repeated, at most 5 times, a minute apart. Every other STOP stands until the next start.
 3. Go on asking the desktop until it has settled, until 5 minutes after step 1 began, and at least once.
 4. Read `outcome.json` again, because the check may have closed the change, and write `health.json` whole by temporary file, fsync and rename.
 
@@ -322,8 +323,9 @@ Each is one fresh agent (about 250k tokens). `docs/OWNER-TOOLS.md` on `main` is 
 5. **Accepted by the lead:** an owner command started at an open root console while the restart question waits (needs a second person or his own hands; no shutdown inhibitor is built). The removal Claude announced is not compared again under the staging lock (only another approved change could alter it, and the tools print the real one). No automatic cleanup when saving the title fails after staging (the STOP blocks the restart question, and he knows what a shutdown does).
 6. **A hard-killed staging in the same start** is continued at the console or with Help, not by the line.
 7. **A finish error is missed** if R30's first start is cut before any check ran, since ostree deletes its marker at once. `finish` then still says that the old boot's log shows no clean end, and the reader prints that. Harm: leftover files in `/boot`.
-8. **The console keyboard is no longer typed after each update.** A fault that `check` cannot see would show only when the console is needed. The rehearsal types on the same image's console.
-9. **A go in the first minutes after a start** can meet the one-shot's lock and stop. Harm: a second password. Claude waits for the one-shot first.
+8. **Power lost while the tools clean up after a clean stop** (a network failure) and before they have written that down: the next start calls the update `not-applied`. Harm: Help has to say yes to the repeat, one more window.
+9. **The console keyboard is no longer typed after each update.** A fault that `check` cannot see would show only when the console is needed. The rehearsal types on the same image's console.
+10. **A go in the first minutes after a start** can meet the one-shot's lock and stop. Harm: a second password. Claude waits for the one-shot first.
 
 ## Settled by the lead
 
