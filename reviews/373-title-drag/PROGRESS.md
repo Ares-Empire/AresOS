@@ -76,7 +76,8 @@ pushed against the top maximizes. The left, right and bottom edges still give ha
 - **350 ms.** 300 would catch more click-then-drag presses, but a normal double-click can take 300. 400 or more leaves more
   accidents. Changing it later is one number in `rc.xml` and its two pins.
 - **2 px for every outer edge.** By the source, 1 px misses the right and bottom edge when the pointer stands on the last
-  whole pixel (not run). At 2 the title bar of a window at the top starts just below the range, because the window's own 2 px border is above it.
+  whole pixel (not run). At 2 the title bar of a window at the top starts just below the range, because the window's own
+  2 px border is above it.
 
 ## PLAN-GAP
 
