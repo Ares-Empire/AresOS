@@ -1,25 +1,9 @@
 {
-  "status": "rebound by package 42's rehearsal",
-  "walk": "os/manifest/ci/42/source-bindings.json",
+  "status": "rebound by package 331's rehearsal",
+  "walk": "os/manifest/ci/331/source-bindings.json",
   "decision": "Integrator, 2026-11-13 (briefs/27b-pending-rebind.md): bound files may change again after package 27's rehearsal; each records its new checkout bytes here until the next VM rehearsal rebinds it. Since package 22d's steps 1 and 2 (integrator, 2026-11-15) tool, guide and workflow files wait here too, besides test files: 22d's own VM rehearsal (brief 22d, step 6) rebinds them; no image file waits. Package 22c's review 8, finding 3 (22d's step 7b): while a row of docs/INSTALL-STATUS.md says VM REHEARSAL PASSED; NOT ON THE LAPTOP, nothing under os/owner-tools/, os/release/ or docs/ may wait: what the laptop gets (the tools, the release scripts, the guides). A harness, workflow or test file changes how a rehearsal runs, not what the laptop gets, and may wait for the next rehearsal (integrator, 2026-11-15, after step 7b: commit 7ef03022). test_checkout_sources refuses a waiting file under those three folders, and refuses tools other than the newest rehearsal's.",
   "changes": [
-    "42 record: rehearsal 8 (44836654799) qualified a61a393c; INSTALL-STATUS's signed-update row",
-    "42 merge retains main's newer VM and desktop supervisor",
-    "42 final look: INSTALL-STATUS's R28 summary says rehearsed, and test_owner_path pins it",
-    "18c-b step 4: the Chrome VM pass (control_vm.py chrome, check-build.sh control-chrome-pass), its actions and test-layer pieces (probe, hand-loaded extension, bundles B and C), the polkit probe, C1, C2 and C6's first use with its reboot.",
-    "18c-b step 4: os-image.yml gains the Control Chrome VM pass step (25 minutes) in check-build's control mode; the job's control limit 131 to 156.",
-    "18c-b step 4, round 2: the Chrome pass waits for his session (app helper, polkit agent) after each boot; a check's PASS line sits on its last step.",
-    "18c-b step 4, round 3: the polkit probe's verdict follows his agent's answer (KDE reports Escape as 1, not authorized), screenshots before, during and after the dialog; C2's managed note from Chrome's menu.",
-    "18c-b step 4, round 4: a PASS line on a keys step no longer stops the Chrome pass; a stand-in guest runs the whole sequence in os/tests.",
-    "18c-b step 6b: main merged after release 28 (package 42); os-image.yml keeps package 42's permissions comment with 18c-b's control limit 156; check-build.sh keeps the guardian boots and the Chrome pass.",
-    "18c-b step 6b checks fix: release 28's rehearsal selects the service checks explicitly; the stand-in checks and passes their arguments; the Chrome signature imports are local to that check and the build's gh hash check uses python3 -B.",
-    "T475: INSTALL-STATUS records the laptop on R28 (R13 earlier, R27 previous, R28 on the laptop); test_owner_path and test_owner_equality follow the new labels",
-    "T475 REVIEW-1: R28 published 2026-11-19; tools version 4 on the laptop 2026-11-17 to 2026-11-21, version 5 since",
-    "18c-b review round: main merged after R29's image package (B323) and T475; both sides' notes kept, the waiting files recomputed from the merged checkout.",
-    "18c-b Chrome start diagnostics: failed Chrome actions return their start log and launch result",
-    "334a adds the hosted bench dispatch and release exclusions in os-image.yml and check-build.sh. Keep these in the next source rebind.",
-    "334a review round 1 tightens bench mode exclusions and checks the dispatched release ledger before image work.",
-    "334a review round 2 makes the four release isolation checks fail closed on every CI and bench path.",
+    "331 step 11 activates the qualified source tables and adds binding and status checks after the rehearsal.",
     "B321 records the merged OS image workflow, Deskflow owner VM inventory and sharing polkit review",
     "361 (the helper for the session) changes aresos-desktop; its new checkout bytes wait here for the next rehearsal (R30).",
     "365 (the native home with a black picture) changes aresos-desktop again on top of 361; its checkout bytes wait here for the next rehearsal (R30).",
@@ -29,20 +13,25 @@
     "366 step 1: Super's route and the recovery key's kill",
     "366 step 2b: the beat's end and notices",
     "366 step 5: the VM's Super check and the recovery key's wait",
-    "B321 merges main after 366 (search outside): the recovery key keeps 366's scope kill first, then 321's portal release and recovery terminal, then the cover; both sides' notes kept."
+    "B321 merges main after 366 (search outside): the recovery key keeps 366's scope kill first, then 321's portal release and recovery terminal, then the cover; both sides' notes kept.",
+    "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "86eca70d283d13bfac7593daf041d8a4ed531463dbbad31af798dc12c7a26ca6",
+      "sha256": "7f5e10b067d2bd52906d5e6535d9cb0a40093005d9a042dff4e758c0bc879304",
       "path": ".github/workflows/os-image.yml"
     },
     {
-      "sha256": "7c16d84fcfb08033da8119c2bb97d272b6cef35efdcafe843dc72e6148823de8",
-      "path": "os/ci/control/release_checks.py"
+      "sha256": "aea075aed89449fa6192fdf162d0df0fe4ebcef503b262e9a5eeb9ab0d16ef53",
+      "path": "os/ci/checkout_sources.py"
     },
     {
-      "sha256": "32b231fa99a40941f9f1804fb55be4ae51e26681a43f98865aace812a24f17f4",
+      "sha256": "52b473aa1bbd80231fcc2687e712bd54ac1556b7bde636a9b339ab5b56edfc8f",
+      "path": "os/ci/install-tools.sh"
+    },
+    {
+      "sha256": "d257a8e39e745c9ffde2235712e102d299473ee2a0ca5877807204508d31f4a8",
       "path": "os/ci/owner_vm.py"
     },
     {
@@ -50,8 +39,16 @@
       "path": "os/ci/polkit-review.json"
     },
     {
-      "sha256": "873a08321e9709d278bdd28c2858f857ea9b0f8ff4509c39fb297681ab839ae3",
-      "path": "os/ci/release28_walk.py"
+      "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
+      "path": "os/ci/toolchain-fill.sh"
+    },
+    {
+      "sha256": "2ed8d11bf7dfa2fd9bf1c043525b8f32c43c6be7f44c3084da8868c778e27080",
+      "path": "os/ci/toolchain.json"
+    },
+    {
+      "sha256": "cd93e547055e480e854d5d8e819fa0b35341dc041473e3a42052557971240e38",
+      "path": "os/ci/toolchain_mirror.py"
     },
     {
       "sha256": "01cf9b528c1bfecc2ad8380b9b09ce721af4e55a904d22582ce0fb3718a50e67",
@@ -62,19 +59,27 @@
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "a0d135cfa405ac5063ad2bf2e190a9f22817039e9637e831f4b8e75f06ec60e5",
+      "sha256": "b8bf7507e9c824f3ff4e959c5e230cdb7ac4b34ac43a357292b8ea1e1759a24c",
+      "path": "os/config/usr/libexec/aresos-shell"
+    },
+    {
+      "sha256": "30b71a81ecccebb5fed996437cf9d614bb4498a94790616b53e52137b5bf35b1",
+      "path": "os/config/usr/share/aresos/labwc/rc.xml"
+    },
+    {
+      "sha256": "60e2a025fc89b57f49dd8873f79738aa9de21001946b4e82976e642b20dab8db",
+      "path": "os/tests/test_checkout_sources.py"
+    },
+    {
+      "sha256": "3f84c3d2ad23fc6c311143cff12d961f35e373e93d16f03c714de7702c9556f2",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
-      "sha256": "23c4da91d08619ef8b1c37ca8f25c16f7dd9ba82e8135dd6c754f561c62050a4",
-      "path": "os/tests/test_owner_equality.py"
-    },
-    {
-      "sha256": "f5b8ba4051fc82ec1bc72d08bcb5fb5fefdfd6177f812dc52f7d2b3a1c73bbd8",
+      "sha256": "3a35e59252538c78875a55c4b9d9b1cbb25f2a4639d02605bebe6706773d7824",
       "path": "os/tests/test_owner_path.py"
     },
     {
-      "sha256": "04c00b5e661c78f4fe2f06152ea8eebbba42cb8918fb155563a63a77b07f5cdc",
+      "sha256": "a21164fccf3ab47d22eea4c5fbae2e0d5a062e0670f9fca68a625cabc9c5516d",
       "path": "os/tests/test_owner_walk.py"
     }
   ],
@@ -367,6 +372,102 @@
       ],
       "removed": [],
       "rebound_by": "https://github.com/Ares-Empire/AresOS/actions/runs/44836654799"
+    },
+    {
+      "status": "rebound by package 331's rehearsal",
+      "waited_for": "os/manifest/ci/42/source-bindings.json",
+      "walk": "os/manifest/ci/331/source-bindings.json",
+      "changes": [
+        "42 record: rehearsal 8 (44836654799) qualified a61a393c; INSTALL-STATUS's signed-update row",
+        "42 merge retains main's newer VM and desktop supervisor",
+        "42 final look: INSTALL-STATUS's R28 summary says rehearsed, and test_owner_path pins it",
+        "T475: INSTALL-STATUS records the laptop on R28 (R13 earlier, R27 previous, R28 on the laptop); test_owner_path and test_owner_equality follow the new labels",
+        "T475 REVIEW-1: R28 published 2026-11-19; tools version 4 on the laptop 2026-11-17 to 2026-11-21, version 5 since",
+        "331 step 3 historical walk through confirmed R28 with the released v5 tools and read-only baseline input checks.",
+        "331 REVIEW-4: the package 331 owner guest skips the legacy host auth lookup.",
+        "331 step 3 slice B: bind the R29 candidate update and recovery driver and shutdown evidence.",
+        "331 REVIEW-5 records first-boot qualification, audits failed Windows markers and checks writes to planted saves.",
+        "18c-b step 4: the Chrome VM pass (control_vm.py chrome, check-build.sh control-chrome-pass), its actions and test-layer pieces (probe, hand-loaded extension, bundles B and C), the polkit probe, C1, C2 and C6's first use with its reboot.",
+        "18c-b step 4: os-image.yml gains the Control Chrome VM pass step (25 minutes) in check-build's control mode; the job's control limit 131 to 156.",
+        "18c-b step 4, round 2: the Chrome pass waits for his session (app helper, polkit agent) after each boot; a check's PASS line sits on its last step.",
+        "18c-b step 4, round 3: the polkit probe's verdict follows his agent's answer (KDE reports Escape as 1, not authorized), screenshots before, during and after the dialog; C2's managed note from Chrome's menu.",
+        "18c-b step 4, round 4: a PASS line on a keys step no longer stops the Chrome pass; a stand-in guest runs the whole sequence in os/tests.",
+        "18c-b step 6b: main merged after release 28 (package 42); os-image.yml keeps package 42's permissions comment with 18c-b's control limit 156; check-build.sh keeps the guardian boots and the Chrome pass.",
+        "18c-b step 6b checks fix: release 28's rehearsal selects the service checks explicitly; the stand-in checks and passes their arguments; the Chrome signature imports are local to that check and the build's gh hash check uses python3 -B.",
+        "18c-b review round: main merged after R29's image package (B323) and T475; both sides' notes kept, the waiting files recomputed from the merged checkout.",
+        "18c-b Chrome start diagnostics: failed Chrome actions return their start log and launch result",
+        "331 step 4: merge main through 18c-b and retain both sets of pending notes.",
+        "331 step 4: bind qualifying session, Chrome first-use and rollback probes and preserve the historical route scans.",
+        "331 REVIEW-7: follow Wants in the login graph and require every host walk source row.",
+        "331 step 5 first slice: bind the guarded R29 selectors and closed publish and rehearsal caps.",
+        "331 REVIEW-8: bind the split publish authorization, combined checks reservation, rejected titles and opt-in Wants traversal.",
+        "331 step 5 second slice: bind the reviewed hosted R29 runner, registry and ledger sources.",
+        "331 REVIEW-10: bind qualification to the named publish artifact and require the exact R29 runner for both walk modes.",
+        "331: refresh bindings for the fresh evidence directory fix and reset regression.",
+        "Package 331 merges main through package 328 and refreshes the late-package review bindings.",
+        "Package 331 checks the merged Chrome, frame, Prism and mod deltas, extends the image context guard and refreshes the host walk.",
+        "334a adds the hosted bench dispatch and release exclusions in os-image.yml and check-build.sh. Keep these in the next source rebind.",
+        "334a review round 1 tightens bench mode exclusions and checks the dispatched release ledger before image work.",
+        "334a review round 2 makes the four release isolation checks fail closed on every CI and bench path.",
+        "331 step 6b: merge the hosted bench and Chrome 28/28a with the guarded R29 modes and both sets of notes.",
+        "331 step 6b: bind the Chrome first-use gate, guest hostname, and desktop recovery evidence.",
+        "331: requalified the rehearsal-only live ISO after the upstream replacement on 2026-11-25 (062c93ac, 9102135296 bytes, embedded stock 98a6a6a3)",
+        "331 step 6 cut slice A: merge main through ebc117e8 with B333 and B343.",
+        "331 step 6 cut slice A: bind the B333 and B343 helper checks and refresh the R29 host walk.",
+        "331 step 7: wire the R29 dry-run and release jobs.",
+        "331 step 7c: B367 tool mirror port",
+        "331 publish retry: one spare publish in the ledger (publish-29 1 -> 2) after attempt 1 stopped on Maven Central 429 before publishing",
+        "331 step 9 records the published R29 image and Chrome shipment.",
+        "331 step 10a generates the exact R29 candidate tools payload.",
+        "331 step 10a scopes the hash manifest check to preserve the signed R29 record.",
+        "331 step 10b binds the R29 candidate guides and exact route checks.",
+        "331 rehearsal fix checks the Terminal shell working directory.",
+        "331 rehearsal fix decodes login dependencies and tolerates transient Chrome first-use replies.",
+        "331 rehearsal fix opens the Terminal through the hub's launch path and checks session identity.",
+        "331 rehearsal fix waits for SETUP and a listening app helper, watches a late foot from its first appearance, and requires the Chrome start tab in C6.",
+        "331 rehearsal fix reads the R29 tools receipt against the reader's own record listing, as R28's walk does.",
+        "331 ledger: the reviewed release-29 limit 3 -> 6 (the owner's T703: up to two more real rehearsals; rehearsal 4's dispatch was refused at authorize). The caps file allows 5."
+      ],
+      "files": [
+        ".github/workflows/os-image.yml",
+        "docs/EMERGENCY.md",
+        "docs/INSTALL.md",
+        "os/ci/control/release_checks.py",
+        "os/ci/installer_webui.py",
+        "os/ci/owner_capabilities.py",
+        "os/ci/owner_counter_kernel.py",
+        "os/ci/owner_devices.py",
+        "os/ci/owner_media.py",
+        "os/ci/owner_vm.py",
+        "os/ci/registry_auth.py",
+        "os/ci/rehearsal-packages.json",
+        "os/ci/rehearsal_guard.py",
+        "os/ci/release28_walk.py",
+        "os/ci/tools_local.py",
+        "os/ci/two_disk_vm.py",
+        "os/ci/verify_release.py",
+        "os/ci/vm.py",
+        "os/config/usr/libexec/aresos-desktop",
+        "os/manifest/installer-isos.json",
+        "os/manifest/release.json",
+        "os/owner-tools/commands.json",
+        "os/owner-tools/history.json",
+        "os/owner-tools/payload/SHA256.json",
+        "os/owner-tools/payload/SHA256SUMS",
+        "os/owner-tools/payload/history.json",
+        "os/owner-tools/payload/release.json",
+        "os/tests/test_ci_api_permissions.py",
+        "os/tests/test_ci_step_environment.py",
+        "os/tests/test_owner_equality.py",
+        "os/tests/test_owner_path.py",
+        "os/tests/test_owner_reset.py",
+        "os/tests/test_owner_staged_release.py",
+        "os/tests/test_owner_update.py",
+        "os/tests/test_owner_walk.py",
+        "os/tests/test_release28_rehearsal.py"
+      ],
+      "removed": [],
+      "rebound_by": "https://github.com/Ares-Empire/AresOS/actions/runs/46826867735"
     }
   ],
   "removed": []

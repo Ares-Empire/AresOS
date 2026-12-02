@@ -4,7 +4,7 @@
     "path": "at"
   },
   {
-    "sha256": "7ea757c9e9d03656f54868db5e12c394da759b0c44db464ed15a592e55ddba74",
+    "sha256": "a0833847f62466e9f2141fc743914e96b01a67879111840b4130efcc1470d42f",
     "path": "history.json"
   },
   {
@@ -16,7 +16,7 @@
     "path": "owner.py"
   },
   {
-    "sha256": "1738474f8541468854804c02cb02a7ffcbeb5a3b27914ae7b6ceefcd7816b15a",
+    "sha256": "10a31c283cc401ebf14b02d8fa58c5d32e343ec0677a3c5904cade4d71c271e7",
     "path": "release.json"
   },
   {

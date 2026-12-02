@@ -1,0 +1,149 @@
+{
+  "status": "passed",
+  "commit": "e271e63576e60eae147f10cc0ec0b83e36897700",
+  "run_id": "46826867735",
+  "attempt": "1",
+  "registry": {
+    "status": "passed",
+    "commit": "e271e63576e60eae147f10cc0ec0b83e36897700",
+    "run_id": "46826867735",
+    "attempt": "1",
+    "visibility": "private",
+    "auth_kind": "job-token",
+    "owner_token_used": false,
+    "reference": "ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb",
+    "source_commit": "6731aafe4ddda2ff8e6a832e7c089517b4d673c6",
+    "identity": "https://github.com/Ares-Empire/AresOS/.github/workflows/os-image.yml@refs/heads/pkg/331-release-29",
+    "issuer": "https://token.actions.githubusercontent.com",
+    "signature_sha256": "9fc6ab014c6cc0c427f63dfb62b2fdb50bd948610298d6260bf8e6677279a9d2"
+  },
+  "historical_registry": {
+    "status": "passed",
+    "commit": "e271e63576e60eae147f10cc0ec0b83e36897700",
+    "run_id": "46826867735",
+    "attempt": "1",
+    "visibility": "private",
+    "auth_kind": "job-token",
+    "owner_token_used": false,
+    "targets": [
+      {
+        "version": "13",
+        "record_sha256": "b9383166a21fff6ef961f400d94b51a0c5286d154dfe86cfa528f59dcda6fa6d",
+        "reference": "ghcr.io/ares-empire/aresos@sha256:9b19b7942bc131934eac3733a7f8a1c1de488659075897f60c006bc88c77f3eb",
+        "source_commit": "2abc12e8aa6089f7576143d1fbccb6648a3291bd",
+        "identity": "https://github.com/Ares-Empire/AresOS/.github/workflows/os-image.yml@refs/heads/pkg/13-keyboard-layout",
+        "issuer": "https://token.actions.githubusercontent.com",
+        "registry_digest": "sha256:9b19b7942bc131934eac3733a7f8a1c1de488659075897f60c006bc88c77f3eb",
+        "signature_sha256": "2a4b2354e26adb55a219950d966d3c59f2af31696a3aed7792e5ffae5a69740b"
+      },
+      {
+        "version": "27",
+        "record_sha256": "975da14646648fb39f219f52f232d4b674180a2a892bf3a91069035bdf1ea45e",
+        "reference": "ghcr.io/ares-empire/aresos@sha256:5fad242fceac7244563913eed96cd72dfcd300fec5e458cdb2ba81bce00d944c",
+        "source_commit": "b216f28fdb072534856aff57481e33b641576ac7",
+        "identity": "https://github.com/Ares-Empire/AresOS/.github/workflows/os-image.yml@refs/heads/pkg/27-first-update-release",
+        "issuer": "https://token.actions.githubusercontent.com",
+        "registry_digest": "sha256:5fad242fceac7244563913eed96cd72dfcd300fec5e458cdb2ba81bce00d944c",
+        "signature_sha256": "aeafd9470579d943ee3ac407e03c1b2b11b06497d5b7abb8cb8fb0d2d54887d8"
+      },
+      {
+        "version": "28",
+        "record_sha256": "1738474f8541468854804c02cb02a7ffcbeb5a3b27914ae7b6ceefcd7816b15a",
+        "reference": "ghcr.io/ares-empire/aresos@sha256:aa97b2d506a4b48e24869902d78adb7700482a068d9bb5dc371e886a76e5f15d",
+        "source_commit": "7d5fbbf2c7f7c5b4d41dd707a9407e6401a4d062",
+        "identity": "https://github.com/Ares-Empire/AresOS/.github/workflows/os-image.yml@refs/heads/pkg/42-release-28",
+        "issuer": "https://token.actions.githubusercontent.com",
+        "registry_digest": "sha256:aa97b2d506a4b48e24869902d78adb7700482a068d9bb5dc371e886a76e5f15d",
+        "signature_sha256": "e5ea83c5c85affe08954e28938b5f95880e9b0e49f5a8396726bb87670eac737"
+      }
+    ]
+  },
+  "equality": {
+    "head": "e271e63576e60eae147f10cc0ec0b83e36897700",
+    "equal": true,
+    "bound": {
+      "os/owner-tools": "f8bff81e6629d0a8093705e506b7b62135c4687e",
+      "os/manifest/release.json": "d5b56d8d96a2cc4148f5a4620f7dd38642dfa67d",
+      "docs/OWNER-TOOLS.md": "5fe3d769421b3a49e0e113e2f857d396133d181a"
+    },
+    "fingerprint": "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8"
+  },
+  "checks": {
+    "status": "passed",
+    "scope": "full",
+    "sha": "e271e63576e60eae147f10cc0ec0b83e36897700",
+    "run": 46821784298,
+    "job": "Full ways-back model when its sources changed (no image build or VM)",
+    "step": "Run the full ways-back model",
+    "reasons": [
+      "package 331 requires same-head checks and full model"
+    ],
+    "source": "GitHub completed full-model step of a checks-only dispatch"
+  },
+  "deployment": {
+    "status": "passed",
+    "equality": {
+      "head": "e271e63576e60eae147f10cc0ec0b83e36897700",
+      "equal": true,
+      "bound": {
+        "os/owner-tools": "f8bff81e6629d0a8093705e506b7b62135c4687e",
+        "os/manifest/release.json": "d5b56d8d96a2cc4148f5a4620f7dd38642dfa67d",
+        "docs/OWNER-TOOLS.md": "5fe3d769421b3a49e0e113e2f857d396133d181a"
+      },
+      "fingerprint": "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8"
+    },
+    "tools": "4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8",
+    "staged": "sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb",
+    "first_booted": "sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb",
+    "booted": "sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb",
+    "retired": "sha256:5fad242fceac7244563913eed96cd72dfcd300fec5e458cdb2ba81bce00d944c",
+    "identities": {
+      "sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb": [
+        "3b984b8f36da529a8af2b143ddc80564a9f90e55035b8a59f8f6b6ad99462b61",
+        0,
+        "default"
+      ],
+      "sha256:aa97b2d506a4b48e24869902d78adb7700482a068d9bb5dc371e886a76e5f15d": [
+        "0467c127cd1e52d2e94c63ef08b578c22fb362ec289d8e6e7e4037f249633e2d",
+        0,
+        "default"
+      ],
+      "sha256:ed93d2158a1bcba16b226bfb3ab6391446d11466646188c800b982d709435151": [
+        "aa669eff4ea5c1f97c6c816c8d5d2abb5314e9afa3b966c0100e3e65f8040c71",
+        1,
+        "default"
+      ]
+    },
+    "home_preserved": true,
+    "confirmations": [
+      "Update to ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb confirmed after the restart",
+      "Return to ghcr.io/ares-empire/aresos@sha256:aa97b2d506a4b48e24869902d78adb7700482a068d9bb5dc371e886a76e5f15d confirmed after the restart",
+      "Forward to ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb confirmed after the restart"
+    ],
+    "protected_disk_audits": true,
+    "chrome_sites_sha256": "673486749b60050004d1c31e7cd99976b19a67e2ac67b5f45f90f20b75f3dee1",
+    "control_checks": [
+      "service_user",
+      "unit",
+      "claude_code_files",
+      "folders",
+      "state_folders",
+      "chrome_links",
+      "chrome_bundle",
+      "chrome_other_ids",
+      "chrome_sites",
+      "gh",
+      "chrome_polkit"
+    ],
+    "chrome_first_use": {
+      "refusals": {
+        "tabs": "chrome_settings_unavailable",
+        "read": "chrome_settings_unavailable",
+        "open": "chrome_settings_unavailable",
+        "take": "chrome_settings_unavailable"
+      },
+      "page_server_hits": 0
+    },
+    "game_scope_passed": true
+  }
+}

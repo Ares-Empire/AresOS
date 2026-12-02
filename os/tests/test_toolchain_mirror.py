@@ -34,7 +34,8 @@ RENEWAL = yaml.load((ROOT / '.github/workflows/tool-mirror.yml').read_text(), Lo
 FETCH_STEP = {'name': 'Fetch the signed tool mirror (never fails the job)', 'continue-on-error': 'true',
               'timeout-minutes': '5', 'env': {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}'},
               'run': 'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch'}
-INSTALL_JOBS = ('check-build', 'image', 'release-27', 'release-28', 'release-28-dry-run', 'switch', 'rehearsal')
+INSTALL_JOBS = ('check-build', 'image', 'release-27', 'release-28', 'release-28-dry-run',
+                'release-29', 'release-29-dry-run', 'release-29-rehearsal', 'switch', 'rehearsal')
 SUITES = ['noble', 'noble-updates', 'noble-security']
 COMPONENTS = ['main', 'universe', 'restricted', 'multiverse']
 DEB = 'pool/universe/p/podman/podman_1+ds1_amd64.deb'
@@ -1423,7 +1424,7 @@ class WorkflowShapeTest(unittest.TestCase):
                     self.assertNotIn('GH_TOKEN', json.dumps(steps[index].get('env', {})))
                     self.assertNotIn('secrets.', steps[index]['run'])
                     self.assertIn('bash os/ci/install-tools.sh\n', steps[index]['run'])
-        self.assertEqual(sites, 7)
+        self.assertEqual(sites, 10)
 
     def test_no_job_restores_a_cache_and_only_the_fill_and_the_renewal_upload_a_mirror(self):
         for path in (ROOT / '.github/workflows').glob('*.yml'):

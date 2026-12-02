@@ -21,6 +21,7 @@ import unittest
 from unittest.mock import patch
 
 import test_owner_update as base
+from release29_walk import PAYLOAD, TOOLS_V5, TOOLS_V5_COMMIT, r28
 from ways_back_host import Host
 from ways_back_keyboard import KeyboardMachine, PowerCut, PROFILES, identity
 
@@ -56,8 +57,12 @@ HISTORY = json.loads(blob('history.json'))['releases']
 LATEST = HISTORY[-1]['reference']
 OLDER = HISTORY[0]['reference']
 RELEASE_28 = json.loads((ROOT / 'os/manifest/releases/28.json').read_text())
-TARGET = RELEASE_28['reference']
-ANNOUNCED_HISTORY = [*HISTORY, dict(reference=TARGET, identity=RELEASE_28['signature']['identity'], daily_wheel=True)]
+RELEASE_29 = json.loads((ROOT / 'os/manifest/releases/29.json').read_text())
+TARGET = RELEASE_29['reference']
+ANNOUNCED_HISTORY = HISTORY + [
+    dict(reference=row['reference'], identity=row['signature']['identity'], daily_wheel=True)
+    for row in (RELEASE_28, RELEASE_29)
+]
 
 
 def row(reference, running=False, staged=False):
@@ -137,16 +142,23 @@ def route(state, bundle_history=HISTORY):
 
 
 @contextlib.contextmanager
-def installation(state):
+def installation(state, *, stick=None):
     harness = base.ToolsUpdateTest()
     paths = {r['path'] for r in json.loads((base.PAYLOAD / 'SHA256.json').read_text())}
     # Exact v2 files, including its old scripts; no v3-only file sneaks into the installed bundle.
     installed = (None, None, tuple(paths - set(old_files())), old_files())
-    with patch.object(sys, 'dont_write_bytecode', True), harness.installation(installed=installed, state=state) as values:
+    with patch.object(sys, 'dont_write_bytecode', True), harness.installation(installed=installed, state=state, stick=stick) as values:
         home, run, fingerprint, previous, host = values
         assert previous == hashlib.sha256(blob('SHA256SUMS')).hexdigest()
         with patch.object(version2(), 'HOME', home):
             yield harness, *values
+
+
+def v5_stick():
+    # Replacing just the data must reconstruct the exact historical v5 bundle.
+    files = {name: r28.git('show', TOOLS_V5_COMMIT + ':' + PAYLOAD + '/' + name, source=ROOT)
+             for name in ('history.json', 'release.json')}
+    return None, None, (), files
 
 
 def write_old_change(legacy, kind, status='recorded'):
@@ -184,7 +196,7 @@ class CompatibilityTest(unittest.TestCase):
         self.assertEqual(blob('owner.py'), subprocess.check_output(
             ['git', 'show', COMMIT + ':os/owner-tools/owner.py'], cwd=ROOT))
         self.assertEqual(json.loads(blob('history.json')), dict(tools_version=2, releases=HISTORY))
-        self.assertEqual(owner.lineage(base.PAYLOAD), dict(tools_version=5, releases=ANNOUNCED_HISTORY))
+        self.assertEqual(owner.lineage(base.PAYLOAD), dict(tools_version=base.VERSION, releases=ANNOUNCED_HISTORY))
         self.assertEqual(version2().Tools.outcome.__code__.co_filename, COMMIT + ':owner.py')
 
     def test_version3_accepts_every_version2_shape_including_before_first_switch(self):
@@ -232,15 +244,18 @@ class CompatibilityTest(unittest.TestCase):
                 writer = object.__new__(owner.Tools)
                 writer.store = home / 'records'
                 writer.save('prepared', saved)
-                self.assertEqual(run()[0], 'Tools updated from version 2 to 5')
+                self.assertEqual(run()[0], f'Tools updated from version 2 to {base.VERSION}')
                 harness.updated(home, fingerprint, previous)
                 self.assertEqual(host.state, new_state)
                 self.assertFalse(any(t.get('mutation') for t in host.trace))
-        with installation(first_switch(saved, LATEST)) as (harness, home, run, fingerprint, previous, host):
-            writer = object.__new__(owner.Tools)
-            writer.store = home / 'records'
-            writer.save('prepared', saved)
-            self.assert_refused_without_changes(harness, home, run, host, 'Unexpected staged switch')
+        for stick in (None, v5_stick()):
+            with installation(first_switch(saved, LATEST), stick=stick) as (harness, home, run, fingerprint, previous, host):
+                if stick is not None:
+                    self.assertEqual(fingerprint, TOOLS_V5)
+                writer = object.__new__(owner.Tools)
+                writer.store = home / 'records'
+                writer.save('prepared', saved)
+                self.assert_refused_without_changes(harness, home, run, host, 'Unexpected staged switch')
 
     def test_modified_releases_version2_reads_remain_readable(self):
         for field in (*owner.MODIFIED, 'unlocked'):
@@ -253,7 +268,7 @@ class CompatibilityTest(unittest.TestCase):
                     tools.title()
                     self.assertEqual(host.changes, [])
                 with installation(state) as (harness, home, run, fingerprint, previous, host):
-                    self.assertEqual(run()[0], 'Tools updated from version 2 to 5')
+                    self.assertEqual(run()[0], f'Tools updated from version 2 to {base.VERSION}')
                     harness.updated(home, fingerprint, previous)
                     self.assertEqual(host.state, state)
 
@@ -265,8 +280,12 @@ class CompatibilityTest(unittest.TestCase):
         for name, state in accepted_by_v2():
             if name in stages:
                 replacement, error = stages[name]
-                with self.subTest(older_stage=name), installation(state) as (harness, home, run, fingerprint, previous, host):
-                    self.assert_refused_without_changes(harness, home, run, host, error)
+                for stick in (None, v5_stick()):
+                    with self.subTest(older_stage=name, v5=stick is not None), installation(state, stick=stick) as (
+                            harness, home, run, fingerprint, previous, host):
+                        if stick is not None:
+                            self.assertEqual(fingerprint, TOOLS_V5)
+                        self.assert_refused_without_changes(harness, home, run, host, error)
                 state = replacement
             with self.subTest(state=name), installation(state) as (harness, home, run, fingerprint, previous, host):
                 before = copy.deepcopy(host.state)
@@ -274,11 +293,12 @@ class CompatibilityTest(unittest.TestCase):
                     lines = run()
                 except owner.Stop as error:
                     self.fail('new tools refused historical ' + name + ': ' + str(error))
-                self.assertEqual(lines[0], 'Tools updated from version 2 to 5')
+                self.assertEqual(lines[0], f'Tools updated from version 2 to {base.VERSION}')
                 harness.updated(home, fingerprint, previous)
                 self.assertEqual(host.state, before)
                 self.assertFalse(any(t.get('mutation') for t in host.trace))
-        print('B8: 11 historical resting/prepared shapes and two R28 stages accept tools 5; two R27 stages refuse unchanged')
+        print(f'B8: 11 historical resting/prepared shapes and two R29 stages accept tools {base.VERSION}. '
+              'Tools 5 and the candidate both refuse two R27 stages with unchanged state.')
 
     def test_tools_update_on_both_named_stuck_states_with_each_old_previous_form(self):
         states = {
@@ -300,7 +320,7 @@ class CompatibilityTest(unittest.TestCase):
                             lines = run()
                         except owner.Stop as error:
                             self.fail(name + ' with ' + str(status) + ': ' + str(error))
-                    self.assertEqual(lines[0], 'Tools updated from version 2 to 5')
+                    self.assertEqual(lines[0], f'Tools updated from version 2 to {base.VERSION}')
                     harness.updated(home, fingerprint, previous)
                     record = home / 'records' / (owner.OUTCOME + '.json')
                     if status and name.startswith('stock taken'):
@@ -323,7 +343,7 @@ class CompatibilityTest(unittest.TestCase):
                     write_old_change(legacy, 'previous', status)
                 boot = 'old-boot' if same else 'new-boot'
                 with patch.object(owner, 'boot_id', return_value=boot):
-                    self.assertEqual(run()[0], 'Tools updated from version 2 to 5')
+                    self.assertEqual(run()[0], f'Tools updated from version 2 to {base.VERSION}')
                     checker = owner.Tools(home / ('tools-' + fingerprint), host, home / 'records')
                     expected = (None if order[0] == LATEST else
                         ('applied' if running == OLDER else 'pending') if same else
@@ -542,7 +562,7 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(legacy.load(owner.OUTCOME), original, 'readiness made the restored v2 tools unable to read their intent')
             with patch.object(version2(), 'boot_id', return_value='new-boot'):
                 self.assertEqual(legacy.qualified(host.state, retry='previous'), 'complete')
-            self.assertEqual(run()[0], 'Tools updated from version 2 to 5')
+            self.assertEqual(run()[0], f'Tools updated from version 2 to {base.VERSION}')
             harness.updated(home, fingerprint, previous)
 
     def test_not_applied_is_archived_and_reported_only_after_publication(self):
@@ -580,7 +600,7 @@ class PublicationTest(unittest.TestCase):
             stack.enter_context(patch.object(version2(), 'boot_id', return_value='new-boot'))
             yield (*values, old_name, legacy, original)
 
-    def test_version2_settles_every_cut_before_publication_and_version5_resumes(self):
+    def test_version2_settles_every_cut_before_publication_and_current_bundle_resumes(self):
         for versioned, open_change in itertools.product((False, True), repeat=2):
             with self.publication_case(versioned, open_change) as (harness, home, run, fingerprint, previous, host, old_name, legacy, original):
                 with self.observed(home) as seen:
@@ -597,7 +617,7 @@ class PublicationTest(unittest.TestCase):
                     raw = json.loads((home / (owner.TOOLS_JOURNAL + '.json')).read_text())
                     self.assertEqual(raw['schema'], 'tools-update1')
                     self.assertEqual(raw['previous_version'], 2)
-                    self.assertEqual(raw['tools_version'], 5)
+                    self.assertEqual(raw['tools_version'], base.VERSION)
                     self.assertIn(raw['phase'], ('copy', 'publish'))
                     settled = version2().settle_tools()
                     self.assertEqual(settled, raw)
@@ -607,9 +627,9 @@ class PublicationTest(unittest.TestCase):
                     if open_change:
                         self.assertEqual(legacy.load(owner.OUTCOME), original, 'pre-publication migration broke the old reader')
                         self.assertEqual(legacy.qualified(host.state, retry='previous'), 'complete')
-                    self.assertEqual(run()[0], 'Tools updated from version 2 to 5')
+                    self.assertEqual(run()[0], f'Tools updated from version 2 to {base.VERSION}')
                     harness.updated(home, fingerprint, previous)
-            print('B8: v2 settle_tools read v5 tools-update1 at', len(cuts), 'pre-publication cuts; versioned=', versioned,
+            print(f'B8: v2 settle_tools read v{base.VERSION} tools-update1 at', len(cuts), 'pre-publication cuts; versioned=', versioned,
                   'open_previous_intent=', open_change)
 
 

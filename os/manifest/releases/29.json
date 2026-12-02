@@ -1,0 +1,788 @@
+{
+  "reference": "ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb",
+  "tag": "29-6731aafe4ddda2ff8e6a832e7c089517b4d673c6",
+  "source_commit": "6731aafe4ddda2ff8e6a832e7c089517b4d673c6",
+  "base": "ghcr.io/ublue-os/bazzite-nvidia-open@sha256:ed93d2158a1bcba16b226bfb3ab6391446d11466646188c800b982d709435151",
+  "visibility": "private",
+  "signature": {
+    "method": "cosign keyless",
+    "identity": "https://github.com/Ares-Empire/AresOS/.github/workflows/os-image.yml@refs/heads/pkg/331-release-29",
+    "issuer": "https://token.actions.githubusercontent.com"
+  },
+  "run": "https://github.com/Ares-Empire/AresOS/actions/runs/46579292436",
+  "image_diff": {
+    "status": "passed",
+    "previous": "ghcr.io/ares-empire/aresos@sha256:aa97b2d506a4b48e24869902d78adb7700482a068d9bb5dc371e886a76e5f15d",
+    "pinned_base": "ghcr.io/ublue-os/bazzite-nvidia-open@sha256:ed93d2158a1bcba16b226bfb3ab6391446d11466646188c800b982d709435151",
+    "previous_source": "7d5fbbf2c7f7c5b4d41dd707a9407e6401a4d062",
+    "method": "full rebuild compared with release 28; every difference classified",
+    "package_count": {
+      "old": 2810,
+      "new": 2811
+    },
+    "packages": [
+      {
+        "nevra": "gtk4-layer-shell-1.3.0-1.fc44.x86_64",
+        "change": "added",
+        "reason": "B323 (#135): GTK 4 layer shells and the Gtk4LayerShell typelib for the indicator and laptop home"
+      },
+      {
+        "nevra": "labwc-0.9.6-1.fc44.aresos1.x86_64",
+        "change": "added",
+        "reason": "311 (#119) and B323 (#135): pinned pointer-lock backport replaces Fedora labwc in the packages layer"
+      },
+      {
+        "nevra": "labwc-0.9.6-1.fc44.x86_64",
+        "change": "removed",
+        "reason": "311 (#119) and B323 (#135): pinned pointer-lock backport replaces Fedora labwc in the packages layer"
+      }
+    ],
+    "compared_files": [
+      694314,
+      694464
+    ],
+    "changed_paths": 199,
+    "rules": {
+      "build: 18c-b (#76): only /usr/bin/gh extracted from the signature-checked RPM pinned in os/gh.lock.json": 1,
+      "build: 25 (#125): systemctl enable links graphical.target to the planned-stop guardian": 1,
+      "build: 56 (#117) and 53d (#121): free-pointer and hotbar behaviour, faster flight and world search IPC. 327 (#142, 4dd5288b): home onboarding, Live protection, menu, New home and Terminal artwork. 328a (#148, 92cf365a): keep the pointer in the active world and stop click-through. 328 (#166, 17211fb1): click-to-look and edge-turn prototypes. B333 (#150, 4038b149): hotbar open and active marks, left-click activation and right-click opening. B343 (#177, 70364fa9): Up and Down tilt the view in edge look": 1,
+      "build: B320 and B323: fc-cache --system-only --really-force regenerated both cache formats after adding Jersey 10 and JetBrains Mono": 4,
+      "build: Existing account creation dates refreshed by systemd-sysusers, including the existing Control account": 2,
+      "config: 18c-b (#76): GitHub CLI licence from os/config, with its SHA-256 in os/gh.lock.json": 1,
+      "config: 18c-b (#76): parent directory of the checked-in GitHub CLI licence": 1,
+      "config: 25 (#125): all login scopes stop after the guardian, giving it time to finish the save": 1,
+      "config: 25 (#125): black cover on every output while the guardian saves the world": 1,
+      "config: 25 (#125): forward only the supervisor-supplied lifecycle channel to the mod": 1,
+      "config: 25 (#125): graphical-target guardian asks the supervisor to save the world on planned stops, within its deadline": 1,
+      "config: 25 (#125): offer the supervisor restart command in the desktop message window": 1,
+      "config: 25 (#125): supervise planned-stop saves, close deadlines, and restart of the Minecraft home": 1,
+      "config: 25, 56, 53c, 53d and #134: planned-stop and view IPC, focus and search, stale cursor invalidation and bounded view launch checks. B333 (#150, 4038b149): aresos-shell/1.3 adds apps_state and activate_app while retaining open_app, and counts systemd scopes for launch admission. B343 (#177, 70364fa9): the scope listing for launch admission uses a one-second timeout": 1,
+      "config: 53c and 53f (#114 and #120): native GTK 4 and Cairo laptop-home executable, awaiting 23c launch wiring": 1,
+      "config: B320 (#131) and B329 (#143): Look A indicator layout and colours with the frame layout and cell map": 1,
+      "config: B320 (#131): Jersey 10 indicator font": 1,
+      "config: B320 (#131): directory of indicator sprites": 1,
+      "config: B320 (#131): displays brightness, volume and microphone state using a non-focusing layer shell": 1,
+      "config: B320 (#131): indicator look pack (layout, colours and sprites)": 17,
+      "config: B320 (#131): licence for the Jersey 10 font": 1,
+      "config: B320 (#131): parent directory of the indicator look pack": 1,
+      "config: B320 (#131): reads the indicator settings and look pack": 1,
+      "config: B320 (#131): six media and brightness bindings use aresos-level. 25 (#125): borderless always-on-top black save cover. B329 (#143): AresOS theme, focused-output switcher, Shift+Alt+Tab reverse, title-bar scroll no-ops and default mouse bindings with three Root press no-ops": 1,
+      "config: B320 (#131): volume up also unmutes and brightness down stops at 1% of the backlight maximum": 1,
+      "config: B323 (#135): JetBrains Mono font for the laptop home": 1,
+      "config: B323 (#135): licence for the JetBrains Mono font": 1,
+      "config: B329 (#143): AresOS labwc theme directory with themerc and window buttons": 1,
+      "config: B329 (#143): AresOS theme directory selected by labwc rc.xml": 1,
+      "config: B329 (#143): Look A labwc window button close-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button close-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button close_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button close_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button desk-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button desk-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button desk_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button desk_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button desk_toggled-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button desk_toggled-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button desk_toggled_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button desk_toggled_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button iconify-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button iconify-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button iconify_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button iconify_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button max-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button max-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button max_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button max_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button max_toggled-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button max_toggled-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button max_toggled_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button max_toggled_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button menu-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button menu-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button menu_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button menu_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button shade-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button shade-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button shade_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button shade_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button shade_toggled-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button shade_toggled-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button shade_toggled_hover-active.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A labwc window button shade_toggled_hover-inactive.png at 48 \u00d7 40": 1,
+      "config: B329 (#143): Look A native frame cells referenced by look.json": 1,
+      "config: B329 (#143): Look A source window button close-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button close-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button close_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button close_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button desk-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button desk-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button desk_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button desk_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button desk_toggled-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button desk_toggled-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button desk_toggled_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button desk_toggled_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button iconify-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button iconify-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button iconify_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button iconify_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button max-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button max-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button max_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button max_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button max_toggled-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button max_toggled-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button max_toggled_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button max_toggled_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button menu-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button menu-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button menu_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button menu_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button shade-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button shade-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button shade_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button shade_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button shade_toggled-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button shade_toggled-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button shade_toggled_hover-active.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): Look A source window button shade_toggled_hover-inactive.png at 24 \u00d7 20": 1,
+      "config: B329 (#143): labwc Look A frame, title and switcher colours and metrics": 1,
+      "config: B330 (#140): hidden upstream desktop ID passes browser callback URLs to Prism through %U": 1,
+      "config: B330 (#140): set the AresOS session default for x-scheme-handler/prismlauncher": 1,
+      "control: 18c-b (#76), 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/chrome/build.py hashes the updated installed inputs for CONTROL_CHROME_BUILD": 1,
+      "control: 18c-b (#76), 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): os/build.sh records the exact install map, source revision, managed links, chrome_build and chrome_extension (including the per-build extension ID), and gh lock": 1,
+      "control: 18c-b (#76), 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): pack.py signs reader.js and background.js with the rest of the exact extension payload": 1,
+      "control: 18c-b (#76): create the closed format-0 exclusion list at first boot and retain existing contents": 1,
+      "control: 18c-b (#76): managed policy link to the build policy under /usr/share": 1,
+      "control: 18c-b (#76): native host link to the build manifest under /usr/share": 1,
+      "control: 18c-b (#76): native messaging executable wrapper named in native-host.json": 1,
+      "control: 18c-b (#76): native messaging relay to the local Control service": 1,
+      "control: 18c-b (#76): pack.py renders the native-host.json template with this CRX public key\u2019s extension ID as the allowed origin": 1,
+      "control: 18c-b (#76): pack.py renders the policy.json template to force-install and pin this CRX public key\u2019s extension ID": 1,
+      "control: 18c-b (#76): pack.py renders the update.xml template with this CRX public key\u2019s extension ID and manifest version": 1,
+      "control: 18c-b (#76): parent directory of the per-build Chrome extension and manifests": 1,
+      "control: 18c-b (#76): read the first-boot exclusion list from /var/lib and refuse Chrome calls until setup": 1,
+      "control: 18c-b (#76): require administrator authentication for Chrome rule loosening": 1,
+      "control: 18c-b (#76): root-owned parent of a managed Chrome policy or host link": 2,
+      "control: 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/aresos_control/chrome/adapter.py to serve the compact read and consolidated action tools": 1,
+      "control: 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/aresos_control/chrome/bridge.py to pass read deadlines and action results across the browser bridge": 1,
+      "control: 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/aresos_control/chrome/deadline.py to carry the shared time budget through reads and actions": 1,
+      "control: 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/aresos_control/chrome/definitions.py to define the compact read and renamed and consolidated Chrome tools": 1,
+      "control: 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/aresos_control/chrome/nodes.py to normalize page nodes for reading and acting": 1,
+      "control: 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/aresos_control/chrome/references.py to assign short page references and resolve them for actions": 1,
+      "control: 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/aresos_control/chrome/view.py to render compact outlines and changes to the page view": 1,
+      "control: 28 (#72, 11d22cd4) and 28a (#116, db7ad4bf): control/aresos_control/engine.py to start the read deadline at admission and forward untrusted refusal data": 1,
+      "control: 28 (#72, 11d22cd4): control/aresos_control/chrome/address.py to render the page address in the read outline": 1,
+      "control: 28 (#72, 11d22cd4): control/aresos_control/chrome/credentials.py to keep credentials out of the page view": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/chrome/descriptions.py to describe the new tool fields to the caller": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/chrome/doing.py to run ordered do steps and report the resulting changes": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/chrome/going.py to handle go navigation and report its outcome": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/chrome/loss.py to report lost references as untrusted page data": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/chrome/projection.py to project operation results into the compact tool replies": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/chrome/tablist.py to render the tab list and its seen token for take": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/common.py to carry structured untrusted content beside a refusal": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/daemon.py to preserve that untrusted content in the daemon error envelope": 1,
+      "control: 28a (#116, db7ad4bf): control/aresos_control/definitions.py to declare Chrome loss errors and update MCP discovery instructions": 1,
+      "control: 28a (#116, db7ad4bf): control/generated/chrome-instructions.txt to regenerate MCP instructions for the leaner Chrome tool surface": 1,
+      "control: 28a (#116, db7ad4bf): control/generated/chrome-tools.json to regenerate the Chrome catalogue for the changed tool schemas": 1,
+      "control: 28a (#116, db7ad4bf): control/generated/cli-help.txt to regenerate CLI help for the renamed and consolidated Chrome tools": 1,
+      "generated: dnf5 log for the locked RPM install and same-layer labwc swap": 1,
+      "generated: dnf5 repository state: countme markers of the repositories the package step read": 1,
+      "generated: dnf5 transaction history (locked RPM install and same-layer labwc swap)": 6,
+      "generated: dnf5's empty cache folder for the command-line repository of the package step's local RPM install, left by dnf5 clean all": 2,
+      "generated: ldconfig adds the gtk4-layer-shell library to its linker cache": 1,
+      "generated: ldconfig refreshes its auxiliary cache of library metadata after the RPM transaction": 1,
+      "generated: rpm database for the gtk4-layer-shell install and labwc replacement, with the full package list compared separately": 1,
+      "manifest: 18c-b (#76): exact copy of the gh RPM, signing key, payload, binary and licence pins in os/gh.lock.json": 1,
+      "manifest: 25 (#125): updater audit adds the enabled guardian with its exact start and save commands": 1,
+      "manifest: 311 (#119) and B323 (#135): installed labwc stage lock, exactly the build input": 1,
+      "manifest: 56 (#117) and 53d (#121): free-pointer and hotbar behaviour, faster flight and world search IPC. 327 (#142, 4dd5288b): home onboarding, Live protection, menu, New home and Terminal artwork. 328a (#148, 92cf365a): keep the pointer in the active world and stop click-through. 328 (#166, 17211fb1): click-to-look and edge-turn prototypes. B333 (#150, 4038b149): hotbar open and active marks, left-click activation and right-click opening. B343 (#177, 70364fa9): Up and Down tilt the view in edge look. The mod record binds the jar pin to the build revision": 1,
+      "manifest: B323 (#135) and 311 (#119): records gtk4-layer-shell and the final labwc NEVRA after the swap": 1,
+      "manifest: B323 (#135): the download lock adds gtk4-layer-shell and still pins Fedora labwc as the swap input": 1,
+      "manifest: Package 23: desktop inputs stay pinned. The release cut renews the AresOS mod SHA-256": 1,
+      "package: 311 (#119) and B323 (#135): pinned pointer-lock backport replaces Fedora labwc in the packages layer. Installed binary matches the normalized and loaded-image pins": 2,
+      "package: 311 (#119) and B323 (#135): pinned pointer-lock backport replaces Fedora labwc in the packages layer. Link name and target match the installed binary GNU build ID": 4,
+      "package: B323 (#135): GTK 4 layer shells and the Gtk4LayerShell typelib for the indicator and laptop home. File matches the RPM record": 10
+    },
+    "units": {
+      "etc/systemd/system/graphical.target.wants/aresos-guardian.service": {
+        "rule": "build",
+        "reason": "25 (#125): systemctl enable links graphical.target to the planned-stop guardian"
+      },
+      "usr/lib/systemd/system/aresos-guardian.service": {
+        "rule": "config",
+        "reason": "25 (#125): graphical-target guardian asks the supervisor to save the world on planned stops, within its deadline"
+      },
+      "usr/lib/systemd/system/session-.scope.d/50-aresos-guardian.conf": {
+        "rule": "config",
+        "reason": "25 (#125): all login scopes stop after the guardian, giving it time to finish the save"
+      }
+    },
+    "generated": [
+      "etc/ld.so.cache",
+      "usr/lib/sysimage/libdnf5/nevras.toml",
+      "usr/lib/sysimage/libdnf5/packages.toml",
+      "usr/lib/sysimage/libdnf5/system.toml",
+      "usr/lib/sysimage/libdnf5/transaction_history.sqlite",
+      "usr/lib/sysimage/libdnf5/transaction_history.sqlite-shm",
+      "usr/lib/sysimage/libdnf5/transaction_history.sqlite-wal",
+      "usr/share/rpm/rpmdb.sqlite",
+      "var/cache/ldconfig/aux-cache",
+      "var/cache/libdnf5/@commandline-f1fcf1ce45c07955",
+      "var/cache/libdnf5/@commandline-f1fcf1ce45c07955/packages",
+      "var/lib/dnf/repos/updates-3cc07c89a20302f2/countme",
+      "var/log/dnf5.log"
+    ],
+    "unexplained": [],
+    "unexplained_count": 0,
+    "problems": [],
+    "runtime_config_changes": {},
+    "labels": {
+      "org.opencontainers.image.revision": {
+        "before": "7d5fbbf2c7f7c5b4d41dd707a9407e6401a4d062",
+        "after": "6731aafe4ddda2ff8e6a832e7c089517b4d673c6"
+      }
+    },
+    "base_ancestry_verified": true,
+    "runtime_config_equal": true,
+    "metadata_note": "File mtimes/inodes are storage metadata, excluded as in release 13; full classified inventory in classified-files.json.gz.",
+    "release": "29",
+    "control": {
+      "previous_revision": "7d5fbbf2c7f7c5b4d41dd707a9407e6401a4d062",
+      "source_revision": "6731aafe4ddda2ff8e6a832e7c089517b4d673c6",
+      "error": null,
+      "chrome_build": "f00a8cf72e2b88ba7a19a7e0224343e8fe2bc9923fff7e353d04c71fabc24ba0",
+      "chrome_extension": {
+        "crx_sha256": "5a23063b372d5ff82e7d9bfb3cf02b81ef3c35d3c02a02205c727d75625b96c3",
+        "id": "gngdcpdklbeeepbikohblamnldjmkfco",
+        "payload": [
+          {
+            "name": "background.js",
+            "sha256": "bbcb0557cd49fc57b6b13e6ebdf6ba702fa9561b4c8372afacf8887d70473d66"
+          },
+          {
+            "name": "context.js",
+            "sha256": "873fdfb36ee7aaa3237d729d2db045e3bf8e972b48dd9ee65478cad47b110647"
+          },
+          {
+            "name": "details.html",
+            "sha256": "81d4a9953b7abcdee83e5d2d54b971494dd5e30d270f154a75663ad905df03da"
+          },
+          {
+            "name": "details.js",
+            "sha256": "70def3c80c147d6d6f426db2c9efcebc06227533bb345fdd9c89c4d30b3cd3d8"
+          },
+          {
+            "name": "guard.js",
+            "sha256": "daba655d7401a42254048483170dbb19d496ec375bcb3a2e7eb77e35fd277f6a"
+          },
+          {
+            "name": "manifest.json",
+            "sha256": "95dafa7693b72c01c5bef2d18bee597738d3c7b8c275fe2c1beaab8591c44490"
+          },
+          {
+            "name": "page.js",
+            "sha256": "1ef35bec44ca7e2ba6d7dcf5b1dca079da67a0014af2cdfe226caccdb1bc4bc6"
+          },
+          {
+            "name": "policy.js",
+            "sha256": "3834ede4bca7994dab18a76004856e2894577f0e934962898a24b93444de46b7"
+          },
+          {
+            "name": "popup.html",
+            "sha256": "0f7bc1af049299204eefc645d5a77c92b3c0390081f61ecca80e52b95294c958"
+          },
+          {
+            "name": "popup.js",
+            "sha256": "f0f6feab6927fa7039a22c5e05f7bb7cce496067e0a0978b07a82aaebf2f5541"
+          },
+          {
+            "name": "reader.js",
+            "sha256": "362144b27d8b02d89059849dbdf2489a53a9cb59d47ad048eda6c6c28ebb7761"
+          }
+        ],
+        "public_key_sha256": "6d632f3ab1444f18ae71b0cdb39ca52e68947766345b9e854dc76f4daaa510ed",
+        "version": "1.0.0",
+        "files": {
+          "/usr/share/aresos/chrome/extension.crx": {
+            "mode": "0644",
+            "sha256": "5a23063b372d5ff82e7d9bfb3cf02b81ef3c35d3c02a02205c727d75625b96c3"
+          },
+          "/usr/share/aresos/chrome/native-host.json": {
+            "mode": "0644",
+            "sha256": "40da2202e9b9914b40abd92de6bf1706a0b0d71b053f077f9771a1f7d79eb4b8"
+          },
+          "/usr/share/aresos/chrome/policy.json": {
+            "mode": "0644",
+            "sha256": "7cf35a8705ff1ffa0c2d57368ededc580831733b07b1f99addb34d6f81ac95ca"
+          },
+          "/usr/share/aresos/chrome/update.xml": {
+            "mode": "0644",
+            "sha256": "97b5d112f501f6abedb0432cbdd127b3b5cbf3e8da73ec10eb73d79f2f16ba9a"
+          }
+        }
+      },
+      "gh": {
+        "version": "2.103.3",
+        "binary_sha256": "b768184570b12536be4ac1528893f6340d1c6a7b40b56ad45bca9cd0e87ad34d"
+      },
+      "install_changes": [
+        "etc/opt/chrome/native-messaging-hosts/org.aresos.chrome.json",
+        "etc/opt/chrome/policies/managed/aresos.json",
+        "usr/lib/tmpfiles.d/aresos-control-chrome.conf",
+        "usr/libexec/aresos-control/aresos_control/chrome/adapter.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/address.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/bridge.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/credentials.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/deadline.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/definitions.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/descriptions.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/doing.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/exclusions.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/going.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/loss.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/nodes.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/projection.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/references.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/tablist.py",
+        "usr/libexec/aresos-control/aresos_control/chrome/view.py",
+        "usr/libexec/aresos-control/aresos_control/common.py",
+        "usr/libexec/aresos-control/aresos_control/daemon.py",
+        "usr/libexec/aresos-control/aresos_control/definitions.py",
+        "usr/libexec/aresos-control/aresos_control/engine.py",
+        "usr/libexec/aresos-control/chrome/build-id.json",
+        "usr/libexec/aresos-control/chrome/host",
+        "usr/libexec/aresos-control/chrome/native_host.py",
+        "usr/libexec/aresos-control/generated/chrome-instructions.txt",
+        "usr/libexec/aresos-control/generated/chrome-tools.json",
+        "usr/libexec/aresos-control/generated/cli-help.txt",
+        "usr/share/aresos/chrome",
+        "usr/share/aresos/chrome/extension.crx",
+        "usr/share/aresos/chrome/native-host.json",
+        "usr/share/aresos/chrome/policy.json",
+        "usr/share/aresos/chrome/update.xml",
+        "usr/share/aresos/manifest/control.json",
+        "usr/share/polkit-1/actions/org.aresos.control.chrome-loosen.policy"
+      ],
+      "ask_rules_unchanged": true,
+      "wheels_unchanged": true,
+      "vendor_unchanged": true
+    },
+    "schema_rebuild": {
+      "matches": true,
+      "exit_code": 0,
+      "output": "SCHEMA_REBUILD_MATCHED"
+    },
+    "font_caches": [
+      {
+        "path": "usr/lib/fontconfig/cache/3830d5c3ddfd5cd38a049b759396e72e-le32d4.cache-9",
+        "folder": "/usr/share/fonts",
+        "folder_kind": "folder",
+        "change": "rebuilt",
+        "format": "le32d4"
+      },
+      {
+        "path": "usr/lib/fontconfig/cache/3830d5c3ddfd5cd38a049b759396e72e-le64.cache-9",
+        "folder": "/usr/share/fonts",
+        "folder_kind": "folder",
+        "change": "rebuilt",
+        "format": "le64"
+      },
+      {
+        "path": "usr/lib/fontconfig/cache/50471fd4bd417ff5c0731b6a17aa3708-le32d4.cache-9",
+        "folder": "/usr/share/fonts/aresos",
+        "folder_kind": "folder",
+        "change": "rebuilt",
+        "format": "le32d4"
+      },
+      {
+        "path": "usr/lib/fontconfig/cache/50471fd4bd417ff5c0731b6a17aa3708-le64.cache-9",
+        "folder": "/usr/share/fonts/aresos",
+        "folder_kind": "folder",
+        "change": "rebuilt",
+        "format": "le64"
+      }
+    ],
+    "updaters": [
+      {
+        "scope": "system",
+        "unit": "aresos-guardian.service",
+        "added": [
+          "/usr/lib/systemd/system/aresos-guardian.service"
+        ],
+        "change": "added unit",
+        "reason": "25 (#125): graphical-target guardian asks the supervisor to save the world on planned stops, within its deadline"
+      }
+    ],
+    "alternatives": {
+      "java": {
+        "alt-java": "/usr/lib/jvm/java-25-openjdk/bin/alt-java",
+        "alt-java.1.gz": "/usr/lib/jvm/java-25-openjdk/man/man1/alt-java.1",
+        "java": "/usr/lib/jvm/java-25-openjdk/bin/java",
+        "java.1.gz": "/usr/lib/jvm/java-25-openjdk/man/man1/java.1",
+        "jre": "/usr/lib/jvm/java-25-openjdk",
+        "keytool": "/usr/lib/jvm/java-25-openjdk/bin/keytool",
+        "keytool.1.gz": "/usr/lib/jvm/java-25-openjdk/man/man1/keytool.1",
+        "rmiregistry": "/usr/lib/jvm/java-25-openjdk/bin/rmiregistry",
+        "rmiregistry.1.gz": "/usr/lib/jvm/java-25-openjdk/man/man1/rmiregistry.1"
+      },
+      "jre_25": {
+        "jre_25": "/usr/lib/jvm/java-25-openjdk"
+      },
+      "jre_25_openjdk": {
+        "jre_25_openjdk": "/usr/lib/jvm/java-25-openjdk"
+      },
+      "jre_openjdk": {
+        "jre_openjdk": "/usr/lib/jvm/java-25-openjdk"
+      }
+    },
+    "theme": {
+      "image": "cf01b9b105fc38847e6bf6382056862f3c460d8fc6864cc6d0932794fbd2153e",
+      "image_checks": "cf01b9b105fc38847e6bf6382056862f3c460d8fc6864cc6d0932794fbd2153e",
+      "equal": true,
+      "look": {
+        "image": "f4c4a0f201d30e5cafddd278eb8f69d0f40d61e1efa12ede8a7bb7f5735baabd",
+        "image_checks": "f4c4a0f201d30e5cafddd278eb8f69d0f40d61e1efa12ede8a7bb7f5735baabd",
+        "equal": true
+      },
+      "frame": {
+        "image": "1edd49859255bde9a1c8f4ba779d92010ad38bde0f591507a3b29bbee17d916e",
+        "image_checks": "1edd49859255bde9a1c8f4ba779d92010ad38bde0f591507a3b29bbee17d916e",
+        "equal": true
+      }
+    },
+    "rc_xml": {
+      "added": [
+        "keyboard: <keybind key=\"A-S-Tab\"><action name=\"PreviousWindow\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86AudioLowerVolume\"><action command=\"/usr/libexec/aresos-level volume-down\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86AudioMicMute\"><action command=\"/usr/libexec/aresos-level mic-mute\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86AudioMute\"><action command=\"/usr/libexec/aresos-level mute\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86AudioRaiseVolume\"><action command=\"/usr/libexec/aresos-level volume-up\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86MonBrightnessDown\"><action command=\"/usr/libexec/aresos-level brightness-down\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86MonBrightnessUp\"><action command=\"/usr/libexec/aresos-level brightness-up\" name=\"Execute\"></action></keybind>",
+        "mouse: <context name=\"Root\"><mousebind action=\"Press\" button=\"Left\"><action name=\"None\"></action></mousebind><mousebind action=\"Press\" button=\"Right\"><action name=\"None\"></action></mousebind><mousebind action=\"Press\" button=\"Middle\"><action name=\"None\"></action></mousebind></context>",
+        "mouse: <context name=\"TitleBar\"><mousebind action=\"Scroll\" direction=\"Up\"><action name=\"None\"></action></mousebind><mousebind action=\"Scroll\" direction=\"Down\"><action name=\"None\"></action></mousebind></context>",
+        "mouse: <default></default>",
+        "theme: <theme><name>AresOS</name><icon>breeze</icon><fallbackAppIcon>application-x-executable</fallbackAppIcon><cornerRadius>0</cornerRadius><dropShadows>yes</dropShadows><titlebar><layout>menu:iconify,max,close</layout></titlebar><font place=\"ActiveWindow\"><name>Jersey 10</name><size>28</size></font><font place=\"InactiveWindow\"><name>Jersey 10</name><size>28</size></font><font place=\"MenuHeader\"><name>Jersey 10</name><size>28</size></font><font place=\"MenuItem\"><name>Jersey 10</name><size>28</size></font><font place=\"OnScreenDisplay\"><name>Jersey 10</name><size>28</size></font></theme>",
+        "windowRules: <windowRule identifier=\"aresos.black\" serverDecoration=\"no\"><action name=\"ToggleAlwaysOnTop\"></action></windowRule>",
+        "windowSwitcher: <windowSwitcher order=\"focus\" outlines=\"yes\" preview=\"yes\"><osd output=\"focused\" show=\"yes\" style=\"thumbnail\" thumbnailLabelFormat=\"%T\"></osd></windowSwitcher>"
+      ],
+      "removed": [
+        "keyboard: <keybind key=\"XF86AudioLowerVolume\"><action command=\"/usr/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86AudioMicMute\"><action command=\"/usr/bin/wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86AudioMute\"><action command=\"/usr/bin/wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86AudioRaiseVolume\"><action command=\"/usr/bin/wpctl set-volume --limit 1.0 @DEFAULT_AUDIO_SINK@ 5%+\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86MonBrightnessDown\"><action command=\"/usr/bin/brightnessctl --quiet --min-value=1 set 5%-\" name=\"Execute\"></action></keybind>",
+        "keyboard: <keybind key=\"XF86MonBrightnessUp\"><action command=\"/usr/bin/brightnessctl --quiet set 5%+\" name=\"Execute\"></action></keybind>",
+        "theme: <theme><name>Ares-Crown</name><icon>breeze</icon><fallbackAppIcon>application-x-executable</fallbackAppIcon><cornerRadius>10</cornerRadius><dropShadows>yes</dropShadows><titlebar><layout>menu:iconify,max,close</layout></titlebar><font place=\"ActiveWindow\"><name>Space Grotesk</name><size>13</size><weight>medium</weight></font><font place=\"InactiveWindow\"><name>Space Grotesk</name><size>13</size><weight>medium</weight></font><font place=\"MenuHeader\"><name>Space Grotesk</name><size>12</size><weight>bold</weight></font><font place=\"MenuItem\"><name>Space Grotesk</name><size>12</size></font><font place=\"OnScreenDisplay\"><name>Space Grotesk</name><size>13</size><weight>medium</weight></font></theme>",
+        "windowSwitcher: <windowSwitcher><osd style=\"thumbnail\"></osd></windowSwitcher>"
+      ]
+    },
+    "labwc": {
+      "replaces": "labwc-0.9.6-1.fc44.x86_64",
+      "nevra": "labwc-0.9.6-1.fc44.aresos1.x86_64",
+      "varying_sections": [
+        ".note.gnu.build-id",
+        ".gnu_debuglink",
+        ".gnu_debugdata"
+      ],
+      "old_rpm_verify": {
+        "packages": [
+          "labwc-0.9.6-1.fc44.x86_64"
+        ],
+        "exit_code": 0,
+        "line_count": 0,
+        "lines": []
+      },
+      "old": {
+        "paths": [
+          "/usr/bin/lab-sensible-terminal",
+          "/usr/bin/labnag",
+          "/usr/bin/labwc",
+          "/usr/lib/.build-id",
+          "/usr/lib/.build-id/6e",
+          "/usr/lib/.build-id/6e/61cec6435d39a5126a1ec7b1bd109152327f8b",
+          "/usr/lib/.build-id/ec",
+          "/usr/lib/.build-id/ec/bdf3ff0423bb879b79912f84b3e5f06f8786fd",
+          "/usr/share/doc/labwc",
+          "/usr/share/doc/labwc/NEWS.md",
+          "/usr/share/doc/labwc/README",
+          "/usr/share/doc/labwc/autostart",
+          "/usr/share/doc/labwc/environment",
+          "/usr/share/doc/labwc/menu.xml",
+          "/usr/share/doc/labwc/rc.xml",
+          "/usr/share/doc/labwc/rc.xml.all",
+          "/usr/share/doc/labwc/shutdown",
+          "/usr/share/doc/labwc/themerc",
+          "/usr/share/licenses/labwc",
+          "/usr/share/licenses/labwc/LICENSE",
+          "/usr/share/locale/ar/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ca/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/cs/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/da/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/de/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/el/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/es/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/et/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/eu/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/fa/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/fi/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/fr/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/gl/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/he/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/hr/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/hu/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/id/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/it/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ja/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ka/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/kk/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ko/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/lt/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ms/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/nl/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/pa/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/pl/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/pt/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/pt_BR/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ru/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/sk/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/sv/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/tr/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/uk/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/vi/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/zh_CN/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/zh_TW/LC_MESSAGES/labwc.mo",
+          "/usr/share/man/man1/labnag.1.gz",
+          "/usr/share/man/man1/labwc.1.gz",
+          "/usr/share/man/man5/labwc-actions.5.gz",
+          "/usr/share/man/man5/labwc-config.5.gz",
+          "/usr/share/man/man5/labwc-menu.5.gz",
+          "/usr/share/man/man5/labwc-theme.5.gz",
+          "/usr/share/xdg-desktop-portal/labwc-portals.conf"
+        ],
+        "binaries": {
+          "/usr/bin/labnag": {
+            "build_id": "ecbdf3ff0423bb879b79912f84b3e5f06f8786fd",
+            "link": "/usr/lib/.build-id/ec/bdf3ff0423bb879b79912f84b3e5f06f8786fd",
+            "sha256": "34724964385c8a3b46fbc10acd475f53e376e4f2138d93559da3df3b701b6574"
+          },
+          "/usr/bin/labwc": {
+            "build_id": "6e61cec6435d39a5126a1ec7b1bd109152327f8b",
+            "link": "/usr/lib/.build-id/6e/61cec6435d39a5126a1ec7b1bd109152327f8b",
+            "sha256": "140b33fa2bc344f5df44d57ea5ee10648f547ed36fabe32cc5575cc7363b1783"
+          }
+        }
+      },
+      "new_rpm_verify": {
+        "packages": [
+          "labwc-0.9.6-1.fc44.aresos1.x86_64"
+        ],
+        "exit_code": 0,
+        "line_count": 0,
+        "lines": []
+      },
+      "new": {
+        "paths": [
+          "/usr/bin/lab-sensible-terminal",
+          "/usr/bin/labnag",
+          "/usr/bin/labwc",
+          "/usr/lib/.build-id",
+          "/usr/lib/.build-id/52",
+          "/usr/lib/.build-id/52/43cdf38c4dc8776d8ec1a7294f933892ca1965",
+          "/usr/lib/.build-id/fe",
+          "/usr/lib/.build-id/fe/9c2de475c20f15c4a0df0ca517f1f07a922822",
+          "/usr/share/doc/labwc",
+          "/usr/share/doc/labwc/NEWS.md",
+          "/usr/share/doc/labwc/README",
+          "/usr/share/doc/labwc/autostart",
+          "/usr/share/doc/labwc/environment",
+          "/usr/share/doc/labwc/menu.xml",
+          "/usr/share/doc/labwc/rc.xml",
+          "/usr/share/doc/labwc/rc.xml.all",
+          "/usr/share/doc/labwc/shutdown",
+          "/usr/share/doc/labwc/themerc",
+          "/usr/share/licenses/labwc",
+          "/usr/share/licenses/labwc/LICENSE",
+          "/usr/share/locale/ar/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ca/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/cs/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/da/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/de/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/el/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/es/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/et/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/eu/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/fa/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/fi/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/fr/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/gl/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/he/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/hr/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/hu/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/id/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/it/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ja/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ka/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/kk/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ko/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/lt/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ms/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/nl/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/pa/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/pl/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/pt/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/pt_BR/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/ru/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/sk/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/sv/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/tr/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/uk/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/vi/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/zh_CN/LC_MESSAGES/labwc.mo",
+          "/usr/share/locale/zh_TW/LC_MESSAGES/labwc.mo",
+          "/usr/share/man/man1/labnag.1.gz",
+          "/usr/share/man/man1/labwc.1.gz",
+          "/usr/share/man/man5/labwc-actions.5.gz",
+          "/usr/share/man/man5/labwc-config.5.gz",
+          "/usr/share/man/man5/labwc-menu.5.gz",
+          "/usr/share/man/man5/labwc-theme.5.gz",
+          "/usr/share/xdg-desktop-portal/labwc-portals.conf"
+        ],
+        "binaries": {
+          "/usr/bin/labnag": {
+            "build_id": "fe9c2de475c20f15c4a0df0ca517f1f07a922822",
+            "link": "/usr/lib/.build-id/fe/9c2de475c20f15c4a0df0ca517f1f07a922822",
+            "sha256": "fab1288e1c5abd837b4f291b5b6a4d65161a2c10107a5a08fbcd9d1d4a8a6951"
+          },
+          "/usr/bin/labwc": {
+            "build_id": "5243cdf38c4dc8776d8ec1a7294f933892ca1965",
+            "link": "/usr/lib/.build-id/52/43cdf38c4dc8776d8ec1a7294f933892ca1965",
+            "sha256": "b0e001962c94605b7762d63077a0f223723cff99b4451ff236310339cefb8a42"
+          }
+        }
+      },
+      "normalized_sha256": {
+        "/usr/bin/labnag": "7c6896e938198e7922105e01b52118e2bfd75d16c431ea9c9a615127b7cc1f6d",
+        "/usr/bin/labwc": "89cd0e901a5cc9f6a7df0d6337d38d817a753318cbdca8b8e620a7cfc0dd71c4"
+      },
+      "loaded_sha256": {
+        "/usr/bin/labnag": "789da84fb23e482434c84e300d1a95c90f5cec5ffc1b9a156d2f6b5cdcff47d2",
+        "/usr/bin/labwc": "92b42d5f5174a91adab883a3f6196500483ac08e37adff7928568284d70422f2"
+      }
+    },
+    "main": {
+      "merge_base": "ebc117e8aeb09de1dc6a79eaf5ceadc0a32a4c9e",
+      "branch_changes": {
+        "os/minecraft/desktop.lock.json": "the R29 cut renews only the AresOS jar SHA-256 from the reproduced Mod build (brief 331, item 6)"
+      },
+      "differing": [],
+      "labwc_inputs": {
+        "os/labwc/labwc.lock.json": {
+          "mode": "100644",
+          "blob": "4621dc7549b06fa49e631d01e939bc9da16023c8"
+        },
+        "os/labwc/loaded_image.py": {
+          "mode": "100755",
+          "blob": "e568d46bcd0318c9dbdf324523f1d695458df763"
+        },
+        "os/labwc/stage.py": {
+          "mode": "100644",
+          "blob": "88cb90501664ae6bb26e5b347ba6f4fbf74b9e60"
+        }
+      },
+      "gh_inputs": {
+        "os/gh.lock.json": {
+          "mode": "100644",
+          "blob": "81beadb608d5490db68411bb4f9f29a009dd5dc5"
+        },
+        "os/keys/github-cli-rpm.pub": {
+          "mode": "100644",
+          "blob": "9cbeb35cdf4a56e4154e13be5643f1875648765e"
+        }
+      }
+    },
+    "rpm_verify": {
+      "packages": [
+        "gtk4-layer-shell-1.3.0-1.fc44.x86_64"
+      ],
+      "exit_code": 0,
+      "line_count": 0,
+      "lines": []
+    }
+  },
+  "job_token_read": {
+    "status": "passed",
+    "reference": "ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb",
+    "secret": "GITHUB_TOKEN",
+    "owner_token_used": false,
+    "visibility": "private",
+    "manifest_read": true
+  },
+  "control": {
+    "source_revision": "6731aafe4ddda2ff8e6a832e7c089517b4d673c6",
+    "chrome_build": "f00a8cf72e2b88ba7a19a7e0224343e8fe2bc9923fff7e353d04c71fabc24ba0"
+  },
+  "source_trees": [
+    {
+      "tree": "b91a066f3c87e687f4bd73bd2a1ddb480e88a592",
+      "path": "control"
+    },
+    {
+      "tree": "0b9ad8f8f7b30f5c90248ad67ae1360f2c04af32",
+      "path": "mod"
+    },
+    {
+      "tree": "2e643fc12393cd3e4e6fb69ca1f0ce69fff8c87b",
+      "path": "os/.containerignore"
+    },
+    {
+      "tree": "1289010b7f147535943b0f6a881c9623c340ed93",
+      "path": "os/Containerfile"
+    },
+    {
+      "tree": "6ff99be9ba1c79474b2b21cce472834b255005d0",
+      "path": "os/build.sh"
+    },
+    {
+      "tree": "65384e65ac2ec960e95e3010ebb5a08ac1ce74a0",
+      "path": "os/config"
+    },
+    {
+      "tree": "f856cac1f180d6cbbf125c97789a57f75f5a51af",
+      "path": "os/google-chrome.lock.json"
+    },
+    {
+      "tree": "b88f841cdaf4380f8652e63d553d8b1d7d25ba1e",
+      "path": "os/keys"
+    },
+    {
+      "tree": "27035216a9fd195de36f9408c907a808848186cb",
+      "path": "os/manifest/base.json"
+    },
+    {
+      "tree": "56fd02c98f01bf358e0f77b47da6f1ea73019f4d",
+      "path": "os/minecraft"
+    },
+    {
+      "tree": "92c220aeb56f1c88650fdd82e1f16e14541098b5",
+      "path": "os/packages.lock.json"
+    },
+    {
+      "tree": "f957222c8a2057e64912c6fd43f403a185eb2387",
+      "path": "os/policy"
+    },
+    {
+      "tree": "4e16353ea8fd006d0ac03b9be0b1359249b7c140",
+      "path": "os/tests/audit.py"
+    },
+    {
+      "tree": "a7956f1d1e4777c14d99b72c8c2f061ca288ca98",
+      "path": "os/labwc"
+    },
+    {
+      "tree": "81beadb608d5490db68411bb4f9f29a009dd5dc5",
+      "path": "os/gh.lock.json"
+    }
+  ],
+  "daily_wheel": true
+}

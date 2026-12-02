@@ -13,10 +13,23 @@ case "$GITHUB_REF_NAME" in
     pkg/13-keyboard-layout) release=13 ;;
     pkg/27-first-update-release) release=27 ;;
     pkg/42-release-28) release=28 ;;
+    pkg/331-release-29)
+        test "${GITHUB_ACTIONS-}" = true
+        test "$GITHUB_REF" = refs/heads/pkg/331-release-29
+        test "${REHEARSAL_PACKAGE-}" = 331
+        test "${REHEARSAL_MODE-}" = publish-29
+        test "${GITHUB_JOB-}" = release-29
+        release=29
+        ;;
     *) echo "Refusing to publish from $GITHUB_REF_NAME" >&2; exit 1 ;;
 esac
 python3 os/ci/rehearsal_guard.py publish-ci 0
 test "$(jq -r .status evidence/image-diff/result.json)" = passed
+if [[ $release == 29 ]]; then
+    # Brief 331, item 6: repeat the source tree, Control manifest and release record checks and the prospective
+    # Chrome shipment on a temporary ledger copy right before the upload.
+    python3 -B os/ci/release29_gates.py prospective evidence
+fi
 image=ghcr.io/ares-empire/aresos
 tag="$release-$GITHUB_SHA"
 export DOCKER_CONFIG="$RUNNER_TEMP/aresos-$release-publish"
@@ -64,5 +77,10 @@ jq -n --arg reference "$reference" --arg tag "$tag" --arg commit "$GITHUB_SHA" \
     '{reference:$reference,tag:$tag,source_commit:$commit,base:$base,visibility:"private",signature:{method:"cosign keyless",identity:$identity,issuer:"https://token.actions.githubusercontent.com"},run:$run,image_diff:$diff[0],job_token_read:$read[0]}' > evidence/release.json
 if [[ $release == 28 ]]; then
     python3 os/ci/release28_record.py evidence/release.json evidence/image/manifest/control.json
+fi
+if [[ $release == 29 ]]; then
+    # Brief 331, item 7: the checked Control revision and Chrome build, source trees and daily_wheel, and the
+    # shipment's ledger row bound to this commit and build (evidence/chrome-builds.json, for the pinning PR).
+    python3 -B os/ci/release29_gates.py record evidence
 fi
 echo "Published private signed image: $reference"

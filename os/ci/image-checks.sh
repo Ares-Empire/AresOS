@@ -172,6 +172,11 @@ cat > /usr/share/polkit-1/actions/org.aresos.ci.cached.policy <<'POLICY'
 </policyconfig>
 POLICY
 systemd-sysusers
+# Agreed change 5, checked on this full run's result before anything else can create an account (R29 dry run 3's
+# review): the service user comes from its vendor declaration with its fixed numbers, and nothing else has them.
+test "$(getent passwd aresos-tools | cut -d: -f3-4)" = '250:250'
+test "$(getent passwd | awk -F: '$3 == 250 || $4 == 250 {print $1}')" = aresos-tools
+test "$(getent group | awk -F: '$3 == 250 {print $1}')" = aresos-tools
 mkdir -p /run/dbus
 dbus-daemon --system --fork --nopidfile
 helper=/usr/lib/polkit-1/polkit-agent-helper-1
@@ -1518,9 +1523,9 @@ assert len(rows) == 1 and rows[0]['state'] == 'enabled' and not rows[0]['suspici
 PY
 pass 'aresos-toold.service is enabled by multi-user.target only, Type=simple; no other unit names it; the updater audit saw it'
 
-# Agreed change 5: sysusers makes the service user at boot (it ran above for
-# the polkit check, as at boot) with its fixed numbers; nothing else has them.
-systemd-sysusers /usr/lib/sysusers.d/aresos-tools.conf
+# Agreed change 5: sysusers makes the service user at boot (its full run above,
+# for the polkit check, as at boot) with its fixed numbers; nothing else has them.
+# No single-file rerun here: it would bypass an override and could make a missing account.
 test "$(getent passwd aresos-tools)" = 'aresos-tools:x:250:250:AresOS tool service:/var/lib/aresos-tools:/usr/sbin/nologin'
 test "$(getent group aresos-tools | cut -d: -f1-3)" = 'aresos-tools:x:250'
 test "$(getent passwd | awk -F: '$3 == 250 || $4 == 250 {print $1}')" = aresos-tools

@@ -38,7 +38,7 @@ LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(([^\s)]+)\)')
 # means the clause ends the line.
 STEP8_RECORD = (
     ('This is the **single current gate/status table**', 'table**, ',
-     "as of **2026-11-21**, based on the retained reports, the owner decision in brief 16, the maintainer's checks "
+     "as of **2026-12-02**, based on the retained reports, the owner decision in brief 16, the maintainer's checks "
      "of Stage A's and Stage B's records, the step 4 result supplied in brief 15g, the step 5–7 records the "
      "maintainer checked on 2026-11-08/09 and the step 8 update records the maintainer checked on 2026-11-13 "
      "(brief 27b), plus the laptop tools session supplied by the lead on 2026-11-17 and the laptop's update to "
@@ -908,13 +908,26 @@ class OwnerPathTest(unittest.TestCase):
     def test_historical_results_cannot_be_read_as_current_release_qualification(self):
         text = documents()['INSTALL-STATUS.md']
         current = json.loads((ROOT/'os/manifest/release.json').read_text())['reference']
+        laptop = json.loads((ROOT/'os/manifest/releases/28.json').read_text())['reference']
         historical = json.loads((ROOT/'os/manifest/ci/11n/b-1/release.json').read_text())['reference']
         self.assertNotEqual(current, historical)
         self.assertIn('**R06 (historical):** `' + historical + '`', text)
         earlier = json.loads((ROOT/'os/manifest/releases/13.json').read_text())['reference']
         previous = json.loads((ROOT/'os/manifest/releases/27.json').read_text())['reference']
         self.assertIn('**R27 (previous):** `' + previous + '`', text)
-        self.assertIn('**R28 (on the laptop):** `' + current + '`', text)
+        self.assertIn('**R28 (on the laptop):** `' + laptop + '`', text)
+        current_link = '[current manifest](../os/manifest/release.json)'
+        summary, = [line for line in text.splitlines() if current_link in line]
+        self.assertEqual(re.findall(r'`(ghcr\.io/[^`]+)`', summary), [current])
+        bindings = json.loads((ROOT/'os/manifest/ci/331/source-bindings.json').read_text())
+        run = bindings['run']
+        run_link = f'[rehearsal run {run.rsplit("/", 1)[-1]}]({run})'
+        signed_update, = [line for line in text.splitlines()
+                          if line.startswith('| Signed update on an existing AresOS install (package 331) |')]
+        self.assertIn(run_link, summary)
+        self.assertIn(run_link, signed_update)
+        fingerprint = hashlib.sha256((ROOT/'os/owner-tools/payload/SHA256SUMS').read_bytes()).hexdigest()
+        self.assertIn(f'Tools fingerprint `{fingerprint}`', signed_update)
         announced, = [line for line in text.splitlines() if line.startswith('- **R28 ')]
         self.assertTrue(announced.endswith('Published privately on 2026-11-19 and rehearsed in the VM on 2026-11-21 (signed-update row below). '
                                            'The laptop runs it since 2026-11-21, reached through the step 8 update route, '
@@ -1210,7 +1223,7 @@ class OwnerPathTest(unittest.TestCase):
         hang = section(texts['INSTALL-REFERENCE.md'], 'hung-shutdown-or-restart')
         self.assertIn('[update route](INSTALL.md#update-aresos-to-a-new-release)', hang)
 
-    def test_release28_checks_keep_the_terminal_open_and_restarts_wait_for_minecraft(self):
+    def test_release29_route_keeps_the_terminal_open_and_restarts_out_of_release28_wait_for_minecraft(self):
         texts = documents()
         guide = texts['INSTALL.md']
         route = section(guide, UPDATE)
@@ -1224,10 +1237,12 @@ class OwnerPathTest(unittest.TestCase):
             self.assertIn('**Terminal** app', text)
             self.assertRegex(text, r'open until the PASS lines')
         for text in (section(guide, 'return-to-the-older-aresos'), card):
-            self.assertIn("release 27's desktop", text)
-            self.assertIn('Your Minecraft home files are there again when you return to release 28.', text)
+            self.assertIn('the older AresOS is release 28.', text)
+            self.assertIn('It opens the Minecraft desktop with your home files.', text)
         self.assertIn('**Alt+F4**', save)
+        self.assertIn('**Alt+Fn+F4**', save)
         self.assertIn('**Minecraft was closed. Nothing is wrong.**', save)
+        self.assertIn('get [Help](INSTALL-REFERENCE.md#help) before restarting', save)
         for box in ('Restart into the new release', 'Check:', 'Forward again'):
             text = route.split(f'- [ ] **{box}', 1)[1].split('- [ ]', 1)[0]
             self.assertLess(text.index(f'(#{SAVE_HOME})'), text.index('sudo /var/lib/ares/at reboot'))

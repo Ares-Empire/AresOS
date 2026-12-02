@@ -2,13 +2,16 @@ import json
 import hashlib
 import pathlib
 import re
+import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 import test_owner_tools as common
 import test_owner_walk as walk
 import test_owner_entry as entry
 import release28_walk
+import release29_walk
 
 ROOT = common.ROOT
 OWNER_PAGES = ('INSTALL.md', 'INSTALL-PROCEDURES.md', 'INSTALL-REFERENCE.md',
@@ -76,6 +79,7 @@ def check_fingerprints(documents, fingerprint):
     for name in ('installer-isos.json','media-tools.json','release.json','releases/13.json','ci/11n/b-1/release.json'):
         pins.update(re.findall(r'\b[0-9a-f]{64}\b',(ROOT/'os/manifest'/name).read_text()))
     r27=json.loads(walk.R27_RECORD.read_text())['reference']
+    r28=json.loads((ROOT/'os/manifest/releases/28.json').read_text())['reference']
     seen=False
     for page,text in documents.items():
         if page == 'INSTALL-STATUS.md':
@@ -84,6 +88,10 @@ def check_fingerprints(documents, fingerprint):
             text = re.sub(r'(?m)^(\| Owner tools without the stick \(package 22d\) \|[^\n]+? \| )'
                           + re.escape(retired), r'\1', text, count=1)
             text = text.replace('- **R27 (previous):** `' + r27 + '`', '', 1)
+            # Keep the qualified R28 evidence while R29's candidate awaits rehearsal.
+            r28_tools = f'Release 28 `{r28}` with owner tools version 5 (`{release29_walk.TOOLS_V5}`)'
+            text = re.sub(r'(?m)^(\| Signed update on an existing AresOS install \(package 42\) \|[^\n]+? \| )'
+                          + re.escape(r28_tools), r'\1', text, count=1)
         for value in re.findall(r'\b[0-9a-f]{64}\b',text):
             if value not in pins | {fingerprint}:
                 raise AssertionError(f'Stale tools fingerprint or unbound hash in {page}: {value}')
@@ -138,9 +146,19 @@ class EqualityTest(unittest.TestCase):
                 self.assertFalse(value and all(isinstance(v, str) and re.fullmatch('[0-9a-f]{64}', v)
                                                for v in value.values()), 'Old path-to-hash map')
                 for child in value.values(): check(child)
+        release_payload = ROOT / 'os/owner-tools/payload/release.json'
         for folder in ('os/manifest/ci/14', 'os/tests/fixtures/owner-tools', 'os/owner-tools/payload'):
             for path in (ROOT/folder).rglob('*.json'):
-                if not path.name.startswith('qapi_'): check(json.loads(path.read_text()))
+                if path.name.startswith('qapi_'):
+                    continue
+                raw = path.read_bytes()
+                value = json.loads(raw)
+                if path == release_payload:
+                    # The signed release's image-diff evidence has its own schema.
+                    self.assertEqual(raw, (ROOT / 'os/manifest/releases/29.json').read_bytes(),
+                                     'The payload must carry the exact R29 release record')
+                    del value['image_diff']
+                check(value)
 
     def test_reviewed_windows_payload_is_exact_generated_ci_payload(self):
         fingerprint = common.bundle.check(ROOT/'os/owner-tools/payload')
@@ -255,9 +273,10 @@ class EqualityTest(unittest.TestCase):
             changed[page]+='\nTools manifest fingerprint: `'+stale+'`.\n'
             with self.subTest(page=page), self.assertRaisesRegex(AssertionError,'Stale tools fingerprint'):
                 check_fingerprints(changed,fingerprint)
-        changed=dict(documents, **{'INSTALL-STATUS.md': documents['INSTALL-STATUS.md'] + '\n' + release28_walk.TOOLS_V4})
-        with self.assertRaisesRegex(AssertionError,'Stale tools fingerprint'):
-            check_fingerprints(changed,fingerprint)
+        for historical in (release28_walk.TOOLS_V4, release29_walk.TOOLS_V5):
+            changed=dict(documents, **{'INSTALL-STATUS.md': documents['INSTALL-STATUS.md'] + '\n' + historical})
+            with self.subTest(historical=historical), self.assertRaisesRegex(AssertionError,'Stale tools fingerprint'):
+                check_fingerprints(changed,fingerprint)
         changed=dict(documents)
         wrong=json.loads((ROOT/'os/manifest/media-tools.json').read_text())['writer']['sha256']
         changed['INSTALL.md']=changed['INSTALL.md'].replace(fingerprint,wrong)
@@ -275,9 +294,18 @@ class EqualityTest(unittest.TestCase):
         update=walk.walk(route='update')
         ways_back=walk.walk(route='ways-back')
         typed={text.rstrip('\n') for text,profile in result['visible_blocks']+update['visible_blocks']+ways_back['visible_blocks']}
-        # The desktop caller reads the new folder and routine lines from package 42's announced commit.
-        announced=walk.walk(route='release-28')['local']
-        ran=set(announced.ran['r28-tools'].values())
+        # Walk the desktop caller with the committed R29 candidate, as the qualifying VM does.
+        from test_release29_rehearsal import CandidateRouteTest
+        route = CandidateRouteTest()
+        route.setUpClass()
+        self.addCleanup(route.doClassCleanups)
+        work = pathlib.Path(route.folder.name) / 'committed-candidate'
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+        vm = SimpleNamespace(td=SimpleNamespace(WORK=work))
+        route.qualified = release29_walk.prepare_candidate(vm, SimpleNamespace(records=route.records), head)
+        with route.model() as model:
+            model.run_route()
+            ran = set(model.local.ran['r29-tools'].values())
         # The export path was walked by 22d. Its only input that moves with the payload is the label's fingerprint.
         local=walk.walk(route='tools-local')['local']
         exported=local.lines('tl-export')['routine']

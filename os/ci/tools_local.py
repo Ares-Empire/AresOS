@@ -161,6 +161,10 @@ def save(name,value):
     temporary=out/(name+'.new'); temporary.write_text(json.dumps(value)); temporary.replace(out/(name+'.json'))
 ''' + PROC + r'''result=dict(uid=os.getuid(),loginuid=pathlib.Path('/proc/self/loginuid').read_text().strip(),stdin_terminal=os.isatty(0),
     wayland=bool(os.environ.get('WAYLAND_DISPLAY')),runtime=os.environ.get('XDG_RUNTIME_DIR'))
+# What it inherited from the terminal it was typed in, for the walk to compare with his session (package 331).
+result['identity']=dict(loginuid=result['loginuid'],sessionid=pathlib.Path('/proc/self/sessionid').read_text().strip(),
+    cgroup=next((line[3:] for line in pathlib.Path('/proc/self/cgroup').read_text().splitlines() if line.startswith('0::')),None),
+    env={key:os.environ.get(key) for key in ('WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS')})
 try:
     os.close(os.open('/dev/tty',os.O_RDWR)); result['terminal']=True
 except OSError as error:
@@ -395,10 +399,10 @@ class Walk:
     """The tools-local walk's stages in his desktop session, over package 22c's harness (vm: owner_vm)."""
     R1_SECONDS = 30  # The guide's 10 minutes, shortened: what is tested is who is signalled, not the wait.
 
-    def __init__(self, vm, guest, ares_password, standin, head, head_tools):
+    def __init__(self, vm, guest, ares_password, standin, head, head_tools, *, bootstrap=None):
         self.vm, self.guest, self.ares_password = vm, guest, ares_password
         self.standin, self.head_commit, self.head_tools = standin, head, head_tools
-        self.bootstrap = vm.bundle_module('bootstrap')
+        self.bootstrap = bootstrap or vm.bundle_module('bootstrap')
         self.dialogs, self.stages = [], []
         self.keyrings = None
         self.before = {}  # stage -> the screenshot taken just before its launcher was typed
