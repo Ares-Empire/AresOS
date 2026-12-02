@@ -105,3 +105,12 @@ All three findings were right and are fixed. Only `os/tests/test_aresos_deskflow
   - no `flock`: `test_a_second_guarded_launch_does_not_touch_the_running_core`, because `take_over` was called;
   - `checkPeerFingerprints` written to `[core]`: `test_takeover_protects_the_settings_of_the_new_core`;
   - the saved Mac not copied: the same test, `None != 'v2:sha256:efef…'`.
+
+## Hosted runs (watched by the lead)
+
+- `46974680590` on `55781bad`, before the fix round: success. `Ran 3205 tests in 2254.304s`, `OK (skipped=57)`. All 15
+  takeover tests ran. The thread test ran too, so this runner's kernel answers ENOENT.
+- `46976512915` on `8d615a0d`, the reviewed code: success. `Ran 3205 tests in 2221.792s`, `OK (skipped=56)`. All 16 takeover
+  tests ran, and the 10 pairing tests were skipped for the missing PySide6.
+
+After `8d615a0d` only files in `reviews/` changed.
