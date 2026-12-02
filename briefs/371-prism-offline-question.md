@@ -80,6 +80,8 @@ Facts from Prism 11.1.1's source that the rule rests on:
   unreadable file; `setup` unchanged; `automatic` and `retry` hub starts go through the script too. The command given to
   `start_prism` holds no name. In the real loop: the PID the supervisor follows is Prism's after the `exec`, and a
   SIGTERM during the wait ends it and is reported as Prism's own end.
+- **The supervisor's own `stop`, `logout` and a shutdown while the script waits,** and then the wait's end: with the fake
+  runner, and for `logout` and shutdown also with the real processes.
 - Mutations that must fail a test: always offline; offline although `full`; no bound; a `setup` start through the script.
 
 Run named modules one at a time, in isolation as B366 did (`.work/366/run-one.sh` in its worktree shows how). Never run
@@ -91,13 +93,15 @@ anything against the real session, the real Prism, `~/.local/share/PrismLauncher
 - **The internet is there but Microsoft doesn't answer:** Prism still shows its window, as today.
 - **No saved name yet:** a start without the internet asks once, as today, and Prism then saves the name.
 - **No internet at all:** the home starts up to 10 s later than it could. Today it waits for a click.
+- **A `stop` during the wait is told "Nothing to stop", and the game then starts anyway.** An older defect: a stop ends no
+  Prism that has not handed the game over. The wait makes the time in which he can meet it up to 10 s longer. Its fix is
+  package 372's. A `logout` or a shutdown during the wait must leave no Prism.
 
 Found while building, for the lead and the reviewer to accept or send back:
-- **`aresos-desktop stop` during the wait ends nothing,** as it ends no Prism that has not handed the game over: the
-  supervisor has no such path (found by the builder; measured the same for the script and for Prism).
 - **A Prism that fails with exit code 1 right after a wait** no longer counts as an early failure
-  (`EARLY_PRISM_FAILURE`, 3 s from the launch's start), so the window says "Prism ended before the game started" after
-  `PRISM_GRACE` instead of showing Prism's output at once. Every other exit code is reported as before.
+  (`EARLY_PRISM_FAILURE`, 3 s from the launch's start). The window then says "Prism Launcher ended before the game
+  started" after `PRISM_GRACE` (10 s), instead of showing Prism's last output at once. Every other exit code is reported
+  as before.
 
 ## Review and merge
 
