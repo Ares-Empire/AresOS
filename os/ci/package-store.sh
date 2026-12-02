@@ -47,9 +47,9 @@ require_private() {
     [[ $(jq -r .visibility "$work/package.json") == private ]] || refuse "$store is not private"
 }
 
-pinned=$(python3 -I -B os/ci/package_store.py pinned os/Containerfile)
 case ${1-} in
     pull)
+        pinned=$(python3 -I -B os/ci/package_store.py pinned os/Containerfile)
         if [[ -z $pinned ]]; then
             echo 'PACKAGE_STORE_NONE os/Containerfile names no store: every file comes from Fedora'
             exit 0
@@ -61,6 +61,7 @@ case ${1-} in
         echo "PACKAGE_STORE_PULLED $pinned"
         ;;
     build)
+        pinned=$(python3 -I -B os/ci/package_store.py pinned os/Containerfile)
         base=$(jq -er .reference os/manifest/base.json)
         mkdir -p "$work/rpms"
         sudo podman pull "$base"
