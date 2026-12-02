@@ -98,7 +98,7 @@ def require_signature(path, nevra, keyring):
     code, output = rpm_tool('rpmkeys', '--dbpath', keyring, '--define', '_pkgverify_level all', '--checksig', '--verbose',
                             str(path))
     # rpm 6 names the whole fingerprint, older versions only its end.
-    signers = re.findall(r'^ +Header .*signature, key (?:fingerprint|ID): ([0-9a-f]{8,}): OK$', output, re.M | re.I)
+    signers = re.findall(r'^ +Header .*signature, key (?:fingerprint:|ID) ([0-9a-f]{8,}): OK$', output, re.M | re.I)
     if code != 0 or not signers or not all(KEY_FINGERPRINT.endswith(signer) for signer in signers):
         raise Refusal(f'{nevra} has no valid signature by Fedora 44\'s primary key {KEY_FINGERPRINT} '
                       f'(rpmkeys exit {code}):\n{output}')
