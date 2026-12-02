@@ -1,0 +1,912 @@
+"""Package 370: the check after an update's restart (aresos-after-update), with stand-ins for the owner tools' `at`
+and for the desktop's status command. Every path is in the test's own folder, the clock of the long waits is made up,
+and nothing here reaches the real /var/lib/ares, systemd or the supervisor."""
+import configparser
+import contextlib
+import io
+import json
+import os
+import pathlib
+import signal
+import stat
+import sys
+import tempfile
+import time
+import types
+import unittest
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+PROGRAM = ROOT / 'os/config/usr/libexec/aresos-after-update'
+UNIT = 'aresos-after-update.service'
+UNIT_PATH = ROOT / 'os/config/usr/lib/systemd/system' / UNIT
+sys.path[:0] = [str(ROOT / 'os/tests'), str(ROOT / 'os/ci')]
+import audit
+import release_diff as rd
+
+R29, R30 = ('sha256:' + pair * 32 for pair in ('29', '30'))
+CHANGE, OLDER = 'a' * 32, 'old-' + 'b' * 32
+BOOT, BEFORE = '11111111-2222-3333-4444-555555555555', '99999999-8888-7777-6666-555555555555'
+TOOLSET = 'tools-' + 'f' * 64
+PASSED = 'echo "PASS check after-start"; echo "pin yes; transaction idle"'
+
+
+def load():
+    module = types.ModuleType('aresos_after_update')
+    exec(compile(PROGRAM.read_text(), str(PROGRAM), 'exec'), module.__dict__)
+    return module
+
+
+class Clock:
+    """Time that passes only when the program waits."""
+
+    def __init__(self):
+        self.now, self.waits = 1000.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name).resolve()
+        self.addCleanup(os.umask, os.umask(0o022))
+        self.program = load()
+        self.real = {name: getattr(self.program, name) for name in ('run', 'AS_ARES', 'ask_guardian')}
+        self.home, self.changes = self.root / 'lib/ares', self.root / 'lib/aresos-change'
+        (self.home / 'records').mkdir(parents=True)
+        for path in (self.home, self.home / 'records'):
+            path.chmod(0o700)
+        self.sysroot = self.root / 'sysroot'
+        self.deployment = self.sysroot / 'ostree/deploy/default/deploy' / ('d' * 64 + '.0')
+        self.deployment.mkdir(parents=True)
+        link = self.sysroot / 'ostree/boot.0/default' / ('e' * 64) / '0'
+        link.parent.mkdir(parents=True)
+        link.symlink_to('../../../deploy/default/deploy/' + self.deployment.name)
+        self.origin = self.deployment.with_name(self.deployment.name + '.origin')
+        self.run_release(R30)
+        cmdline, boot_id = self.root / 'cmdline', self.root / 'boot_id'
+        cmdline.write_text(f'BOOT_IMAGE=/x quiet ostree=/ostree/boot.0/default/{"e" * 64}/0 rw\n')
+        boot_id.write_text(BOOT + '\n')
+        self.desktop = self.root / 'desktop'
+        self.clock = Clock()
+        self.patch(ROOT=os.getuid(), HOME=str(self.home), JOURNAL=str(self.home / 'records/outcome-pending.json'),
+                   CHANGES=str(self.changes), SYSROOT=str(self.sysroot), CMDLINE=str(cmdline), BOOT_ID=str(boot_id),
+                   DESKTOP=str(self.desktop), AS_ARES=dict(env=self.program.AS_ARES['env']), time=self.clock,
+                   run=self.guarded_run, ask_guardian=lambda: 'active')
+        self.install_tools(8)
+        self.answers(dict(ok=True, state='IN_WORLD', reason=None))
+        self.check_does(PASSED)
+
+    def patch(self, **values):
+        for name, value in values.items():
+            self.assertTrue(hasattr(self.program, name), name)
+            setattr(self.program, name, value)
+
+    def guarded_run(self, argv, *args, **options):
+        started = argv[1] if argv[0] == '/usr/bin/bash' else argv[0]
+        self.assertTrue(started.startswith(str(self.root) + '/'), f'a test reached the real system: {argv}')
+        return self.real['run'](argv, *args, **options)
+
+    # --- what the program finds
+
+    def run_release(self, digest):
+        self.origin.write_text('[origin]\ncontainer-image-reference=ostree-unverified-registry:'
+                               f'ghcr.io/ares-empire/aresos@{digest}\n')
+
+    def publish(self, name, value, mode=0o644):
+        self.changes.mkdir(exist_ok=True)
+        path = self.changes / name
+        path.write_text(value if isinstance(value, str) else json.dumps(value))
+        path.chmod(mode)
+        return path
+
+    def outcome(self, status='confirmed', **fields):
+        return self.publish('outcome.json', dict(dict(
+            schema='aresos-change1', change=CHANGE, word='update', reference='ghcr.io/ares-empire/aresos@' + R30,
+            digest=R30, status=status, made_in=BEFORE, boot=BEFORE, time='2026-12-10T19:04:00Z', finish=None), **fields))
+
+    def good_health(self, **fields):
+        return self.publish('health.json', dict(dict(
+            schema='aresos-health1', change=CHANGE, digest=R30, boot=BEFORE, time='2026-12-10T19:09:00Z', result='pass',
+            check='pass', desktop='healthy', guardian='active', lines=[]), **fields))
+
+    def open_journal(self):
+        (self.home / 'records/outcome-pending.json').write_text('{}')
+
+    def health(self):
+        return json.loads((self.changes / 'health.json').read_text())
+
+    # --- the stand-ins: the n-th call runs the n-th body, the last one stays
+
+    def stand_in(self, path, bodies):
+        calls = path.with_name(path.name + '.calls')
+        calls.unlink(missing_ok=True)
+        cases = ''.join(f'{"*" if n == len(bodies) else n})\n{body}\n;;\n' for n, body in enumerate(bodies, 1))
+        path.write_text(f'#!/usr/bin/bash\necho "$0 $*" >> {calls}\ncase $(wc -l < {calls}) in\n{cases}esac\n')
+        path.chmod(0o700)
+
+    def calls(self, path):
+        calls = path.with_name(path.name + '.calls')
+        return calls.read_text().splitlines() if calls.exists() else []
+
+    def install_tools(self, version, name=TOOLSET):
+        self.at = self.home / name / 'at'
+        self.at.parent.mkdir(mode=0o700)
+        history = self.at.parent / 'history.json'
+        history.write_text(json.dumps(dict(tools_version=version, releases=[])))
+        history.chmod(0o600)
+        (self.home / 'at').unlink(missing_ok=True)
+        (self.home / 'at').symlink_to(name + '/at')
+
+    def check_does(self, *bodies):
+        self.stand_in(self.at, bodies)
+
+    def answers(self, *replies):
+        """Each reply is the supervisor's JSON value, raw text, or None for a supervisor that does not answer."""
+        bodies = []
+        for number, reply in enumerate(replies):
+            if reply is None:
+                bodies.append('echo "The AresOS desktop supervisor is not running." >&2; exit 1')
+                continue
+            path = self.root / f'reply-{number}'
+            path.write_text(reply if isinstance(reply, str) else json.dumps(reply, indent=2) + '\n')
+            bodies.append(f'cat {path}')
+        self.stand_in(self.desktop, bodies)
+
+    def start(self):
+        """One start of the system: (exit status, the log's lines)."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = self.program.main()
+        self.log = output.getvalue()
+        return status, self.log.splitlines()
+
+
+class DueTest(Case):
+    """The due table, row by row, from the top."""
+
+    def due(self, digest=R30):
+        return self.program.due(digest)
+
+    def test_an_existing_journal_is_due_whatever_the_public_files_say(self):
+        self.outcome()
+        self.good_health()
+        self.assertFalse(self.due()[0])
+        self.open_journal()
+        self.assertEqual(self.due(), (True, 'the tools have an open change'))
+        # A journal that is no ordinary file is still not "no journal".
+        journal = self.home / 'records/outcome-pending.json'
+        journal.unlink()
+        journal.symlink_to('/nowhere')
+        self.assertTrue(self.due()[0])
+
+    def test_a_journal_that_cannot_be_looked_for_is_due(self):
+        self.outcome()
+        self.good_health()
+        with mock.patch.object(self.program.os, 'lstat', side_effect=PermissionError(13, 'denied')):
+            self.assertTrue(self.due()[0])
+
+    def test_an_open_or_unknown_outcome_is_due_even_with_a_good_result(self):
+        self.good_health()
+        for status in ('open', 'unknown'):
+            self.outcome(status)
+            self.assertEqual(self.due(), (True, f'change {CHANGE} is {status}'))
+
+    def test_an_outcome_that_cannot_be_used_is_due(self):
+        self.good_health()
+        for text in ('', 'not json', '[]', '"text"', '{}', '[' * 100_000, '\udcff'.encode('utf-8', 'surrogateescape'),
+                     ' ' * (64 * 1024) + '{}'):
+            with self.subTest(text=text[:20]):
+                self.publish('outcome.json', '')
+                (self.changes / 'outcome.json').write_bytes(text if isinstance(text, bytes) else text.encode())
+                needed, why = self.due()
+                self.assertTrue(needed)
+                self.assertIn('outcome.json cannot be used', why)
+        for fields in (dict(schema='aresos-change2'), dict(change=None), dict(change='a' * 31), dict(change='../' + 'a' * 32),
+                       dict(change=CHANGE + '\n'), dict(status=None)):
+            with self.subTest(fields=fields):
+                self.outcome(**fields)
+                self.assertTrue(self.due()[0])
+
+    def test_an_outcome_or_folder_that_is_not_only_roots_is_due(self):
+        self.good_health()
+        path = self.outcome()
+        for change, undo in ((lambda: path.chmod(0o664), lambda: path.chmod(0o644)),
+                             (lambda: path.chmod(0o646), lambda: path.chmod(0o644)),
+                             (lambda: self.changes.chmod(0o775), lambda: self.changes.chmod(0o755)),
+                             (lambda: self.changes.chmod(0o757), lambda: self.changes.chmod(0o755)),
+                             (lambda: self.patch(ROOT=os.getuid() + 1), lambda: self.patch(ROOT=os.getuid()))):
+            self.assertFalse(self.due()[0])
+            change()
+            needed, why = self.due()
+            self.assertTrue(needed)
+            self.assertIn('only root\'s', why)
+            undo()
+
+    def test_a_link_a_pipe_or_a_folder_in_place_of_the_outcome_is_due(self):
+        self.good_health()
+        path = self.outcome()
+        elsewhere = self.root / 'elsewhere.json'
+        path.rename(elsewhere)
+        for make in (lambda: path.symlink_to(elsewhere), lambda: path.symlink_to('/nowhere'), lambda: os.mkfifo(path),
+                     path.mkdir):
+            make()
+            self.assertTrue(self.due()[0])
+            path.rmdir() if path.is_dir() else path.unlink()
+
+    def test_a_link_in_place_of_the_folder_is_due(self):
+        self.good_health()
+        self.outcome()
+        self.changes.rename(self.root / 'elsewhere')
+        self.changes.symlink_to(self.root / 'elsewhere')
+        needed, why = self.due()
+        self.assertTrue(needed)
+        self.assertIn('not an ordinary folder', why)
+
+    def test_a_good_result_for_this_change_and_this_release_is_enough(self):
+        self.good_health()
+        for status in ('confirmed', 'confirmed-with-finish-error', 'not-applied', 'stopped-not-applied',
+                       'refused-before-change', 'applied-not-restarted', 'in-place-not-started'):
+            self.outcome(status)
+            self.assertEqual(self.due(), (False, f'change {CHANGE} was checked in boot {BEFORE}'))
+
+    def test_any_other_result_is_due(self):
+        self.outcome()
+        self.assertEqual(self.due(), (True, f'change {CHANGE} was never checked after a start'))
+        for fields in (dict(result='stop'), dict(result='not-yet'), dict(result=True), dict(change=OLDER), dict(digest=R29),
+                       dict(digest=None), dict(schema='aresos-health2'), dict(change=None), dict(boot='yesterday'),
+                       dict(boot=None)):
+            with self.subTest(fields=fields):
+                self.good_health(**fields)
+                self.assertTrue(self.due()[0])
+        self.good_health()
+        self.assertTrue(self.due(R29)[0])
+        self.good_health(digest=None)
+        self.assertTrue(self.due(None)[0], 'an unknown release must not match an unknown release')
+
+    def test_a_result_that_is_not_only_roots_is_due(self):
+        self.outcome()
+        path = self.good_health()
+        path.chmod(0o666)
+        self.assertTrue(self.due()[0])
+        path.rename(self.root / 'elsewhere.json')
+        path.symlink_to(self.root / 'elsewhere.json')
+        self.assertTrue(self.due()[0])
+
+    def test_nothing_recorded_is_not_due(self):
+        self.assertEqual(self.due(), (False, 'no change was ever recorded'))
+        self.good_health()  # alone it says nothing
+        self.assertEqual(self.due(), (False, 'no change was ever recorded'))
+        for path in (self.home / 'records', self.home):  # an image without installed tools
+            path.rmdir() if path.name == 'records' else path.rename(self.root / 'gone')
+        self.assertEqual(self.due(), (False, 'no change was ever recorded'))
+
+    def test_a_start_with_nothing_due_asks_nobody_and_writes_one_line(self):
+        self.assertEqual(self.start(), (0, ['nothing due: no change was ever recorded']))
+        self.assertFalse(self.changes.exists())
+        self.outcome()
+        before = self.good_health().read_bytes()
+        self.assertEqual(self.start(), (0, [f'nothing due: change {CHANGE} was checked in boot {BEFORE}']))
+        self.assertEqual((self.changes / 'health.json').read_bytes(), before)
+        self.assertEqual((self.calls(self.at), self.calls(self.desktop), self.clock.waits), ([], [], []))
+
+
+class RunningReleaseTest(Case):
+    def test_the_digest_comes_from_the_booted_deployment(self):
+        self.assertEqual(self.program.running_digest(), R30)
+        self.run_release(R29)
+        self.assertEqual(self.program.running_digest(), R29)
+
+    def test_an_origin_that_cannot_be_read_for_certain_is_no_digest(self):
+        line = f'container-image-reference=ostree-unverified-registry:ghcr.io/ares-empire/aresos@{R30}\n'
+        for text in ('', '[origin]\n', line + line, line.replace(R30, 'sha256:30'), line.replace('@' + R30, ':stable'),
+                     'x' * (64 * 1024) + '\n' + line):
+            with self.subTest(text=text[:60]), self.assertRaises(self.program.Unusable):
+                self.origin.write_text(text)
+                self.program.running_digest()
+        self.run_release(R30)
+        self.origin.chmod(0o666)
+        with self.assertRaises(self.program.Unusable):
+            self.program.running_digest()
+        self.origin.unlink()
+        with self.assertRaises(self.program.Unusable):
+            self.program.running_digest()
+        (self.root / 'elsewhere').write_text(line)
+        self.origin.symlink_to(self.root / 'elsewhere')
+        with self.assertRaises(self.program.Unusable):
+            self.program.running_digest()
+
+    def test_a_command_line_that_leads_to_no_single_deployment_is_no_digest(self):
+        cmdline = pathlib.Path(self.program.CMDLINE)
+        good = cmdline.read_text()
+        for text in ('quiet rw\n', good.strip() + ' ostree=/ostree/boot.1/x\n', 'ostree=/ostree/boot.9/gone/0\n',
+                     'ostree=/../elsewhere\n', 'ostree=\n'):
+            with self.subTest(text=text), self.assertRaises(self.program.Unusable):
+                cmdline.write_text(text)
+                self.program.running_digest()
+
+    def test_an_unknown_release_is_due_and_never_passes(self):
+        self.outcome()
+        self.good_health()
+        self.origin.unlink()
+        status, log = self.start()
+        self.assertEqual(status, 0)
+        self.assertIn('the running release is not known: the running deployment has no .origin file', log)
+        self.assertEqual({key: self.health()[key] for key in ('result', 'check', 'desktop', 'digest', 'change')},
+                         dict(result='not-yet', check='pass', desktop='healthy', digest=None, change=CHANGE))
+
+
+class ReplyTest(Case):
+    """The reply table. The program runs the stand-in and judges what it prints."""
+
+    def asked(self, reply):
+        self.answers(reply)
+        return self.program.ask_desktop()
+
+    def test_every_row(self):
+        for reply, word in (
+                (dict(ok=True, state='IN_WORLD'), 'healthy'),
+                (dict(ok=True, state='SETUP'), 'healthy'),
+                (dict(ok=True, state='AUTH_REQUIRED', reason='expired'), 'healthy'),
+                (dict(ok=True, state='RECOVERY', reason='quit'), 'healthy'),
+                (dict(ok=True, state='STARTING'), 'starting'),
+                (dict(ok=True, state='RECOVERY', reason='start_timeout'), 'recovery'),
+                (dict(ok=True, state='RECOVERY', reason=None), 'recovery'),
+                (dict(ok=True, state='RECOVERY', reason=['quit']), 'recovery'),
+                (dict(ok=True, state='STOPPING'), 'stopping'),
+                (dict(ok=False, state='IN_WORLD'), 'refused'),
+                (dict(ok='true', state='IN_WORLD'), 'refused'),
+                (dict(ok=1, state='IN_WORLD'), 'refused'),
+                (dict(state='IN_WORLD'), 'refused'),
+                (dict(ok=False, error='malformed', message='quit'), 'refused'),
+                (dict(ok=True), 'unknown-state'),
+                (dict(ok=True, state=''), 'unknown-state'),
+                (dict(ok=True, state=['IN_WORLD']), 'unknown-state'),
+                (dict(ok=True, state=dict(IN_WORLD=True)), 'unknown-state'),
+                (dict(ok=True, state='in_world'), 'unknown-state'),
+                (None, 'no-answer'), ('', 'no-answer'), ('IN_WORLD\n', 'no-answer'), ('["ok"]', 'no-answer'),
+                ('true', 'no-answer'), ('[' * 100_000, 'no-answer')):
+            with self.subTest(reply=str(reply)[:80]):
+                self.assertEqual(self.asked(reply), word)
+
+    def test_a_reply_that_is_too_long_is_no_answer(self):
+        good = dict(ok=True, state='IN_WORLD', windows=[])
+        self.assertEqual(self.asked(dict(good, windows=['x' * 100_000])), 'healthy')
+        self.assertEqual(self.asked(dict(good, windows=['x' * 300_000])), 'no-answer')
+        self.assertEqual(self.asked('\n' * 300_000 + json.dumps(good)), 'no-answer')
+
+    def test_a_status_command_that_failed_is_no_answer_whatever_it_printed(self):
+        self.stand_in(self.desktop, ['echo \'{"ok": true, "state": "IN_WORLD"}\'; exit 1'])
+        self.assertEqual(self.program.ask_desktop(), 'no-answer')
+        self.desktop.unlink()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.program.ask_desktop(), 'no-answer')
+
+    def test_the_command_runs_as_the_ordinary_user_with_a_fixed_environment(self):
+        self.assertEqual(self.real['AS_ARES'], dict(user=1001, group=1001, extra_groups=[], env=dict(
+            PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME='/var/home/ares', XDG_RUNTIME_DIR='/run/user/1001',
+            LANG='C.UTF-8', PYTHONNOUSERSITE='1')))
+        self.assertEqual(load().DESKTOP, '/usr/libexec/aresos-desktop')
+        with mock.patch.object(self.program, 'run', return_value=(1, b'')) as run:
+            self.program.ask_desktop()
+        self.assertEqual(run.call_args.args, ([str(self.desktop), 'status'], 15, 256 * 1024))
+        self.assertEqual(run.call_args.kwargs, dict(stderr=-3, env=self.real['AS_ARES']['env']))
+
+    def test_the_guardian_must_be_active(self):
+        ask = self.real['ask_guardian']
+        for answer, word in (((0, b'active\n'), 'active'), ((0, b'inactive\n'), 'not-active'), ((0, b'failed\n'), 'not-active'),
+                             ((0, b''), 'not-active'), ((1, b'active\n'), 'not-active'), ((None, b'active\n'), 'not-active')):
+            with mock.patch.object(self.program, 'run', return_value=answer) as run:
+                self.assertEqual(ask(), word)
+            self.assertEqual(run.call_args.args[0], ['/usr/bin/systemctl', 'show', '--property=ActiveState', '--value',
+                                                     'aresos-guardian.service'])
+
+
+class RunTest(Case):
+    """run() with real children and the real clock."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(time=time, KILL_GRACE=1)
+
+    def bash(self, body, seconds=20, limit=100):
+        path = self.root / 'child'
+        path.write_text(body)
+        return self.program.run(['/usr/bin/bash', str(path)], seconds, limit)
+
+    def test_output_and_status(self):
+        self.assertEqual(self.bash('cat; echo out; pwd; exit 7'), (7, b'out\n/\n'))
+
+    def test_only_the_end_of_a_long_output_is_kept(self):
+        status, output = self.bash('head -c 3000000 /dev/zero; echo end', limit=10)
+        self.assertEqual((status, len(output), output[-4:]), (0, 11, b'end\n'))
+
+    def test_the_time_limit_ends_the_program_and_what_it_started(self):
+        for trap in ('', 'trap "" TERM; '):
+            with self.subTest(trap=trap):
+                pid = self.root / 'pid'
+                begun = time.monotonic()
+                status, output = self.bash(f'{trap}echo begun; sleep 60 & echo $! > {pid}; wait; sleep 60', seconds=0.5)
+                self.assertEqual((status, output), (None, b'begun\n'))
+                self.assertLess(time.monotonic() - begun, 10)
+                self.assertTrue(self.gone(int(pid.read_text())))
+
+    def gone(self, pid):
+        for _ in range(100):
+            try:
+                if pathlib.Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] == 'Z':
+                    return True
+            except OSError:
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_a_program_that_ended_counts_although_something_holds_its_output_open(self):
+        begun = time.monotonic()
+        pid = self.root / 'pid'
+        self.assertEqual(self.bash(f'sleep 30 & echo $! > {pid}; echo done; exit 3')[0], 3)
+        self.assertLess(time.monotonic() - begun, 10)
+        os.kill(int(pid.read_text()), signal.SIGKILL)
+
+    def test_a_program_that_cannot_be_started(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(self.program.run([str(self.root / 'missing')], 1, 1), (127, b''))
+        self.assertIn('could not be started', output.getvalue())
+
+
+class ToolsTest(Case):
+    """Which installed tools are called at all."""
+
+    def checked(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            word = self.program.run_check()[0]
+        self.log = output.getvalue()
+        return word
+
+    def refused(self, reason):
+        self.assertEqual(self.checked(), 'not-supported')
+        self.assertEqual(self.calls(self.at), [])
+        self.assertEqual(self.log.count('\n'), 1)
+        self.assertIn(reason, self.log)
+
+    def test_version_8_and_later_are_called_by_their_own_entry(self):
+        self.assertEqual(self.checked(), 'pass')
+        # Not through the link: what was judged is what starts.
+        self.assertEqual(self.calls(self.at), [f'{self.home}/{TOOLSET}/at check after-start'])
+        self.install_tools(9, 'tools-' + '0' * 64)
+        self.check_does(PASSED)
+        self.assertEqual(self.checked(), 'pass')
+
+    def test_version_7_is_never_called(self):
+        for version in (7, 2, 0, -8):
+            (self.at.parent / 'history.json').write_text(json.dumps(dict(tools_version=version, releases=[])))
+            self.refused(f'version {version} cannot check after a start')
+
+    def test_a_history_that_names_no_version_is_never_called(self):
+        history = self.at.parent / 'history.json'
+        for text in ('', '{}', '[8]', '{"tools_version": "8"}', '{"tools_version": true}', '{"tools_version": 8.0}',
+                     '{"tools_version": null}', 'x' * 100_000):
+            history.write_text(text)
+            self.refused('the installed tools were not called')
+        history.write_text('{"tools_version": 8}')
+        history.chmod(0o644)
+        self.refused('only root\'s')
+        history.unlink()
+        self.refused('not installed completely')  # as the first tools, which had no history
+        (self.root / 'elsewhere').write_text('{"tools_version": 8}')
+        history.symlink_to(self.root / 'elsewhere')
+        self.refused('cannot be opened')
+
+    def test_an_entry_of_another_form_is_never_called(self):
+        entry = self.home / 'at'
+        for target in ('tools/at', TOOLSET + '/owner.py', TOOLSET + '/../' + TOOLSET + '/at', f'{self.home}/{TOOLSET}/at',
+                       f'{self.root}/elsewhere/at', 'tools-ffff/at'):
+            entry.unlink()
+            entry.symlink_to(target)
+            self.refused('not root\'s link to a toolset')
+        entry.unlink()
+        self.refused('not installed completely')
+        self.stand_in(entry, [PASSED])  # no link but a program
+        self.refused('not root\'s link to a toolset')
+        self.assertEqual(self.calls(entry), [])
+
+    def test_a_toolset_that_is_not_only_roots_is_never_called(self):
+        for path, mode in ((self.home, 0o755), (self.at.parent, 0o770), (self.at, 0o755)):
+            before = stat.S_IMODE(path.stat().st_mode)
+            path.chmod(mode)
+            self.refused('only root\'s')
+            path.chmod(before)
+        self.patch(ROOT=os.getuid() + 1)
+        self.refused('only root\'s')
+        self.patch(ROOT=os.getuid())
+        self.at.parent.rename(self.root / 'elsewhere')
+        self.at.parent.symlink_to(self.root / 'elsewhere')
+        self.refused('not an ordinary folder')
+        self.at.parent.unlink()
+        (self.root / 'elsewhere').rename(self.at.parent)
+        self.home.rename(self.root / 'elsewhere')
+        self.home.symlink_to(self.root / 'elsewhere')
+        self.refused('not an ordinary folder')
+
+    def test_a_start_with_old_tools_is_not_confirmed_and_stays_due(self):
+        self.outcome('open')
+        (self.at.parent / 'history.json').write_text('{"tools_version": 7, "releases": []}')
+        status, log = self.start()
+        self.assertEqual(status, 0)
+        self.assertEqual(self.calls(self.at), [])
+        self.assertEqual({key: self.health()[key] for key in ('result', 'check', 'desktop', 'lines')},
+                         dict(result='not-yet', check='not-supported', desktop='healthy', lines=[]))
+        self.assertTrue(self.program.due(R30)[0])
+
+
+class StartTest(Case):
+    """Whole starts after a change."""
+
+    def setUp(self):
+        super().setUp()
+        self.outcome('open')
+        self.closes = (f"sed -i 's/\"status\": \"open\"/\"status\": \"confirmed\"/' {self.changes}/outcome.json; " + PASSED)
+        self.check_does(self.closes)
+
+    def result(self, *keys):
+        return {key: self.health()[key] for key in keys or ('result', 'check', 'desktop', 'guardian')}
+
+    def test_a_good_start(self):
+        self.assertEqual(self.start(), (0, [
+            f'check due: change {CHANGE} is open', 'desktop before the check: healthy', 'check: pass (exit status 0)',
+            'desktop after the check: healthy; guardian: active', f'health.json: pass for change {CHANGE}']))
+        health = self.health()
+        self.assertEqual(list(health), ['schema', 'change', 'digest', 'boot', 'time', 'result', 'check', 'desktop',
+                                        'guardian', 'lines'])
+        self.assertRegex(health.pop('time'), r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        self.assertEqual(health, dict(schema='aresos-health1', change=CHANGE, digest=R30, boot=BOOT, result='pass',
+                                      check='pass', desktop='healthy', guardian='active',
+                                      lines=['PASS check after-start', 'pin yes; transaction idle']))
+        self.assertEqual(stat.S_IMODE((self.changes / 'health.json').stat().st_mode), 0o644)
+        self.assertEqual(sorted(os.listdir(self.changes)), ['health.json', 'outcome.json'])
+        # The next start has nothing to do; another release does.
+        self.assertEqual(self.start()[1], [f'nothing due: change {CHANGE} was checked in boot {BOOT}'])
+        self.run_release(R29)
+        self.assertIn('has no good result for the running release', self.start()[1][0])
+
+    def test_the_first_run_makes_the_folder_readable_and_only_roots(self):
+        """A journal of older tools: no public file exists, and the caller's umask is the tools' strict one."""
+        (self.changes / 'outcome.json').unlink()
+        self.changes.rmdir()
+        self.open_journal()
+        os.umask(0o077)
+        self.check_does('echo "STOP: the change is not in place"; exit 1')
+        self.assertEqual(self.start()[0], 0)
+        self.assertEqual(stat.S_IMODE(self.changes.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((self.changes / 'health.json').stat().st_mode), 0o644)
+        self.assertEqual(self.result('result', 'check', 'change', 'lines'),
+                         dict(result='stop', check='stop', change=None, lines=['STOP: the change is not in place']))
+
+    def test_a_passed_check_without_a_known_change_is_not_a_pass(self):
+        (self.changes / 'outcome.json').unlink()
+        self.open_journal()
+        self.check_does(PASSED)
+        self.start()
+        self.assertEqual(self.result('result', 'check', 'change'), dict(result='not-yet', check='pass', change=None))
+
+    def test_a_supervisor_that_never_answers(self):
+        self.answers(None)
+        status, log = self.start()
+        self.assertEqual(status, 0)
+        self.assertEqual(self.result(), dict(result='not-yet', check='pass', desktop='no-answer', guardian='active'))
+        self.assertEqual(self.clock.waits, [5] * 60)          # five minutes, and the check runs all the same
+        self.assertEqual(len(self.calls(self.desktop)), 62)   # and it is asked once more after the check
+        self.assertEqual(len(self.calls(self.at)), 1)
+        self.assertEqual(json.loads((self.changes / 'outcome.json').read_text())['status'], 'confirmed')
+        self.assertTrue(self.program.due(R30)[0])
+
+    def test_a_slow_start_that_settles_in_time(self):
+        starting = dict(ok=True, state='STARTING')
+        self.answers(*[None] * 10, *[starting] * 12, dict(ok=True, state='IN_WORLD'))
+        self.start()
+        self.assertEqual(self.result(), dict(result='pass', check='pass', desktop='healthy', guardian='active'))
+        self.assertEqual(self.clock.waits, [5] * 21)
+
+    def test_a_start_that_never_settles_or_breaks_after_the_first_answer(self):
+        for reply, word in ((dict(ok=True, state='STARTING'), 'starting'), (dict(ok=False), 'refused'),
+                            (dict(ok=True, state='RECOVERY', reason='start_timeout'), 'recovery'),
+                            (dict(ok=True, state='STOPPING'), 'stopping')):
+            with self.subTest(word=word):
+                self.outcome('open')
+                self.clock.waits.clear()
+                # Healthy before the check is not enough.
+                self.answers(dict(ok=True, state='IN_WORLD'), reply)
+                self.start()
+                self.assertEqual(self.result()['desktop'], word)
+                self.assertEqual(self.result()['result'], 'not-yet')
+                self.assertEqual(self.clock.waits, [5] * 60)
+
+    def test_an_inactive_guardian_is_not_a_pass(self):
+        self.patch(ask_guardian=lambda: 'not-active')
+        self.start()
+        self.assertEqual(self.result(), dict(result='not-yet', check='pass', desktop='healthy', guardian='not-active'))
+
+    def test_busy_then_pass(self):
+        busy = 'echo "STOP: Another owner command is running"; exit 75'
+        self.check_does(busy, busy, self.closes)
+        status, log = self.start()
+        self.assertEqual(self.result()['result'], 'pass')
+        self.assertEqual(self.clock.waits, [60, 60])
+        self.assertIn('check: another owner command is running (call 1 of 5)', log)
+        self.assertNotIn('STOP', json.dumps(self.health()))
+
+    def test_five_times_busy(self):
+        self.check_does('echo "STOP: Another owner command is running"; exit 75')
+        self.start()
+        self.assertEqual(len(self.calls(self.at)), 5)
+        self.assertEqual(self.clock.waits, [60] * 4)
+        self.assertEqual(self.result(), dict(result='not-yet', check='busy', desktop='healthy', guardian='active'))
+        self.assertTrue(self.program.due(R30)[0])
+
+    def test_a_stop_is_called_once_and_kept_with_its_lines(self):
+        self.check_does('echo "STOP: Loaded console keys differ from system layout"; echo "from stderr" >&2; exit 1')
+        self.start()
+        self.assertEqual(len(self.calls(self.at)), 1)
+        self.assertEqual(self.result('result', 'check', 'lines'), dict(
+            result='stop', check='stop', lines=['STOP: Loaded console keys differ from system layout', 'from stderr']))
+        self.assertTrue(self.program.due(R30)[0])
+
+    def test_a_zero_exit_without_the_tools_own_pass_is_not_a_pass(self):
+        """A toolset file that a power cut emptied also ends with 0."""
+        for body in ('', 'echo "PASS check"', 'echo "x PASS check after-start"'):
+            with self.subTest(body=body):
+                self.outcome('open')
+                self.check_does(body or ':')
+                self.start()
+                self.assertEqual(self.result('result', 'check'), dict(result='stop', check='stop'))
+
+    def test_the_checks_time_limit(self):
+        self.patch(time=time, CHECK_LIMIT=0.5, KILL_GRACE=1)
+        self.check_does('echo "looking at the disks"; sleep 60')
+        status, log = self.start()
+        self.assertEqual(status, 0)
+        self.assertIn('check: time-limit (exit status None)', log)
+        self.assertEqual(self.result('result', 'check', 'lines'),
+                         dict(result='not-yet', check='time-limit', lines=['looking at the disks']))
+
+    def test_the_longest_way_ends_inside_the_units_time_limit(self):
+        module = load()
+        question = module.ASK_LIMIT + 2 * module.KILL_GRACE
+        longest = (module.SETTLE + question                                             # no answer at all
+                   + (module.BUSY_CALLS - 1) * module.BUSY_PAUSE + module.CHECK_LIMIT + 2 * module.KILL_GRACE
+                   + question + question)                                               # the desktop, the guardian
+        self.assertLess(longest, 15 * 60 - 30)
+
+    def test_what_the_tools_print_is_kept_short_and_plain(self):
+        self.check_does('printf "a\\tb\\033[31m\\n"; for i in $(seq 300); do echo "line $i"; done; '
+                        'head -c 2000 /dev/zero | tr "\\\\0" x; echo; printf "\\377\\n"; exit 1')
+        self.start()
+        lines = self.health()['lines']
+        self.assertEqual(len(lines), 100)
+        self.assertEqual((len(lines[-2]), lines[0]), (500, 'line 203'))
+        self.check_does('printf "a\\tb\\033[31m\\n"; exit 1')
+        self.start()
+        self.assertEqual(self.health()['lines'], ['a?b?[31m'])
+
+    def test_nothing_of_a_strange_reply_reaches_the_file_or_the_log(self):
+        mark = 'MARK-OF-THE-ORDINARY-USER'
+        for reply in (dict(ok=True, state=mark, reason=mark, windows=[mark], message=mark),
+                      dict(ok=mark, state='IN_WORLD'), dict(ok=True, state='RECOVERY', reason=mark),
+                      dict(ok=True, state='IN_WORLD', instance=mark), {mark: mark},
+                      dict(ok=True, state=mark * 100_000), mark, mark * 100_000, '{"ok": true, "' + mark):
+            with self.subTest(reply=str(reply)[:60]):
+                self.outcome('open')
+                self.answers(reply)
+                self.start()
+                self.assertNotIn(mark, (self.changes / 'health.json').read_text())
+                self.assertNotIn(mark, self.log)
+                self.assertLess((self.changes / 'health.json').stat().st_size, 2000)
+        self.stand_in(self.desktop, [f'echo {mark} >&2; exit 1'])
+        self.start()
+        self.assertNotIn(mark, (self.changes / 'health.json').read_text() + self.log)
+
+    def test_a_change_that_begins_while_this_runs_gets_no_pass(self):
+        """An owner command after the check: this start says nothing about its change."""
+        newer = 'c' * 32
+        self.check_does(f"sed -i -e 's/{CHANGE}/{newer}/' -e 's/{BEFORE}/{BOOT}/' {self.changes}/outcome.json; " + PASSED)
+        self.start()
+        self.assertEqual(self.result('result', 'check', 'change'), dict(result='not-yet', check='pass', change=newer))
+
+    def test_the_change_is_the_one_the_check_left(self):
+        """A cut left the copy at an older change; the check closes the real one and renews the copy."""
+        self.outcome('confirmed', change=OLDER)
+        self.open_journal()
+        self.check_does(f"rm {self.program.JOURNAL}; sed -i 's/{OLDER}/{CHANGE}/' {self.changes}/outcome.json; " + PASSED)
+        self.start()
+        self.assertEqual(self.result('result', 'change'), dict(result='pass', change=CHANGE))
+
+    def test_an_outcome_that_breaks_during_the_check_gets_no_pass(self):
+        self.check_does(f'echo x > {self.changes}/outcome.json; ' + PASSED)
+        status, log = self.start()
+        self.assertIn('outcome.json cannot be used: it is not JSON', log)
+        self.assertEqual(self.result('result', 'change'), dict(result='not-yet', change=None))
+
+    def test_only_root_runs_it(self):
+        self.patch(ROOT=os.getuid() + 1)
+        self.assertEqual(self.start(), (1, ['This program belongs to aresos-after-update.service']))
+        self.assertEqual((self.calls(self.at), self.calls(self.desktop)), ([], []))
+
+
+class WriteTest(Case):
+    def test_a_folder_that_is_not_only_roots_is_never_written(self):
+        self.outcome('open')
+        for prepare in (lambda: self.changes.chmod(0o777), self.linked):
+            prepare()
+            before = sorted(os.listdir(self.changes))
+            status, log = self.start()
+            self.assertEqual(status, 1)
+            self.assertEqual(len(self.calls(self.at)), 1)  # it was due, and the tools were asked
+            self.assertIn('health.json was not written: its folder is not', log[-1])
+            self.assertEqual(sorted(os.listdir(self.changes)), before)
+            self.check_does(PASSED)
+
+    def linked(self):
+        self.changes.chmod(0o755)
+        self.changes.rename(self.root / 'elsewhere')
+        self.changes.symlink_to(self.root / 'elsewhere')
+
+    def test_a_foreign_folder_is_never_written(self):
+        self.outcome('open')
+        self.patch(ROOT=os.getuid() + 1)
+        with self.assertRaises(self.program.Unusable):
+            self.program.write_health(dict(result='pass'))
+        self.assertEqual(os.listdir(self.changes), ['outcome.json'])
+
+    def test_links_in_the_folder_are_replaced_and_never_followed(self):
+        self.outcome('open')
+        elsewhere = self.root / 'elsewhere'
+        elsewhere.write_text('untouched')
+        for name in ('health.json', '.health.json.new'):
+            (self.changes / name).symlink_to(elsewhere)
+        self.assertEqual(self.start()[0], 0)
+        self.assertEqual(elsewhere.read_text(), 'untouched')
+        self.assertFalse((self.changes / 'health.json').is_symlink())
+        self.assertEqual(sorted(os.listdir(self.changes)), ['health.json', 'outcome.json'])
+
+    def killed_at(self, name, call):
+        """Write in a child that kills itself at the n-th call of os.<name>."""
+        child = os.fork()
+        if child == 0:
+            seen = 0
+
+            def kill(*args, **options):
+                nonlocal seen
+                seen += 1
+                if seen == call:
+                    os.kill(os.getpid(), signal.SIGKILL)
+                return real(*args, **options)
+            real = getattr(os, name)
+            setattr(os, name, kill)
+            try:
+                self.program.write_health(dict(result='new'))
+            finally:
+                os._exit(0)
+        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+
+    def test_a_kill_while_writing_keeps_the_old_file(self):
+        old = self.good_health().read_bytes()
+        for name in ('fchmod', 'fsync', 'rename'):
+            with self.subTest(name=name):
+                self.assertEqual(self.killed_at(name, 1), -signal.SIGKILL)
+                self.assertEqual((self.changes / 'health.json').read_bytes(), old)
+        self.assertEqual(self.killed_at('fsync', 2), -signal.SIGKILL)  # after the rename the new one is whole
+        self.assertEqual(self.health(), dict(result='new'))
+        self.program.write_health(dict(result='newer'))  # what the kills left behind is no obstacle
+        self.assertEqual(self.health(), dict(result='newer'))
+        self.assertEqual(os.listdir(self.changes), ['health.json'])
+
+    def test_a_full_disk_keeps_the_old_file_and_is_said(self):
+        self.outcome('open')
+        old = self.good_health().read_bytes()
+        with mock.patch.object(self.program.os, 'fsync', side_effect=OSError(28, 'No space left on device')):
+            status, log = self.start()
+        self.assertEqual(status, 1)
+        self.assertIn('No space left', log[-1])
+        self.assertEqual((self.changes / 'health.json').read_bytes(), old)
+        self.assertEqual(sorted(os.listdir(self.changes)), ['health.json', 'outcome.json'])
+
+
+class ImageTest(unittest.TestCase):
+    """The unit, its row in the image checks and what the next release's comparison needs."""
+
+    def block(self, name):
+        return (ROOT / 'os/ci/image-checks.sh').read_text().split(f"<<'{name}'\n", 1)[1].split(f'\n{name}', 1)[0]
+
+    def execute(self, name, argument):
+        with mock.patch.object(sys, 'argv', ['check', str(argument)]):
+            exec(compile(self.block(name), name, 'exec'), {})
+
+    def check_content(self, text):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / UNIT
+            path.write_text(text)
+            self.execute('AFTER_UPDATE_UNIT', path)
+
+    def test_the_shipped_unit_is_the_reviewed_one(self):
+        self.check_content(UNIT_PATH.read_text())
+        self.assertEqual(stat.S_IMODE(UNIT_PATH.stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE(PROGRAM.stat().st_mode), 0o755)
+        self.assertEqual(PROGRAM.read_text().splitlines()[0], '#!/usr/bin/python3 -I')
+        self.assertIn('\nsystemctl enable ' + UNIT + '\n', (ROOT / 'os/build.sh').read_text())
+
+    def test_a_unit_that_could_hold_something_up_is_refused(self):
+        text = UNIT_PATH.read_text()
+        for changed in (text.replace('DefaultDependencies=no\n', ''), text.replace('After=graphical.target ', 'After='),
+                        text.replace('Conflicts=shutdown.target\n', ''), text.replace('Before=shutdown.target\n', ''),
+                        text.replace('TimeoutStartSec=15min', 'TimeoutStartSec=infinity'),
+                        text.replace('TimeoutStopSec=10s\n', ''), text.replace('WantedBy=', 'RequiredBy='),
+                        text.replace('[Service]', '[Service]\nRestart=on-failure'),
+                        text.replace('[Service]', '[Service]\nUser=ares'),
+                        text.replace('[Unit]', '[Unit]\nConditionPathExists=/x'),
+                        text.replace('ExecStart=', 'ExecStart=-'), text + '\n[Timer]\nOnBootSec=1\n'):
+            self.assertNotEqual(changed, text)
+            with self.subTest(unit=changed), self.assertRaises((AssertionError, configparser.Error)):
+                self.check_content(changed)
+
+    def test_nothing_else_may_name_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            units, wants = root / 'usr/lib/systemd/system', root / 'etc/systemd/system/graphical.target.wants'
+            units.mkdir(parents=True)
+            wants.mkdir(parents=True)
+            (units / UNIT).write_text(UNIT_PATH.read_text())
+            (units / 'greetd.service').write_text('[Unit]\nAfter=network.target\n')
+            (wants / UNIT).symlink_to('/usr/lib/systemd/system/' + UNIT)
+            self.execute('AFTER_UPDATE_ALONE', root)
+            for path, text in ((units / 'greetd.service', f'[Unit]\nAfter={UNIT}\n'),
+                               (units / 'x.service.d/x.conf', f'[Unit]\nWants={UNIT}\n'),
+                               (units / (UNIT + '.d') / 'x.conf', '[Service]\nTimeoutStartSec=1h\n')):
+                before = path.read_text() if path.exists() else None
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text)
+                with self.subTest(path=path), self.assertRaises(AssertionError):
+                    self.execute('AFTER_UPDATE_ALONE', root)
+                if before is None:
+                    path.unlink()
+                    path.parent.rmdir()
+                else:
+                    path.write_text(before)
+            self.execute('AFTER_UPDATE_ALONE', root)
+            (units / 'multi-user.target.wants').mkdir()
+            (units / 'multi-user.target.wants' / UNIT).symlink_to('../' + UNIT)
+            with self.assertRaises(AssertionError):
+                self.execute('AFTER_UPDATE_ALONE', root)
+
+    def test_the_updater_audit_knows_it_and_the_next_release_diff_has_its_reasons(self):
+        """Its name matches the audit's pattern for updaters, so it needs its reviewed row there."""
+        def unit_files(args, *, text):
+            return '' if '--global' in args else UNIT + ' enabled\n'
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            path = root / rd.AFTER_UPDATE_UNIT
+            path.parent.mkdir(parents=True)
+            path.write_text(UNIT_PATH.read_text())
+            with mock.patch.object(audit.subprocess, 'check_output', side_effect=unit_files):
+                row, = audit.inventory(root)
+            row['sources'] = [source.removeprefix(str(root)) for source in row['sources']]
+        self.assertEqual(row, rd.AFTER_UPDATE_AUDIT)
+        allowlist = json.loads((ROOT / 'os/policy/updater-allowlist.json').read_text())
+        self.assertEqual(audit.offenders([row], {}), [row])
+        self.assertEqual(audit.offenders([row], allowlist), [])
+        self.assertEqual(rd.AFTER_UPDATE_LINK, ('etc/systemd/system/graphical.target.wants/' + UNIT,
+                                                '/usr/lib/systemd/system/' + UNIT))
+        for rel, reason in rd.AFTER_UPDATE_REASONS.items():
+            self.assertTrue(reason.startswith('370: '), rel)
+        self.assertEqual({rel for rel in rd.AFTER_UPDATE_REASONS if (ROOT / 'os/config' / rel).is_file()},
+                         {rd.AFTER_UPDATE_UNIT, 'usr/libexec/aresos-after-update'})
+
+
+if __name__ == '__main__':
+    unittest.main()

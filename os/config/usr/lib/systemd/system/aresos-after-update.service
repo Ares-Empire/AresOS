@@ -1,0 +1,26 @@
+# AresOS (package 370): the check after an update's restart.
+#
+# The program itself decides whether a check is due, so it starts at every boot
+# and says why in the log. A skipped unit would say nothing.
+#
+# Nothing waits for it. DefaultDependencies=no keeps graphical.target from being
+# ordered after a unit it wants, and it starts after that target and the login.
+# A shutdown ends it at once; then there is no new result and the next start is
+# due again. The time limit is longer than every wait inside the program.
+[Unit]
+Description=Check AresOS after an update
+Documentation=file:/usr/libexec/aresos-after-update
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/ares
+After=graphical.target aresos-console-keymap.service greetd.service ostree-boot-complete.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/aresos-after-update
+TimeoutStartSec=15min
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=graphical.target
