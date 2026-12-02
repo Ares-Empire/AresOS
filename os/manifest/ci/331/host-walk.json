@@ -63,7 +63,7 @@
         0
       ],
       "mode": "0755",
-      "sha256": "179a332530bfbf42d181ec428e4b37f406647e7adc93db045fc588d77e077255"
+      "sha256": "b8bf7507e9c824f3ff4e959c5e230cdb7ac4b34ac43a357292b8ea1e1759a24c"
     },
     "game_memory_high": "2684354560"
   },
@@ -119,7 +119,7 @@
       "path": ".gitattributes"
     },
     {
-      "sha256": "8835dcab5183ee56d709cdf491df7417e300ca2bf1f2b5b661bc4600001f3718",
+      "sha256": "7f5e10b067d2bd52906d5e6535d9cb0a40093005d9a042dff4e758c0bc879304",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -259,7 +259,7 @@
       "path": "os/ci/grub_bls.py"
     },
     {
-      "sha256": "41077ecea36c8e90a367b0ec8ce31141012f17f4dceeafa3091585cf8b8ba763",
+      "sha256": "52b473aa1bbd80231fcc2687e712bd54ac1556b7bde636a9b339ab5b56edfc8f",
       "path": "os/ci/install-tools.sh"
     },
     {
@@ -335,7 +335,7 @@
       "path": "os/ci/owner_read_diagnostics.py"
     },
     {
-      "sha256": "850aa758207e509708a2960203562941a0efd96ef95ffb7f3570ce3f52956884",
+      "sha256": "d257a8e39e745c9ffde2235712e102d299473ee2a0ca5877807204508d31f4a8",
       "path": "os/ci/owner_vm.py"
     },
     {
@@ -343,7 +343,7 @@
       "path": "os/ci/owner_xhci.py"
     },
     {
-      "sha256": "d060f9bfa185cc2087c94d7ae75f58f832dd135efe8d031fcb5efac1b4c2e2a4",
+      "sha256": "e70a25146dd9d38bd646afca15ed34c663bdb181451a3c20dff195eea0d3707d",
       "path": "os/ci/polkit-review.json"
     },
     {
@@ -407,15 +407,15 @@
       "path": "os/ci/switch_vm.py"
     },
     {
-      "sha256": "c41c01faa6f630035c2cdc011c933d53b28f6211ff3d80a44b52e884e0ecd7ec",
+      "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
       "path": "os/ci/toolchain-fill.sh"
     },
     {
-      "sha256": "a6b1d2aa456ec2bb65930b3d60dd42a3b1181731d6f25e705b8f96c98b7a6d4a",
+      "sha256": "2ed8d11bf7dfa2fd9bf1c043525b8f32c43c6be7f44c3084da8868c778e27080",
       "path": "os/ci/toolchain.json"
     },
     {
-      "sha256": "667a7e74876b607ac83cdbd9f954cd45418612dc4f000422c61b2c9f09fdb937",
+      "sha256": "cd93e547055e480e854d5d8e819fa0b35341dc041473e3a42052557971240e38",
       "path": "os/ci/toolchain_mirror.py"
     },
     {
@@ -431,7 +431,7 @@
       "path": "os/ci/verify_release.py"
     },
     {
-      "sha256": "b9af8f7a4fe4a43db15f2d27b181ed442a9f86a90b47c0577a6183efb48117c4",
+      "sha256": "01cf9b528c1bfecc2ad8380b9b09ce721af4e55a904d22582ce0fb3718a50e67",
       "path": "os/ci/vm.py"
     },
     {
@@ -439,11 +439,11 @@
       "path": "os/ci/windows_marker.c"
     },
     {
-      "sha256": "d44e4d93daf623bd90b480b9a7a46b1bda9e3779a931a430afb6cb4cb3bee213",
+      "sha256": "c6979aad0515de088b719da16eb221c645629065257162571289f036a7fd6c9a",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "179a332530bfbf42d181ec428e4b37f406647e7adc93db045fc588d77e077255",
+      "sha256": "b8bf7507e9c824f3ff4e959c5e230cdb7ac4b34ac43a357292b8ea1e1759a24c",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
@@ -463,7 +463,7 @@
       "path": "os/config/usr/share/aresos/apps/terminal.json"
     },
     {
-      "sha256": "71eb1f8b99e487b1cd966b0ccb0815a133a66c861895e065c4657c367c085029",
+      "sha256": "30b71a81ecccebb5fed996437cf9d614bb4498a94790616b53e52137b5bf35b1",
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {
@@ -1123,7 +1123,7 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "6548e4e33e7ae1061b35654c94990d349cbdfbdb67d6f0f0ade54ce15dab32e5",
+      "sha256": "3f84c3d2ad23fc6c311143cff12d961f35e373e93d16f03c714de7702c9556f2",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
@@ -1323,7 +1323,7 @@
       "path": "os/tests/test_owner_update.py"
     },
     {
-      "sha256": "b3844a2a44651436e5766021e894fa887b51463b8be0245df7800e47ad1b15b6",
+      "sha256": "a21164fccf3ab47d22eea4c5fbae2e0d5a062e0670f9fca68a625cabc9c5516d",
       "path": "os/tests/test_owner_walk.py"
     },
     {
