@@ -14,7 +14,8 @@
     "366 step 2b: the beat's end and notices",
     "366 step 5: the VM's Super check and the recovery key's wait",
     "B321 merges main after 366 (search outside): the recovery key keeps 366's scope kill first, then 321's portal release and recovery terminal, then the cover; both sides' notes kept.",
-    "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30."
+    "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30.",
+    "370 step 1: the check build's VM pass asks the check after an update's read-only questions from a root service"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -51,7 +52,7 @@
       "path": "os/ci/toolchain_mirror.py"
     },
     {
-      "sha256": "01cf9b528c1bfecc2ad8380b9b09ce721af4e55a904d22582ce0fb3718a50e67",
+      "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
       "path": "os/ci/vm.py"
     },
     {

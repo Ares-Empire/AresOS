@@ -9,6 +9,7 @@ import os
 import pathlib
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -20,8 +21,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROGRAM = ROOT / 'os/config/usr/libexec/aresos-after-update'
 UNIT = 'aresos-after-update.service'
 UNIT_PATH = ROOT / 'os/config/usr/lib/systemd/system' / UNIT
-sys.path[:0] = [str(ROOT / 'os/tests'), str(ROOT / 'os/ci')]
+sys.path[:0] = [str(ROOT / path) for path in ('os/tests', 'os/ci', 'os/ci/overlay')]
+import after_update_probe as probe
 import audit
+import checks
 import release_diff as rd
 
 R29, R30 = ('sha256:' + pair * 32 for pair in ('29', '30'))
@@ -906,6 +909,106 @@ class ImageTest(unittest.TestCase):
             self.assertTrue(reason.startswith('370: '), rel)
         self.assertEqual({rel for rel in rd.AFTER_UPDATE_REASONS if (ROOT / 'os/config' / rel).is_file()},
                          {rd.AFTER_UPDATE_UNIT, 'usr/libexec/aresos-after-update'})
+
+
+class ProbeTest(unittest.TestCase):
+    """The VM pass's probe, with a stand-in for every command it runs."""
+    DISKS = dict(blockdevices=[
+        dict(path='/dev/zram0', type='disk', mountpoints=['[SWAP]']),
+        dict(path='/dev/vda', type='disk', mountpoints=[None], children=[
+            dict(path='/dev/vda1', type='part', mountpoints=['/boot/efi']),
+            dict(path='/dev/vda3', type='part', mountpoints=['/var', '/sysroot', '/etc'])])])
+
+    def asked(self, **answers):
+        """main() in the transient service; answers replace a command's (exit status, stdout, stderr)."""
+        calls, output = [], io.StringIO()
+        good = {'rpm-ostree': (0, '{}', ''), 'bootc': (0, '{}', ''), 'dumpkeys': (0, 'keycode 21 = +z', ''),
+                'efibootmgr': (0, 'BootCurrent: 0001', ''), 'lsblk': (0, json.dumps(self.DISKS), ''), 'sfdisk': (0, '{}', '')}
+        good.update({name.replace('_', '-'): answer for name, answer in answers.items()})
+
+        def run(argv, **options):
+            calls.append((argv, options))
+            answer = good[argv[0]]
+            if isinstance(answer, Exception):
+                raise answer
+            return subprocess.CompletedProcess(argv, *answer)
+        # The shipped program, with stand-ins for its two questions and a clock whose every look is 10 s later.
+        source = PROGRAM.read_text() + (
+            f'\nask_desktop = lambda: {answers.get("desktop", "healthy")!r}\n'
+            f'ask_guardian = lambda: {answers.get("guardian", "active")!r}\n'
+            'ticks = iter(range(0, 1000, 10))\n'
+            'time = type("Clock", (), dict(monotonic=lambda: next(ticks), sleep=lambda seconds: None))\n')
+        files = {probe.PROGRAM: source, '/sys/fs/selinux/enforce': '1', '/proc/self/attr/current': 'a:b:c:s0\0'}
+        with mock.patch.object(probe.subprocess, 'run', run), contextlib.redirect_stdout(output), \
+                mock.patch.object(probe.pathlib.Path, 'read_text', lambda path: files[str(path)]):
+            probe.main()
+        self.calls = calls
+        found = json.loads(output.getvalue())
+        self.assertEqual((found['enforcing'], found['context']), ('1', 'a:b:c:s0'))
+        return {row['command']: row['refused'] for row in found['rows'] if row['refused'] is not None}
+
+    def test_every_command_of_the_check_is_asked_with_the_programs_environment(self):
+        self.assertEqual(self.asked(), {})
+        self.assertEqual([argv[0] for argv, _ in self.calls],
+                         ['rpm-ostree', 'bootc', 'dumpkeys', 'efibootmgr', 'lsblk', 'sfdisk'])
+        self.assertEqual(self.calls[-1][0], ('sfdisk', '--json', '/dev/vda'))
+        for _, options in self.calls:
+            self.assertEqual((options['env'], options['cwd'], options['stdin']), (load().AS_ROOT['env'], '/', -3))
+        owner = (ROOT / 'os/owner-tools/owner.py').read_text()
+        for argv, _ in self.calls[:4]:
+            self.assertIn(', '.join(repr(word) for word in argv), owner)
+
+    def test_the_refused_command_is_named(self):
+        for answers, name, reason in (
+                (dict(rpm_ostree=(1, '', 'Permission denied')), 'rpm-ostree status --json', 'Permission denied'),
+                (dict(bootc=(0, 'x', '')), 'bootc status --json', 'not JSON'),
+                (dict(dumpkeys=(0, '', 'Couldn\'t get a file descriptor')), 'dumpkeys -C /dev/tty3 --keys-only', 'no output'),
+                (dict(efibootmgr=(0, 'BootCurrent', 'Skipping')), 'efibootmgr -v', 'stderr'),
+                (dict(sfdisk=(1, '', 'cannot open')), 'sfdisk --json /dev/vda', 'cannot open'),
+                (dict(sfdisk=FileNotFoundError(2, 'gone')), 'sfdisk --json /dev/vda', 'gone'),
+                (dict(lsblk=(0, '{"blockdevices": []}', '')), 'sfdisk --json', 'no single system disk'),
+                (dict(desktop='no-answer'), 'aresos-desktop status as ares', 'no-answer'),
+                (dict(guardian='not-active'), 'systemctl show aresos-guardian.service', 'not-active')):
+            with self.subTest(name=name):
+                refused = self.asked(**answers)
+                self.assertEqual(list(refused), [name])
+                self.assertIn(reason, refused[name])
+
+    def test_the_transient_service_has_exactly_the_shipped_settings(self):
+        self.assertEqual(probe.settings(UNIT_PATH), ['--property=' + line for line in UNIT_PATH.read_text().splitlines()
+                                                     if '=' in line and not line.startswith('#') and line.split('=')[0] not in
+                                                     ('Description', 'Documentation', 'ExecStart', 'WantedBy')])
+        self.assertIn('--property=DefaultDependencies=no', probe.settings(UNIT_PATH))
+
+    def check(self, rows, enforcing='1', said='nothing due: no change was ever recorded\n', status='0'):
+        commands = []
+
+        def command(*args, timeout=30):
+            commands.append(args)
+            return {'systemctl': f'Result=success\nExecMainStatus={status}\nExecMainExitTimestampMonotonic=5\n',
+                    'journalctl': said, 'systemd-run': json.dumps(dict(enforcing=enforcing, context='c', rows=rows))}[args[0]]
+        with mock.patch.object(probe, 'command', command), \
+                mock.patch.object(probe.settings, '__defaults__', (str(UNIT_PATH),)):
+            result = probe.check()
+        self.assertEqual(commands[-1][-4:-1], ('/usr/bin/python3', '-I', '-B'))
+        return result
+
+    def test_the_action_fails_naming_the_command_and_never_passes_without_proof(self):
+        good = [dict(command='bootc status --json', refused=None)]
+        self.assertTrue(self.check(good)['stdout'].startswith('AFTER_UPDATE_PROBE_PASSED 1 '))
+        with self.assertRaisesRegex(AssertionError, 'was refused: dumpkeys -C: exit status 1'):
+            self.check([*good, dict(command='dumpkeys -C', refused='exit status 1')])
+        for changes in (dict(enforcing='0'), dict(said=''), dict(status='1')):
+            with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                self.check(good, **changes)
+
+    def test_the_wiring(self):
+        with mock.patch.object(probe, 'check', return_value=dict(fixture=True)):
+            self.assertEqual(checks.check('after-update-probe', {}), dict(fixture=True))
+        self.assertIn('COPY os/ci/overlay/after_update_probe.py /usr/libexec/aresos-ci/\n',
+                      (ROOT / 'os/ci/overlay/Containerfile').read_text())
+        vm = (ROOT / 'os/ci/vm.py').read_text()
+        self.assertLess(vm.index("request('after-update-probe')"), vm.index("keys(['meta_l'])"))
 
 
 if __name__ == '__main__':
