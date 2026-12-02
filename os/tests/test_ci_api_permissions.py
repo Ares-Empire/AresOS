@@ -17,6 +17,8 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+# Package 368b reads the visibility of the package store, as the releases read the image's.
+SHELL_ENDPOINTS = ('orgs/Ares-Empire/packages/container/aresos', 'orgs/Ares-Empire/packages/container/aresos-packages')
 WORKFLOW = ROOT / '.github/workflows/os-image.yml'
 
 
@@ -41,7 +43,7 @@ def shell_api_permissions(text):
         offset = words.index('gh')
         assert words[offset + 1] == 'api'
         endpoint = words[offset + 2]
-        assert endpoint == 'orgs/Ares-Empire/packages/container/aresos', 'Unreviewed shell API endpoint'
+        assert endpoint in SHELL_ENDPOINTS, 'Unreviewed shell API endpoint'
         assert not any(w in ('-f', '-F', '--field', '--raw-field', '--input', '-X', '--method')
                        or w.startswith(('--field=', '--raw-field=', '--input=', '--method=')) for w in words), 'Unreviewed API write/method'
         required.add('packages')
@@ -172,7 +174,7 @@ class CiApiPermissionsTest(unittest.TestCase):
     def test_missing_job_permissions_fail_closed(self):
         for job, permission in (('regressions', 'packages'), ('image', 'actions'),
                                 ('switch', 'actions'), ('rehearsal', 'packages'), ('rehearsal', 'actions'),
-                                ('check-build', 'actions'), ('toolchain-cache', 'actions'),
+                                ('check-build', 'actions'), ('toolchain-cache', 'actions'), ('package-store', 'packages'),
                                 ('release-28-dry-run', 'actions'), ('release-29-dry-run', 'actions')):
             changed = copy.deepcopy(self.workflow); changed['jobs'][job]['permissions'].pop(permission)
             with self.subTest(job=job, permission=permission), self.assertRaisesRegex(AssertionError, 'missing'):
@@ -198,7 +200,9 @@ class CiApiPermissionsTest(unittest.TestCase):
             with self.subTest(addition=addition), self.assertRaisesRegex(AssertionError, 'Unreviewed'):
                 audit(self.workflow, changed)
         for line in ('gh api repos/Ares-Empire/AresOS/pulls/12',
-                     'gh api orgs/Ares-Empire/packages/container/aresos --method DELETE'):
+                     'gh api orgs/Ares-Empire/packages/container/aresos --method DELETE',
+                     'gh api orgs/Ares-Empire/packages/container/aresos-packages --method DELETE',
+                     'gh api orgs/Ares-Empire/packages/container/aresos-packages/versions'):
             with self.subTest(line=line), self.assertRaisesRegex(AssertionError, 'Unreviewed'):
                 shell_api_permissions(line)
 
