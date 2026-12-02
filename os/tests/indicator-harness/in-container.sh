@@ -77,6 +77,12 @@ run_isolated() (
         install -m 0644 /harness/baseline/SpaceGrotesk-Variable.ttf /usr/share/fonts/aresos/
         driver=frame.py
     fi
+    if [[ $1 == drag ]]; then
+        install -m 0644 /harness/bashrc /usr/share/aresos/bashrc
+        install -D -m 0644 /harness/foot.ini /etc/xdg/foot/foot.ini
+        rpm -q foot
+        driver=title_drag.py
+    fi
     fc-cache /usr/share/fonts/aresos
     python3 -I /harness/install_standins.py
     grep -q ARESOS-TEST-STAND-IN /usr/bin/brightnessctl
