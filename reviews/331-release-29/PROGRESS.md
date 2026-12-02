@@ -2737,3 +2737,95 @@ caps) is the owner's decision; nothing was dispatched and no cap or ledger chang
   (rehearsal_guard.py:18). `release-29` 5 → 6, `checks` 18 → 19, `minute_cap` 5845 → 6290. The ledger is already
   at 6. Baseline 14's receipt stays valid (`check-receipt` is input-based), and the guard needs same-head checks
   only.
+
+## Step 11: the passing walk recorded
+
+[Rehearsal 5](https://github.com/Ares-Empire/AresOS/actions/runs/46826867735) completed successfully on
+`e271e63576e60eae147f10cc0ec0b83e36897700`, branch `pkg/331-release-29`, with `rehearsal=release-29`.
+It qualified the signed R29 reference `ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb`
+with tools v7, fingerprint `4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8`.
+The laptop still runs R28.
+
+**Hosted evidence checked.** `gh run view` confirmed `status`, `conclusion`, `headSha`, `headBranch`, `event` and the successful
+qualifying job and its authorization, publish verification, native safeguards, signature, ISO and VM steps.
+`gh run download 46826867735 --repo Ares-Empire/AresOS --name release-29-qualifying-receipt --name release-29-evidence --dir "$record_work"`
+put both artifacts in a fresh ignored directory under `.work/`. In the table, guest files are under the full artifact's `two-disk/`.
+
+| File and fields checked | Result |
+| --- | --- |
+| `release-29-qualification.json` and `331-bound-sources.json` from both artifacts. Qualification `status`, `commit`, `run_id`, `attempt`, `equality.head`, `equal`, `bound`, `fingerprint` and binding `package`, `commit`, `tables`. | Both copies agreed byte for byte. `status=passed` and real-commit `equality.equal=true` are the R29 qualification fields. The tools tree, active pin and owner-tools guide Git object IDs matched the qualified head, and the fingerprint matched `SHA256SUMS`. |
+| `release-29-deployment-walk.json` and the qualification's `deployment`. `status`, `equality`, `tools`, `staged`, `first_booted`, `booted`, `retired`, `confirmations`, `home_preserved` and `protected_disk_audits`. `r29-tools-walk.json` and `r29-tools-receipt.json` `receipt`, `dialogs`, `status`, `previous_version`, `tools_version`, `manifest`, `releases[-1].reference`, `source`, `finished_from`. | R29 staged and booted on its first start, R27 retired, and update, return to R28 and forward to R29 confirmed. The tools folder route recorded 5 → 7 and agreed with `os/manifest/releases/29.json`. All four prompts settled. `r29-candidate-tools.json`, `release-29-tools.json`, `previous-28-tools.json` and `final-29-tools.json` had the fingerprint in `entry`, `phase=complete` and `pending=false`. |
+| `331-dispatch-authorization.json` `allowance`, `dispatch`, `native`, `model` and qualification `checks`. `14-host-capabilities.json`, `14-native-owner-devices.json` and `14-counter-kernel.json` `status`, `sha`, capability and device `checks`, native `all_fixture_mounts_unmounted_and_loops_detached`, `protected_fixture_unchanged`, and counter `skipped`, `real_kernel`. | Native and full-model gates passed on the same head. [Checks 19](https://github.com/Ares-Empire/AresOS/actions/runs/46821784298) completed successfully, including regression/syntax and the full ways-back model. The same-run native proofs passed. The [baseline 14](https://github.com/Ares-Empire/AresOS/actions/runs/46806981887) `release-29-baseline.json` passed the existing `check_receipt()` on the qualified inputs before the local receipt refresh. |
+| `release-29-candidate-registry.json` and `release-29-baseline-registry.json` `status`, `commit`, `run_id`, `attempt`, `visibility`, `auth_kind`, `owner_token_used` and the exact `reference`, `source_commit`, `identity`, `issuer`, `signature_sha256` for R29 and each historical target. Historical rows also had `record_sha256` and `registry_digest`. `private-owner-login-owner-result.json` and `r29-update-owner-result.json` `status`, `result`, update `trace[].script` and `returncode`. `r29-update-staged-bootc-status.json` `status.staged.image`. | The repo's registry validators matched R13, R27, R28 and R29. The signed private pull staged the exact R29 digest. R29's registry preflight removes its temporary runner auth directory before emitting either passing receipt. The guest login kept the token out of diagnostics and the artifact had no runner credential-share mount. |
+| `stock-rewind.json` `status`, `iso`, `substituted.digest`, `substituted.credentials`, `booted.digest`, `booted.checksum`, `stock_commit`, `installer_files_changed`, `installed_system_online`. `installer/iso-download.json` `status`, `filename`, `url`, `bytes`, `pinned_bytes`, `sha256`, `downloaded_sha256` and `official_sha256`. `completion-selector-source.json` `sources[].url` and `sha256`. | Pinned live ISO and served Web UI bundle and map matched. The unchanged installer booted the exact rewound stock offline, with the recorded stock commit. |
+| All 18 `*-protected.json` (`sha256`, `gpt`, `efi_files`, `offline`) and all 18 `*-bootnext-audit.json` (`status`, `present`). For `release-28`, `release-29`, `previous-28`, `final-29`, `final-unattended-windows` and `final-detached-windows`, also `*-nvram.json` `Boot0000`, `BootNext`, `*-nvram-diff.json` `rule`, `order_after` and audit `windows_default`. Both final `*-marker.txt` files supplied `BootCurrent` and `MARKER_BOOT_COMPLETE`. | All protected-disk receipts equalled `baseline-firmware-protected.json`. BootNext was absent at all 18 audited checkpoints. The Windows entry matched `baseline-firmware-nvram.json` and remained first under the 11f rule at the six release and final Windows checkpoints. Windows completed both attached and detached boots. |
+| `release-29-no-foot-check-owner-result.json` `status`, `error`, `manifest`, `trace[].mutation`, `release-29-end-foot.json` `left`, `release-29-terminal.json` `vt`, `release-29-check-owner-result.json` `status`, and `r29-update-export-owner-result.json` `status`, `result`. | The expected foot STOP made zero mutations. The Terminal reopened on tty1, check passed, and the no-stick export reported SHA-256 readback. |
+| `r29-starting-28-home.json`, `release-29-home.json`, `previous-28-home.json`, `final-29-home.json`. Initial `planted`, `apps_config.schemaVersion`, and cross-boot `apps`, `stable`, `worlds`, shared mutable metadata and `accessible` apps/worlds/write proof. | Schema-4 apps, stable instance metadata and simulated `level.dat` and region data matched across all boots, with saved-world writes verified as the daily user. |
+| At those same four stages, the `*-control.json` `status`, `stdout`, per-check `ok`, Chrome `signature_verified`, sites metadata and pinned gh version, and `*-control-login.json` `graph`, `roots`. `r29-starting-28-sites-stage.json`, `release-29-sites-placeholder.json`, `release-29-sites-hash.json` and `previous-28-sites-hash.json` `sha256`, `regular`, `owner`, `mode` and `placeholder` where present. `release-29-chrome-first-use.json` `first_use`, `refusals`, `page_server_hits`, `after_write.reply`, `cleanup.status`. | Five Control service checks passed on both R28 legs and all eleven passed on both R29 legs. The login graph passed. Chrome refused tabs, read, open and take with the placeholder and zero page hits, then returned a nonempty tab result after writing the sites file. The staged and restored sites hashes matched across rollback. |
+| `final-29-game-scope.json` `in_scope`, `memory_high`, `wrapper_exit`, `state_after.state`, `state_after.reason`. Both `vm-pass-1/shortcut-result.json` and `vm-pass-2/shortcut-result.json` from the [R29 publish run](https://github.com/Ares-Empire/AresOS/actions/runs/46579292436) `returncode`, `game_scope.memory_high`, `wrapper_exit` and `after.state`, `reason`, `latched`. | The walk observed scope placement, `memory.high=2684354560`, exit 137 and `RECOVERY/killed`. Both publish VM passes independently observed latched killed recovery. The walk's assertion can pass without observing the recovery state, as FIXCHECK-REHEARSAL-5 describes. |
+
+The `-protected.json` and `-bootnext-audit.json` pairs covered `baseline-firmware`, `boot-3-pre-login-reset`,
+`corrected-stock`, `final-29`, `final-detached-windows`, `final-unattended-windows`, `offline-first-stock`,
+`offline-roundtrip-detached-windows`, `offline-roundtrip-unattended-windows`, `prepared-unattended-windows`,
+`previous-28`, `protected-second-install`, `release-13`, `release-27`, `release-28`, `release-29`,
+`stock-initialization-0` and `tools-stock`.
+
+**Record.** `checkout_sources.verify_git()` replayed all 324 unique checkout paths at the qualified head.
+On an archive of that head, `rebind.py rebind` recorded the six exact tables in `os/manifest/ci/331/source-bindings.json`,
+activated package 331 and moved 36 inherited waiting files and zero removed paths to the rebind history in
+`os/manifest/ci/16/pending-rebind.json`. `changes`, `files` and `removed` were empty immediately after that record.
+R28's record commit `ed67c6ca1f407c63281c0fa59197c3a77fe0dd85` likewise ended with zero pending files.
+Its selector already recognized package 42 on the qualifying head. The following merge and status check
+refilled the list with three later edits by `46b582589aacc2cf874c288072de230033a5c45c`, and the merged
+release `6ae4da41934821e5bcfda855ce057bc355900161` still had those three rows.
+
+R29 needed its selector entry in `os/ci/checkout_sources.py` after qualification to activate package 331.
+The binding-directory test in `os/tests/test_checkout_sources.py` and the status test in
+`os/tests/test_owner_path.py` also came after qualification. All three are in the original hosted tables.
+Following R28's sequence, `rebind.py pending` listed their current hashes after the inherited list was cleared.
+Leaving these three rows out would fail the checkout binding check. The hosted tables retain the exact qualified
+hashes. The new list has zero removals and no owner tools, release scripts or guide paths.
+
+The safe `runs/release-29-46826867735/release-29-qualification.json` is the exact hosted qualification receipt.
+`docs/INSTALL-STATUS.md` records the R29 qualification, keeps the R28 laptop history, and links R28 to its own release record.
+The tests check the active reference on the line with the current-manifest link, the rehearsal run and tools fingerprint
+in the status evidence, and reject a package 42 record under the package 331 directory.
+
+**Local verification.** `python3 -m unittest discover -s os/tests -p "<module>.py"` ran one module at a time.
+The first owner-path run found a punctuation-dependent assertion. The lead kept both status links and
+the assertion now checks the manifest link, exact reference, run URL and full fingerprint.
+
+| Module | Result |
+| --- | --- |
+| `test_checkout_sources.py` | 10 tests in 0.945s, `OK` |
+| `test_ways_back_probe.py` | 57 tests in 155.910s, `OK` |
+| `test_owner_path.py` | 51 tests in 1.293s, `OK` |
+| `test_owner_equality.py` | 12 tests in 93.439s, `OK` |
+| `test_owner_guide_output.py` | 2 tests in 0.184s, `OK` |
+| `test_release29_rehearsal.py` | 44 tests in 84.796s, `OK` |
+| `test_release29_workflow.py` | 31 tests in 2.665s, `OK` |
+| `test_owner_step_limits.py` | 4 tests in 0.013s, `OK` |
+| `test_owner_walk.py` | 40 tests in 632.195s, `OK` |
+
+The equality and rehearsal fixture modules printed the Control file, first-use and reboot PASS markers.
+The owner-walk module printed `PASS historical R29 baseline through confirmed R28 with tools v5`.
+
+`python3 -B reviews/331-release-29/walk-host.py` printed both the historical baseline PASS and
+`PASS package 331 synthetic baseline and candidate host walk with 324 sources`. The current
+`os/manifest/ci/331/host-walk.json` changed only the three pending source hashes. The regenerated
+`diagnostics/step4-probes.json` differed only in synthetic request IDs, loopback ports and the generated
+Chrome extension ID, so the existing diagnostic copy was retained. Focused discovery reruns
+of `test_host_receipt_rejects_changed_settings_or_each_omitted_source` in `test_release29_rehearsal.py`
+and `test_the_probe_reads_package_22cs_host_walk_and_refuses_a_stale_one` in `test_ways_back_probe.py`
+each ran one test, `OK`.
+
+The exact qualification receipt and six hosted source tables matched the downloaded artifacts.
+`candidate_equality()` returned `equal=True` and the qualified v7 fingerprint on the record commit.
+`git diff --exit-code e271e63576e60eae147f10cc0ec0b83e36897700 -- os/owner-tools os/manifest/release.json os/manifest/releases docs/OWNER-TOOLS.md docs/INSTALL.md docs/EMERGENCY.md docs/INSTALL-REFERENCE.md docs/INSTALL-PROCEDURES.md control/ os/ci/rehearsal-331-caps.json os/ci/rehearsal-packages.json`
+was empty. `git diff --check` passed. No file in `.work/` exceeded 500 MB. No hosted dispatch ran.
+
+The bindings, status, tests, local host receipt and safe qualification receipt were committed in `745fb48d566cc438f022fa61ae104ca79aa30eaf`.
+The progress-only commit carries this section.
+
+The live R28 Minecraft close and save still need the owner's manual check. The lead's final laptop-facing review and step 12
+remain open.
