@@ -80,7 +80,6 @@ run_isolated() (
     if [[ $1 == drag ]]; then
         install -m 0644 /harness/bashrc /usr/share/aresos/bashrc
         install -D -m 0644 /harness/foot.ini /etc/xdg/foot/foot.ini
-        rpm -q foot
         driver=title_drag.py
     fi
     fc-cache /usr/share/fonts/aresos
@@ -98,6 +97,10 @@ run_isolated() (
             cat /harness/merge-base.txt
             sha256sum /harness/{rc.xml,baseline/rc.xml} /usr/share/themes/{AresOS,Ares-Crown}/labwc/themerc
             fc-match 'Space Grotesk'
+        fi
+        if [[ $1 == drag ]]; then
+            rpm -q foot
+            sha256sum /harness/rc.xml
         fi
         python3 -IB /harness/check_labwc.py
     } > "$EV/versions.txt"

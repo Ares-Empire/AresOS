@@ -16,7 +16,7 @@ from PIL import Image
 # Isolated mode removes the script directory from sys.path.
 sys.path.insert(0, '/harness')
 from driver import EV, LEFT, RIGHT, check_bus, run, until
-from frame import COLOURS, HEIGHT, LEFT_BUTTON, WIDTH, Client, FrameSession, max_button, rgb
+from frame import COLOURS, HEIGHT, LEFT_BUTTON, ROLES, WIDTH, Client, FrameSession, max_button, rgb
 
 TERMINAL = 'aresos.terminal'
 TERMINAL_APP = json.loads(Path('/harness/terminal.json').read_text())
@@ -137,10 +137,6 @@ class Recorder:
     def ever_maximized(self):
         return any(row['maximized'] for row in self.rows)
 
-    def moved(self):
-        before, after = self.rows[0]['box'], self.rows[-1]['box']
-        return after[0] - before[0], after[1] - before[1]
-
     def story(self):
         return '; '.join(f'{row["event"]}{"" if row["ms"] is None else " +%d ms" % row["ms"]}'
                          f'{"" if row["pointer"] is None else " at %d,%d" % row["pointer"]}: '
@@ -153,7 +149,10 @@ def grip(box, along=ON_TEXT):
 
 def dragged(record, by=(160, 90)):
     """The drag did what the owner wants: the window followed the pointer and was never full size."""
-    assert not record.ever_maximized() and record.moved() == by, record.story()
+    left, top, right, bottom = record.rows[0]['box']
+    dx, dy = by
+    expected = (left + dx, top + dy, right + dx, bottom + dy)
+    assert not record.ever_maximized() and record.rows[-1]['box'] == expected, record.story()
 
 
 def maximized_by_second_press(record):
@@ -225,7 +224,7 @@ def check_terminal(results):
     results.check('1b', 'the Terminal, focused: one press, hold and drag', single, True)
     for after in SLOW_PRESSES:
         results.check('1c', f'the Terminal, unfocused: click, {after} ms later press, hold and drag', double, after)
-    results.check('1c', f'KNOWN GAP the Terminal: {QUICK_PRESS} ms later is a double-click and still maximizes',
+    results.check('1c', f'KNOWN GAP the Terminal: second press {QUICK_PRESS} ms later, hold and drag still maximizes',
                   double, QUICK_PRESS)
 
 
@@ -260,7 +259,7 @@ def check_presses(results):
             for after in SLOW_PRESSES:
                 results.check(number, f'second press {after} ms later {where}, then drag', case, after, along, further,
                               behind)
-            gap = 'a real double-click by its time' if not further else 'KNOWN GAP labwc ignores the distance'
+            gap = 'KNOWN GAP click then drag maximizes' if not further else 'KNOWN GAP labwc ignores the distance'
             results.check(number, f'{gap}: second press {QUICK_PRESS} ms later {where}', case, QUICK_PRESS, along,
                           further, behind)
 
@@ -319,6 +318,45 @@ def check_kept(results):
                 ('right', (4000, 0), (half[0] + EDGE, BAR + EDGE, WIDTH - EDGE, HEIGHT - EDGE)),
                 ('bottom', (0, 2000), (EDGE, half[1] + BAR + EDGE, WIDTH - EDGE, HEIGHT - EDGE))):
             results.check(4, f'a drag pushed against the {name} of the screen', edge, name, push, box)
+
+        def near_edge(seam):
+            client = app.window(colour=COLOURS[0])
+            old = app.place(client, 700, 400)
+            x = WIDTH // 2 + 100 if seam else 100
+
+            def preview_border():
+                # The window stays clear of the top of the output throughout this gesture.
+                image = app.grab(LEFT)
+                return [image.getpixel((x, y)) for y in range(6)]
+
+            background = preview_border()
+            outline = [rgb(colour) for colour in ROLES['snap']['lines'] for _ in range(2)]
+            start = grip(old)
+            end = (WIDTH - 5 if seam else 5, 500)
+            record = Recorder(app, client)
+            record.press(start)
+            record.move(tuple((a + b) // 2 for a, b in zip(start, end)))
+            record.move(end)
+            # Labwc waits 500 ms before drawing an edge preview, on either kind of edge.
+            time.sleep(0.55)
+            border = preview_border()
+            record.release()
+            app.close(client)
+
+            if seam:
+                expected_box = (WIDTH // 2 + EDGE, BAR + EDGE, WIDTH - EDGE, HEIGHT - EDGE)
+            else:
+                # The floating window can extend beyond the output. The colour box is clipped at x=0.
+                dx, dy = end[0] - start[0], end[1] - start[1]
+                expected_box = (0, old[1] + dy, old[2] + dx, old[3] + dy)
+            preview = 'visible' if border == outline else 'absent' if border == background else repr(border)
+            story = f'{record.story()}; preview before release: {preview}; expected drop box {expected_box}'
+            assert border == (outline if seam else background), story
+            assert not record.ever_maximized() and record.rows[-1]['box'] == expected_box, story
+            return story
+
+        results.check(4, 'drop 5 px inside the monitor seam shows a preview and tiles', near_edge, True)
+        results.check(4, 'drop 5 px inside the outer left edge shows no preview and stays floating', near_edge, False)
 
 
 def check_top(results):
