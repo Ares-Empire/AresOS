@@ -28,7 +28,7 @@ import locked_rpms
 import stage
 from locked_rpms import Refusal
 
-STORE = 'ghcr.io/ares-empire/aresos-packages'
+STORE = 'ghcr.io/ares-empire/aresos'
 # The release of the key that locked_rpms.py accepts.
 FEDORA = '44'
 

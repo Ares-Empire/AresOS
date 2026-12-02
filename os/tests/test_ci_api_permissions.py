@@ -17,8 +17,8 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-# Package 368b reads the visibility of the package store, as the releases read the image's.
-SHELL_ENDPOINTS = ('orgs/Ares-Empire/packages/container/aresos', 'orgs/Ares-Empire/packages/container/aresos-packages')
+# The package store and releases read the same package's visibility.
+SHELL_ENDPOINT = 'orgs/Ares-Empire/packages/container/aresos'
 WORKFLOW = ROOT / '.github/workflows/os-image.yml'
 
 
@@ -43,7 +43,7 @@ def shell_api_permissions(text):
         offset = words.index('gh')
         assert words[offset + 1] == 'api'
         endpoint = words[offset + 2]
-        assert endpoint in SHELL_ENDPOINTS, 'Unreviewed shell API endpoint'
+        assert endpoint == SHELL_ENDPOINT, 'Unreviewed shell API endpoint'
         assert not any(w in ('-f', '-F', '--field', '--raw-field', '--input', '-X', '--method')
                        or w.startswith(('--field=', '--raw-field=', '--input=', '--method=')) for w in words), 'Unreviewed API write/method'
         required.add('packages')
@@ -201,8 +201,7 @@ class CiApiPermissionsTest(unittest.TestCase):
                 audit(self.workflow, changed)
         for line in ('gh api repos/Ares-Empire/AresOS/pulls/12',
                      'gh api orgs/Ares-Empire/packages/container/aresos --method DELETE',
-                     'gh api orgs/Ares-Empire/packages/container/aresos-packages --method DELETE',
-                     'gh api orgs/Ares-Empire/packages/container/aresos-packages/versions'):
+                     'gh api orgs/Ares-Empire/packages/container/aresos/versions'):
             with self.subTest(line=line), self.assertRaisesRegex(AssertionError, 'Unreviewed'):
                 shell_api_permissions(line)
 

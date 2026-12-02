@@ -29,7 +29,8 @@ import package_store
 from package_store import locked_rpms
 
 WORKFLOW = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Loader=yaml.BaseLoader)
-STORE = 'ghcr.io/ares-empire/aresos-packages'
+STORE = 'ghcr.io/ares-empire/aresos'
+PACKAGE_API = ['gh', 'api', 'orgs/Ares-Empire/packages/container/aresos']
 DESKFLOW = 'deskflow-0:1.27.0-1.fc44.x86_64'
 
 
@@ -517,17 +518,21 @@ class PinnedStoreTest(unittest.TestCase):
         self.assertTrue(pinned is None or pinned.startswith(STORE + '@sha256:'))
 
 
+HOST_UTILITIES = ('python3', 'jq', 'sha256sum', 'mkdir', 'rm', 'rmdir', 'grep', 'cat')
 FAKE_HOST = r'''
-import hashlib, json, os, pathlib, sys
+import json, os, pathlib, shutil, sys
 tool, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 path = pathlib.Path(sys.argv[0]).resolve().parents[1] / 'state.json'
-state = json.loads(path.read_text())
-auth = pathlib.Path(state['auth'])
+token = sorted(name for name in os.environ if name in ('GH_TOKEN', 'GITHUB_TOKEN', 'package_token'))
+with path.with_name('programs.jsonl').open('a') as log:
+    log.write(json.dumps([tool, token]) + '\n')
 if tool == 'sudo':
     # sudo hands no environment on.
-    os.execve(next(str(p) for p in (pathlib.Path(d) / args[0] for d in os.environ['PATH'].split(':')) if p.exists()),
-              args, {'PATH': os.environ['PATH']})
-token = sorted(name for name in os.environ if name in ('GH_TOKEN', 'GITHUB_TOKEN'))
+    os.execve(path.parent / 'tools' / args[0], args, {'PATH': os.environ['PATH']})
+if tool in utilities:
+    os.execv(shutil.which(tool, path=os.environ['PATH'].partition(':')[2]), [tool, *args])
+state = json.loads(path.read_text())
+auth = pathlib.Path(state['auth'])
 state['calls'].append(dict(command=[tool, *args], token=token, signed_in=auth.exists()))
 path.write_text(json.dumps(state))
 
@@ -552,6 +557,7 @@ elif what == 'podman image inspect':
     finish(dict(out=state['pulled'] + '\n'))
 elif tool == 'gh':
     assert token == ['GH_TOKEN'], token
+    assert os.environ['GH_TOKEN'] == state['token']
     # One answer for each question, and the last one for every further question.
     asked = sum(call['command'][0] == 'gh' for call in state['calls'])
     finish(state['package'][min(asked, len(state['package'])) - 1])
@@ -565,10 +571,9 @@ elif tool == 'skopeo' and args[0] == 'inspect':
 else:
     sys.exit(f'unexpected {tool} {args}')
 '''
-PRIVATE = dict(out='{"name": "aresos-packages", "visibility": "private"}')
-PUBLIC = dict(out='{"name": "aresos-packages", "visibility": "public"}')
+PRIVATE = dict(out='{"name": "aresos", "visibility": "private"}')
+PUBLIC = dict(out='{"name": "aresos", "visibility": "public"}')
 ABSENT = dict(exit=1, err='gh: Package not found. (HTTP 404)\n')
-TAG_FREE = dict(exit=1, err='FATA[0000] Error parsing image name: reading manifest in ghcr.io: manifest unknown')
 
 
 class ScriptTest(unittest.TestCase):
@@ -586,26 +591,34 @@ class ScriptTest(unittest.TestCase):
             (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.checkout / name)
         self.containerfile('')
-        for name in ('sudo', 'podman', 'skopeo', 'gh'):
-            (tools / name).write_text(f'#!{sys.executable} -I\n{FAKE_HOST}')
+        for name in ('sudo', 'podman', 'skopeo', 'gh', *HOST_UTILITIES):
+            (tools / name).write_text(f'#!{sys.executable} -I\nutilities = {HOST_UTILITIES!r}\n{FAKE_HOST}')
             (tools / name).chmod(0o755)
         self.auth = self.runner_temp / 'aresos-package-store/auth.json'
         self.manifest = '{"schemaVersion": 2}'
         self.digest = 'sha256:' + digest(self.manifest.encode())
         self.base = json.loads((ROOT / 'os/manifest/base.json').read_text())['reference']
-        self.state = dict(calls=[], auth=str(self.auth), token='job-token', login=True, podman={}, pulled='', copy={}, tag=TAG_FREE,
-                          package=[PRIVATE], manifest=self.manifest, registry_manifest=self.manifest)
+        self.tag = f'{STORE}:lock-{digest((ROOT / "os/packages.lock.json").read_bytes())[:12]}-4711-2'
+        free = self.tag_error('manifest unknown')
+        self.state = dict(calls=[], auth=str(self.auth), token='job-token', login=True, podman={}, pulled='', copy={},
+                          tag=dict(exit=1, err=free), package=[PRIVATE],
+                          manifest=self.manifest, registry_manifest=self.manifest)
         self.environment = dict(PATH=f'{tools}:{os.environ["PATH"]}', RUNNER_TEMP=str(self.runner_temp), GITHUB_ACTOR='someone',
                                 GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY='Ares-Empire/AresOS',
                                 GITHUB_REF='refs/heads/pkg/368b-package-store', GITHUB_JOB='package-store',
                                 GITHUB_RUN_ID='4711', GITHUB_RUN_ATTEMPT='2')
-        self.tag = f'{STORE}:lock-{digest((ROOT / "os/packages.lock.json").read_bytes())[:12]}-4711-2'
+
+    def tag_error(self, reason):
+        message = f'Error parsing image name "docker://{self.tag}": reading manifest {self.tag.split(":")[1]} in {STORE}: {reason}'
+        return f'time="2026-12-03T00:00:00Z" level=fatal msg={json.dumps(message)}\n'
 
     def containerfile(self, text):
         (self.checkout / 'os/Containerfile').write_text('FROM scratch\n' + text)
 
     def run_script(self, command, **changes):
         (self.tmp / 'state.json').write_text(json.dumps(self.state))
+        log = self.tmp / 'programs.jsonl'
+        log.write_text('')
         # As in the workflow: only the pull and the push step have the token.
         token = {'GH_TOKEN': 'job-token'} if command in ('pull', 'push') else {}
         if command == 'push':
@@ -616,9 +629,9 @@ class ScriptTest(unittest.TestCase):
         self.built_from = state.get('containerfile')
         self.calls = state['calls']
         self.commands = [call['command'] for call in self.calls]
-        # However it ended: no sign-in stays behind, and only gh ever sees the token in its environment.
+        self.entries = [json.loads(line) for line in log.read_text().splitlines()]
+        # However it ended, no sign-in stays behind.
         self.assertEqual(list(self.runner_temp.iterdir()), [], result.stderr)
-        self.assertEqual([call['command'][0] for call in self.calls if call['token'] and call['command'][0] != 'gh'], [])
         self.assertNotIn('job-token', result.stdout + result.stderr + json.dumps(self.commands))
         return result
 
@@ -635,8 +648,27 @@ class ScriptTest(unittest.TestCase):
 
     def test_a_containerfile_without_a_store_pulls_nothing_and_signs_in_nowhere(self):
         result = self.run_script('pull')
-        self.assertEqual((result.returncode, self.commands), (0, []), result.stderr)
+        self.assertEqual((result.returncode, self.commands), (0, [PACKAGE_API]), result.stderr)
         self.assertIn('PACKAGE_STORE_NONE', result.stdout)
+
+    def test_pull_requires_a_visible_private_package_with_or_without_a_pin(self):
+        self.state['pulled'] = self.digest
+        for pin in ('', f'FROM {STORE}@{self.digest} AS package-store\n'):
+            self.containerfile(pin)
+            for package, word in ((ABSENT, 'HTTP 404'), (PUBLIC, 'is not private')):
+                with self.subTest(pinned=bool(pin), response=word):
+                    self.state['package'] = [package]
+                    self.refused('pull', word)
+                    self.assertEqual(self.commands, [PACKAGE_API])
+
+    def test_only_gh_gets_the_token_in_its_environment_at_program_entry(self):
+        for command, pinned, calls in (('pull', False, 1), ('pull', True, 1), ('push', False, 2)):
+            with self.subTest(command=command, pinned=pinned):
+                self.containerfile(f'FROM {STORE}@{self.digest} AS package-store\n' if pinned else '')
+                self.state['pulled'] = self.digest
+                result = self.run_script(command)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([(tool, token) for tool, token in self.entries if token], [('gh', ['GH_TOKEN'])] * calls)
 
     def test_the_pinned_store_is_pulled_by_digest_and_checked(self):
         reference = f'{STORE}@{self.digest}'
@@ -645,14 +677,14 @@ class ScriptTest(unittest.TestCase):
         result = self.run_script('pull')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f'PACKAGE_STORE_PULLED {reference}\n', result.stdout)
-        self.assertEqual(self.commands[1], ['podman', 'pull', '--authfile', str(self.auth), reference])
+        self.assertEqual(self.commands[2], ['podman', 'pull', '--authfile', str(self.auth), reference])
         self.state['pulled'] = 'sha256:' + 'f' * 64
         self.refused('pull', f'os/Containerfile pins {reference}')
         self.state['podman'] = {'pull': dict(exit=125, err='denied')}
         self.assertNotIn('PACKAGE_STORE_NONE', self.refused('pull', 'denied').stdout)
         self.state['login'] = False
         self.refused('pull', 'the job token cannot sign in')
-        self.assertEqual(self.verbs(), ['podman login'])
+        self.assertEqual(self.verbs(), ['gh api', 'podman login'])
 
     def test_a_store_that_is_named_wrongly_stops_before_a_sign_in_or_a_build(self):
         self.containerfile(f'FROM {STORE}:lock-1 AS package-store\n')
@@ -701,27 +733,35 @@ class ScriptTest(unittest.TestCase):
         self.refused('build', 'LOCKED_RPMS_REFUSED x')
         self.assertNotIn('skopeo copy', self.verbs())
 
-    def test_the_first_push_creates_the_package_and_a_later_one_adds_a_tag(self):
-        for package, first in (([ABSENT, PRIVATE], True), ([PRIVATE, PRIVATE], False)):
-            with self.subTest(first=first):
-                self.state['package'] = package
-                result = self.run_script('push')
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(f'PACKAGE_STORE_PUSHED {STORE}@{self.digest}\nPACKAGE_STORE_TAG {self.tag.split(":")[1]}\n', result.stdout)
-                self.assertEqual('PACKAGE_STORE_FIRST_PUSH' in result.stdout, first)
-                copy, = [command for command in self.commands if command[:2] == ['skopeo', 'copy']]
-                self.assertEqual(copy, ['skopeo', 'copy', '--preserve-digests', '--dest-authfile', str(self.auth),
-                                        f'oci:{self.checkout}/.work/package-store/image:store', f'docker://{self.tag}'])
-                # The digest that counts is the one the registry gives back for the new tag.
-                after = self.commands[self.commands.index(copy) + 1]
-                self.assertEqual(after, ['skopeo', 'inspect', '--raw', '--authfile', str(self.auth), f'docker://{self.tag}'])
+    def test_push_adds_a_free_tag_to_the_private_release_package_and_reads_its_digest_back(self):
+        result = self.run_script('push')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'PACKAGE_STORE_PUSHED {STORE}@{self.digest}\nPACKAGE_STORE_TAG {self.tag.split(":")[1]}\n', result.stdout)
+        self.assertEqual([command for command in self.commands if command[0] == 'gh'], [PACKAGE_API, PACKAGE_API])
+        copy, = [command for command in self.commands if command[:2] == ['skopeo', 'copy']]
+        self.assertEqual(copy, ['skopeo', 'copy', '--preserve-digests', '--dest-authfile', str(self.auth),
+                                f'oci:{self.checkout}/.work/package-store/image:store', f'docker://{self.tag}'])
+        inspect = ['skopeo', 'inspect', '--raw', '--authfile', str(self.auth), f'docker://{self.tag}']
+        index = self.commands.index(copy)
+        self.assertEqual(self.commands[index - 1:index + 2], [inspect, copy, inspect])
+
+    def test_push_refuses_package_404_even_when_the_registry_has_the_tag(self):
+        self.state.update(package=[ABSENT, PRIVATE], tag=dict(out='{}'))
+        result = self.run_script('push')
+        self.assertNotIn('skopeo copy', self.verbs())
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('HTTP 404', result.stderr)
+        self.assertEqual(self.commands, [PACKAGE_API])
 
     def test_every_answer_but_a_free_tag_in_a_private_package_stops_before_the_push(self):
         unknown = 'cannot tell whether'
         cases = (
             ('an existing tag', dict(tag=dict(out='{}')), 'exists already and is never overwritten'),
             ('a tag query that failed', dict(tag=dict(exit=1, err='unexpected status 503')), unknown),
-            ('a denied tag query', dict(tag=dict(exit=1, err='denied: denied')), unknown),
+            ('an unknown package name', dict(tag=dict(exit=1, err=self.tag_error('name unknown'))), unknown),
+            ('a denied tag query', dict(tag=dict(exit=1, err=self.tag_error('denied: denied'))), unknown),
+            ('an empty answer', dict(tag=dict(exit=1)), unknown),
+            ('an ambiguous error', dict(tag=dict(exit=1, err=self.tag_error('denied: manifest unknown'))), unknown),
             ('a failed sign-in', dict(login=False), 'the job token cannot sign in to ghcr.io'),
             ('a public package', dict(package=[PUBLIC]), 'is not private'),
             ('a package query without rights', dict(package=[dict(exit=1, err='gh: Forbidden (HTTP 403)')]), unknown),
@@ -739,7 +779,7 @@ class ScriptTest(unittest.TestCase):
         good = dict(self.state)
         for name, changes, word in (('a failed push', dict(copy=dict(exit=1, err='denied')), 'denied'),
                                     ('another digest', dict(registry_manifest='{}'), 'the checked image is ' + self.digest),
-                                    ('a public package', dict(package=[ABSENT, PUBLIC]), 'is not private')):
+                                    ('a package that became public', dict(package=[PRIVATE, PUBLIC]), 'is not private')):
             with self.subTest(name):
                 self.state = good | changes
                 self.refused('push', word)

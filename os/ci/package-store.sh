@@ -2,7 +2,7 @@
 # Package 368b: fill our private store of the locked Fedora RPMs, a data-only image in the registry. Only the package-store
 # job of os-image.yml runs this (check_build=package-store).
 #
-#   package-store.sh pull       (job token)  pull the store os/Containerfile pins now; nothing to do when it names none
+#   package-store.sh pull       (job token)  check the release package and pull the store if os/Containerfile pins one
 #   package-store.sh build      (no token)   collect the locked files, build the store image once and check that image
 #   package-store.sh push       (job token)  push exactly that image under a tag that doesn't exist yet
 #   package-store.sh sign-out                remove the registry sign-in; pull and push also do this when they end
@@ -11,7 +11,12 @@
 # digest that a reviewed os/Containerfile names; the tag is for people. Nothing in the registry is overwritten or deleted.
 set -euo pipefail
 
-store=ghcr.io/ares-empire/aresos-packages
+# Keep the step credential out of the environment inherited by other commands.
+export -n package_token
+package_token=${GH_TOKEN-}
+unset GH_TOKEN GITHUB_TOKEN
+
+store=ghcr.io/ares-empire/aresos
 image=localhost/aresos-packages:new
 work=$PWD/.work/package-store
 # The sign-in lies outside the checkout, in a folder of its own.
@@ -31,7 +36,7 @@ sign_out() {
 sign_in() {
     mkdir -m 0700 -- "${auth%/*}"
     trap sign_out EXIT
-    printf '%s' "${GH_TOKEN:?}" |
+    printf '%s' "${package_token:?}" |
         sudo podman login --authfile "$auth" --username "${GITHUB_ACTOR:?}" --password-stdin ghcr.io ||
         refuse 'the job token cannot sign in to ghcr.io'
 }
@@ -44,12 +49,16 @@ manifest_digest() {
 }
 
 require_private() {
+    GH_TOKEN="${package_token:?}" gh api orgs/Ares-Empire/packages/container/aresos > "$work/package.json" 2> "$work/package-error.txt" ||
+        refuse "cannot tell whether $store is private: $(<"$work/package-error.txt")"
     [[ $(jq -r .visibility "$work/package.json") == private ]] || refuse "$store is not private"
 }
 
 case ${1-} in
     pull)
         pinned=$(python3 -I -B os/ci/package_store.py pinned os/Containerfile)
+        mkdir -p "$work"
+        require_private
         if [[ -z $pinned ]]; then
             echo 'PACKAGE_STORE_NONE os/Containerfile names no store: every file comes from Fedora'
             exit 0
@@ -88,29 +97,22 @@ case ${1-} in
         [[ ${GITHUB_EVENT_NAME-} == workflow_dispatch && ${GITHUB_REPOSITORY-} == Ares-Empire/AresOS &&
            ${GITHUB_REF-} == refs/heads/* && ${GITHUB_JOB-} == package-store ]] ||
             refuse 'only the package-store job of a dispatch on a branch of Ares-Empire/AresOS pushes'
+        require_private
         digest=$(manifest_digest "oci:$work/image:store")
         lock=$(sha256sum os/packages.lock.json)
         tag=lock-${lock:0:12}-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}
         sign_in
-        if gh api orgs/Ares-Empire/packages/container/aresos-packages > "$work/package.json" 2> "$work/package-error.txt"; then
-            require_private
-            if sudo skopeo inspect --raw --authfile "$auth" "docker://$store:$tag" > /dev/null 2> "$work/tag-error.txt"; then
-                refuse "$store:$tag exists already and is never overwritten"
-            fi
-            # Any other answer is a failed query, not a free tag.
-            grep -Eqi 'manifest unknown|name unknown' "$work/tag-error.txt" ||
-                refuse "cannot tell whether $store:$tag exists: $(cat "$work/tag-error.txt")"
-        else
-            # Before the very first push there is no package. The Packages API says so with 404. The registry may answer
-            # "denied" instead, as it does to a failed sign-in, so its answer would not tell the two apart.
-            grep -q '(HTTP 404)' "$work/package-error.txt" ||
-                refuse "cannot tell whether $store exists: $(cat "$work/package-error.txt")"
-            echo "PACKAGE_STORE_FIRST_PUSH there is no $store yet"
+        if sudo skopeo inspect --raw --authfile "$auth" "docker://$store:$tag" > /dev/null 2> "$work/tag-error.txt"; then
+            refuse "$store:$tag exists already and is never overwritten"
         fi
+        # Match skopeo's single fatal message for this exact manifest, including its non-terminal log quoting.
+        tag_error=$(<"$work/tag-error.txt")
+        missing="Error parsing image name \\\"docker://$store:$tag\\\": reading manifest $tag in $store: manifest unknown"
+        [[ $tag_error != *$'\n'* && $tag_error == time=*' level=fatal msg="'"$missing"'"' ]] ||
+            refuse "cannot tell whether $store:$tag exists: $tag_error"
         sudo skopeo copy --preserve-digests --dest-authfile "$auth" "oci:$work/image:store" "docker://$store:$tag"
         pushed=$(manifest_digest --authfile "$auth" "docker://$store:$tag")
         [[ $pushed == "$digest" ]] || refuse "the registry has $pushed under $store:$tag, the checked image is $digest"
-        gh api orgs/Ares-Empire/packages/container/aresos-packages > "$work/package.json"
         require_private
         echo "PACKAGE_STORE_PUSHED $store@$digest"
         echo "PACKAGE_STORE_TAG $tag"

@@ -86,9 +86,9 @@ env:
 
 concurrency:
   # Bench jobs build on disposable runners. Keep each commit's batch independent. A fill of the tool
-  # mirror (package 367) may run for hours and shares nothing with the other jobs: it has a queue of its
-  # own per ref, so it neither holds the ref's other runs back nor is cancelled as their pending run.
-  group: ${{ inputs.check_build == 'bench' && format('os-bench-{0}-{1}', github.ref, github.sha) || inputs.check_build == 'toolchain-cache' && format('os-toolchain-{0}', github.ref) || format('os-image-{0}', github.ref) }}
+  # mirror (package 367) or the package store (368b) has its own queue per ref, so a fill cannot replace
+  # a waiting image run.
+  group: ${{ inputs.check_build == 'bench' && format('os-bench-{0}-{1}', github.ref, github.sha) || inputs.check_build == 'toolchain-cache' && format('os-toolchain-{0}', github.ref) || inputs.check_build == 'package-store' && format('os-package-store-{0}', github.ref) || format('os-image-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -476,7 +476,7 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android /usr/local/.ghcup /usr/share/dotnet /usr/share/swift
           df -h /
-      - name: Pull the store that os/Containerfile pins, if it names one
+      - name: Check the private release package and pull the store if pinned
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
