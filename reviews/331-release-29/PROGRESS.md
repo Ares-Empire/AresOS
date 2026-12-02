@@ -2724,3 +2724,16 @@ caps) is the owner's decision; nothing was dispatched and no cap or ledger chang
   after `rebind.py pending` and `walk-host.py`.
 - **Lesson:** raising a qualifying allowance on package 331 means raising both the caps file and the ledger's
   `initial_dispatch_limits`.
+
+## Lead: rehearsal 4 stopped on a live-ISO shutdown; rehearsal 5's caps (2026-12-02)
+
+- **Rehearsal 4** (46819084393, `685d8de0`) stopped after 12 minutes of walking. Where: the first step, stock
+  Bazzite's live-ISO install (release28_walk.stage_update → owner_vm.laptop_update → two_disk_vm.install →
+  cleanup_live → poweroff). The error: "Guest console did not reach login" / "Guest did not shut down before its
+  deadline". This is shared R28 code that baseline 14 (46806981887) passed on the same head two hours earlier. Not
+  the R29 image, not the tools, not the R29 harness: a runner flake. Checks 18 (46802458489) and baseline 14 passed
+  on `685d8de0`.
+- **Rehearsal 5** (the owner's second and last extra real rehearsal, T703): caps only, which aren't bound
+  (rehearsal_guard.py:18). `release-29` 5 → 6, `checks` 18 → 19, `minute_cap` 5845 → 6290. The ledger is already
+  at 6. Baseline 14's receipt stays valid (`check-receipt` is input-based), and the guard needs same-head checks
+  only.
