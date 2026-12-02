@@ -87,8 +87,9 @@ def check_fingerprints(documents, fingerprint):
             retired = 'Tools fingerprint `' + release28_walk.TOOLS_V4 + '`'
             text = re.sub(r'(?m)^(\| Owner tools without the stick \(package 22d\) \|[^\n]+? \| )'
                           + re.escape(retired), r'\1', text, count=1)
-            text = text.replace('- **R27 (previous):** `' + r27 + '`', '', 1)
-            # Keep the qualified R28 evidence while R29's candidate awaits rehearsal.
+            text = text.replace('- **R27 (earlier):** `' + r27 + '`', '', 1)
+            text = text.replace('- **R28 (previous):** `' + r28 + '`', '', 1)
+            # Keep the qualified R28 evidence for the laptop's rollback.
             r28_tools = f'Release 28 `{r28}` with owner tools version 5 (`{release29_walk.TOOLS_V5}`)'
             text = re.sub(r'(?m)^(\| Signed update on an existing AresOS install \(package 42\) \|[^\n]+? \| )'
                           + re.escape(r28_tools), r'\1', text, count=1)
