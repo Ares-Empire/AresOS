@@ -40,11 +40,11 @@ COMMAND = textwrap.dedent('''\
     os.rename(sys.argv[0] + '.part', sys.argv[0] + '.ran')
 ''')
 # Each stand-in for nmcli notes that it was asked. ANSWER answers with the file `answer`, as nmcli does in plain words:
-# only for the exact question and only untranslated.
-ANSWER = 'echo x >> "$0.asked"\n[ "$LC_ALL $*" = "C -g CONNECTIVITY general status" ] || exit 2\ncat "$0.answer"\n'
-HANGS = 'echo x >> "$0.asked"\ntrap "" TERM INT HUP\nwhile :; do sleep 60; done\n'
-FAILS = 'echo x >> "$0.asked"\necho "Error: NetworkManager is not running." >&2\nexit 8\n'
-FAILS_WITH_FULL = 'echo x >> "$0.asked"\necho full\nexit 8\n'
+# only for the exact question and only untranslated. Each also leaves its environment, which is the whole wait's.
+ANSWER = 'env > "$0.env"\necho x >> "$0.asked"\n[ "$LC_ALL $*" = "C -g CONNECTIVITY general status" ] || exit 2\ncat "$0.answer"\n'
+HANGS = 'env > "$0.env"\necho x >> "$0.asked"\ntrap "" TERM INT HUP\nwhile :; do sleep 60; done\n'
+FAILS = 'env > "$0.env"\necho x >> "$0.asked"\necho "Error: NetworkManager is not running." >&2\nexit 8\n'
+FAILS_WITH_FULL = 'env > "$0.env"\necho x >> "$0.asked"\necho full\nexit 8\n'
 MISSING = None
 
 
@@ -65,7 +65,7 @@ def members(session):
 class Start:
     """One start: its own folder with the script's copy, nmcli's and Prism's stand-ins."""
 
-    def __init__(self, test, nmcli, answer='', name=None, arguments=ARGUMENTS):
+    def __init__(self, test, nmcli, answer='', name=None, arguments=ARGUMENTS, restore_signals=True, **inherited):
         folder = tempfile.TemporaryDirectory()
         test.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
@@ -80,11 +80,12 @@ class Start:
         for path in root.iterdir():
             path.chmod(0o755)
         self.env = {'PATH': '/usr/bin:/bin', 'LANG': 'de_DE.UTF-8', 'KEPT': 'a b'}
-        env = dict(self.env) if name is None else dict(self.env, **{VARIABLE: name})
+        self.given = dict(self.env, **inherited)
+        env = dict(self.given) if name is None else dict(self.given, **{VARIABLE: name})
         self.began = time.monotonic()
         self.process = subprocess.Popen([str(root / 'start'), str(self.command), *arguments], env=env,
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                        start_new_session=True)
+                                        start_new_session=True, restore_signals=restore_signals)
         test.addCleanup(self.end)
 
     def answer(self, text):
@@ -135,13 +136,18 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(env, start.env)
         self.assertNotIn(NAME, ' '.join(facts['env'].values()))
         self.assertNotIn(NAME, output)
+        if start.asked():
+            wait = pathlib.Path(f'{start.nmcli}.env').read_text()
+            self.assertIn('LC_ALL=C\n', wait)
+            self.assertNotIn(NAME, wait)
+            self.assertNotIn(VARIABLE, wait)
 
     def said(self, output):
-        """The one line on the output: (what it says, its seconds)."""
-        match = re.fullmatch(r'aresos-prism-start: (.+) \(after (\d+\.\d\d) s\)\n', output)
+        """What the one line on the output says."""
+        match = re.fullmatch(r'aresos-prism-start: (.+)\n', output)
         self.assertIsNotNone(match, output)
         self.assertRegex(output.encode(), desktop.PRISM_START_LINE)  # what the supervisor logs
-        return match[1], float(match[2])
+        return match[1]
 
     def test_with_the_internet_the_command_runs_at_once_and_unchanged(self):
         for name in (None, NAME):
@@ -149,7 +155,7 @@ class ScriptTest(unittest.TestCase):
                 start = Start(self, ANSWER, 'full', name)
                 facts, output, took = start.finish()
                 self.check_command(start, facts, output, ARGUMENTS)
-                self.assertEqual(self.said(output)[0], 'the internet is there, starting as usual')
+                self.assertEqual(self.said(output), 'the internet is there, starting as usual')
                 self.assertLess(took, 3)
                 self.assertEqual(start.asked(), 1)
 
@@ -160,12 +166,9 @@ class ScriptTest(unittest.TestCase):
         start.answer('full')
         facts, output, took = start.finish()
         self.check_command(start, facts, output, ARGUMENTS)
-        what, seconds = self.said(output)
-        self.assertEqual(what, 'the internet is there, starting as usual')
+        self.assertEqual(self.said(output), 'the internet is there, starting as usual')
         self.assertGreaterEqual(took, 1)
         self.assertLess(took, 5)
-        self.assertGreaterEqual(seconds, 0.9)
-        self.assertLessEqual(seconds, took + 0.1)
 
     def test_without_the_internet_every_start_goes_on_after_ten_seconds(self):
         # nmcli's other four answers, none at all, words that only hold `full`, and an nmcli that fails, is missing or
@@ -179,12 +182,10 @@ class ScriptTest(unittest.TestCase):
             with self.subTest(nmcli=kind, name=name):
                 facts, output, took = start.finish()
                 self.check_command(start, facts, output, ARGUMENTS + (['--offline', NAME] if name else []))
-                what, seconds = self.said(output)
-                self.assertEqual(what, 'no internet, starting offline' if name else
+                self.assertEqual(self.said(output), 'no internet, starting offline' if name else
                                  'no internet and no saved offline name, starting as usual')
                 self.assertGreaterEqual(took, LIMIT - 0.1)
                 self.assertLess(took, LIMIT + 2)
-                self.assertAlmostEqual(seconds, LIMIT, delta=1)
                 self.assertEqual(members(start.process.pid), {}, 'something of the wait is still there')
                 if kind == 'hangs':
                     self.assertEqual(start.asked(), 1)
@@ -227,13 +228,22 @@ class ScriptTest(unittest.TestCase):
                 self.assertIsNone(start.ran())
 
     def test_a_wait_whose_supervisor_has_ended_starts_nothing(self):
-        # A logout or a crash during the wait: its supervisor is gone, and the next one starts a Prism of its own.
-        start = Start(self, ANSWER, 'none', NAME)
-        start.wait_until_asked()
-        start.process.stdout.close()
-        start.answer('full')
-        self.assertEqual(start.process.wait(5), -signal.SIGPIPE)
-        self.assertIsNone(start.ran())
+        # A logout or a crash during the wait: its supervisor is gone, and the next one starts a Prism of its own. Also
+        # where SIGPIPE is ignored, as in the supervisor itself: a shell cannot undo that, so the failed write counts.
+        self.assertEqual(signal.getsignal(signal.SIGPIPE), signal.SIG_IGN)
+        for restored, end in ((True, -signal.SIGPIPE), (False, 1)):
+            with self.subTest(sigpipe='default' if restored else 'ignored'):
+                start = Start(self, ANSWER, 'none', NAME, restore_signals=restored)
+                start.wait_until_asked()
+                start.process.stdout.close()
+                start.answer('full')
+                self.assertEqual(start.process.wait(5), end)
+                self.assertIsNone(start.ran())
+
+    def test_an_inherited_variable_of_the_scripts_own_name_exports_nothing(self):
+        start = Start(self, ANSWER, 'full', NAME, offline_name='not his')
+        facts, output, _ = start.finish()
+        self.check_command(start, facts, output, ARGUMENTS)
 
     def test_a_command_that_cannot_run_is_no_success(self):
         start = Start(self, ANSWER, 'none', NAME)
@@ -360,7 +370,7 @@ class SupervisorTest(base.Base):
     def test_the_scripts_line_reaches_the_log_and_nothing_else_of_prisms_output_does(self):
         sup = self.supervisor(environ=self.environ)
         sup.start()
-        line = 'aresos-prism-start: no internet, starting offline (after 10.00 s)'
+        line = 'aresos-prism-start: no internet, starting offline'
         with self.logs() as logs:
             sup.on_prism_output(f'{line}\nPrism says something\n'.encode())
             sup.on_prism_output(b'Prism: aresos-prism-start: not a line of its own\n\xff\xfe\n')
@@ -386,7 +396,7 @@ class StopDuringTheWaitTest(guardian.SessionBase):
 
     def test_a_stop_is_told_that_nothing_runs_and_the_game_starts_after_the_wait(self):
         # A known defect, older than the wait: a stop does not end a Prism that has not handed the game over. The wait
-        # only makes the time longer in which he can meet it (up to 10 s). Package 372 fixes it and changes this test.
+        # only makes the time longer in which he can meet it (up to 10 s). A known limit until package 7.
         sup, launch = self.waiting()
         (reply,) = self.stop(sup)
         self.assertEqual((reply['ok'], reply['save'], reply['close'], reply['message']),

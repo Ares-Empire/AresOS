@@ -11,7 +11,8 @@ Builder: an Opus agent, 2026-12-02. Line numbers are of this branch at `bf56d4b5
     cannot outlive the limit, and nothing is left behind.
   - SIGTERM ends that group and then the script by the same signal, so the supervisor sees -15, as from Prism.
   - It asks with `LC_ALL=C`, because nmcli translates its answers.
-  - The time comes from `/proc/uptime`: the wall clock can jump at power-on.
+  - It measures no time (dropped after the review): the journal's own times show the wait, and a failed sum would have
+    ended the script before the `exec`.
 - **`os/config/usr/libexec/aresos-desktop`:**
   - `prism_command` (:1117) puts the script in front of Prism for a start with a world. A setup start is unchanged.
   - `offline_name` (:1128) reads `LastOfflinePlayerName` from Prism's settings file with `parse_ini`, at each start.
@@ -32,13 +33,13 @@ Builder: an Opus agent, 2026-12-02. Line numbers are of this branch at `bf56d4b5
 code path signals `launch.prism`. So the script is treated exactly as a loading Prism is today, which I also compared
 side by side in the real loop (script waiting, and a Prism stand-in that idles).
 - **`stop`:** the launch is not accepted and the lock is free, so the answer is "Nothing to stop" (`request_stop`, :3743,
-  :3782), the `quit` window shows (:4140), and the game starts after the wait. This is the known older defect that B372
-  fixes. The wait changes nothing but the length of that window (up to 10 s longer, a known limit).
+  :3782), the `quit` window shows (:4140), and the game starts after the wait. This is an older defect,
+  left for package 7. The wait changes nothing but the length of that window (up to 10 s longer, a known limit).
 - **`restart`:** "already starting", no second start (`start_again`, :4011). **`retry`:** a second start beside the first
   (`retry`, :3124), as today; the second Prism hands its `--launch` to the first. With the wait, both can become Prism
   within a quarter second of each other instead of seconds apart. I expect Prism's own lock to handle that; not tested.
 - **`logout`:** no game is admitted any more (:2466). labwc ends, the supervisor exits, and the script's line then has no
-  reader: SIGPIPE ends it before the `exec`. So it can stay up to the rest of its 10 s, but no Prism starts, also not in a
+  reader: SIGPIPE, or the failed write where that signal is ignored, ends it before the `exec`. So it can stay up to the rest of its 10 s, but no Prism starts, also not in a
   next session. systemd-run leaves SIGPIPE alone (read in its source).
 - **Shutdown:** no game is admitted, and the user manager's SIGTERM ends the script at once with everything it started.
 
@@ -84,7 +85,7 @@ Before the change, at the brief's commit, the first five passed too.
 | `test_everyday_account` | 37 OK |
 | `test_checkout_sources` | 10 OK |
 | `test_guardian_vm` | 21 OK (20 before) |
-| `test_aresos_prism_start` (new) | 16 OK, in 12 s |
+| `test_aresos_prism_start` (new) | 17 OK, in 13 s |
 | `test_aresos_guardian` | 110 OK |
 | `test_aresos_cover`, `test_aresos_shell_guardian`, `test_r29_image`, `test_release28`, `test_release29`, `test_shell_assertions`, `test_control_image`, `test_control_vm` | 12, 30, 10, 94, 46, 10, 49, 110 OK |
 
@@ -125,8 +126,8 @@ More, by the test that caught them:
 ## Known limits
 
 - The three the brief accepts (Microsoft does not answer; no saved name yet; up to 10 s later without any internet).
-- **A `stop` during the wait** is told "Nothing to stop" and the game then starts: B372's defect, its window up to 10 s
-  longer. Pinned by `test_a_stop_is_told_that_nothing_runs_and_the_game_starts_after_the_wait`, which B372 will change.
+- **A `stop` during the wait** is told "Nothing to stop" and the game then starts: today's defect, its window up to 10 s
+  longer. Pinned by `test_a_stop_is_told_that_nothing_runs_and_the_game_starts_after_the_wait`.
 - **Prism fails with exit code 1 right after a wait** of more than 3 s: no longer an "early" failure. The window then says
   after 10 s that Prism ended before the game started, without Prism's last output. Every other code is reported at once,
   as before. A fix needs the supervisor to know when the wait ended, which is the state the brief rules out.
@@ -140,6 +141,35 @@ More, by the test that caught them:
   `check_build=build` with its VM passes are the lead's).
 - Prism itself with `--offline <name>`: the rule rests on the brief's reading of its source.
 - On the laptop: the time from power-on to the world, and that the question is gone, on the release that carries this.
+
+## After the first review
+
+The review of `bcee4372` (Codex, `gpt-6.2-sol`, high: `REVIEW-1.md`, NOT SAFE) and the OS lead's read of the same commit. The
+lead (Claude Opus) made the changes; a fresh Codex check covers them.
+
+**Fixed**, each with a test that fails without it (three mutations, three caught):
+- The processes of the wait inherited the name (finding 1). The script now takes it out of the environment before it
+  starts anything.
+- With SIGPIPE ignored, the script went on after its supervisor had ended (the OS lead, and part of finding 3). A failed
+  write now ends it too.
+- The time in the script's line could end the script before the `exec` (finding 8). It is gone.
+
+**Not changed, and why:**
+- **A `stop` during the wait** (finding 2). It is today's defect, and this package makes its window shorter, not longer, in
+  the case it was seen in: without the internet, Prism's question stands until he clicks it (92 s on 2026-12-02), and a
+  `stop` in that time is answered the same way. With the script it is at most 10 s plus Prism's own start. Gate 2's council
+  (2026-12-02) leaves it a known limit until package 7: the request that starts the game carries no launch ID, so refusing
+  it could hit his own click in Prism and let the cancelled start through.
+- **The moment between the script's line and the `exec`** (the rest of finding 3). A supervisor that ends exactly there
+  leaves a Prism that has just started, as a supervisor that ends a moment later does today. Its game is refused without a
+  supervisor, and the lock allows one game.
+- **Prism's last lines in a failure's message** (finding 4). A search of Prism's launch code (`LaunchController`, `Application`) finds no line that prints the offline
+  name, and the message goes to his own window and journal as before.
+- Findings 5, 6 and 7 are the known limits above.
+
+**One more known limit** (the OS lead): where NetworkManager never says `full` although the internet works, for example
+behind a filter that blocks its test address, every start waits 10 s and then starts offline. On this laptop it says
+`full`.
 
 ## Judgment calls, plan gaps
 
