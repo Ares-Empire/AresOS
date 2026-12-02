@@ -111,7 +111,9 @@ The ten frozen keys in `os/tests/test_aresos_guardian.py:33-48` describe R28. R2
      its open stop. Today `account_for_start()` waits when there are no facts and the lock is not free (`:2008-2022`).
    - Finish the open stop for that launch, or the stale stop if no launch remains. Accounting can already have
      found it (`:2641-2644`). A confirmed style waits for proof of exit and a free lock. Write it durably, update
-     the supervisor's copy of the style, then close the record. A second pass must get the same answer.
+     the supervisor's copy of the style, then close the record. A second pass must get the same answer. So keep the
+   JVM's PID and start ticks in the runtime file until that record closes, or write the proven exit into the record.
+   Today the accounting clears both before the lock is free (`:2635`, `:4175`).
    - Apply the guard's record against the settled save. Keep it if its latch could not be saved (`:3253-3272`).
    - Match any late facts to their launch and login. Correct the accounting once (`:2024-2037`, `:2561-2575`).
    - Remove this login's logout block. For a shutdown check the open stop and the block together. Positive evidence
@@ -122,6 +124,8 @@ The ten frozen keys in `os/tests/test_aresos_guardian.py:33-48` describe R28. R2
      latch and any accounting still to do. Cleanup uses the settled style, including a style just replayed.
 6. **Show the result.** An adopted game, an open stop still being finished, or a hand-off still waiting takes
    precedence. Otherwise use `rest()`. Every ending, including a late explanation, returns through this rule.
+   A styled stop whose game is gone but whose style is not yet written shows *quit*, with the home and the search, and
+   both doors stay shut. It is not STOPPING, which would hide both (`:2120`, `:2712-2713`).
 
 | # | First fact that holds in `rest()` | State |
 |---|---|---|
@@ -182,7 +186,7 @@ evidence of teardown unless the row says otherwise.
 | 8 | Ending a stop, before or after its accounting | Open or closed record, `closed` already on disk | Settle once. A confirmed stop gives rule 5, an unconfirmed end rule 3. A restart is owed only after its new start was accepted. | Can begin in the gap between `:4155` and `:4112` (defect 2). |
 | 9 | Explaining a late exit after a newer stop | Unresolved end plus this login's `closed` | Match and account the quit or crash. Rule 5 once its latch lifts, even for an earlier login's exit. Never rearm a start over the newer stop. | Can restart or call `new_session()` (`:2573-2575`, `:2690-2708`). |
 | 10 | Logging out after closing the game, before asking labwc | Logout block, closed choice | Remove block. Rule 5. Home, search and *quit* return. He can ask to log out again. | STOPPING for good (defect 1). |
-| 11 | Logging out with nothing running | `closed` written before block, even from a due restart or a wait | Remove any block. Rule 3, rule 4 or rule 5. Never revive the cancelled wait. | Publishes block first (`:3744-3756`). |
+| 11 | Logging out with nothing running | `closed` written before block, even from a due restart or a wait | Remove this login's logout block. Judge a shutdown's block as in rule 1. Rule 3, rule 4 or rule 5. Never revive the cancelled wait. | Publishes block first (`:3744-3756`). |
 | 12 | Logging out after asking labwc | Labwc signalled but still alive | Remove block. Rule 5 until labwc exits, then teardown. | Waits for exit (`:3962-3974`, `:4938-4943`). |
 | 13 | Closing a saved game for Picture | Open styled stop, Java gone or watch failed | Prove exit and lock release, write Picture, close. Rule 2. While either proof is missing the style stays pending. | A failed watch can fall into accounting (`:1986-1988`, `:1992-2006`). |
 | 14 | Between the style write and record close | Picture and its open, confirmed stop | Finish the same pick durably, close once. Rule 2. | New. |
@@ -244,7 +248,11 @@ exception while Prism loads on an image without the switch.
   original deadline. A confirmed stop still writes Picture, even if the next supervisor finishes it at boot.
 - **The close overruns.** At 60 s stop waiting for the caller. Never kill Java. Keep the open, confirmed pick.
   Say "Your home changes when Minecraft has closed." Finish steps 3 to 5 when exit and lock release are known,
-  even without a stop caller. A second `stop` keeps the style and any save already confirmed for this close.
+  even without a stop caller.
+- **A request after SIGTERM was recorded.** While that record is open, every later request (`stop`, `restart`, `logout`,
+  a shutdown) continues it. It keeps the record's style, its confirmed save and `closed`. It asks for no new save,
+  may signal Java again, and is never called off. A `restart` then only finishes the stop, and its answer says so.
+  Today such a request replaces the open record (`:3760-3763`) and would lose his pick and the confirmed save.
 - **A restart overruns, or a plain stop joins it.** Keep `closed` and drop the promised launch before answering
   "not started again". Only the successful, uninterrupted restart may accept its new start and remove `closed`.
   Clearing the stuck window while Java still runs changes neither the stop nor its answer.
@@ -252,7 +260,11 @@ exception while Prism loads on an image without the switch.
   rename the old style stands. After rename a new style may be visible even if the folder fsync failed. Keep the
   open styled stop until the write is durable. A failed record close can be replayed. Keep both start doors shut
   while that pick is unfinished. Leave home and search available. Once the game lock is free and exit is proven,
-  repeating the same pick can finish the failed write. Only an explicit pick may replace unreadable settings.
+  repeating the same pick can finish the failed write.
+- **The settings file cannot be read** when a replay wants to write the style. Unreadable means the whole file
+  (`aresos-settings:45-59`); one ignored entry does not count. The replay leaves the file alone, closes the stop
+  without its style, logs it and leaves *quit*. The next login follows Minecraft (known limit 1). Only an explicit pick
+  may replace such a file.
 
 **Off after power loss.** Read these pairs as (settings, stop in `desktop.json`). With working storage, a power
 cut before the folder fsync can leave the old or new file, or no entry for a first write. Treat missing settings
@@ -274,7 +286,7 @@ reports the wait without sampling.
 | Step | A supervisor replaced here finds |
 |---|---|
 | 1. Write this login's `waits` durably. Retire the window and deadline this request supersedes. If staging fails, report it before changing the style. | With Picture still on disk, rule 2. With Minecraft already chosen (for example after *quit*), rule 5 waits. A latch takes precedence. |
-| 2. Write `home = minecraft`, fsync file and folder, update the style in memory. Skip the write if the choice was already durable. | Rule 5 waits for this supervisor's first fresh sample. With a latch, rule 3 shows its window. Turning on never calls the latch reset. |
+| 2. Write `home = minecraft`, fsync file and folder, update the style in memory. Skip the write if a readable settings file already names `minecraft`. | Rule 5 waits for this supervisor's first fresh sample. With a latch, rule 3 shows its window. Turning on never calls the latch reset. |
 | 3. With no latch, test admission now, or take his explicit "Start anyway". If admitted, consume the request on disk before entering door 1. | Before consumption, still waiting. After it, rule 7 owes the accepted start, or the new game or its hand-off is adopted. Door 1's checks still apply. |
 | 4. No fresh, clear sample and no override | OFF (`waits`). Tell him "Memory is nearly full. The world starts when there is room." Package 7 adds the toast. |
 
@@ -312,7 +324,7 @@ For an accepted wrapper still in hand-off, settle that first (section 5, row 3).
 | Login, or nothing kept (`:1964`) | Rule 2 | Rule 5 while this login's choice holds | Nothing. |
 | Crash timer or kept deadline (`:1899-1903`, `:3002-3003`, `:3052-3054`) | Dropped | Choice outranks it. Never arm it here. | Nothing. |
 | `world on`, or the waiting sampler | Only his request takes section 6's on path | His new request, or one admission for the existing wait | Starting, waiting, already running or the fault. |
-| `retry` (`:3096-3135`), `restart` (`:3983-3996`) | Refuse before any reset or stop | His explicit start. In `waits`, retry acts as "Start anyway". Check shutdown evidence on retry. | In Picture, name the style and tell him to pick the Minecraft world. |
+| `retry` (`:3096-3135`), `restart` (`:3983-3996`) | Refuse before any reset or stop | His explicit start. In `waits`, both act as "Start anyway". Check shutdown evidence on retry. | In Picture, name the style and tell him to pick the Minecraft world. |
 | Stop's own timed step ending a restart (`:3030`, `:4105-4107`) | Door 1 refuses | Only a successful restart still due to him can consume `closed` and start. A joined, overrun or interrupted restart cannot. | Both callers hear if the restart was dropped. |
 | `stop`, `logout`, shutdown (`:3715-3722`) | The no-game stop rule still applies | Replace the wait with `closed` before answering or blocking. | Say when a waiting start was cancelled. |
 | A wrapper from Prism's own button or an earlier launch (`:2435-2475`) | Door 2 refuses | Door 2 refuses while OFF. On a switchless image a click accepted after *quit* consumes `closed`. | The wrapper names the style. In *quit* or `waits` tell him to start the world from home. |
@@ -424,8 +436,9 @@ Then drive a successor on each copy until the answer can be judged, including a 
   `world on --anyway` and `world on` under a latch. Start operations with a running game, while Prism loads and
   with a restart due. For a quit or crash, let the pending launch reach Java and cover its end there too.
 - Join a shutdown to **each** kind of stop, including logout, restart and a stop carrying Picture. Join a plain
-  stop to a restart. Repeat a styled stop after its overrun. Compare **each caller's answer** with the final
-  style, game, choice and restart count, even when the answer came a minute before Java ended.
+  stop to a restart. Repeat a styled stop after its overrun, and send a `restart`, a `logout` and a shutdown into
+  it. Compare **each caller's answer** with the final style, game, choice and restart count, even when the answer came
+  a minute before Java ended.
 - Copy both folders, the settings file and the fake's live processes and lock at each write, rename, fsync,
   unlink and runner call. Also copy on Java's own exit, its wrapper's exit record, release of the lock, and
   **at rest after the answer**. Kill the successor at its own cuts as well.
@@ -461,8 +474,9 @@ after Java exits and before labwc is signalled (T645). Verify that search works 
 
 ## 12. Build steps
 
-G2 is L. Estimate each piece separately. Keep the supervisor suite passing at each step. The first step records
-the failing cases as a baseline. Each fix must make the corresponding case pass its intended rule.
+G2 is L. Estimate each piece separately. Keep the supervisor suite passing at each step. A test that pins a behaviour
+this note removes changes in the same commit, and the report names it (the council's prototype met four). The first
+step records the failing cases as a baseline. Each fix must make the corresponding case pass its intended rule.
 
 | Step | What | Size | Seen on a published image |
 |---|---|---|---|
