@@ -50,7 +50,8 @@
     "331 rehearsal fix decodes login dependencies and tolerates transient Chrome first-use replies.",
     "331 rehearsal fix opens the Terminal through the hub's launch path and checks session identity.",
     "331 rehearsal fix waits for SETUP and a listening app helper, watches a late foot from its first appearance, and requires the Chrome start tab in C6.",
-    "331 rehearsal fix reads the R29 tools receipt against the reader's own record listing, as R28's walk does."
+    "331 rehearsal fix reads the R29 tools receipt against the reader's own record listing, as R28's walk does.",
+    "331 ledger: the reviewed release-29 limit 3 -> 6 (the owner's T703: up to two more real rehearsals; rehearsal 4's dispatch was refused at authorize). The caps file allows 5."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -99,7 +100,7 @@
       "path": "os/ci/registry_auth.py"
     },
     {
-      "sha256": "4db9d2c2d34dbe8e3155a6bb228d2e42b5beb8db6d41d329d8dc0be8708648d6",
+      "sha256": "148659d1e51f12d23985854014f45afc5ba4fadcea052a4f3c8e8167da7e7679",
       "path": "os/ci/rehearsal-packages.json"
     },
     {

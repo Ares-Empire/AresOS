@@ -217,7 +217,7 @@
     "initial_dispatch_limits": {
       "dry-run-29": 3,
       "publish-29": 2,
-      "release-29": 3
+      "release-29": 6
     },
     "reservations": {
       "dry-run-29": 180,

@@ -2706,3 +2706,21 @@ caps) is the owner's decision; nothing was dispatched and no cap or ledger chang
 - **Caps for rehearsal 4 only:** `release-29` 3 → 4, `checks` 16 → 17, `release-29-baseline` 12 → 13,
   `minute_cap` 4595 → 5220. Rehearsal 5 stays in reserve for a further harness fix, with its own caps commit.
   Publish caps stay 0.
+
+## Lead: rehearsal 4's refused dispatch and the ledger limit (2026-12-02)
+
+- **Rehearsal 4's dispatch** (46800521633, `f6af78e8`) never walked. Its authorize step refused after 2 min:
+  "STOP: reviewed release-29 limit exceeded". Package 331 has two limits, the caps file and the ledger's
+  `initial_dispatch_limits` (os/ci/rehearsal-packages.json), and the lead's caps commits raised only the first. The
+  refused dispatch still counts. Checks 17 (46780143319) and baseline 13 (46787737186) passed on `f6af78e8`, but the
+  ledger is a bound baseline input, so they rerun.
+- **Change:** the ledger's `release-29` limit 3 → 6. That is the brief's three, plus the owner's T703 "up to two
+  more" real rehearsals (mac-capacity confirmed a refused dispatch isn't one), plus the refused dispatch.
+  `test_release29_workflow`'s pin moves with it. The caps file allows 5 (this run only): `release-29` 4 → 5,
+  `checks` 17 → 18, `release-29-baseline` 13 → 14, `minute_cap` 5220 → 5845. A further rehearsal after this needs
+  only a caps commit. Publish caps stay 0.
+- **No review:** a mechanical limit change the owner's answer authorizes. `test_rehearsal_budget`,
+  `test_release29_workflow`, `test_checkout_sources`, `test_ways_back_probe` and `test_release29_rehearsal` pass
+  after `rebind.py pending` and `walk-host.py`.
+- **Lesson:** raising a qualifying allowance on package 331 means raising both the caps file and the ledger's
+  `initial_dispatch_limits`.
