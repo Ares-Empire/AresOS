@@ -94,7 +94,83 @@ number of tests as before. `os/config/` is unchanged. The table's entries cover 
 
 **Model:** Codex `gpt-6.2-sol`, `xhigh`: a large, exact test job against a written rule.
 
-## 372b: the rule
+### 372a, second run: the four open cases
 
-Its own section is written when 372a's table is there. It builds the note's sections 3 to 5 and the parts of 6, 7 and 8
-that concern today's operations (step 2 in section 12). Defect 3 stays a known limit until package 7.
+The first run (`e98a9a04`) left four groups out of the table, because it found no expected ending. The lead's answers,
+from the note. Put each group into `expected()` and the table, and take `open_for_lead()` out.
+
+1. **Death inside the wrapper's hand-off** (rows 2, 3 and 7). What the live run knows decides: the moment the supervisor wrote
+   the accepted launch into the runtime file.
+   - Before that write the launch was never accepted: nothing is counted, and a start is owed if it still was.
+   - After it, with no answer to the wrapper: the wrapper refuses and writes no record. That is an end without an
+     explanation, as today: it latches `killed`, once.
+   - The PID was reported and the answer lost: the wrapper stops its Java and writes why. One failed start, counted once, then
+     the rule (a deadline, or `crashes` at the third).
+   - With this login's `closed` on disk the choice decides instead of the owed start (rule 5). A latch comes first.
+2. **Systemd says `stopping`, Java lives, and no SIGTERM was sent.** Adopting comes before `rest()` (section 5, steps 3 to 6).
+   - No open stop: the game is adopted and runs on, IN_WORLD, until the session's end reaches the supervisor. Then the sweep sends
+     what the real system sends, the guard's `stop --reason shutdown` with its save answer: Java closes, and the rest
+     is STOPPING (`session`), no start, no latch.
+   - An open shutdown without the recorded SIGTERM: it goes on as a shutdown and asks for the save. Same ending.
+   - An open stop, restart or logout without it: called off (row 5), then as with no open stop.
+   - SIGTERM recorded and not delivered: STOPPING with Java alive until the teardown ends it. The reason is not judged
+     here; no window, no start, no second signal from the supervisor.
+3. **A shutdown's open record before its save answer, systemd says no or nothing** (row 17). It goes on as a **plain stop**: the
+   game is asked for the save again. Answered: Java closes, *quit*, and no block. Refused or silent to its save deadline: called
+   off, the game runs on, its choice goes with the record, no block. Judge both.
+4. **A reboot that finds only the wrapper's exit file** (section 4, `desktop-exit.json`). The launch was known only to the runtime
+   file, so nothing can be matched to it: the file is ignored, no count, no latch, and the new login starts as usual.
+   This also holds for his quit.
+
+Where today's code ends elsewhere, it is a new row of the table with the fitting rule. Three more checks belong to this run:
+- **`retry`** after a shutdown that a replacement could not confirm: with `stopping` it starts nothing, with a clear no it starts
+  the world once, with no answer the home stays usable, the world closed, and he is told why.
+- **`retry`** on `stuck` while the Java that had its SIGTERM still runs: only the window goes; after Java's exit the rest is *quit*.
+- **His own click in Prism** after *quit* (switchless image): accepted, and a crash of that game restarts it, also after a
+  replacement in the wait.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. Same rules and the same acceptance as 372a.
+
+## 372b: his choice, the login on every record, and one rule for every ending
+
+**What.** Step 2 of the note's section 12, in `os/config/usr/libexec/aresos-desktop`. It closes the note's defects 1, 2 and 4 on
+the image the owner gets. Nothing he can see is added. In normal use he notices one thing: if he quits the world, logs out and signs
+in again within about 10 s, the world starts.
+
+**Build,** from the note:
+- Section 4: the login key (taken once, compared whole), `login` on the launch, the stop, the unresolved end, the kept window and the
+  restart deadline, and `choice`, with today's values only: `closed`. Schema 1 stays. Old records are read as section 4 says.
+- Section 5: the event table, the settling order in `start()`, `rest()` without its style and `waits` rows (leave their place in
+  the order clear to see), and rows 1 to 30 as far as they concern today's operations. Every ending goes through `rest()`: the
+  start, the stop's completion, the stale stop, the launch's accounting and the late report. Remove the separate decisions
+  it replaces; don't leave both.
+- Section 5's evidence rule for a block and for an adopted shutdown, and the check on `retry`.
+- Section 6: "A request after SIGTERM was recorded", "A restart overruns, or a plain stop or a logout joins it", and the no-game stop that
+  writes `closed` before it answers or blocks. All without a style.
+- Section 7: the rows of today's routes, in their switchless form.
+
+**Leave out:** the setting, the style, OFF as a state, `world`, `waits`, `admit()`, the image switch, and the pins behind the doors.
+Defect 3 stays (known limit 6): don't refuse an arbitrary next wrapper.
+
+**The sweep is the judge.** At the end its table holds only defect 3's rows and what the note's section 13 lists, each with its number
+beside it. The builder doesn't change `expected()`, the cases or the machinery to get there. If he is sure that an expected ending
+contradicts the note, he changes nothing in it, writes the case with the note's sentence into `PROGRESS.md`, and goes on; the
+lead decides. Deleting resolved rows and renewing the fingerprints of the rows that stay is his job.
+
+**Tests.**
+- `test_aresos_guardian` and `test_aresos_desktop` stay green. A test that pins a behaviour this step removes changes in the same commit,
+  and the report names each with the note's sentence (the prototype met four).
+- New tests in the style of those modules, for what the sweep doesn't judge: the records' form (login key, null labwc, a record without a
+  key, an unknown `choice`), one durable write for the open stop with its `closed`, release 29 reading these files and back,
+  each answer's words, and a failed write at every new place (log, go on, say what could not be kept).
+- At least ten mutations of the new lines, each with the test that catches it.
+
+**Also:** `python3 reviews/27-first-update-release/rebind.py pending "<what changed>"` in the commit that ends the step, and
+`reviews/372-off-holds/PROGRESS.md`: what was built per section of the note, what today's code did differently than the note says, the numbers.
+
+**Review (the lead):** full, because a miss is a black session or a world he can't keep closed. Finders from both families on the
+diff, refuters for what blocks, then `linux-aresos`'s read of `os/config`, `checks_only` and `check_build=build` with the guardian's
+two VM proofs (save, timeout) on the final head. It rides R30 only if it is SAFE by its cut; else R31, and T645 stays a known limit.
+
+**Model:** Claude Opus, fresh, `--effort` as the session's. Not Fable: the rule is settled and the sweep shows a wrong build at
+once. If two fix rounds each find the next case one level deeper, the lead stops and looks at the design again.
