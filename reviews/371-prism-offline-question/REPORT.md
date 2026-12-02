@@ -1,7 +1,6 @@
 # 371: the home starts without Prism's offline question
 
-Builder: an Opus agent, 2026-12-02. This is the full report (a Claude builder cannot create `REPORT.md`). Line numbers are
-of this branch.
+Builder: an Opus agent, 2026-12-02. Line numbers are of this branch at `bf56d4b5`.
 
 ## Done
 
