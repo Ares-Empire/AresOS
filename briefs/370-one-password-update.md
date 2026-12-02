@@ -1,6 +1,6 @@
 # B370: one password per update
 
-Design, revision 2, 2026-12-02, by a Claude agent on Opus 5.5. Revision 1 is commit `532efbcc`, on main `c9d9a57f`. This revision follows the council's verdict of the same day, READY WITH THESE FIXES ([verdict](../reviews/councils/2026-12-02-one-password-update/VERDICT.md), F1 to F11). Made by reading code, git and the laptop's own logs as `ares`. No owner tool, `sudo`, ostree, bootc, rpm-ostree or efibootmgr command ran, and no window opened.
+Design, revision 3, 2026-12-02. Revision 2 by a Claude agent on Opus 5.5; revision 3 by the lead after a Codex confirm check of `b4ba5c96`: one truth for a change's record (section 2), and smaller corrections. Revision 1 is commit `532efbcc`, on main `c9d9a57f`. This revision follows the council's verdict of the same day, READY WITH THESE FIXES ([verdict](../reviews/councils/2026-12-02-one-password-update/VERDICT.md), F1 to F11). Made by reading code, git and the laptop's own logs as `ares`. No owner tool, `sudo`, ostree, bootc, rpm-ostree or efibootmgr command ran, and no window opened.
 
 `owner.py` means `os/owner-tools/owner.py` on main (tools version 7). A bare `:1280` is a line in it. `43:` means the branch `origin/pkg/43-aresos-command`. "The line" is the new generated line `update-routine` (section 1). "A change" is one `update`, `previous`, `forward`, `rollback` or `keep-stock`. Its journal is `/var/lib/ares/records/outcome-pending.json` (`OUTCOME`, `:78`).
 
@@ -66,6 +66,8 @@ $t update
 
 ## 2. The record of a change (D5, F1)
 
+**One truth.** The private journal decides everything. How a change ended is written into it before it is filed, in one atomic save, so a cut never changes how it ended. `outcome.json` is a copy for reading that the tools renew by themselves. No word ever decides by it.
+
 **What is wrong today.** When a change is closed, `archive()` (`:1280-1285`) writes a private copy and deletes the journal. After that nothing shows the result again, and `ares` can never read it. In `title()` the journal is even closed before the refreshed title is saved (`:1551`, `:1560`).
 
 **Two files, one writer each,** in `/var/lib/aresos-change/` (`root:root`, 0755). `/var/lib` is `root:root` 0755, so `ares` can read them but neither change, replace nor rename them. `/var/lib/ares` is 0700 and stays as it is.
@@ -85,40 +87,44 @@ $t update
 | `not-applied` | the list is as before the change. For `update` this is only found after a restart, because its own boot returns earlier (`:1317-1326`) | `outcome()` `:1328` |
 | `stopped-not-applied` | the update stopped cleanly in its own boot | `stop_update()` `:1906` |
 | `refused-before-change` | a reorder's own checks refused | `start_next()` `:1664` |
-| `retried`, `applied-not-restarted`, `in-place-not-started` | a new change took its place | `intend()` `:1350`, names in `ARCHIVES` `:1343` |
+| `applied-not-restarted`, `in-place-not-started` | a new change took its place | `intend()` `:1350`, names in `ARCHIVES` `:1343` |
 
 - **These five calls of `archive()` are every place where a journal is closed.** `outcome()` is reached by every word that reads the list: `title` `:1532`, `reboot` `:1976`, `check` `:1989`, `switch` `:1752`, `survey()` `:1605`, `survey_installed()` `:1598`, and the tools install through `system_ready(resolve=True)` (`:2626`, `:2714`). So the change sits in `archive()` and `intend()`, and no caller can forget it.
 - **The tools install before publication writes nothing.** It already replaces `archive` with a no-op (`:2624`), so `outcome.json` stays untouched while the old tools could still come back.
 - **The writer** is `save()` (`:1398`): temporary file, fsync, rename, folder sync. It gains a mode (0600 stays the default), and a new `publish()` uses it on the public folder the way `refusal_record()` uses it on another one (`:2880`). `publish()` makes the folder if it is missing and refuses one that is a link, not root's or writable by others. `main()` sets umask 077 (`:2887`), so both modes are set explicitly. The folder is a module constant like `LOCK`, and tests replace it where they replace `HOME`.
-- **The id** is a new field `change` in the journal, a random `uuid4` hex written by `intend()`. A new intent always gets a new id, also after `retried`. The journal's schema stays `change1`, because `journalled()` (`:766`) ignores extra fields.
-- **A journal of tools version 7 (or 2) has no id.** `archive()` then uses `old-` and the first 32 characters of the SHA-256 of the stored journal (canonical JSON, without `finish`). Closing the same journal twice after a cut gives the same id. Version 7 never wrote `outcome.json`, so such a change first shows there when it is closed.
+- **The id** is a new field `change` in the journal, a random `uuid4` hex written by `intend()`. A new change gets a new id. Continuing an interrupted staging in the same boot (`retry`) is the same change: `intend()` writes the fresh intent over the old one in one save and keeps the id and the `again` field. It archives nothing, and `retried` goes. The journal's schema stays `change1`, because `journalled()` (`:766`) ignores extra fields.
+- **A journal of tools version 7 (or 2) has no id.** `archive()` then uses `old-` and the first 32 characters of the SHA-256 of the stored journal (canonical JSON, without `finish`). It is stored with the first save that closes the change, so it stays the same after a cut. Version 7 never wrote `outcome.json`, so such a change first shows there when it is closed.
 - **Every `check`, `title` and `records` can say it again.** With no journal open they print one line from `outcome.json`, if it is root's: `Last change: update to …: confirmed, written 2026-12-10 19:04 UTC`. The card "Failed or bad update" needs that confirmation, and today a second check cannot show it (`docs/EMERGENCY.md`, "was not applied shows only once"). With a journal open that line is left out.
 - **Exports need no change (F7).** `private_records()` copies only `/var/lib/ares` (`media.py:72-82`). The new files lie outside it, so an already used stick sees no changed file.
 
 **Order of writes, and what a power cut leaves.**
-- Begin, in `intend()`: B1 the old change is closed (C1 to C3). B2 the new journal with its id. B3 `outcome.json` says `open`. Only then does anything get staged or reordered.
-- Close: C0 (only `title()`) the refreshed title. C1 the private archive `<time>-outcome-<status>.json`. C2 `outcome.json`. C3 the journal is deleted. Then the one-shot: H1 `health.json`.
+- **Begin,** in `intend()`: B1 an older open change is closed (K1, K2). B2 the new journal with its id, one save. Then the copy is renewed. Only then does anything get staged or reordered.
+- **Close:** K0 (only `title()`) the refreshed title. K1 the journal is saved once more with a field `closed`: the final status, boot, time and `finish`. K2 the journal file is renamed to its archive `<time>-outcome-<status>.json` and the folder is synced. Then the copy is renewed. Today's copy-then-delete goes.
+- **The first thing every word does with a journal,** in `outcome()` before any other rule: if it carries `closed`, do K2 and go on as without a journal. The status is kept as it was written.
+- **The copy:** `publish()` builds `outcome.json` from the open journal (`open`), else from the newest archived change, and writes it only if it differs. It runs after B2, after K2 and at the end of every word that reads the list. If it cannot be written (a full disk), the word says so in a note and STOPs after its own work; nothing in the journal depends on it.
 
 | Cut between | What is there | What the next command does |
 |---|---|---|
-| B1 and B2 | no journal; the old outcome; nothing changed | `update` starts normally |
-| B2 and B3 | journal with the new id; `outcome.json` shows the older change; nothing staged | after the restart any word closes it as `not-applied` and publishes the new id |
-| B3 and the finished record | journal (intent) and `open` | as today: the deployment list decides (`:1287`). Staged and finished at shutdown: `completion()` (`:1362`) makes the record. Otherwise `not-applied` after the restart |
-| C0 and C1 | fresh title; journal; `open` | closes normally; the one-shot is due |
-| C1 and C2 | archive; journal; `open` | closes again. A second archive with the same id is harmless |
-| C2 and C3 | archive; the new status; journal | closes again and rewrites time and boot. If a cleanly stopped update is cut here, the next start calls it `not-applied`, and Help decides |
-| C3 and H1 | closed, no health for this id | the one-shot is due at the next start (section 5) |
+| B1 and B2 | no journal; nothing changed | `update` starts normally |
+| B2 and the copy | journal; the copy shows the older change; nothing staged | after the restart any word closes it as `not-applied` and renews the copy |
+| B2 and the finished record | journal (intent) | as today: the deployment list decides (`:1287`). Staged and finished at shutdown: `completion()` (`:1362`) makes the record. Otherwise `not-applied` after the restart |
+| K0 and K1 | fresh title; open journal | closes normally; the one-shot is due |
+| K1 and K2 | journal with `closed` | files it under the written status, also a clean stop or a refusal |
+| K2 and the copy | archive; the copy still says `open` | renews the copy. The one-shot is due, because the copy says `open` |
+| the copy and the health result | closed, no health for this id | the one-shot is due at the next start (section 5) |
 
-If a write of C1 or C2 fails (a full disk), the word STOPs and the journal stays open. When `intend()` closes a confirmed change because a new word begins, there is no C0: the new word's own last step saves the title.
+**A copy that is out of date can't give a false "confirmed".** The reader asks for one release: the announced digest must be in the copy and in `health.json`, and it must be the one that runs. An older change names another release, and after a failed repeat the old release runs.
+
+When `intend()` closes a confirmed change because a new word begins, there is no K0: the new word's own last step saves the title. If that word stops first, the saved title is stale, and `reboot` already refuses a stale title (`:1977`).
 
 ## 3. A failed update is not repeated by itself (D6, F2)
 
 **The rule.** `docs/EMERGENCY.md`, "Failed or bad update", says Help decides each repeat. `update` enforces it under the lock, after `may_stage()` (`:1803`) and before the login and the signature check:
 1. Read every `*-outcome-*.json` in the records. Keep the changes with word `update` and this release's digest.
-2. A change among them that was closed as `not-applied` is **unanswered** unless a later change names its id in the field `again`. The open journal counts too.
-3. Any unanswered one: `STOP: The last update to … was not applied after a restart. Help decides a repeat; nothing was changed`. A record that cannot be read is also a STOP.
+2. A change among them that was closed as `not-applied` is **unanswered** unless a later change names its id in the field `again`. The open journal counts too, and keeps its `again` field when a staging is continued in the same boot.
+3. Any unanswered one: `STOP: The last update to … was not applied after a restart. Help decides a repeat; nothing was changed`. An archived record that cannot be read is also a STOP that names the file.
 
-`update again` collects the unanswered ids, writes them into its own journal as `again: [...]` and continues. It waives only this refusal. If that attempt is not applied either, its own id is unanswered, so each yes of Help allows one attempt.
+`update again` collects the unanswered ids, writes them into its own journal as `again: [...]` and continues. It also names any unreadable archive there, after Help has looked at it, and then passes it. It waives only this refusal. If that attempt is not applied either, its own id is unanswered, so each yes of Help allows one attempt.
 - `previous` or `forward` in between clears nothing, because the archives stay. A clean stop, for example a network failure, is `stopped-not-applied` and needs no Help, as the tools say today (`:1917`).
 - The records decide by id, not by the newest file name. The names carry the clock, which two systems set on this laptop. The result is the one the verdict asks for.
 - The line's `install` or `check` may be the word that finds `not-applied`. The guard reads the archive, so it does not matter which one did.
@@ -133,7 +139,7 @@ If a write of C1 or C2 fails (a full disk), the word STOPs and the journal stays
 
 **The gate.** Before `confirmed` is written, in `title()` and in `intend()`, the tools read `systemctl show ostree-boot-complete.service` (`LoadState`, `ActiveState`, `Result`).
 - **Not failed:** `confirmed`.
-- **Failed in this start:** `title()` has saved the title (C0). It then stores the error in the journal's field `finish` and STOPs: `The update to … runs, but finishing it at the last shutdown reported an error: …; get help`. The journal stays open. The line cannot go on to `update`, because its `check` stops. `previous`, `forward` and `rollback` work as before: a way back is never blocked by this.
+- **Failed in this start:** `title()` has saved the title (K0). It then stores the error in the journal's field `finish` and STOPs: `The update to … runs, but finishing it at the last shutdown reported an error: …; get help`. The journal stays open. The line cannot go on to `update`, because its `check` stops. `previous`, `forward` and `rollback` work as before: a way back is never blocked by this.
 - **A later start:** the marker is gone and the unit is clean again. Without memory the tools would now write `confirmed`. Because `finish` is in the journal, the change closes as `confirmed-with-finish-error`. `intend()` uses the same name when a new change takes the place of such a journal, also in the failed start itself.
 
 **What is only recorded.** For a staging change the tools also read what the finalizer said in the boot that made the change: `journalctl -b <boot id> -u ostree-finalize-staged.service -u bootc-finalize-staged.service`. `finish` holds `boot_complete` (`clean`, `failed`, `unknown`), `finalizer` (`complete`, `incomplete`, `no-log`) and at most 500 characters of error text. `not-applied` gets the same field, since it often names the reason. A missing log is noted and blocks nothing. The journal's boot id has dashes, and `journalctl -b` refuses that form ("Invalid argument", tried on the laptop), so they are removed first. An unknown boot exits 1, which is `no-log`.
@@ -157,7 +163,7 @@ So a console `title`, a cut or a first start that was too short cannot silence i
 
 **What it does when it is due:**
 1. Ask the desktop every 5 seconds until it answers at all, for at most 5 minutes.
-2. Run `/usr/bin/bash /var/lib/ares/at check after-start`, whatever step 1 said, with a limit of 4 minutes. Only exit status 75 (another owner command is busy) is repeated, at most 5 times, a minute apart. Every other STOP stands until the next start.
+2. Run `/usr/bin/bash /var/lib/ares/at check after-start`, whatever step 1 said, with a limit of 4 minutes. Only with tools version 8 or later, read from the `history.json` of the toolset that `/var/lib/ares/at` points to. Version 7 would repair an unfinished tools installation before it refuses the unknown argument. Otherwise it calls nothing and the result is `not-yet`. Only exit status 75 (another owner command is busy) is repeated, at most 5 times, a minute apart. Every other STOP stands until the next start.
 3. Go on asking the desktop until it has settled, until 5 minutes after step 1 began, and at least once.
 4. Read `outcome.json` again, because the check may have closed the change, and write `health.json` whole by temporary file, fsync and rename.
 
@@ -209,7 +215,7 @@ So a result from yesterday's start still counts, an old PASS of an earlier relea
 
 ## 7. If something goes wrong
 
-After a STOP Claude copies every line to him, asks for his go, then runs only the export line, and nothing restarts. The phone item stays open in every row except Cancel.
+After a STOP Claude copies every line to him, asks for his go, then runs only the export line, and nothing restarts. The phone item closes in three cases only, as in section 6: confirmed, a failure he has seen, or Cancel.
 
 | Where | State of the laptop | What he sees | What Claude may do next |
 |---|---|---|---|
@@ -253,12 +259,12 @@ Since 43 branched (`89801940`), main has not changed `owner.py`, `at`, `media.py
 ## 9. Proof (D13)
 
 **Unit tests**
-- *Record (F1):* each of the five closing paths leaves the right `status`, id and boot. A cut after every one of B1 to B3 and C0 to C3, with the next word's result as in section 2's table. Journals of version 7 (code taken from `c9d9a57f`) and version 2, open in each state, close with a stable `old-` id. Folder and file modes under umask 077. A linked, foreign or writable folder refuses. A stick used before still takes an export after a closed change.
+- *Record (F1):* each of the five closing paths leaves the right `status`, id and boot. A cut after every one of B1, B2, K0 to K2 and the copy, for each final status, with the next word's result as in section 2's table; a clean stop and a refusal keep their status. A staging continued in the same boot keeps its id and `again`. Journals of version 7 (code taken from `c9d9a57f`) and version 2, open in each state, close with a stable `old-` id. Folder and file modes under umask 077. A linked, foreign or writable folder refuses. A stick used before still takes an export after a closed change.
 - *Guard (F2):* not applied then `update`; with `previous`, `forward` or a tools install in between; a clean stop; `again` not applied, then `update`; `again` stopped cleanly, then `update`; an unreadable archive; another digest.
 - *Finish (F6):* unit failed, skipped, missing; the second start; `previous` as the next change; no log; dashes removed.
 - *Entry (F3):* tools 9 published between the line's `check` and `update` → STOP with the tools folders, the entry and the journal byte-equal. `check after-start` with the tools journal at each phase → the same. Exit 75 only for a busy lock.
 - *Lines:* exact text, label rule and length. The real script body in a scratch folder with a stand-in `at`: a STOP at each word runs no later word and prints the right message.
-- *One-shot:* every row of the due table and of the reply table, with stand-ins for `at` and `status`; a keeper whose supervisor never answers; a slow start that answers in time; busy then pass; killed while writing keeps the old file; a reply with strange or huge text leaves none of it in `health.json`.
+- *One-shot:* every row of the due table and of the reply table, with stand-ins for `at` and `status`; a keeper whose supervisor never answers; a slow start that answers in time; busy then pass; tools version 7 is never called; killed while writing keeps the old file; a reply with strange or huge text leaves none of it in `health.json`.
 - *Reader:* a second start the next day, an old PASS of an earlier release, R29 running with R30's files, an update under way, files not owned by root.
 - *Image:* the unit's lines, enabled, nothing waits for it; the form of the guard's rows in `os/ci/image-checks.sh:55-67`.
 
@@ -281,7 +287,7 @@ Since 43 branched (`89801940`), main has not changed `owner.py`, `at`, `media.py
 | 5 | First start of R30, nobody types | `confirmed` and health `pass` with one change id and R30's digest; journal closed; the reader says confirmed; no `sudo` in the log; `ares` can neither start the unit nor write, replace or rename the files; no SELinux refusal |
 | 6 | One more start | "nothing due" in the log; both files unchanged |
 | 7 | `previous` at the console; on R29 `check-routine` in the window | "Return … confirmed"; `outcome.json` names R29 |
-| 8 | `forward`; the harness writes ostree's failure marker before the restart; R30 starts; one more start | first start: the unit failed, the check STOPs, health `stop`, the journal open with the error. Second start: `confirmed-with-finish-error`, health `pass`, and the reader does not say confirmed |
+| 8 | `forward`; the harness writes ostree's failure marker before the restart; R30 starts; one more start | first start: the unit failed, the check STOPs, health `stop`, the journal open with the error. Second start: `confirmed-with-finish-error`, health `pass`. The same for the word `update`, and the reader's answer to it, are table and unit tests, because a second whole update would cost the run another restore |
 
 The marker in stage 8 is made by the harness, so it proves the tools' reaction, not a real failed finish. On the laptop, R30's update is the first real use.
 
@@ -292,11 +298,11 @@ Each is one fresh agent (about 250k tokens). `docs/OWNER-TOOLS.md` on `main` is 
 | Step | Branch | What and files | Must prove | Needs |
 |---|---|---|---|---|
 | 0 | main | The lead: merge PR 200 (R29 is on the laptop). Until then a test refuses waiting tools and guide changes (`os/tests/test_checkout_sources.py:26`) | — | — |
-| 1 | **main, before the cut** | The one-shot: unit, `/usr/libexec/aresos-after-update`, `os/build.sh`, `os/ci/image-checks.sh`, reasons in `os/ci/release_diff.py`, its tests. Interfaces as fixed here: folder, fields, `check after-start`, exit 75 | due table, reply table, cuts; a throwaway build | — |
+| 1 | **main, before the cut** | The one-shot: unit, `/usr/libexec/aresos-after-update`, `os/build.sh`, `os/ci/image-checks.sh`, reasons in `os/ci/release_diff.py`, its tests. Interfaces as fixed here: folder, fields, `check after-start`, exit 75 | due table, reply table, cuts; a throwaway build whose VM pass also runs the tools' read-only commands (`rpm-ostree status --json`, `bootc status --json`, `dumpkeys`, `sfdisk --json`, `efibootmgr -v`, `lsblk`) from a root service with the unit's settings, on the enforcing system | — |
 | 2 | release | The record of a change: `save`, `publish`, `archive`, `intend`, the order in `title`, the "Last change" line in `owner.py`; version 8 in `history.json`; compatibility tests | F1: every closing path, every cut, old journals; the full model with unchanged counts | 0 |
 | 3 | release | The two gates: `update again` and the finish error in `owner.py`; the model's new yes/no; the table test | F2 and F6; the full model within its time | 2 |
 | 4 | release | Entry and check: the early entry check, `check after-start`, exit 75, D19, the typing line, `cd /` in `at` | F3 and the tools side of F4: nothing settled or switched | 3 |
-| 5 | release | The lines: `update-routine`, `update-again-routine`, `check-routine` in `bootstrap.py`; `commands.json`; `result.py` | exact lines and labels, stops at each word, the reader's table; the folder and field names equal step 1's | 1, 4 |
+| 5 | release | The lines: `update-routine`, `update-again-routine`, `check-routine` in `bootstrap.py`; `commands.json`; `result.py`; their literal blocks in the guide, which an existing test holds equal (`os/tests/test_owner_equality.py:219`) | exact lines and labels, stops at each word, the reader's table; the folder and field names equal step 1's | 1, 4 |
 | 6 | release | Guides: one new first box in step 8 of `docs/INSTALL.md`, the old boxes kept as the emergency way; the cards in `docs/EMERGENCY.md`; reminders that no longer apply; `docs/INSTALL-STATUS.md`; tests for the phone item and its closing rule | every quoted line equals the generated one | 5 |
 | 7 | release | R30's rehearsal walk with the stages above, its host walk and receipts (`os/ci/`) | host walk green; then the rehearsal | 1, 5, 6 |
 | then | release | R30 as R29 went: cut, private upload, the payload with R30's digest, checks and full model on one head, the rehearsal, final review, pin, announcement | | 7 |
@@ -305,7 +311,7 @@ Each is one fresh agent (about 250k tokens). `docs/OWNER-TOOLS.md` on `main` is 
 
 **Review:** steps 1 to 5 are the high-stakes kind, each reviewed alone: finders from both model families and a refuter per blocking finding. Then one read of steps 1 to 5 together, for the interfaces. Step 6 gets one fresh reviewer, step 7 one, with the rehearsal as its evidence.
 
-**If R30 must be cut sooner:** step 1 can wait for R31. The price is one `check-routine` window after the restart. Steps 2 to 5 belong together.
+**Steps 1 to 5 belong together.** Without step 1 nothing writes the health result that the reader needs. If R30 must be cut before they are ready, R30 goes out by today's route.
 
 ## Known limits, with their harm
 
@@ -319,10 +325,6 @@ Each is one fresh agent (about 250k tokens). `docs/OWNER-TOOLS.md` on `main` is 
 8. **The console keyboard is no longer typed after each update.** A fault that `check` cannot see would show only when the console is needed. The rehearsal types on the same image's console.
 9. **A go in the first minutes after a start** can meet the one-shot's lock and stop. Harm: a second password. Claude waits for the one-shot first.
 
-## Open points for the lead
+## Settled by the lead
 
-1. **F6 needed an addition.** The verdict's gate asks only about the current start. ostree deletes the marker, so one restart later the same change would have become `confirmed`. Section 4 keeps the error in the journal and closes with a status of its own. Please confirm `confirmed-with-finish-error`; the alternative is that Help must close it by a word, which is a new word and a possible dead end.
-2. **Smaller readings of the verdict.** F2 decides by id instead of "latest" by time: same results, no trust in the clock. F4 needs a fixed argument, because only the tools can look under their own lock: `check after-start`, with exit status 75 for a busy lock. F5: `STARTING` counts only once it has settled, or a desktop that crashes a minute later would pass; `RECOVERY` is healthy only with the reason `quit`.
-3. **SELinux and a root service.** That `rpm-ostree`, `bootc`, `dumpkeys` and `systemctl` answer a system service as they answer `sudo` follows from reading, not from a run. Step 1's build runs no owner tools, so stage 5 of the rehearsal is the first proof unless the lead adds a short VM probe after step 4.
-4. **Claude's session and polkit.** Restart without a password holds for an active local session. Whether a Claude started from the phone counts as one is not shown. The fallback is the menu's restart.
-5. **Unknown until it is tried:** whether a killed caller really leaves the update running (read from code; rehearsal stage 3 decides it), and how long the line takes on the laptop (the tools allow 30 minutes each for verifying and staging, `:82`).
+Revision 2's open points are answered in the [verdict](../reviews/councils/2026-12-02-one-password-update/VERDICT.md), last section. Still unknown until tried: how the tools' commands answer a root service under SELinux (step 1's VM probe), whether a killed caller leaves the update running (rehearsal stage 3), whether a Claude started from the phone may restart (fallback: the menu), and how long the line takes on the laptop.
