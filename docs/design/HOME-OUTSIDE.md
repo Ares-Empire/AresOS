@@ -437,8 +437,8 @@ A side that did not offer a capability gets none of it. The laptop home pins min
 | Supervisor to helper (status socket) | The legacy `windows` request and a UTF-8 JSON `state` packet of at most 4096 bytes (package 1). The packet carries a fresh `seq` on each change, the live launch with its nonce and keep-foreground flag or `launch: null`, and `world` as `starting`, `awake` or `off`. Every new helper gets the current packet. From package 6 (B366) it also carries `search`: `world` in IN_WORLD (the mod's search may answer Super), `none` in STOPPING (Super does nothing) and `view` in every other state; absent means `world`. A notice is its own packet from package 6, `{"op": "notice", "text": ...}` of 1 to 200 characters; a still's number (package 8) is another planned one. Super is SIGUSR1, sent only to the supervisor's own live helper child after that helper's first ack, and ignored until the helper sets its handler (B366). |
 | Helper to supervisor (status socket) | `{"event": "ack", "seq": n}` for the state packet alongside the existing readiness and window reports. From package 6 the ack carries `home_silent`: how many times the native search went silent while it held the keyboard, left out while 0; the supervisor acts once on each higher value (B366). Later packages add the outputs with the home output, whether the view `home` is connected and what it negotiated, "Start anyway", `still_shown` (8), a wake request with its reason (9) and each output's covered state and whether its picture is up (3V). |
 | Supervisor and the player (a pipe pair; package 3V) | To the player: the screens whose picture is up, which of them are covered, and whether a cover or the black screen is up. From the player: the beat (section 6). The exact form is 3V's brief. The player gets no view token, no nonce and no socket of the helper's. |
-| Supervisor commands | `aresos-desktop world on`, `world off` and `world on --anyway` (package 7), `wake` (package 9), beside `search` (Super; package 6 carried 23c's step: it always exits 0 and never blocks). A normal style is `world off` to the supervisor, whichever of the two it is. From package 3V also `video`: the supervisor reads the settings and makes the player match. In the Video style it starts the player afresh and clears its count of ends. In any other style it stops the player. |
-| Settings (`aresos-settings`) | `home` = `picture`, `video` or `minecraft`. Its default is `minecraft` until package 12 makes it `picture`; `video` joins with package 3V. `picture` = `plain`, `black`, `file` or `town` (default `plain`). `picture-file` and `video-file`: the program's first values that are not one of a list, each an absolute path to a file he can read, checked when set. They are set by the command only, never through `set_setting`. `video-battery-pause` = `never`, `below-20`, `below-50` or `always`: when a video pauses on battery (section 6). `icon-align` = `on` or `off` (default `on`). A change of `home` to or from `minecraft` ends in one supervisor request. In which order the file is written and the supervisor is asked, and what a crash between the two leaves, is gate 2's row 4. From package 3V a change between `picture` and `video`, setting `home` to `video` while it already is `video`, any write of `video-file` (also the same value), or a change of `video-battery-pause` ends in `aresos-desktop video`. |
+| Supervisor commands | `aresos-desktop world on`, `world off` and `world on --anyway` (package 7), `wake` (package 9), beside `search` (Super; package 6 carried 23c's step: it always exits 0 and never blocks). The normal style he picks goes with `world off --style <style>`, so the supervisor knows which home to write after the world closes. From package 3V also `video`: the supervisor reads the settings and makes the player match. In the Video style it starts the player afresh and clears its count of ends. In any other style it stops the player. |
+| Settings (`aresos-settings`) | `home` = `picture`, `video` or `minecraft`. Its default is `minecraft` until package 12 makes it `picture`; `video` joins with package 3V. `picture` = `plain`, `black`, `file` or `town` (default `plain`). `picture-file` and `video-file`: the program's first values that are not one of a list, each an absolute path to a file he can read, checked when set. They are set by the command only, never through `set_setting`. `video-battery-pause` = `never`, `below-20`, `below-50` or `always`: when a video pauses on battery (section 6). `icon-align` = `on` or `off` (default `on`). For a change to or from `minecraft`, the command asks the supervisor once. The supervisor writes the file in the order of gate 2's row 4. If the keeper has given up and the game lock is free, the command can still set Picture. From package 3V a change between `picture` and `video`, setting `home` to `video` while it already is `video`, any write of `video-file` (also the same value), or a change of `video-battery-pause` ends in `aresos-desktop video`. |
 | `publish_home` | The publisher's `revision` groups the parts of a complete publish. `get_home` and `home_changed` give the helper's view revision as a decimal string. |
 
 ---
@@ -481,7 +481,7 @@ is no world change: it ends in `aresos-desktop video` alone.
   file stays untouched until he picks a style or a setting himself, which replaces it as any `aresos-settings set`
   does today (`aresos-settings:110-115`). When `set` replaces a file it couldn't read cleanly, it also writes `home =
   minecraft`, unless the setting he is changing is `home`. So his first change of any other setting keeps the session's
-  Minecraft style; on a laptop with no home, the next boot then sets Picture, as below. From package 12, `set` holds a
+  Minecraft style; on a laptop with no home, the next boot then sets Picture, as below. From package 7, `set` holds a
   lock on the settings folder across its read, merge and write, so two changes at once can't undo each other: the
   second reads what the first wrote (today two overlapping `set`s can lose one value). The supervisor's own rule never
   writes after a failed read. "Has had a
@@ -557,8 +557,8 @@ the program that will hold the home, also on a change to Video.
 
 **Picking the Minecraft world.** The supervisor admits the start and then starts the game as it does today.
 
-- Admission is the supervisor's, at two doors: before Prism is spawned, and again at the gate every JVM passes
-  (section 12 has the test).
+- The supervisor checks memory before it starts Prism (section 12). The gate every JVM passes refuses in OFF.
+  It takes no memory sample of its own until gate 3.
 - On a full laptop the start is not refused and not forced. It becomes a pending start. `screens` says `waits`, and
   a toast says: "Memory is nearly full. The world starts when there is room."
 - "Start anyway" is his own call: the search's first row while a start is pending, the home menu, and
@@ -856,10 +856,10 @@ each picture is one sandboxed child (laptop home `:214-278`).
 | the same | the save is not confirmed | back where it was; the style stays Minecraft world |
 | any state with a running game | his own quit, or a plain `stop` | OFF (`quit`), for this session |
 | a boot in a normal style | | OFF (`off`): helper and native home, no Prism |
-| OFF (`off`), OFF (`quit`) | his request (the home menu, a search row, `world on`), admitted | STARTING; from package 12, on a laptop with no home yet, SETUP |
-| the same | his request, not admitted | OFF, with a pending start |
-| OFF with a pending start | a later sample admits it | STARTING |
-| OFF with a pending start | world off, `stop`, `logout`, a shutdown, the session's end | OFF, and the pending start is gone |
+| OFF (`off`), OFF (`quit`) | his request (the home menu, a search row, `world on`), admitted | Minecraft style, STARTING; from package 12, on a laptop with no home yet, SETUP |
+| the same | his request, not admitted | Minecraft style, OFF (`waits`) |
+| OFF (`waits`) | a later sample admits his start | STARTING, and the wait is used up |
+| OFF (`waits`) | world off, `stop`, `logout`, a shutdown, the login's end | the wait ends. World off gives OFF (`off`), a stop gives OFF (`quit`), and the next login follows its style. |
 | SETUP, on a laptop with no home yet (from package 12) | it ends without a home | OFF (`off`), and the style is Picture again; after a failed settings read, OFF (`quit`) and nothing written |
 
 **OFF starts nothing by itself.**
@@ -1186,7 +1186,7 @@ with revision 3.
 | 2 | **Open apps and "bring back".** `apps_state` and `activate_app`, with `open_app` kept as the fallback. The mod marks hotbar slots, sends `activate_app` from a left click, gates and `/name`, and adds the right click on a slot. | Open and active marks on the hotbar. A left click brings Chrome back with its tab. A right click opens a new window. | hub | Nothing. Beside 1. | M |
 | 3a | **The picture, one screen, black only.** First the laptop home split into modules: no change in what it does, nothing removed (B362, `928eef0f`). Then the program `/usr/libexec/aresos-home` started by the supervisor as `aresos-home.scope`, the view `home`, a black picture (`#0d0d10`), and `screens` from the helper (B365, `649200d8`). `plain`, `file`, the converter, the town and the picture settings moved to a later picture package. | A black picture wherever no world shows, for example behind the sign-in window. | desktop, with hub for `screens` and aresos for the start | 1 | M |
 | 6 | **Search outside.** The finder as `aresos-search`. Super's one route. The alive beat. The recovery key's third action. `notice`, and a first `aresos-toast` in look A. | Super works over any app and minimizes nothing. | hub, with desktop for the surfaces | 2, 3a, 23c's Super step | Built as B366 in six steps, carrying 23c's Super step (merged 2026-11-30) |
-| G2 | **Gate 2's step.** OFF, its records and the two doors in the supervisor, and a start that needs nothing of Minecraft's (row 8). Reachable by command only and only in the test rig. The image's command refuses OFF until package 7 ships. | Nothing. | aresos | 1, 3a (row 8's test starts the native home, which the supervisor starts from 3a on) | M (was S; row 8 is new) |
+| G2 | **Gate 2's step.** OFF, its records and the two doors in the supervisor, and a start that needs nothing of Minecraft's (row 8). Reachable by command only and only in the test rig. The image's command refuses OFF until package 7 ships. | Nothing. | aresos | 1, 3a (row 8's test starts the native home, which the supervisor starts from 3a on) | L |
 | 7 | **The home style switch.** The setting `home`, with `minecraft` still the default. The row in the AresOS menu, the search's rows, Prism's scopes, the memory check on the laptop. A normal style shows the chosen picture; no still, no icons and no video yet. | He can pick the picture home, and pick the Minecraft world again. | aresos with hub | 6 (so 1, 2 and 3a), gate 2 | M |
 | 4 | **The bar outside.** `aresos-bar` in look A, slots and marks, the app menu, the home menu, the window requests, and section 8's rule with its zone. | A bar on the picture. Windows stop above it wherever section 8's rule gives it a zone. The home menu on the Home slot and on a right click on the picture. | desktop (surface) with hub (content) | 2, 3a, 6 (toasts) | L |
 | 5 | **The bar at the bottom edge.** The strip, reveal and hide, tested against B321's barrier. | The pointer at the bottom edge brings the bar up over an app. | desktop | 4 | M |
@@ -1263,7 +1263,7 @@ possible later as a setting if he changes his mind.
 - **What the switch needs from the bar's package has moved forward.** `screens` comes with 3a, and `notice` with a
   first toast comes with 6. So package 7 can say that the world is closed, that a start waits, and why a request was
   refused.
-- **Gate 2's step comes first, and alone.** It builds OFF in the supervisor with no setting, no menu row and no
+- **Gate 2's step comes first, and alone.** It builds OFF with the setting name `home`, no menu row and no owner-facing
   caller. Nothing of the switch that he can reach is built before its tests pass.
 - **Only 3b2 waits for the monitor work.** The search needed 23c's Super step alone: the key binding and
   `aresos-desktop search`. Package 6 (B366) carried that step. With two screens the search's
@@ -1423,7 +1423,7 @@ The home must never kill his work. This note decides the structure. Gate 3 has t
 1. **The picture and the bar need nothing new.** They are already in memory. They show whatever happens to the
    world.
 2. **The supervisor owns admission.** A start out of OFF, and from package 9 every wake, first passes a memory test
-   at the supervisor, at both doors (section 6). The test fails closed: a sample it cannot read, or an old one,
+   at the supervisor. Door 2 enforces OFF without its own sample until gate 3 (section 6). An unreadable or old sample
    admits nothing. Only he can override it, with "Start anyway".
    - *Package 7's form of the test* is the simplest one: the system-wide sample the supervisor already reads
      (`some avg10`, supervisor `:1069`; at most the 10 % of `PRESSURE_CLEAR`, supervisor `:228`), taken every 5 s
@@ -1833,8 +1833,8 @@ What must be true:
    `:1786-1812`). Not a wake signal. Not a new supervisor that reads the setting. Not Prism's own launch button.
 2. **Two doors.** The decision is applied before Prism is spawned (supervisor `:1982-1995`) and again at the gate
    every JVM passes (supervisor `:2182-2236`).
-3. **OFF survives a new supervisor, in the same kind.** OFF (`quit`) is kept for the session, as today's quit is
-   (supervisor `:1779-1784`, `:1796-1812`).
+3. **OFF survives a new supervisor, in the same kind.** OFF (`quit`) and OFF (`waits`) belong to this login. Another labwc
+   starts a new login even when the runtime folder was kept.
 4. **Off and on are all or nothing.** A crash between the stop's end and the setting's write, or between the
    setting's write and the start, is settled by the next supervisor: either the world is closed and the style is a
    normal one, or the style is the Minecraft world and the start goes through the doors. The design step fixes the
@@ -1842,7 +1842,7 @@ What must be true:
 5. **A waiting start is one record.** His request that is not admitted is kept in the supervisor's durable state.
    It survives a new supervisor. It is tested again only on the sampler's schedule. It starts the world once. These
    end it: world off, `stop`, `logout`, a shutdown, the session's end. Nothing but his request creates it.
-   `screens` shows it as `waits`.
+   G2 shows `waits` in `status`. Package 7 shows it in `screens` too.
 6. **Admission fails closed.** A sample that cannot be read, or an old one, admits nothing. "Start anyway" is his
    act at that moment and is never stored.
 7. **A latch still holds.** Turning the world on does not clear what only `retry` may clear. The design step also
