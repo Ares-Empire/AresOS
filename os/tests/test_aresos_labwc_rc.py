@@ -47,3 +47,10 @@ class LabwcRcTest(unittest.TestCase):
         live = [row for row in rc_xml_settings(RC.read_bytes()) if row.startswith(PACKAGE_ROWS)]
         self.assertEqual(len(expected), 6)
         self.assertEqual(sorted(live), sorted(expected))
+
+    def test_package_373_adds_only_the_two_drag_settings(self):
+        # What they do on a title bar is checked in os/tests/indicator-harness (run.sh drag).
+        rows = [row for row in rc_xml_settings(RC.read_bytes())
+                if row.startswith(('snapping: ', 'resistance: ', 'placement: ', 'mouse: <doubleClickTime'))]
+        self.assertEqual(rows, ['snapping: <snapping><range outer="2"></range></snapping>',
+                                'mouse: <doubleClickTime>350</doubleClickTime>'])

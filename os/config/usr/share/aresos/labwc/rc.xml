@@ -40,7 +40,14 @@
   <windowSwitcher preview="yes" outlines="yes" order="focus">
     <osd show="yes" style="thumbnail" output="focused" thumbnailLabelFormat="%T" />
   </windowSwitcher>
+  <!-- Package 373: a title bar is dragged without the window going full size by accident. At the screen's outer edges a
+       drag snaps only when it ends in the last 2 px, where a pointer pushed against the edge always is. The title bar of a
+       window at the top begins just below them. -->
+  <snapping><range outer="2" /></snapping>
   <mouse>
+    <!-- labwc maximizes on the second press already, and would count a click followed by a press to drag as a
+         double-click for 500 ms. A normal double-click takes 150 to 300 ms from press to press. -->
+    <doubleClickTime>350</doubleClickTime>
     <default />
     <context name="TitleBar">
       <mousebind direction="Up" action="Scroll"><action name="None" /></mousebind>

@@ -1,0 +1,18 @@
+a85eca5cfb5c248a2871900c04098d207efd8b1dbc11bf18cc67c88cc4ad794e
+labwc-0.9.6-1.fc44.aresos2.x86_64
+wlroots0.19-0.19.3-1.fc44.x86_64
+gtk4-4.22.5-2.fc44.x86_64
+gtk4-layer-shell-1.3.0-1.fc44.x86_64
+python3-gobject-3.56.3-1.fc44.x86_64
+python3-cairo-1.28.0-5.fc44.x86_64
+pango-1.57.1-1.fc44.x86_64
+grim-1.5.0-3.fc44.x86_64
+python3-pillow-12.3.0-8.fc44.x86_64
+ee6257dbbeff0bf07e9205cf02a2cb4e1da9568e8d6c6f16c1c15e57c243055c  /opt/harness/rpm/labwc-0.9.6-1.fc44.aresos2.x86_64.rpm
+5d8361e1e7e9b3808de217c0ee3bb9d3209c1f10bd491389b9eec2cf4c7edd62  /usr/libexec/aresos-indicator
+4de4b86cb2ccd9550cd9d5ffbc1e62881be2b6d3a998707a91b463b352e5fc96  /usr/libexec/aresos-level
+1572a902087e504384d96b6f9b1a8a4c1a316c57c0312953d86a7001ceabb69e  /usr/libexec/aresos-settings
+db9cbd091617048a145d249daa2b815fe7083be6ab66ac26626e21a4e01c3e82  /usr/share/fonts/aresos/Jersey10-Regular.ttf
+Jersey10-Regular.ttf: "Jersey 10" "Regular"
+HARNESS_LABWC /usr/bin/labnag loaded_sha256 5538d4c5a6989c2c4ec826c76c1e7901ea0b4fc8f4bcc5e7e76472480d7bff49 matches the lock
+HARNESS_LABWC /usr/bin/labwc loaded_sha256 52cd76e644e8cec4922959648e4096e5fbcc4643b0d8db8d8fa335cee709a402 matches the lock

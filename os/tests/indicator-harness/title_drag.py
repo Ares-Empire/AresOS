@@ -333,7 +333,8 @@ def check_top(results):
             record.press((710, start_y))
             record.drag(by, steps)
             app.close(client)
-            dragged(record, by)
+            # labwc's first motion only starts the move; the window follows from the second one on.
+            dragged(record, by if steps > 1 else (0, 0))
             return record
 
         for y in (3, 9):
