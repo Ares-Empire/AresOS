@@ -6,7 +6,7 @@
    environment, and names every command that was refused.
 3. The shipped unit once more with a change to check: with stand-in tools and records, which are gone afterwards.
 
-Importing this changes nothing.
+Importing this changes nothing, and outside that guest it refuses before it changes anything.
 """
 import configparser
 import contextlib
@@ -36,10 +36,16 @@ COMMANDS = (('rpm-ostree', 'status', '--json'), ('bootc', 'status', '--json'),
              'org.freedesktop.DBus.Properties', 'GetAll', 's', 'org.freedesktop.locale1'),
             ('pgrep', '-u', 'ares', '-x', 'labwc'))
 
+# The guest's own marks: only the CI disk's layer has this unit, and only the CI's virtual machine has this port.
+GUEST_UNIT = pathlib.Path('/usr/lib/systemd/system/aresos-ci.service')
+GUEST_PORT = pathlib.Path('/dev/virtio-ports/org.aresos.ci')
+
 # The places the program reads and writes, and who owns them there.
 TOOLS, CHANGES = pathlib.Path('/var/lib/ares'), pathlib.Path('/var/lib/aresos-change')
 SYSROOT, ENTRIES = pathlib.Path('/sysroot'), pathlib.Path('/boot/loader/entries')
 BOOT_ID = pathlib.Path('/proc/sys/kernel/random/boot_id')
+MOUNTS = pathlib.Path('/proc/self/mountinfo')
+TRACE = pathlib.Path('/sys/kernel/tracing/instances/aresos-ci-after-update')  # the kernel's log of forks, our own copy
 OWNER = (0, 0)
 CHANGE, EARLIER_BOOT = '370' + 'c' * 29, '00000000-0000-4000-8000-000000000370'
 # The stand-in for the tools' entry, and what it has to say when it runs as root with the program's environment.
@@ -50,6 +56,18 @@ echo "$(id -u) $HOME $PATH"
 id -Z
 """
 SAID = ['PASS check after-start', '0 /root /usr/sbin:/usr/bin:/sbin:/bin']
+
+
+def require_guest():
+    if not (GUEST_UNIT.is_file() and GUEST_PORT.is_char_device()):
+        raise RuntimeError('this is not the disposable CI guest: nothing was changed')
+
+
+def shipped():
+    """The shipped program as a module, for its own rules and environments."""
+    program = types.ModuleType('aresos_after_update')
+    exec(compile(pathlib.Path(PROGRAM).read_text(), PROGRAM, 'exec'), program.__dict__)
+    return program
 
 
 def settings(path=UNIT_FILE):
@@ -107,8 +125,7 @@ def boot_entries():
 
 def main():
     """Inside the transient service."""
-    program = types.ModuleType('aresos_after_update')
-    exec(compile(pathlib.Path(PROGRAM).read_text(), PROGRAM, 'exec'), program.__dict__)
+    program = shipped()
     rows, outputs = [], {}
     for argv in COMMANDS:
         row, outputs[argv[0]] = ask(argv, program.AS_ROOT)
@@ -165,17 +182,37 @@ def put(path, text, mode):
     path.chmod(mode)
 
 
+def placed(path):
+    """What is at this path: the file itself, its bytes and every mount on it."""
+    info = path.lstat()
+    return dict(file=(info.st_dev, info.st_ino), content=path.read_bytes(),
+                mounts=[line for line in MOUNTS.read_text().splitlines() if line.split()[4] == str(path)])
+
+
+def family(main, trace):
+    """The process `main` and all that it and its children started, from the kernel's log of forks."""
+    forks = re.findall(r' pid=(\d+) child_comm=.* child_pid=(\d+)$', trace, re.MULTILINE)
+    assert main in [child for _, child in forks], (f'the log of forks lacks the start of process {main}', trace[-2000:])
+    found = {main}
+    while more := {child for parent, child in forks if parent in found} - found:
+        found |= more
+    return found
+
+
 def due_run():
     """The shipped unit's whole way when a check is due: it calls the installed tools and writes health.json.
 
     The guest was installed by the image's name, so its .origin file names no digest; a release's does. For this run a
     copy that names the digest bootc knows lies over it (a bind mount). The deployment itself is not changed.
     """
+    require_guest()
+    program = shipped()
     booted = json.loads(command('bootc', 'status', '--json'))['status']['booted']
     name, digest = booted['ostree'], booted['image']['imageDigest']
     origin = SYSROOT / f'ostree/deploy/{name["stateroot"]}/deploy/{name["checksum"]}.{name["deploySerial"]}.origin'
-    before, boot = origin.read_bytes(), BOOT_ID.read_text().strip()
-    assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES), 'this guest has tools or records of its own'
+    before, boot = placed(origin), BOOT_ID.read_text().strip()
+    assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES) and not before['mounts'], (
+        'this guest has tools, records or a mount of its own')
     with contextlib.ExitStack() as undo:
         toolset = TOOLS / ('tools-' + 'f' * 64)
         for folder, mode in ((TOOLS, 0o700), (TOOLS / 'records', 0o700), (toolset, 0o700), (CHANGES, 0o755)):
@@ -195,6 +232,10 @@ def due_run():
                          + digest + '\n')
         command('mount', '--bind', str(named), str(origin))
         undo.callback(command, 'umount', str(origin))
+        # Which processes the run consists of: they are gone before anything can ask for them.
+        command('mkdir', str(TRACE))
+        undo.callback(command, 'rmdir', str(TRACE))
+        (TRACE / 'events/sched/sched_process_fork/enable').write_text('1')
         cursor = command('journalctl', '--lines=1', '--show-cursor', '--output=cat', '--no-pager').rsplit(
             '-- cursor: ', 1)[1].strip()
         undo.callback(command, 'systemctl', 'stop', UNIT)
@@ -202,31 +243,34 @@ def due_run():
         command('journalctl', '--sync')
         since = ('journalctl', '--after-cursor=' + cursor, '--output=cat', '--no-pager')
         said, journal = command(*since, '--unit=' + UNIT).splitlines(), command(*since).splitlines()
-        values = shown(UNIT, 'Result', 'ExecMainStatus')
+        values = shown(UNIT, 'Result', 'ExecMainStatus', 'ExecMainPID')
+        processes = family(values.pop('ExecMainPID'), (TRACE / 'trace').read_text())
         health = json.loads((CHANGES / 'health.json').read_text())
         files = {path.name: (info.st_uid, info.st_gid, oct(stat.S_IMODE(info.st_mode)))
                  for path in (CHANGES, *sorted(CHANGES.iterdir())) for info in [path.lstat()]}
-        # What is true at this point of the pass, asked without the program: a first start, with no account.
+        # What is true at this point of the pass, asked without the unit and judged by the program's own rule.
         reply = json.loads(command('runuser', '-u', 'ares', '--', 'env', '-i', 'HOME=/var/home/ares',
                                    'XDG_RUNTIME_DIR=/run/user/1001', '/usr/libexec/aresos-desktop', 'status'))
-    assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES) and origin.read_bytes() == before, (
-        'the stand-ins are not gone')
-    found = dict(values=values, health=health, files=files, said=said,
-                 desktop=[reply.get('state'), reply.get('reason')])
+    after = placed(origin)
+    assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES) and after == before, (
+        'the stand-ins are not gone', before, after)
+    found = dict(values=values, health=health, files=files, said=said, desktop=program.judged(reply),
+                 reply=[reply.get(name) for name in ('ok', 'state', 'reason')])
     expected = dict(schema='aresos-health1', change=CHANGE, digest=digest, boot=boot, result='pass', check='pass',
                     desktop='healthy', guardian='active')
-    assert values == dict(Result='success', ExecMainStatus='0') and found['desktop'] == ['SETUP', 'setup'] \
+    assert values == dict(Result='success', ExecMainStatus='0') and found['desktop'] == expected['desktop'] \
         and {key: health.get(key) for key in expected} == expected and health['lines'][:-1] == SAID, (expected, found)
     assert files == {CHANGES.name: (*OWNER, '0o755'), 'health.json': (*OWNER, '0o644'),
                      'outcome.json': (*OWNER, '0o644')}, found
-    # The last line is the stand-in's SELinux context, which is the program's too.
+    # Only this run's own processes: others in the same SELinux domain are refused things too.
     refused = [line for line in journal if 'avc:' in line and 'denied' in line
-               and ('ares' in line or health['lines'][-1] in line)]
+               and processes.intersection(re.findall(r'\bpid=(\d+)', line))]
     assert not refused, ('SELinux refused something', refused, found)
     return found
 
 
 def check():
+    require_guest()
     own = own_run()
     used = settings()
     output = command('systemd-run', '--quiet', '--collect', '--wait', '--pipe', '--unit=aresos-ci-after-update-probe', *used,

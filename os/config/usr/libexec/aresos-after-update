@@ -198,6 +198,52 @@ def sync_folder(path):
 
 # --- whether a check is due
 
+def started_folder(raw):
+    """(device, inode) of the folder that ostree started, from its record: one GVariant a{sv} in normal form.
+
+    Every entry begins at a multiple of eight: the key and its zero, zeros up to the next such multiple, the value, a
+    zero, the value's type, then where the key ends. After the last entry stands where each one ends. These numbers
+    have one byte each, or two when the entry or the file they belong to is too long for that. The other entries'
+    values are stepped over: what looks like an entry inside one is none.
+    """
+    def need(fine):
+        if not fine:
+            raise Unusable(f'{BOOTED} is not a record as ostree writes it')
+
+    def width(size):
+        return 1 if size < 256 else 2
+
+    def number(part):
+        return int.from_bytes(part, 'little')
+
+    def aligned(part, at):
+        start = at + -at % 8
+        need(not any(part[at:start]))
+        return start
+
+    size = width(len(raw))
+    table = number(raw[-size:])
+    ends = [number(raw[at:at + size]) for at in range(table, len(raw), size)]
+    # The second half: narrower numbers would not have been enough.
+    need(ends[-1:] == [table] and width(table + len(ends) * (size // 2)) == size)
+    before, found = 0, []
+    for end in ends:
+        start = aligned(raw, before)
+        need(start < end <= table)
+        entry, before = raw[start:end], end
+        size = width(len(entry))
+        data, key_end = entry[:-size], number(entry[-size:])
+        need(width(len(data) + size // 2) == size)
+        key = re.fullmatch(rb'([ -~]+)\0', data[:key_end])
+        value = re.fullmatch(rb'(.*)\0([abdghimnoqstuvxy(){}]+)', data[aligned(data, key_end):], re.DOTALL)
+        need(key and value)
+        if key[1] == b'backing-root-device-inode':
+            need(value[2] == b'(tt)' and len(value[1]) == 16)
+            found.append(struct.unpack('<QQ', value[1]))
+    need(len(found) == 1)
+    return found[0]
+
+
 def running_digest():
     """The running release's digest from its .origin file. Unusable or OSError when it cannot be read for certain.
 
@@ -206,17 +252,11 @@ def running_digest():
     leads to another of them.
     """
     with own_folder(os.path.dirname(BOOTED)) as folder:
-        raw = own_file(folder, os.path.basename(BOOTED))
-    # A GVariant dictionary. Its one entry that counts, as GVariant lays it out: the key from a multiple of eight on,
-    # zeros up to the next multiple, the two numbers, their type, the length of the key.
-    before, *after = raw.split(b'backing-root-device-inode')
-    entry = re.match(rb'\0{7}(.{16})\0\(tt\)\x1a', after[0], re.DOTALL) if len(after) == 1 else None
-    if entry is None or len(before) % 8:
-        raise Unusable(f'{BOOTED} names no single folder')
+        started = started_folder(own_file(folder, os.path.basename(BOOTED)))
     with own_folder(DEPLOYMENTS) as folder:
         running = [name for name in os.listdir(folder) if DEPLOYMENT.fullmatch(name)
-                   and ((info := os.stat(name, dir_fd=folder, follow_symlinks=False)).st_dev, info.st_ino)
-                   == struct.unpack('<QQ', entry[1])]
+                   and stat.S_ISDIR((info := os.stat(name, dir_fd=folder, follow_symlinks=False)).st_mode)
+                   and (info.st_dev, info.st_ino) == started]
         if len(running) != 1:
             raise Unusable(f'{BOOTED} leads to no single deployment')
         text = own_file(folder, running[0] + '.origin').decode('utf-8', 'replace')
@@ -337,6 +377,10 @@ def run_check(begun):
     if version < TOOLS_VERSION:
         log(f'check: the installed tools were not called: version {version} cannot check after a start')
         return 'not-supported', []
+
+    def fits(pause):
+        return time.monotonic() + pause + CHECK_LIMIT <= begun + LIMIT
+
     for call in range(1, BUSY_CALLS + 1):
         status, output = run(['/usr/bin/bash', entry, 'check', 'after-start'], CHECK_LIMIT, FILE_LIMIT,
                              stderr=subprocess.STDOUT, **AS_ROOT)
@@ -344,9 +388,11 @@ def run_check(begun):
             break
         log(f'check: another owner command is running (call {call} of {BUSY_CALLS})')
         # Once more only when a whole check still fits: none is ever cut short for the time that others took.
-        if call == BUSY_CALLS or time.monotonic() + BUSY_PAUSE + CHECK_LIMIT > begun + LIMIT:
+        if call == BUSY_CALLS or not fits(BUSY_PAUSE):
             break
         time.sleep(BUSY_PAUSE)
+        if not fits(0):  # the pause can last longer than asked
+            break
     lines = [''.join(c if c.isprintable() else '?' for c in line)[:MAX_LINE]
              for line in output.decode('utf-8', 'replace').splitlines()[-MAX_LINES:]]
     if status is None:

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import pathlib
+import random
 import select
 import shutil
 import signal
@@ -31,23 +32,62 @@ import checks
 import owner as owner_module
 import release_diff as rd
 
+try:
+    from gi.repository import GLib
+except ImportError:
+    GLib = None
+
 R29, R30 = ('sha256:' + pair * 32 for pair in ('29', '30'))
 CHANGE, OLDER = 'a' * 32, 'old-' + 'b' * 32
 BOOT, BEFORE = '11111111-2222-3333-4444-555555555555', '99999999-8888-7777-6666-555555555555'
 TOOLSET = 'tools-' + 'f' * 64
 PASSED = 'echo "PASS check after-start"; echo "pin yes; transaction idle"'
-# /run/ostree-booted as ostree 2026.4 wrote it on the owner's laptop on 2026-12-02, whole: device 39, inode 660601.
-KEY = b'backing-root-device-inode'
+# /run/ostree-booted as ostree 2026.4 writes it, whole. The two numbers are made up: device 42, inode 1234567.
 BOOTED = bytes.fromhex(
-    '6261636b696e672d726f6f742d6465766963652d696e6f646500000000000000270000000000000079140a000000000000287474291a0000'
+    '6261636b696e672d726f6f742d6465766963652d696e6f6465000000000000002a0000000000000087d612000000000000287474291a0000'
     '726f6f742e7472616e7369656e7400000000620f00000000726f6f742e7472616e7369656e742d726f000000000000000000621200000000'
     '636f6d706f73656673000000000000000100620a00000000636f6d706f736566732e766572697479000000000000000000006211'
     '00000000737973726f6f742d726f0000000000000100620b364c6c84a4bc')
+KEY = b'backing-root-device-inode'
+
+
+# The same by hand, from GVariant's rules for a{sv}. `fill` and `width` make what no writer of the normal form makes.
+
+def container(data, ends, width=None):
+    """The data, then where its parts end: numbers of one byte, or of two when the whole is too long for that."""
+    width = width or (1 if len(data) + len(ends) < 256 else 2)
+    return data + b''.join(end.to_bytes(width, 'little') for end in ends)
+
+
+def padded(data, fill=b'\0'):
+    return data + fill * (-len(data) % 8)
+
+
+def entry(key, kind, content, fill=b'\0', **options):
+    key += b'\0'
+    return container(padded(key, fill) + content + b'\0' + kind, [len(key)], **options)
+
+
+def record(*entries, fill=b'\0', **options):
+    data, ends = b'', []
+    for one in entries:
+        data = padded(data, fill) + one
+        ends.append(len(data))
+    return container(data, ends, **options)
+
+
+def folder_entry(device, inode, **options):
+    return entry(KEY, b'(tt)', struct.pack('<QQ', device, inode), **options)
+
+
+OTHERS = [entry(key, b'b', value) for key, value in (
+    (b'root.transient', b'\0'), (b'root.transient-ro', b'\0'), (b'composefs', b'\1'), (b'composefs.verity', b'\0'),
+    (b'sysroot-ro', b'\1'))]
 
 
 def booted(device, inode):
-    """The laptop's file with other numbers."""
-    return BOOTED[:32] + struct.pack('<QQ', device, inode) + BOOTED[48:]
+    """The record of a start from another folder."""
+    return record(folder_entry(device, inode), *OTHERS)
 
 
 def load():
@@ -354,21 +394,126 @@ class RunningReleaseTest(Case):
             with self.subTest(numbers=numbers), self.assertRaisesRegex(self.program.Unusable, 'no single deployment'):
                 self.program.running_digest()
 
+    def test_the_record_as_ostree_writes_it(self):
+        self.assertEqual(len(BOOTED), 194)
+        self.assertEqual(booted(42, 1234567), BOOTED)  # the rules by hand, and what ostree wrote
+        self.assertEqual(self.program.started_folder(BOOTED), (42, 1234567))
+
+    def refused(self, raw):
+        with self.assertRaisesRegex(self.program.Unusable, 'is not a record as ostree writes it'):
+            self.program.started_folder(raw)
+
+    def test_the_entry_counts_wherever_it_stands_and_however_long_the_record_is(self):
+        """One byte or two for the numbers, in the record and in its entries, and the lengths where that changes."""
+        own = folder_entry(7, 8)
+        for entries in ([own], [*OTHERS, own], [*OTHERS[:2], own, *OTHERS[2:]], [own, *OTHERS * 8], [*OTHERS * 40, own]):
+            self.assertEqual(self.program.started_folder(record(*entries)), (7, 8))
+        for length in range(150, 310):
+            raw = record(own, entry(b'x', b'ay', b'\xff' * length), OTHERS[0])
+            with self.subTest(length=length):
+                self.assertEqual(self.program.started_folder(raw), (7, 8))
+        self.assertLess(len(record(own, entry(b'x', b'ay', b'\xff' * 150))), 256)
+
+    def test_what_looks_like_the_entry_inside_another_value_never_counts(self):
+        """The fix check's record: the other release's folder stands in a value of bytes, aligned like an entry."""
+        other = (self.deployments / ('c' * 64 + '.1')).stat()
+        for decoy in (folder_entry(other.st_dev, other.st_ino), booted(other.st_dev, other.st_ino)):
+            hidden = entry(b'note', b'ay', decoy)
+            self.assertEqual(hidden.index(KEY) % 8, 0)
+            info = self.deployment.stat()
+            for entries in ([hidden, folder_entry(info.st_dev, info.st_ino)], [folder_entry(info.st_dev, info.st_ino), hidden]):
+                self.booted.write_bytes(record(*entries, *OTHERS))
+                self.assertEqual(self.program.running_digest(), R30)
+            self.refused(record(hidden, *OTHERS))
+
     def test_a_record_of_the_start_of_another_form_is_no_digest(self):
-        info = self.deployment.stat()
-        good = booted(info.st_dev, info.st_ino)
-        entry = good[:54]
-        self.assertEqual(entry[-5:], b'(tt)\x1a')
-        # Where the entry stands in the dictionary does not matter; it begins at a multiple of eight.
-        self.booted.write_bytes(good[56:-6] + bytes(-(len(good) - 62) % 8) + entry)
-        self.assertEqual(self.program.running_digest(), R30)
-        for bad in (b'', good[:40], good[56:], entry + bytes(2) + good, b'\0' + good, good.replace(b'(tt)', b'(xx)'),
-                    good.replace(b'(tt)\x1a', b'(tt)\x19'), good.replace(KEY + b'\0', KEY + b'2'),
-                    good[:32] + struct.pack('<I', info.st_ino) + good[48:], good.replace(KEY, KEY.upper()),
-                    good + bytes(64 * 1024)):
-            self.booted.write_bytes(bad)
-            with self.subTest(bad=bad[:70]), self.assertRaises(self.program.Unusable):
-                self.program.running_digest()
+        own, value = folder_entry(7, 8), struct.pack('<QQ', 7, 8)
+        good = record(own, *OTHERS)
+        self.assertEqual(self.program.started_folder(good), (7, 8))
+        table = len(good) - 6
+        self.assertEqual(list(good[table:]), [54, 76, 108, 132, 164, 188])
+
+        def ends(*numbers):
+            return good[:table] + bytes(numbers)
+        bad = {
+            'empty': b'', 'zeros': bytes(64), 'no entry for the folder': record(*OTHERS),
+            'a second one': record(own, *OTHERS, own), 'a second one with other numbers': record(own, folder_entry(7, 9)),
+            'another type': record(entry(KEY, b'(xx)', value), *OTHERS), 'two types': record(entry(KEY, b'tt', value)),
+            'a right and a wrong one': record(own, entry(KEY, b'b', b'\1')),
+            'half the numbers': record(entry(KEY, b'(tt)', value[:8])), 'a longer value': record(entry(KEY, b'(tt)', value * 2)),
+            'no type': record(own, entry(b'x', b'', b'\1')), 'a type of no letters': record(own, entry(b'x', b'\1', b'b')),
+            'another key': good.replace(KEY, KEY.upper()), 'a longer key': record(entry(KEY + b'2', b'(tt)', value)),
+            'a key with a zero in it': record(own, entry(b'x\0x', b'b', b'\1')),
+            'a key without its zero': good[:53] + bytes([25]) + good[54:],
+            'a key without text': record(own, entry(b'', b'b', b'\1')),
+            'a key\'s end after its entry': good[:53] + bytes([200]) + good[54:],
+            'a key\'s end at its start': good[:53] + bytes([0]) + good[54:],
+            'no table of ends': good[:table], 'cut short': good[:-1], 'one byte more': good + b'\0',
+            'ends out of order': ends(54, 108, 76, 132, 164, 188), 'an end twice': ends(54, 54, 108, 132, 164, 188),
+            'an end after the data': ends(54, 76, 108, 132, 250, 188), 'the last end after the file': ends(54, 76, 108, 132, 164, 255),
+            'an end left out': ends(54, 76, 108, 132, 188), 'the last end left out': ends(54, 76, 108, 132, 164),
+            'something between the entries': record(own, *OTHERS, fill=b'\1'),
+            'something between a key and its value': record(folder_entry(7, 8, fill=b'\1'), *OTHERS),
+            'the same in another entry': record(own, entry(b'x', b'b', b'\1', fill=b'\1')),
+            'a byte before it': b'\0' + good, 'zeros before it': bytes(8) + good, 'twice': padded(good) + good,
+            # Both are 256 bytes long, so their numbers are read as two bytes, and 255 with one byte each would do.
+            'wider ends than it needs': record(own, entry(b'x', b'ay', bytes(184)), width=2),
+            'a wider end of a key than it needs': record(own, entry(b'x', b'ay', bytes(243), width=2)),
+        }
+        self.assertEqual(len(bad['wider ends than it needs']), 256)
+        self.assertEqual(len(entry(b'x', b'ay', bytes(243), width=2)), 256)
+        for name, raw in bad.items():
+            with self.subTest(name=name):
+                self.refused(raw)
+        self.booted.write_bytes(good + bytes(64 * 1024))
+        with self.assertRaisesRegex(self.program.Unusable, 'too large'):
+            self.program.running_digest()
+
+    def test_only_a_folder_can_be_the_running_one(self):
+        """A file with the name and the .origin of a deployment, and its own two numbers in the record."""
+        name = self.deployments / ('e' * 64 + '.0')
+        name.write_text('')
+        shutil.copy2(self.origin, self.origin_of(name))
+        info = name.stat()
+        self.booted.write_bytes(booted(info.st_dev, info.st_ino))
+        with self.assertRaisesRegex(self.program.Unusable, 'no single deployment'):
+            self.program.running_digest()
+
+    @unittest.skipIf(GLib is None, 'GLib through gi')
+    def test_the_program_reads_what_glib_writes(self):
+        chance = random.Random(370)
+        values = dict(b=lambda: chance.random() < 0.5, u=lambda: chance.getrandbits(32), t=lambda: chance.getrandbits(64),
+                      s=lambda: 'x' * chance.randrange(300), ay=lambda: chance.randbytes(chance.randrange(300)))
+        for _ in range(300):
+            numbers = chance.getrandbits(64), chance.getrandbits(64)
+            entries = [(f'key-{number}' * chance.randrange(1, 4), kind, values[kind]())
+                       for number, kind in enumerate(chance.choices(list(values), k=chance.randrange(12)))]
+            entries.insert(chance.randrange(len(entries) + 1), (KEY.decode(), '(tt)', numbers))
+            variant = GLib.Variant('a{sv}', {key: GLib.Variant(kind, value) for key, kind, value in entries})
+            raw = variant.get_data_as_bytes().get_data()
+            self.assertEqual(self.program.started_folder(raw), numbers)
+            # And this module's own builder follows the same rules.
+            self.assertEqual(record(*(entry(key.encode(), kind.encode(), GLib.Variant(kind, value).get_data_as_bytes().get_data()
+                                            or b'') for key, kind, value in entries)), raw)
+
+    @unittest.skipIf(GLib is None, 'GLib through gi')
+    def test_the_program_never_reads_another_folder_than_glib(self):
+        """Every byte of the record changed in turn: what the program still accepts, GLib reads in the same way."""
+        accepted = 0
+        for at in range(len(BOOTED)):
+            for change in (1, 2, 4, 8, 16, 32, 64, 128, 255):
+                raw = BOOTED[:at] + bytes([BOOTED[at] ^ change]) + BOOTED[at + 1:]
+                variant = GLib.Variant.new_from_bytes(GLib.VariantType('a{sv}'), GLib.Bytes.new(raw), False)
+                said = variant.lookup_value(KEY.decode(), GLib.VariantType('(tt)'))
+                try:
+                    found = self.program.started_folder(raw)
+                except self.program.Unusable:
+                    # Of what GLib finds sound it refuses only a control character in another entry's key.
+                    self.assertTrue(not variant.is_normal_form() or said is None or not 32 <= raw[at] <= 126, (at, change))
+                    continue
+                accepted += 1
+                self.assertEqual(found, said.unpack() if said is not None else None, (at, change))
+        self.assertGreater(accepted, 16 * 9)
 
     def test_a_record_of_the_start_that_is_not_only_roots_is_no_digest(self):
         self.booted.chmod(0o666)
@@ -855,6 +1000,32 @@ class StartTest(Case):
             self.assertEqual(seconds, 240)
             self.assertLessEqual(at + seconds - begun, self.program.LIMIT)
 
+    def test_a_pause_that_lasts_too_long_starts_no_check_that_no_longer_fits(self):
+        given = []
+
+        def run(argv, seconds, limit, **options):
+            if argv[0] != '/usr/bin/bash':
+                return 0, b'{"ok": true, "state": "IN_WORLD"}'
+            given.append(self.clock.now - begun + seconds)
+            self.clock.now += 10
+            return 75, b''
+
+        def sleep(seconds):
+            self.clock.now += seconds + late
+        self.patch(run=run)
+        self.clock.sleep = sleep
+        calls = {}
+        for late in range(0, 1001, 10):
+            begun = self.clock.now
+            given.clear()
+            self.start()
+            with self.subTest(late=late):
+                self.assertLessEqual(max(given), self.program.LIMIT)
+                self.assertEqual(self.result('result', 'check'), dict(result='not-yet', check='busy'))
+            calls[late] = len(given)
+        # A second check ends exactly at the limit after a pause of 530 s, 470 more than asked.
+        self.assertEqual((calls[0], calls[470], calls[480]), (5, 2, 1))
+
     def test_what_the_tools_print_is_kept_short_and_plain(self):
         self.check_does('printf "a\\tb\\033[31m\\n"; for i in $(seq 300); do echo "line $i"; done; '
                         'head -c 2000 /dev/zero | tr "\\\\0" x; echo; printf "\\377\\n"; exit 1')
@@ -1092,6 +1263,11 @@ class ImageTest(unittest.TestCase):
                          {rd.AFTER_UPDATE_UNIT, 'usr/libexec/aresos-after-update'})
 
 
+def guest(unit=UNIT_PATH, port='/dev/null'):
+    """The two marks of the CI guest: a file, and a character device."""
+    return mock.patch.multiple(probe, GUEST_UNIT=pathlib.Path(unit), GUEST_PORT=pathlib.Path(port))
+
+
 class ProbeTest(unittest.TestCase):
     """The VM pass's probe, with a stand-in for every command it runs."""
     DISKS = dict(blockdevices=[
@@ -1197,7 +1373,7 @@ class ProbeTest(unittest.TestCase):
             return {'systemctl': f'Result=success\nExecMainStatus={status}\nExecMainStartTimestampMonotonic=4\n'
                                  'ExecMainExitTimestampMonotonic=5\n',
                     'journalctl': said, 'systemd-run': json.dumps(dict(enforcing=enforcing, context='c', rows=rows))}[args[0]]
-        with mock.patch.object(probe, 'command', command), \
+        with mock.patch.object(probe, 'command', command), guest(), \
                 mock.patch.object(probe.settings, '__defaults__', (str(UNIT_PATH),)), \
                 mock.patch.object(probe, 'due_run', return_value=dict(health=dict(result='pass'))) as due:
             result = probe.check()
@@ -1223,6 +1399,30 @@ class ProbeTest(unittest.TestCase):
                          (program.DEPLOYMENTS, '/boot/loader/entries'))
         self.assertEqual(probe.SAID, ['PASS check after-start', '0 {HOME} {PATH}'.format(**program.AS_ROOT['env'])])
 
+    def test_it_asks_and_changes_nothing_outside_the_guest(self):
+        for marks in (dict(unit='/nowhere'), dict(port='/nowhere'), dict(port=UNIT_PATH), dict(unit='/'), dict(unit='/dev/null')):
+            for action in (probe.check, probe.due_run):
+                with self.subTest(marks=marks, action=action.__name__), guest(**marks), \
+                        mock.patch.object(probe, 'command') as command, mock.patch.object(probe, 'shipped') as shipped, \
+                        self.assertRaisesRegex(RuntimeError, 'not the disposable CI guest'):
+                    action()
+                command.assert_not_called()
+                shipped.assert_not_called()
+        # The marks are the ones that the CI makes.
+        overlay = (ROOT / 'os/ci/overlay/Containerfile').read_text()
+        self.assertIn(f'install -Dm0644 /tmp/aresos-ci/aresos-ci.service {probe.GUEST_UNIT} ', overlay)
+        self.assertIn(f"pathlib.Path('{probe.GUEST_PORT}')", (ROOT / 'os/ci/overlay/checks.py').read_text())
+        self.assertIn(f'virtserialport,chardev=checks,name={probe.GUEST_PORT.name}\'', (ROOT / 'os/ci/vm.py').read_text())
+
+    def test_the_family_of_a_process(self):
+        line = '  some name-%s [001] d..2. 12.5: sched_process_fork: comm=a b pid=%s child_comm=pid=9 x child_pid=%s\n'
+        trace = '# tracer: nop\n' + ''.join(line % (parent, parent, child) for parent, child in (
+            ('72', '73'), ('1', '7'), ('7', '71'), ('1', '70'), ('70', '700'), ('71', '72'), ('1', '8')))
+        self.assertEqual(probe.family('7', trace), {'7', '71', '72', '73'})  # the order of two processors' lines is not certain
+        for main, text in (('9', trace), ('', trace), ('0', trace), ('7', '# tracer: nop\n')):
+            with self.subTest(main=main), self.assertRaisesRegex(AssertionError, 'lacks the start'):
+                probe.family(main, text)
+
     def test_the_wiring(self):
         with mock.patch.object(probe, 'check', return_value=dict(fixture=True)):
             self.assertEqual(checks.check('after-update-probe', {}), dict(fixture=True))
@@ -1243,13 +1443,20 @@ class DueRunTest(Case):
         self.origin.write_text('[origin]\ncontainer-image-reference=ostree-unverified-registry:localhost/aresos:vm\n')
         self.before = self.origin.read_bytes()
         self.reply = dict(ok=True, state='SETUP', reason='setup')
+        self.asked = None  # what the desktop answers the probe, when it is not what it answered the unit
         self.denied, self.after_the_run, self.commands = [], lambda: None, []
+        self.mounts, self.trace = self.root / 'mountinfo', self.root / 'tracing/aresos-ci'
+        self.trace.parent.mkdir()
+        # One more on a file beside it, with a name that begins in the same way.
+        self.mounts.write_text('51 50 0:37 /root /sysroot ro,relatime shared:3 - btrfs /dev/vda3 rw\n'
+                               f'98 51 0:37 /x {self.origin}.old rw shared:4 - btrfs /dev/vda3 rw\n')
         self.patch(AS_ROOT=dict(env=dict(self.program.AS_ROOT['env'], PATH=f'{self.root}/bin:/usr/bin')))
         # What `id` says there: the stand-in runs as root in the unit's domain.
         (self.root / 'bin').mkdir()
         self.stand_in(self.root / 'bin/id', [f'test "$1" = -u && echo 0 || echo {self.CONTEXT}'])
         for name, value in dict(TOOLS=self.home, CHANGES=self.changes, SYSROOT=self.root / 'sysroot',
-                                BOOT_ID=self.root / 'boot_id', OWNER=(os.getuid(), os.getgid()), command=self.command,
+                                BOOT_ID=self.root / 'boot_id', MOUNTS=self.mounts, TRACE=self.trace, PROGRAM=str(PROGRAM),
+                                GUEST_UNIT=UNIT_PATH, GUEST_PORT=pathlib.Path('/dev/null'), OWNER=(os.getuid(), os.getgid()), command=self.command,
                                 SAID=['PASS check after-start', f'0 /root {self.root}/bin:/usr/bin']).items():
             patcher = mock.patch.object(probe, name, value)
             patcher.start()
@@ -1267,9 +1474,20 @@ class DueRunTest(Case):
             self.assertEqual(args, ('mount', '--bind', str(self.home / 'origin'), str(self.origin)))
             self.origin.rename(self.root / 'under the mount')
             shutil.copy2(self.home / 'origin', self.origin)
+            with self.mounts.open('a') as stream:
+                stream.write(f'99 51 0:37 /origin {self.origin} rw,relatime shared:5 - btrfs /dev/vda3 rw\n')
             return ''
         if args[0] == 'umount':
             (self.root / 'under the mount').replace(self.origin)
+            self.mounts.write_text(''.join(self.mounts.read_text().splitlines(True)[:-1]))
+            return ''
+        if args == ('mkdir', str(self.trace)):  # the kernel fills such a folder by itself
+            (self.trace / 'events/sched/sched_process_fork').mkdir(parents=True)
+            (self.trace / 'events/sched/sched_process_fork/enable').write_text('0\n')
+            (self.trace / 'trace').write_text('# tracer: nop\n')
+            return ''
+        if args == ('rmdir', str(self.trace)):
+            shutil.rmtree(self.trace)
             return ''
         if args[0] == 'journalctl':
             return ('a line\n-- cursor: s=1;i=2\n' if '--show-cursor' in args else
@@ -1278,18 +1496,23 @@ class DueRunTest(Case):
         if args[:2] == ('systemctl', 'start'):
             self.answers(self.reply)
             self.ended = self.start()[0]
+            if (self.trace / 'events/sched/sched_process_fork/enable').read_text().strip() == '1':
+                (self.trace / 'trace').write_text('# tracer: nop\n' + ''.join(
+                    f'  x-{parent} [000] d..2. 9.5: sched_process_fork: comm=x pid={parent} child_comm=x child_pid={child}\n'
+                    for parent, child in ((1, 700), (1, 800), (700, 701), (800, 801), (701, 702))))
             self.after_the_run()
             return ''
         if args[:2] == ('systemctl', 'show'):
-            return f'Result={"exit-code" if self.ended else "success"}\nExecMainStatus={self.ended}\n'
+            return f'Result={"exit-code" if self.ended else "success"}\nExecMainStatus={self.ended}\nExecMainPID=700\n'
         if args[0] == 'runuser':
-            return json.dumps(self.reply)
+            return json.dumps(self.reply if self.asked is None else self.asked)
         self.assertEqual(args, ('systemctl', 'stop', UNIT))
         return ''
 
     def gone(self):
-        self.assertEqual((self.home.exists(), self.changes.exists()), (False, False))
+        self.assertEqual((self.home.exists(), self.changes.exists(), self.trace.exists()), (False, False, False))
         self.assertEqual(self.origin.read_bytes(), self.before)
+        self.assertEqual(len(self.mounts.read_text().splitlines()), 2)
 
     def test_the_shipped_program_writes_a_pass_for_the_stand_ins_and_nothing_is_left(self):
         found = probe.due_run()
@@ -1300,21 +1523,30 @@ class DueRunTest(Case):
         self.assertIn(f'check due: change {probe.CHANGE} was never checked after a start', found['said'])
         self.assertIn(('systemctl', 'start', UNIT), self.commands)
         # The program is over before its records go, and the mount goes before the file it shows.
-        self.assertEqual([args[:2] for args in self.commands[-2:]], [('systemctl', 'stop'), ('umount', str(self.origin))])
+        self.assertEqual([args[:2] for args in self.commands[-3:]], [
+            ('systemctl', 'stop'), ('rmdir', str(self.trace)), ('umount', str(self.origin))])
 
     def test_anything_else_than_the_whole_result_fails_and_nothing_is_left(self):
         def edited(**fields):
             return lambda: self.publish('health.json', dict(self.health(), **fields))
 
-        avc = 'AVC avc:  denied  { write } for  pid=7 comm="%s" scontext=%s tclass=file permissive=0'
+        def wrong(**reply):
+            return lambda: setattr(self, 'asked', dict(dict(ok=True, state='SETUP', reason='setup'), **reply))
+
         before, after = {
             'a crashed setup': lambda: self.reply.update(reason='setup_crashed'),
-            'another state than the true one': lambda: self.reply.update(state='IN_WORLD'),
+            'a desktop in recovery': lambda: self.reply.update(state='RECOVERY'),
+            'a desktop that refused the probe': wrong(ok=False),
+            'a desktop that tells the probe of a crashed setup': wrong(reason='setup_crashed'),
+            'a desktop that tells the probe of another state': wrong(state='RECOVERY'),
             'no guardian': lambda: self.patch(ask_guardian=lambda: 'not-active'),
             'another running system than bootc\'s': lambda: self.booted.write_bytes(booted(0, 0)),
-            'refused by name': lambda: self.denied.append(avc % ('aresos-after-up', 'system_u:system_r:init_t:s0')),
-            'refused by context': lambda: self.denied.append(avc % ('bash', self.CONTEXT)),
+            'the program refused something': lambda: self.denied.append(self.avc(700, 'system_u:system_r:init_t:s0')),
+            'what it started refused something': lambda: self.denied.append(self.avc(701)),
+            'what that started refused something': lambda: self.denied.append(self.avc(702)),
         }, {
+            'another word for the desktop than the true one': edited(desktop='recovery'),
+            'no log of the processes': lambda: (self.trace / 'trace').write_text('# tracer: nop\n'),
             'another digest': edited(digest=R29),
             'another change': edited(change=CHANGE),
             'another boot': edited(boot=BEFORE),
@@ -1339,9 +1571,29 @@ class DueRunTest(Case):
         with self.assertRaises(FileNotFoundError):
             probe.due_run()
         self.gone()
-        self.setUp()
-        self.denied.append(avc % ('chcon', 'system_u:system_r:tuned_t:s0'))  # another program's, as every start has some
+
+    def avc(self, pid, context=CONTEXT):
+        return (f'AVC avc:  denied  {{ write }} for  pid={pid} comm="aresos" name="ares" scontext={context} '
+                'tclass=file permissive=0')
+
+    def test_what_other_programs_are_refused_does_not_count(self):
+        """Also not in the same SELinux domain, at the same time, with the same names."""
+        for pid in (1, 7, 70, 800, 801, 7000, 1700):
+            self.denied.append(self.avc(pid))
+        self.denied.append('AVC avc:  granted  { write } for  pid=700 comm="x"')
         probe.due_run()
+        self.gone()
+
+    def test_every_healthy_desktop_is_one(self):
+        """The program's own rule judges the answer, not the one state that the pass usually finds."""
+        for reply in (dict(reason='setup_cancelled'), dict(reason='setup_closed'), dict(state='IN_WORLD', reason=None),
+                      dict(state='AUTH_REQUIRED', reason=None), dict(state='RECOVERY', reason='quit')):
+            with self.subTest(reply=reply):
+                self.setUp()
+                self.reply.update(reply)
+                found = probe.due_run()
+                self.assertEqual((found['desktop'], found['health']['desktop']), ('healthy', 'healthy'))
+                self.assertEqual(found['reply'], [True, self.reply['state'], self.reply['reason']])
 
     def test_records_that_are_already_there_are_never_touched(self):
         for folder in (self.home, self.changes):
@@ -1350,15 +1602,29 @@ class DueRunTest(Case):
                 probe.due_run()
             self.assertEqual(os.listdir(folder), [])
             folder.rmdir()
+        with self.mounts.open('a') as stream:
+            stream.write(f'99 51 0:37 /x {self.origin} rw shared:5 - btrfs /dev/vda3 rw\n')
+        with self.assertRaisesRegex(AssertionError, 'of its own'):
+            probe.due_run()
         self.assertEqual({args[0] for args in self.commands}, {'bootc'})
 
     def test_what_stays_behind_fails_the_pass(self):
-        real = self.command
+        def same_bytes():  # the mount is gone from the list, and another file with the same content is there
+            self.origin.write_bytes(self.before)
+            self.mounts.write_text(''.join(self.mounts.read_text().splitlines(True)[:-1]))
 
-        def command(*args, timeout=30):
-            return '' if args[0] == 'umount' else real(*args, timeout=timeout)
-        with mock.patch.object(probe, 'command', command), self.assertRaisesRegex(AssertionError, 'not gone'):
-            probe.due_run()
+        def still_listed():  # its own file again, and a mount on it
+            (self.root / 'under the mount').replace(self.origin)
+        for unmount in (lambda: None, same_bytes, still_listed):
+            self.setUp()
+            real = self.command
+
+            def command(*args, timeout=30):
+                return unmount() or '' if args[0] == 'umount' else real(*args, timeout=timeout)
+            with self.subTest(unmount=unmount.__name__), mock.patch.object(probe, 'command', command), \
+                    self.assertRaisesRegex(AssertionError, 'not gone'):
+                probe.due_run()
+            self.assertEqual(self.origin.read_bytes() == self.before, unmount.__name__ != '<lambda>')
 
 
 if __name__ == '__main__':
