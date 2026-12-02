@@ -99,10 +99,11 @@ $t update
 
 **Order of writes, and what a power cut leaves.**
 - **Begin,** in `intend()`: B1 an older open change is closed (K1, K2). B2 the new journal with its id, one save. Then the copy is renewed. Only then does anything get staged or reordered.
-- **Close:** K0 (only `title()`) the refreshed title. K1 the journal is saved once more with a field `closed`: the final status, boot, time and `finish`. Then the copy is renewed from it. K2 the journal file is renamed to its archive `<time>-outcome-<status>.json` and the folder is synced. Today's copy-then-delete goes. The copy comes before K2 on purpose: as long as the journal is there, the one-shot is due, so a cut can never leave neither a journal nor a current copy (a journal of version 7 has no copy yet).
+- **Close:** K0 (only `title()`) the refreshed title. K1 the journal is saved once more with a field `closed`: the final status, boot, time and `finish`. Then the copy is renewed from it. K2 the journal file is renamed to its archive `<time>-<change>-outcome-<status>.json` (the id keeps two changes apart whatever the clock says) and the folder is synced. Today's copy-then-delete goes. The copy comes before K2 on purpose: as long as the journal is there, the one-shot is due, so a cut can never leave neither a journal nor a current copy (a journal of version 7 has no copy yet).
 - **The first thing every word does with a journal,** in `outcome()` before any other rule: if it carries `closed`, renew the copy, do K2 and go on as without a journal. The status is kept as it was written.
 - **K2 stays inside `archive()`,** which the tools install replaces with a no-op before publication (`:2624`). So its preflight reads a `closed` journal as "no journal" and renames nothing.
-- **The copy:** `publish()` builds `outcome.json` from the open journal (`open`), or from the change the same word has just filed. If there is no journal and the copy still says `open` for some id, it looks for the archive with that id. It never picks an archive by its date, because this laptop's clock can be an hour ahead in the first seconds of a start (seen in the log of 2026-12-02). An archive it cannot read is skipped, and the copy then says `unknown`, which the reader takes as not confirmed. It writes only if something differs. It runs after B2, between K1 and K2, and at the end of every word that reads the list. If it cannot be written (a full disk), the word says so in a note and STOPs after its own work; nothing in the journal depends on it.
+- **The latest change is kept privately:** `last-change.json` in the tools' records, written by `save()` whenever the journal is (B2, the record, K1) and always before K2. It holds the same fields as `outcome.json`. So after K2 the tools still know which change was the last one and how it ended, without a search and without a date (this laptop's clock can be an hour ahead in the first seconds of a start, seen in the log of 2026-12-02).
+- **The copy:** `publish()` writes `outcome.json` from `last-change.json`, whenever the two differ: after each of those writes, and when a word reads the list. If it can't be written, the word prints one line that says so and goes on; its own result and its exit status don't change. The next word tries again. It never changes the mode of a folder that exists: one that isn't root's, 0755 and a real folder is left alone, with the same line.
 
 | Cut between | What is there | What the next command does |
 |---|---|---|
@@ -155,10 +156,12 @@ When `intend()` closes a confirmed change because a new word begins, there is no
 
 | Found | Due |
 |---|---|
-| the journal exists, or `outcome.json` says `open`, cannot be read or is not root's | yes |
+| the journal exists, or the latest change says `open`, cannot be read or is not root's | yes |
 | `health.json` has result `pass` for this change id **and** the running digest | no: `nothing due: change … was checked in boot …` |
-| `outcome.json` exists, any other `health.json` or none | yes |
-| neither journal nor `outcome.json` | no: `no change was ever recorded` |
+| a latest change exists, any other `health.json` or none | yes |
+| neither journal nor a latest change | no: `no change was ever recorded` |
+
+The latest change is the tools' private `last-change.json`, which only root can read. The copy `outcome.json` is for the reader. So a copy that is out of date can't silence the check.
 
 So a console `title`, a cut or a first start that was too short cannot silence it. The running digest comes from the `.origin` file of the deployment that was started. `/run/ostree-booted`, written once at the start, holds its folder's device and inode (`backing-root-device-inode`); the deployment folder with exactly these two numbers is the running one. Not the `ostree=` link in `/proc/cmdline`: the installed systems share one kernel, so ostree turns that link to another of them when their order changes in the same boot. Plain file reading, which works as `ares` too (tried on the laptop on 2026-12-02: the numbers are R29's folder, and all three systems have the same kernel folder).
 
