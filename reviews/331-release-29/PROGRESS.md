@@ -2829,3 +2829,31 @@ The progress-only commit carries this section.
 
 The live R28 Minecraft close and save still need the owner's manual check. The lead's final laptop-facing review and step 12
 remain open.
+
+## Lead: the step 11 final review (2026-12-02)
+
+A full review on `5bbad38b` (qualified head `e271e635` plus the step 11 record):
+- **Fable finder** (claude-fable-5-2, headless on the API credit, read-only; $3.85; FINAL-REVIEW-FABLE.md): **SAFE**,
+  conditional on the pre-merge equality check at the pin. Known limits:
+  - the R28 save gate is the one route step with no rehearsal (it fails safe);
+  - game-scope recovery was proven in the publishing job's VM passes, not on the pulled digest;
+  - an R29 desktop failure sends the owner to Help;
+  - R29's expected black screens (save cover) should be named in the announcement.
+- **Codex Sol finder** (read-only, high; FINAL-REVIEW-CODEX.md): NOT SAFE on one blocking claim. The failed-update
+  card's "does not start → restart once" (docs/EMERGENCY.md:20) overlaps "old AresOS returns → stay" (:22).
+  Known limits: the walk's weaker game-scope probe; T645.
+- **Verifier** (a fresh Opus, the other family, API credit, $0.57; FINAL-REVIEW-VERIFY.md): **KNOWN-LIMIT**.
+  - Trigger: R28 on screen after the update restart, and the owner restarts once before `at check`.
+  - Harm: usually none, since it lands on R28 again and "was not applied" survives. If R29 had become the default,
+    one extra failed R29 start, ending at Windows → Help, with no data loss.
+  - The two paragraphs are unchanged from R28's card on main. Reword in R30: changing EMERGENCY.md now would need
+    requalification.
+- **The lead's identity checks** (git, not a file reader) for Fable's questions:
+  - The tools tree is `f8bff81e` at both `e271e635` and `5bbad38b`.
+  - `os/manifest/release.json` and `releases/29.json` are the same blob `d5b56d8d`.
+  - `OWNER-TOOLS.md`, the four guides and `control/chrome/builds.json` are identical blobs at both heads.
+  - The step 11 diff is exactly 9 files.
+- **Verdict:** SAFE for `5bbad38b`, with the limits above (all for REPORT.md). Conditions for step 12:
+  - the pre-merge equality check of the merge tree against `e271e635`;
+  - hosted checks on the pin PR's final head;
+  - the announcement names the save cover and the save gate (T421's line).
