@@ -7,6 +7,7 @@ offscreen pairing prompt. The real openssl makes the certificate.
 
 The takeover tests (brief 321b) show no dialog, so they also run without PySide6, on deskflow_guard.py's stand-in.
 """
+from configparser import ConfigParser
 import errno
 import json
 import fcntl
@@ -28,15 +29,24 @@ from unittest.mock import Mock, patch
 import deskflow_guard
 from deskflow_guard import load_guard
 
+# What the guard itself imports. Without it the takeover tests use the stand-in.
 QT_MISSING = None
 try:
     from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QMessageBox
 except ModuleNotFoundError as error:
     if error.name != 'PySide6' and not (error.name or '').startswith('PySide6.'):
         raise
     QT_MISSING = error.name
+# The pairing tests also press the dialog's buttons.
+PAIRING_MISSING = QT_MISSING
+if PAIRING_MISSING is None:
+    try:
+        from PySide6.QtTest import QTest
+    except ModuleNotFoundError as error:
+        if error.name != 'PySide6.QtTest':
+            raise
+        PAIRING_MISSING = error.name
 
 CONFIG = Path(__file__).resolve().parents[1] / 'config'
 LAUNCHER = CONFIG / 'usr/libexec/aresos-deskflow'
@@ -134,7 +144,7 @@ class GuardTestCase(unittest.TestCase):
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
 
 
-@unittest.skipUnless(QT_MISSING is None, f'Deskflow tests need {QT_MISSING}')
+@unittest.skipUnless(PAIRING_MISSING is None, f'Deskflow pairing tests need {PAIRING_MISSING}')
 class PairingTest(GuardTestCase):
     def setUp(self):
         super().setUp()
@@ -295,14 +305,6 @@ class PairingTest(GuardTestCase):
         self.launcher['main']([], core=str(self.core), sharing_on=lambda: not ready.exists())
         with self.assertRaises(ProcessLookupError):
             os.kill(int(ready.read_text()), 0)
-
-    def test_a_second_guarded_launch_does_not_replace_the_running_profile(self):
-        with (self.runtime / 'aresos-deskflow.lock').open('w') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.assertEqual(self.launcher['main']([], core=str(self.core), sharing_on=lambda: True), 0)
-            with self.assertRaisesRegex(ValueError, 'already running'):
-                self.launcher['main'](['--enroll'], core=str(self.core), sharing_on=lambda: True)
-        self.assertFalse(self.report.exists())
 
     def test_crossing_coordinates_do_not_leave_the_guard(self):
         source = io.BytesIO(b'[2026-11-22T12:00:00] INFO: switch from "laptop" to "mac" at -18,479\n'
@@ -614,6 +616,19 @@ class TakeoverTest(GuardTestCase):
                 finally:
                     self.record.unlink(missing_ok=True)
 
+    def test_a_second_guarded_launch_does_not_touch_the_running_core(self):
+        with (self.runtime / 'aresos-deskflow.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with patch.dict(self.launcher['main'].__globals__, take_over=Mock()) as guard:
+                self.assertEqual(self.launch(), 0)
+                guard['take_over'].assert_not_called()
+                with self.assertRaisesRegex(ValueError, 'already running'):
+                    self.launcher['main'](['--enroll'], core=str(self.core), sharing_on=lambda: True,
+                                          backend=self.backend)
+                guard['take_over'].assert_not_called()
+        self.assertFalse(self.started.exists())
+        self.assertFalse(self.report.exists())
+
     def test_live_core_after_both_signals_refuses_launch(self):
         self.orphan_core()
         before = self.record.read_bytes()
@@ -630,10 +645,14 @@ class TakeoverTest(GuardTestCase):
         self.orphan_core()
         self.assertEqual(self.launch(), 0)
         report = json.loads(self.report.read_text())
-        # The same lines from the real QSettings and from the stand-in.
-        self.assertEqual(sorted(report['settings'].split()),
-                         ['[core]', '[log]', '[security]', 'checkPeerFingerprints=true', 'computerName=desk',
-                          'tlsEnabled=true', 'toFile=false'])
+        settings = ConfigParser(delimiters=('=',), interpolation=None)
+        settings.optionxform = str
+        settings.read_string(report['settings'])
+        # The same from the real QSettings and from the stand-in.
+        self.assertEqual({section: dict(settings[section]) for section in settings.sections()}, {
+            'core': {'computerName': 'desk'}, 'log': {'toFile': 'false'},
+            'security': {'checkPeerFingerprints': 'true', 'tlsEnabled': 'true'}})
+        self.assertEqual(report['trust_at_start'], OLD + '\n', 'the new core trusts the Mac the owner paired')
 
     def test_exit_leaves_a_replacement_record(self):
         replacement = '1 1\n2 2\n'

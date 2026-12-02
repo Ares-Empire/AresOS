@@ -1,6 +1,6 @@
 # 321c The hosted checks run Deskflow's takeover tests
 
-The report's text, for the lead to commit as `REPORT.md`. Built by a Claude agent on Opus 5.5.
+Built by a Claude agent on Opus 5.5. The lead made fix round 1 (last section).
 
 ## Done
 
@@ -81,3 +81,27 @@ None. The tests pass without a change to the guard.
 ## Open questions
 
 None.
+
+## Fix round 1 (the lead, after `REVIEW-1.md`)
+
+All three findings were right and are fixed. Only `os/tests/test_aresos_deskflow.py` changed.
+
+1. **Blocking, the lock.** The held-lock test moved from `PairingTest` to `TakeoverTest`
+   (`test_a_second_guarded_launch_does_not_touch_the_running_core`), so it runs without PySide6. It now also checks that
+   neither a normal launch nor `--enroll` reaches `take_over` while another guard holds the lock.
+2. **Should-fix, the settings.** The settings test compares the new core's settings by section. It also checks that the
+   new core starts with the saved Mac in its trust list.
+3. **Nit, QtTest.** The stand-in now depends only on what the guard itself imports. A missing `PySide6.QtTest` skips the
+   pairing tests and nothing else.
+
+**Run on the laptop:**
+
+- With PySide6: `Ran 31 tests in 36.733s`, `OK`, nothing skipped.
+- With `python3 -S` (no PySide6): `Ran 31 tests in 11.527s`, `OK (skipped=10)`. The 10 are `PairingTest`, which lost one
+  test to `TakeoverTest`.
+- After these two runs, one more assertion went into the lock test, so a missing lock fails with a clear message. After
+  that, `TakeoverTest` ran without PySide6 (16 tests, no failure), and the lock test alone ran with PySide6 (`OK`).
+- Three broken copies of the guard, without PySide6, each failed exactly one test:
+  - no `flock`: `test_a_second_guarded_launch_does_not_touch_the_running_core`, because `take_over` was called;
+  - `checkPeerFingerprints` written to `[core]`: `test_takeover_protects_the_settings_of_the_new_core`;
+  - the saved Mac not copied: the same test, `None != 'v2:sha256:efef…'`.
