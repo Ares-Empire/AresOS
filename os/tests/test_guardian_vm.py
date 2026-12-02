@@ -341,6 +341,17 @@ class GuestTest(base.Base):
         for word in ('nonce', 'environ', 'ARESOS_DESKTOP_INSTANCE', 'desktop-runtime'):
             self.assertNotIn(word, source.split('"""', 2)[2], word)
 
+    def test_the_guest_ends_prism_also_while_it_waits_for_the_internet(self):
+        # Package 371: until the internet is there, the process that becomes Prism is the script. Missed, it would open
+        # Prism's window once the rig has looked for one.
+        prism = ['/usr/bin/prismlauncher', '--launch', 'AresDesktop', '--world', 'AresHub']
+        self.assertTrue(guest.is_prism('/usr/bin/bash', ['/bin/sh', desktop.PRISM_START, *prism]))
+        self.assertTrue(guest.is_prism('/usr/lib/prismlauncher/shared/bin/prismlauncher', prism))
+        self.assertTrue(guest.is_prism('/usr/lib64/ld-linux-x86-64.so.2', prism))
+        for cmdline in (['/usr/bin/python3', desktop.SELF, 'supervise'], ['/usr/bin/java', f'-Dx={guest.INSTANCE}'],
+                        ['/usr/bin/foot', '--title=AresOS']):
+            self.assertFalse(guest.is_prism(cmdline[0], cmdline), cmdline)
+
     def test_the_wiring(self):
         container = (CI / 'overlay/Containerfile').read_text()
         self.assertIn('COPY os/ci/overlay/guardian.py os/ci/overlay/GuardianGame.java /usr/libexec/aresos-ci/', container)

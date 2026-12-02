@@ -137,6 +137,12 @@ def ours(match):
     return found
 
 
+def is_prism(exe, cmdline):
+    """Prism, or the script that waits for the internet in front of it and then becomes it (package 371)."""
+    return (exe.startswith('/usr/lib/prismlauncher/') or any('prismlauncher' in part for part in cmdline[:1])
+            or '/usr/libexec/aresos-prism-start' in cmdline[:2])
+
+
 def show(unit, *properties, user=False):
     command = ['/usr/bin/systemctl', *(['--user'] if user else []), 'show', unit, *(f'--property={p}' for p in properties)]
     result = run(*AS_ARES, *command) if user else run(*command)
@@ -251,8 +257,7 @@ def arm(request):
     wrapper = int(show('aresos-ci-game.service', 'MainPID')['MainPID'])
     assert wrapper > 0 and wrapper != jvm, (wrapper, jvm)
     # Prism's own window counts as an app window: end the Prism that `retry` started. The game is the JVM above.
-    for pid in ours(lambda exe, cmdline: exe.startswith('/usr/lib/prismlauncher/')
-                    or any('prismlauncher' in part for part in cmdline[:1])):
+    for pid in ours(is_prism):
         os.kill(pid, 15)
     state = wait_status(lambda s: s.get('windows') == [] and s.get('jvm_pid') == jvm and s.get('lifecycle') is True,
                         60, 'no app window is open and the game still runs')
