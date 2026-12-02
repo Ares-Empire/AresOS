@@ -20,6 +20,7 @@ import unittest
 from unittest import mock
 
 import test_aresos_desktop as base
+import test_aresos_guardian as guardian
 
 desktop = base.desktop
 SCRIPT = base.CONFIG / 'usr/libexec/aresos-prism-start'
@@ -209,6 +210,22 @@ class ScriptTest(unittest.TestCase):
                     self.assertEqual(members(start.process.pid), {})
                     self.assertEqual(start.finish()[:2], (None, ''))
 
+    def test_the_end_of_its_whole_scope_during_the_wait_leaves_no_prism(self):
+        # A shutdown: the user manager sends SIGTERM to everything in the scope, in any order. Here the children first.
+        for kind, how in (('no internet', (ANSWER, 'none')), ('hangs', (HANGS, ''))):
+            with self.subTest(nmcli=kind):
+                start = Start(self, *how, name=NAME)
+                start.wait_until_asked()
+                for pid in sorted(members(start.process.pid), reverse=True):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGTERM)
+                sent = time.monotonic()
+                self.assertEqual(start.process.wait(5), -signal.SIGTERM)
+                while members(start.process.pid) and time.monotonic() - sent < 1:
+                    time.sleep(0.01)
+                self.assertEqual(members(start.process.pid), {})
+                self.assertIsNone(start.ran())
+
     def test_a_wait_whose_supervisor_has_ended_starts_nothing(self):
         # A logout or a crash during the wait: its supervisor is gone, and the next one starts a Prism of its own.
         start = Start(self, ANSWER, 'none', NAME)
@@ -349,6 +366,56 @@ class SupervisorTest(base.Base):
             sup.on_prism_output(b'Prism: aresos-prism-start: not a line of its own\n\xff\xfe\n')
         self.assertEqual(logs.output, [f'INFO:aresos-desktop:launch {sup.launch.id}: {line}'])
         self.assertIn(b'Prism says something', sup.launch.output)
+
+
+class StopDuringTheWaitTest(guardian.SessionBase):
+    """The supervisor's own stop, logout and shutdown while the script waits. To the supervisor that is a Prism that has
+    not handed the game over yet; the wait's end is then the game's start (jvm_start). The real processes are in
+    test_aresos_guardian_loop."""
+
+    def waiting(self):
+        sup, _, _ = self.session(game=False)
+        self.assertEqual((sup.state, sup.launch.accepted, sup.launch.prism_exit), ('STARTING', False, None))
+        self.assertIn(desktop.PRISM_START, self.runner.prisms[-1][0])
+        return sup, sup.launch
+
+    def refused(self, sup):
+        ok, reply = sup.on_jvm_start(self.jvm_request())
+        self.assertEqual((ok, reply['message']),
+                         (False, 'AresOS is stopping, so Minecraft is not started now.'))
+
+    def test_a_stop_is_told_that_nothing_runs_and_the_game_starts_after_the_wait(self):
+        # A known defect, older than the wait: a stop does not end a Prism that has not handed the game over. The wait
+        # only makes the time longer in which he can meet it (up to 10 s). Package 372 fixes it and changes this test.
+        sup, launch = self.waiting()
+        (reply,) = self.stop(sup)
+        self.assertEqual((reply['ok'], reply['save'], reply['close'], reply['message']),
+                         (True, 'nothing', 'none', 'Nothing to stop: Minecraft is not running.'))
+        self.assertEqual((sup.state, sup.reason, sup.blocked()), ('RECOVERY', 'quit', False))
+        self.run_game(sup)
+        self.assertIs(sup.launch, launch)
+        self.assertEqual((sup.state, len(self.runner.prisms)), ('STARTING', 1))
+
+    def test_a_logout_ends_the_session_and_no_game_starts_after_the_wait(self):
+        sup, _ = self.waiting()
+        replies = self.stop(sup, 'logout')
+        self.assertEqual((self.runner.labwc_signals, replies, sup.blocked()), (1, [], True))
+        self.refused(sup)  # the wait ended before labwc did
+        sup.on_labwc_gone()
+        done = self.end(sup, 'labwc ended')
+        self.assertEqual((done, replies[0]['ok'], replies[0]['message']),
+                         (replies, True, 'Logged out: Minecraft was not running.'))
+        self.refused(sup)
+        self.assertEqual((sup.state, len(self.runner.prisms)), ('STOPPING', 1))
+
+    def test_no_game_starts_after_a_shutdown_during_the_wait(self):
+        for how in ('the shutdown guard', 'the session\'s signal'):
+            with self.subTest(how):
+                sup, _ = self.waiting()
+                (reply,) = self.stop(sup, 'shutdown') if how == 'the shutdown guard' else self.end(sup)
+                self.assertEqual((reply['ok'], reply['save'], reply['close']), (True, 'nothing', 'none'))
+                self.refused(sup)
+                self.assertEqual((sup.state, len(self.runner.prisms)), ('STOPPING', 1))
 
 
 if __name__ == '__main__':

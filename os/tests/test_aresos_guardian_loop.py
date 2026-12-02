@@ -55,7 +55,7 @@ HARNESS = textwrap.dedent('''\
     desktop.Runner.home_cgroup_root = config['cgroups']
     desktop.Runner.home_cmdline = (b'/usr/bin/python3', os.fsencode(config['home']))
     desktop.prism_command = lambda lock, launch_id, world=None: (
-        [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
+        config['prism-start'] + [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
     desktop.game_scope = lambda launch_id: []
     desktop.Runner.real = False
     if not (Path(config['control']) / 'home-enabled').exists():
@@ -447,6 +447,7 @@ class GuardianLoopTest(base.Base):
         base.make_world(self.paths, self.lock)
         self.environment = [f'HOME={self.paths.home}', f'XDG_RUNTIME_DIR={self.paths.runtime}', 'PATH=/usr/bin:/bin']
         self.process = self.labwc = self.output = None
+        self.prism_start = []  # what stands in front of Prism (package 371)
         self.credentials = set()
         self.addCleanup(self.stop)
 
@@ -464,7 +465,7 @@ class GuardianLoopTest(base.Base):
         (self.root / 'harness.json').write_text(json.dumps({
             'desktop': str(SUPERVISOR), 'share': self.paths.share, 'numbers': numbers,
             'control': str(self.control), 'cgroups': str(self.cgroups),
-            'missing-home-layer': str(self.root / 'missing-home-layer.so'),
+            'missing-home-layer': str(self.root / 'missing-home-layer.so'), 'prism-start': self.prism_start,
             **{name: str(self.bin / name) for name in ('prism', 'helper', 'cover', 'view', 'self', 'inhibit',
                                                         'systemctl', 'home-scope', 'home')}}))
         self.output = open(self.root / 'supervisor.log', 'wb')
@@ -1512,6 +1513,61 @@ class GuardianLoopTest(base.Base):
         self.assertIn('the session is ending (labwc ended)', self.log())
         self.assertFalse([entry for entry in os.listdir('/proc')
                           if entry.isdigit() and int(entry) != self.labwc.pid and self.mine(int(entry))])
+
+    def wait_for_the_internet(self):
+        """Package 371: the supervisor's start waits in the real aresos-prism-start (only its nmcli is a stand-in): (the
+        PID that would become Prism, the file that is nmcli's answer)."""
+        answer, nmcli, script = self.control / 'connectivity', self.bin / 'nmcli', self.bin / 'aresos-prism-start'
+        answer.write_text('none\n')
+        nmcli.write_text(f'#!/bin/sh\ncat {answer}\n')
+        source = (base.CONFIG / 'usr/libexec/aresos-prism-start').read_text()
+        self.assertEqual(source.count('/usr/bin/nmcli'), 1)
+        script.write_text(source.replace('/usr/bin/nmcli', str(nmcli)))
+        for path in (nmcli, script):
+            path.chmod(0o755)
+        self.prism_start = [str(script)]
+        with open(self.paths.prism_config, 'a') as output:
+            output.write('LastOfflinePlayerName=Some_Player_9\n')
+        self.start(wait=False)
+        self.wait(lambda: self.status()['state'] == 'STARTING' and len(self.scripts()) == 1)
+        self.windows()
+        return self.scripts()[0], answer
+
+    def scripts(self):
+        """This test's processes that run aresos-prism-start itself."""
+        found = []
+        for entry in pathlib.Path('/proc').iterdir():
+            try:
+                if entry.name.isdigit() and self.prism_start[0].encode() in (entry / 'cmdline').read_bytes().split(
+                        b'\0')[:2] and self.mine(int(entry.name)):
+                    found.append(int(entry.name))
+            except OSError:
+                continue
+        return found
+
+    def test_a_logout_during_the_wait_for_the_internet_leaves_no_prism(self):
+        script, answer = self.wait_for_the_internet()
+        self.assertEqual(self.command('logout'), (0, 'Logged out: Minecraft was not running.\n', ''))
+        self.assertEqual(self.labwc.wait(5), -signal.SIGTERM)
+        self.assertEqual(self.process.wait(10), 0)
+        # The worst case: the internet comes right now, while the script may still be there.
+        answer.write_text('full\n')
+        self.wait(lambda: not self.mine(script), timeout=3)
+        self.assertEqual(self.scripts(), [])
+        self.assertFalse((self.control / 'prism.pids').exists(), 'a Prism started after the logout')
+
+    def test_a_shutdown_during_the_wait_for_the_internet_leaves_no_prism(self):
+        script, answer = self.wait_for_the_internet()
+        self.process.terminate()  # the session's signal
+        self.assertEqual(self.process.wait(10), 0)
+        # The user manager ends the scope; nothing is left that could still start Prism.
+        if self.mine(script):
+            os.kill(script, signal.SIGTERM)
+        self.wait(lambda: not self.mine(script), timeout=1)
+        answer.write_text('full\n')
+        time.sleep(0.5)
+        self.assertEqual(self.scripts(), [])
+        self.assertFalse((self.control / 'prism.pids').exists(), 'a Prism started after the shutdown')
 
     def test_logout_is_refused_with_an_app_open_and_otherwise_ends_the_stand_in_labwc(self):
         self.start()
