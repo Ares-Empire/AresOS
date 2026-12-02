@@ -88,7 +88,7 @@
 
 ## Next in order
 
-1. R30, with Deskflow. Plan one password per update (B370) and the R30 items in [R29's report](reviews/331-release-29/REPORT.md). Finish B334a's hosted bench in parallel with review and merge order agreed with the OS lead. [Deskflow brief](briefs/321-deskflow-image.md) · [Bench brief](briefs/334-test-bench.md) · [OS handoff](HANDOFF.md)
+1. R30, with Deskflow. Plan one password per update (B370) and the R30 items in [R29's report](reviews/331-release-29/REPORT.md). The hosted test bench (B334a) is merged; its later tiers follow. [Deskflow brief](briefs/321-deskflow-image.md) · [Bench brief](briefs/334-test-bench.md) · [OS handoff](HANDOFF.md)
 2. Hub try-out follow-ups and memory (T364). Try B328's controls and time boot-to-home (T362). Study swap and SSD wear, prefetch on wake and Prism's memory. Follow B332's world-off and sleep gates. Brief 23c for monitor placement, native laptop home and Super search, then trial it on the laptop. [B332 brief](briefs/332-outside-game-design.md) · [53/23c agreements](briefs/53-laptop-home-build.md#agreements-carried-from-state)
    - Keep terminal `lunar` as the owner's launcher until the owner tries launching Lunar from the hub on a release with hub support.
 3. Tools. Finish Chrome 28/28a/28b, then the owner sitting (Mail onboarding first and Chrome's excluded hosts before use), adapters, Aresium and the first Minecraft tool alongside. [Chrome sequencing](briefs/28b-chrome-his-tabs.md#agreements-carried-from-state)
