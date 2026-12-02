@@ -1,0 +1,18 @@
+`a2f660d3f9563e0ebaf658753ac2de8dd6fe525e`
+
+1. **Finding 2 is fixed for the reported case.** While the wrapper is still waiting and the JVM lock is free, Stop now sends SIGTERM and clears the launch. The completed Stop saves `RECOVERY/quit`, which a replacement supervisor restores. A logout that goes ahead and a shutdown also block new JVM admission across supervisor replacement. Once the supervisor has read the wrapper’s start line, plain Stop can still say “Nothing to stop” while Prism goes on to start the home. That is the declared limit after the wait.
+
+2. **Two regressions meet the FIX bar.**
+
+   - **Retry can lose an authorized start.** An already-open Prism can launch the managed instance while the supervisor’s wrapper is still waiting. `on_jvm_start` attaches that start to the waiting launch. If Retry arrives before `jvm_started`, it signals the waiting child, clears the authorized launch and its runtime entry, then finds the JVM lock held. The original wrapper’s `jvm_started` report is refused, so the wrapper stops Java. The home never opens. I reproduced the supervisor sequence in memory. `os/config/usr/libexec/aresos-desktop:2448`, `:2508`, `:3169`, `os/config/usr/libexec/aresos-desktop-java:310`.
+   - **A runtime write error can crash the supervisor during Stop.** `end_wait` clears `self.launch` before writing the runtime file. If that write fails, the stop is left in its save phase, and the next tick dereferences the missing launch. The quit decision has yet to be saved, so a replacement supervisor can start the home again after a plain Stop. An in-memory `ENOSPC` probe reproduced the crash. `os/config/usr/libexec/aresos-desktop:2456`, `:3799`, `:3893`.
+
+   A logout refused at the first app check leaves the launch alone. If the fresh report then finds an app, the wait has already been cancelled. The session returns to `RECOVERY/quit` and Retry is available. I rate that a **KNOWN LIMIT**. A shutdown joining that pending logout keeps admission blocked. On successful cancellation, the normal state transitions dismiss the startup cover and the launch timers drop out. Late output and exit events are matched by child identity. Setup and adopted launches start with `waiting=False`.
+
+   SIGTERM targets the supervisor’s own child. It can reach Prism itself if the wrapper has just executed it and the marker is still unread. A marker split inside its prefix also leaves `waiting=True`, as an in-memory probe confirmed. The shipped wrapper uses one short write into a pipe read in 64 KiB chunks, so I found no ordinary path to that split. The authorized handoff failure above can happen with an intact marker.
+
+3. **Accept finding 4 as a KNOWN LIMIT.** The offline player name can appear in the laptop’s journal after a Prism crash. The game already records that name in its local log, and I found no additional harm on this laptop that warrants blocking the change.
+
+4. **No, the tests do not independently cover every new line.** By inspection, the assertions catch losing the hub’s waiting flag, counting setup as waiting, failing to clear the flag on a complete marker, losing cancellation or signalling, failing to clear the in-memory or runtime launch, cancelling on Restart, and failing to replace the wait on Retry. The real-process Stop test would catch a no-op SIGTERM. I found no independent assertion for the `prism_exit` guard or the new log message, and no regression test for a split marker, Retry during an authorized handoff, or a failed runtime write. The recorded digest matches the desktop file. The checkout test stopped at read-only temporary-directory creation, so the behavioral assessment comes from source review and the in-memory probes.
+
+VERDICT: NOT SAFE
