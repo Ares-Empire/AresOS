@@ -27,3 +27,25 @@ The other steps supply the move and clear commands and the new colours. The lead
 ## What the code cannot show
 
 The tests reconstruct a partial redraw and a release 30 save. They do not measure where a real power cut lands. An old missing picture pixel carries no evidence of whether he mined it. The fixed back, lights and recorded mat do carry that evidence.
+
+## 385b
+
+### Plan before tests and implementation
+
+- Check host and desktop, town rules and trust, dimension, a complete catalogue, the requested standing apps, their pictures and every chosen place. Front uses first-build order within the apps' current groups. An absent app's standing entrance keeps its place. A foreign block in an otherwise vacant place makes front name it and look farther. An unloaded next place or unsafe participating entrance stops the whole command. Clear checks a fresh gate at the same place before clearing a wanted one. Clearing an absent app needs only its standing record.
+- Read all source cells and their full states before planning any writes. Check bounds, loaded blocks and entities, ownership, the ground to restore, sign and zone conflicts, and neighbours at both ends. Refuse with the block or entity and position for block entities, occupants, fluids and states whose survival or side effects cannot be proved. The supported dry stairs turn their facing with the entrance. Coordinates are depth along outward, column along clockwise right and height above the corner, including negative depth and height for the mat. Apply the same horizontal quarter turn to the block state. A mined cell stays air. A laid mat uses its recorded original ground at the source. When an unlaid mat has no recorded ground, carry ordinary grass or dirt while leaving that ground in place, and refuse a different state whose underlying ground is unknown.
+- For an exchange, capture A and B independently, then check both destinations against the same view with both entrances gone. Overlay A's edits on B's former place and B's edits on A's former place. Validate the final block, sign and doorway sets together. Write the combined difference once, so a partially stripped entrance never becomes another app's source.
+- Until preflight passes, blocks, signs, zones, town records and saved places are unchanged. Write a single NBT file containing all affected sources, their app, place, time, records and full entrance states. Sync before any block changes. Snapshot failure leaves the world and records as they were. A stop after the snapshot leaves the old world and its backup. Apply checked block changes with shape updates suppressed and stage new signs, keeping old signs and records. An unexpected write or sign failure or a failed catalogue/places commit restores the original states and discards staged signs. Keep the snapshot. A stop during writes may leave old records with partial chunks, and the snapshot has the original entrances.
+- Commit saved places against the checked catalogue, then install the already-validated town and zone records and retire owned old signs. The next ordinary pass handles unrelated apps. Flush a complete save and report save failure with the snapshot still available. A stop between record writes or during the flush can leave chunks and files from different points. The recovery file contains the original cells and the planned places for manual recovery. Keep the latest 20 snapshots.
+
+### Done
+
+Plan recorded before editing tests or implementation.
+
+### Left, in order
+
+Run the new regressions against 385a, implement the commands and snapshots, update HUB.md, then run narrow checks and the final full build.
+
+### What the code cannot show
+
+The lead's check on a copy of the owner's world and recovery after an actual power cut remain separate.
