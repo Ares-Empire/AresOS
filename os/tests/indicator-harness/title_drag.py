@@ -277,15 +277,20 @@ def check_kept(results):
             client = app.window(colour=COLOURS[0])
             old = app.place(client, 300, 400)
             record = Recorder(app, client)
-            for state, at in ((True, grip(old)), (False, grip(MAXIMIZED_BOX, 500))):
-                record.press(at, settle=False)
-                record.release(settle=False)
-                record.press(at, after=after)
-                assert record.rows[-1]['maximized'] != state, record.story()
-                record.release()
-                assert record.rows[-1]['maximized'] == state, record.story()
-                assert record.rows[-1]['box'] == (MAXIMIZED_BOX if state else old), record.story()
-            app.close(client)
+            edges = []
+            try:
+                for state, at in ((True, grip(old)), (False, grip(MAXIMIZED_BOX, 500))):
+                    record.press(at, settle=False)
+                    record.release(settle=False)
+                    record.press(at, after=after)
+                    record.release()
+                    edges.append((state, *record.rows[-2:]))
+            finally:
+                app.close(client)
+            for state, pressed, released in edges:
+                assert (pressed['maximized'], pressed['box']) == (not state, old if state else MAXIMIZED_BOX), record.story()
+                assert released['maximized'] == state, record.story()
+                assert released['box'] == (MAXIMIZED_BOX if state else old), record.story()
             return record
 
         def edge(name, push, expected):
@@ -499,29 +504,32 @@ def check_second_press(results):
             old = app.place(client, 300, 400)
             point = grip(old)
             record = second_press(app, client, point)
-            if kind == 'menu':
-                before = app.grab(LEFT).tobytes()
-                app.click(point, RIGHT_BUTTON)
-                until(lambda: app.grab(LEFT).tobytes() != before, 'right menu opened')
-                record.note('right menu opened')
-                app.tap(ESC)
-            elif kind == 'capture':
-                path = EV / '08-capture-layer.log'
-                layer = app.spawn([WLH, 'layer', 'aresos-input-barrier'], env=app.env, log=path)
-                until(lambda: 'KBD_ENTER' in path.read_text().splitlines(), 'capture keyboard focus')
-                layer.terminate()
-                layer.wait(3)
-                app.expect_focus(client)
-            else:
-                compositor = app.children[0]
-                log_start = len(app.log())
-                compositor.send_signal(signal.SIGHUP)
-                until(lambda: 'read theme /usr/share/themes/AresOS/labwc/themerc' in app.log()[log_start:],
-                      'config reload')
-            app.goto(LEFT, *point)
-            record.note(kind + ' ended')
-            record.release()
-            app.close(client)
+            try:
+                assert not record.ever_maximized(), record.story()
+                if kind == 'menu':
+                    before = app.grab(LEFT).tobytes()
+                    app.click(point, RIGHT_BUTTON)
+                    until(lambda: app.grab(LEFT).tobytes() != before, 'right menu opened')
+                    record.note('right menu opened')
+                    app.tap(ESC)
+                elif kind == 'capture':
+                    path = EV / '08-capture-layer.log'
+                    layer = app.spawn([WLH, 'layer', 'aresos-input-barrier'], env=app.env, log=path)
+                    until(lambda: 'KBD_ENTER' in path.read_text().splitlines(), 'capture keyboard focus')
+                    layer.terminate()
+                    layer.wait(3)
+                    app.expect_focus(client)
+                else:
+                    compositor = app.children[0]
+                    log_start = len(app.log())
+                    compositor.send_signal(signal.SIGHUP)
+                    until(lambda: 'read theme /usr/share/themes/AresOS/labwc/themerc' in app.log()[log_start:],
+                          'config reload')
+                app.goto(LEFT, *point)
+                record.note(kind + ' ended')
+            finally:
+                record.release()
+                app.close(client)
             dragged(record, (0, 0))
             return record
 
