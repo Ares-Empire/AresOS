@@ -1839,6 +1839,49 @@ class ClosedTest(SessionBase):
         self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
         self.assertEqual(sup.status()['failures'], 1)
 
+    def test_an_old_unresolved_end_cannot_replace_an_adopted_game(self):
+        sup, pid, _ = self.session()
+        old = sup.launch.id
+        self.runner.processes.pop(pid)
+        sup.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        sup.tick()
+        self.assertEqual(self.stored()['unresolved']['launch'], old)
+        self.runner.pressure = 0.0
+        sup.pressure_clear_since = self.now[0] - desktop.PRESSURE_CLEAR_FOR
+        sup.pressure_checked = self.now[0]
+        with self.full_disk():
+            self.assertTrue(sup.retry()[0])
+            pid, _ = self.run_game(sup)
+        launch = sup.launch.id
+        self.assertEqual(self.stored()['unresolved']['launch'], old)
+
+        again = self.successor()
+        self.assertTrue(again.launch.adopted)
+        again.tick()
+        self.assertEqual((again.launch.id, again.status()['jvm_pid']), (launch, pid))
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        self.stop(again)
+        self.assertEqual(peer.sent[0]['op'], 'save_world')
+
+    def test_a_restart_that_overruns_after_java_exits_does_not_start_again(self):
+        sup, pid, peer = self.session()
+        starts = len(self.runner.prisms)
+        replies = self.stop(sup, 'restart')
+        self.confirm(sup, peer)
+        self.runner.lock_held = True
+        self.end_game(sup, pid, 143)
+        self.assertFalse(sup.live())
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual(replies[0]['close'], 'overrun')
+        self.assertNotIn('restart', replies[0])
+        self.runner.lock_held = False
+        self.advance(desktop.LOST_HANDOFF_WAIT)
+        sup.tick()
+        self.assertEqual((len(self.runner.prisms), sup.chosen(), sup.reason), (starts, desktop.CLOSED, 'quit'))
+
     def test_logout_deadlines_survive_prisms_grace_and_the_other_session_timers(self):
         histories = ('hub grace', 'setup grace', 'crash deadline', 'lock wait', 'lost wrapper', 'late exit', 'save')
         for history, reply_windows in itertools.product(histories, (False, True)):

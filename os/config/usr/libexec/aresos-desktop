@@ -2185,6 +2185,8 @@ class Supervisor:
         """A launch latched as unexplained before this supervisor started: restored so that a matching late report
         or exit record still settles it, exactly once (review 4, finding 2). The record is durable, so this also
         holds after a reboot (review 5, finding 3)."""
+        if self.live():
+            return
         unresolved = self.persisted.unresolved
         if not isinstance(unresolved, dict) or not isinstance(unresolved.get('launch'), str):
             return
