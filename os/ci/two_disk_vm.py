@@ -50,8 +50,8 @@ class Guest(sw.Guest):
 
     def __init__(self, disk, password, secrets, *, legacy_registry_auth=True):
         assert 'GHCR_READ_TOKEN' not in os.environ, 'Owner token must not enter the VM observer environment'
-        if os.environ.get('REHEARSAL_PACKAGE') == '331':
-            assert not legacy_registry_auth, 'STOP: package 331 requires the owner guest login route'
+        if os.environ.get('REHEARSAL_PACKAGE') in ('331', '375'):
+            assert not legacy_registry_auth, 'STOP: this release walk requires the owner guest login route'
             self.owner_auth_directory = None
         else:
             assert legacy_registry_auth

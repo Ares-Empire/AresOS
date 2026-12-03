@@ -42,6 +42,7 @@ Release 28's record is a parameter (the image exists only after step 5): the CI 
 os/manifest/releases/28.json, which step 5 writes, and stops without it.
 """
 import base64
+from contextlib import nullcontext
 import gzip
 import hashlib
 import json
@@ -509,8 +510,8 @@ lock=json.loads(pathlib.Path('/usr/share/aresos/minecraft/desktop.lock.json').re
 instance='/var/home/ares/.local/share/PrismLauncher/instances/'+lock['instance']
 pause='/tmp/aresos-release28-jvm.paused'
 recoveries={}
-def status(phase):
-    done=subprocess.run(AS_ARES+['/usr/libexec/aresos-desktop','status'],capture_output=True,text=True)
+def status(phase, timeout=10):
+    done=subprocess.run(AS_ARES+['/usr/libexec/aresos-desktop','status'],capture_output=True,text=True,timeout=timeout)
     state=json.loads(done.stdout) if done.returncode==0 else dict(error=done.stderr[-400:])
     if @WATCH_RECOVERY@ and (evidence:=recovery_evidence(state)):
         recoveries[phase]=dict(reason=state.get('reason'),evidence=evidence)
@@ -538,8 +539,17 @@ except subprocess.TimeoutExpired:
     wrapper.kill(); output,_=wrapper.communicate()
 out['wrapper_exit']=wrapper.returncode
 out['wrapper_output']=output.decode(errors='replace')[-1000:]
-time.sleep(2)
-out['state_after']=status('after')
+if @WATCH_RECOVERY@:
+    deadline=time.monotonic()+20
+    after={}
+    while (left:=deadline-time.monotonic())>0:
+        after=status('after', timeout=min(10,left))
+        if after.get('state')=='RECOVERY' and after.get('latched') and after.get('jvm_pid') is None: break
+        time.sleep(.5)
+    out['state_after']=after
+else:
+    time.sleep(2)
+    out['state_after']=status('after')
 if recoveries: out['recoveries']=recoveries
 print(json.dumps(out))
 '''
@@ -769,6 +779,10 @@ def game_scope(guest, stage, vm, *, recovery_source=''):
     assert value.get('in_scope') is True and value.get('memory_high') == MEMORY_HIGH, \
         "STOP: the JVM is not in its game scope with 23d's memory.high: " + json.dumps({k: value.get(k) for k in ('unit', 'cgroup', 'memory_high')})
     assert value['wrapper_exit'] == 128 + 9, 'STOP: the game scope was not ended'
+    if recovery_source:
+        state = value['state_after']
+        assert (state.get('state'), state.get('reason'), state.get('latched'), state.get('jvm_pid')) == (
+            'RECOVERY', 'killed', True, None), 'STOP: the game did not reach latched recovery: ' + json.dumps(state)
     return value
 
 
@@ -783,14 +797,15 @@ def facts_27(vm):
 
 
 def stage_update(vm, audit, media, password, hashed, ares_password, version_2, release_27, release_28,
-                 standin, *, commands=None, bootstrap=None, prepare_sites=False):
+                 standin, *, commands=None, bootstrap=None, prepare_sites=False, timing=lambda stage: nullcontext()):
     """Reach R27, install the reviewed v4 and v5 bundles, and stage R28 on the same disposable disks."""
     td, Console = vm.td, vm.Console
     r27, r28 = release_27, release_28
     fingerprint = standin['fingerprint']
     stick_commands = (commands[1], commands[2]) if commands else None
-    route = vm.laptop_update(audit, media, password, hashed, bundle=(version_2, vm.TOOLS_V2), target=r27,
-                             historical_commands=stick_commands)
+    with timing('history-stock-r13-r27'):
+        route = vm.laptop_update(audit, media, password, hashed, bundle=(version_2, vm.TOOLS_V2), target=r27,
+                                 historical_commands=stick_commands)
     stock, stock_digest = route['stock'], route['stock_digest']
     d13, d27, d28 = route['old_digest'], route['new_digest'], r28.split('@')[1]
     bootstrap = bootstrap or vm.bundle_module('bootstrap')
@@ -808,60 +823,63 @@ def stage_update(vm, audit, media, password, hashed, ares_password, version_2, r
         assert start['entry'] == 'tools-' + vm.TOOLS_V2 + '/at' and (start['journal'] is None or start['journal']['phase'] == 'complete'), \
             'STOP: the walk does not start from tools version 2'
 
-        # The laptop's 22d session: version 4 by the folder and routine lines at 634e1237's stand-in.
-        stand_v4 = standin['commits']['v4']
-        walk.compare('r28-v4', 'v4', routine_action)
-        out = walk.caller('r28-v4', ('folder', 'routine'), stand_v4, entries=entries)
-        walk.window('r28-v4', out, TOOLS_V4, routine_action, 'password')
-        done = walk.result('r28-v4', out)
-        walk.lines_are(done, dict(folder=bootstrap.tools_folder(TOOLS_V4), routine=bootstrap.tools_routine(TOOLS_V4)))
-        passes = [line for line in done['routine']['stdout'].splitlines() if line.startswith('PASS ')]
-        assert done['routine']['status'] == 0 and passes == ['PASS install', 'PASS check', 'PASS title'], \
-            'STOP: version 4 did not install, check and title from its window'
-        assert 'Tools updated from version 2 to 4' in done['routine']['stdout'], 'STOP: version 4 did not replace version 2'
-        records = walk.capture('r28-v4-records', vm.diagnostic_reader())
-        installed = walk.state('r28-v4')
-        assert installed['entry'] == 'tools-' + TOOLS_V4 + '/at', 'STOP: version 4 is not the installed tools'
-        walk.record('r28-v4', commit=stand_v4, real_commit=V4_COMMIT, passes=passes, tools=TOOLS_V4)
+        with timing('history-tools-v4'):
+            # The laptop's 22d session: version 4 by the folder and routine lines at 634e1237's stand-in.
+            stand_v4 = standin['commits']['v4']
+            walk.compare('r28-v4', 'v4', routine_action)
+            out = walk.caller('r28-v4', ('folder', 'routine'), stand_v4, entries=entries)
+            walk.window('r28-v4', out, TOOLS_V4, routine_action, 'password')
+            done = walk.result('r28-v4', out)
+            walk.lines_are(done, dict(folder=bootstrap.tools_folder(TOOLS_V4), routine=bootstrap.tools_routine(TOOLS_V4)))
+            passes = [line for line in done['routine']['stdout'].splitlines() if line.startswith('PASS ')]
+            assert done['routine']['status'] == 0 and passes == ['PASS install', 'PASS check', 'PASS title'], \
+                'STOP: version 4 did not install, check and title from its window'
+            assert 'Tools updated from version 2 to 4' in done['routine']['stdout'], 'STOP: version 4 did not replace version 2'
+            records = walk.capture('r28-v4-records', vm.diagnostic_reader())
+            installed = walk.state('r28-v4')
+            assert installed['entry'] == 'tools-' + TOOLS_V4 + '/at', 'STOP: version 4 is not the installed tools'
+            walk.record('r28-v4', commit=stand_v4, real_commit=V4_COMMIT, passes=passes, tools=TOOLS_V4)
 
-        # B.1: the announced commit's lines; version 4 installs version 5 from the folder.
-        walk.advance_origin('r28-origin')
-        stand = standin['commits']['announced']
-        walk.compare('r28-tools', 'announced', routine_action)
-        out = walk.caller('r28-tools', ('folder', 'routine', 'no-ticket'), stand, entries=entries)
-        walk.window('r28-tools', out, fingerprint, routine_action, 'password')
-        done = walk.result('r28-tools', out)
-        walk.lines_are(done, dict(folder=bootstrap.tools_folder(fingerprint), routine=bootstrap.tools_routine(fingerprint)))
-        passes = [line for line in done['routine']['stdout'].splitlines() if line.startswith('PASS ')]
-        assert done['routine']['status'] == 0 and passes == ['PASS install', 'PASS check', 'PASS title'], \
-            'STOP: the announced tools did not install, check and title from one window'
-        assert 'Tools updated from version 4 to 5' in done['routine']['stdout'], 'STOP: version 4 did not install version 5'
-        assert done['no_ticket']['status'] != 0, 'STOP: sudo kept a ticket after the window'
-        receipt = walk.capture('r28-tools-receipt', vm.diagnostic_reader(records, 'tools-update'))
-        td.save('r28-tools-receipt', receipt)
-        assert (receipt['status'], receipt['manifest'], receipt['previous_manifest']) == ('passed', fingerprint, TOOLS_V4)
-        assert (receipt['previous_version'], receipt['tools_version']) == (4, TOOLS_VERSION)
-        assert (receipt['source'], receipt['finished_from']) == ('folder', 'folder'), 'STOP: the receipt does not name the folder'
-        assert receipt['caller'] == dict(login_uid=1001, terminal=False), 'STOP: the receipt does not name uid 1001 without a terminal'
-        assert walk.state('r28-tools')['entry'] == 'tools-' + fingerprint + '/at', 'STOP: the new tools are not installed'
-        walk.record('r28-tools', commit=stand, passes=passes, tools=fingerprint, tools_version=TOOLS_VERSION,
-                    receipt=dict(source=receipt['source'], caller=receipt['caller'], previous_version=4))
+        with timing('history-tools-v5'):
+            # B.1: the announced commit's lines; version 4 installs version 5 from the folder.
+            walk.advance_origin('r28-origin')
+            stand = standin['commits']['announced']
+            walk.compare('r28-tools', 'announced', routine_action)
+            out = walk.caller('r28-tools', ('folder', 'routine', 'no-ticket'), stand, entries=entries)
+            walk.window('r28-tools', out, fingerprint, routine_action, 'password')
+            done = walk.result('r28-tools', out)
+            walk.lines_are(done, dict(folder=bootstrap.tools_folder(fingerprint), routine=bootstrap.tools_routine(fingerprint)))
+            passes = [line for line in done['routine']['stdout'].splitlines() if line.startswith('PASS ')]
+            assert done['routine']['status'] == 0 and passes == ['PASS install', 'PASS check', 'PASS title'], \
+                'STOP: the announced tools did not install, check and title from one window'
+            assert 'Tools updated from version 4 to 5' in done['routine']['stdout'], 'STOP: version 4 did not install version 5'
+            assert done['no_ticket']['status'] != 0, 'STOP: sudo kept a ticket after the window'
+            receipt = walk.capture('r28-tools-receipt', vm.diagnostic_reader(records, 'tools-update'))
+            td.save('r28-tools-receipt', receipt)
+            assert (receipt['status'], receipt['manifest'], receipt['previous_manifest']) == ('passed', fingerprint, TOOLS_V4)
+            assert (receipt['previous_version'], receipt['tools_version']) == (4, TOOLS_VERSION)
+            assert (receipt['source'], receipt['finished_from']) == ('folder', 'folder'), 'STOP: the receipt does not name the folder'
+            assert receipt['caller'] == dict(login_uid=1001, terminal=False), 'STOP: the receipt does not name uid 1001 without a terminal'
+            assert walk.state('r28-tools')['entry'] == 'tools-' + fingerprint + '/at', 'STOP: the new tools are not installed'
+            walk.record('r28-tools', commit=stand, passes=passes, tools=fingerprint, tools_version=TOOLS_VERSION,
+                        receipt=dict(source=receipt['source'], caller=receipt['caller'], previous_version=4))
 
         # B.2 (Chrome browser side only): the made-up sites list.
         if prepare_sites:
             sites = write_sites(guest, 'r28-before-update')
 
-        # B.3: the console's update box.
-        if commands:
-            console.commands = commands[5]
-        console.select()
-        update = console.run('update', 'r28-update')
-        assert 'Signed exact release staged ' + r28 in vm.result_lines(update), 'STOP: release 28 was not staged'
-        staged, running = vm.deployment_shape(vm.kb.deployment_snapshot(guest, 'r28-update-staged'),
-                                              stock, [d28, d27, d13, stock_digest], staged=True)
-        assert running == d27 and staged[d27] == identities[d27], 'STOP: R27 changed while staging R28'
-        console.run('title', 'r28-update-title')
-        console.run('reboot', 'r28-update-reboot')
+        with timing('history-r28-staging'):
+            # B.3: the console's update box.
+            if commands:
+                console.commands = commands[5]
+            console.select()
+            update = console.run('update', 'r28-update')
+            assert 'Signed exact release staged ' + r28 in vm.result_lines(update), 'STOP: release 28 was not staged'
+            staged, running = vm.deployment_shape(vm.kb.deployment_snapshot(guest, 'r28-update-staged'),
+                                                  stock, [d28, d27, d13, stock_digest], staged=True)
+            assert running == d27 and staged[d27] == identities[d27], 'STOP: R27 changed while staging R28'
+            console.run('title', 'r28-update-title')
+            console.run('reboot', 'r28-update-reboot')
     finally:
         vm.finish(guest, audit, 'release-27')
 

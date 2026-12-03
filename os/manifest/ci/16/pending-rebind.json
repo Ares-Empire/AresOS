@@ -38,7 +38,9 @@
     "370 step 5 fixes: the reader and the line's last words",
     "370 step 6: the guides for one password per update",
     "370 step 6 fixes: the guides after their review",
-    "375: the release branch starts from main through cbc0279d and owner tools version 8; both sides' notes kept."
+    "375: the release branch starts from main through cbc0279d and owner tools version 8; both sides' notes kept.",
+    "walk: bind the one-password release trial and qualification driver",
+    "walk: the one-password update in the VM, the trial from 28 to 29 and the baseline's own receipt"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -71,12 +73,32 @@
       "path": "os/ci/install-tools.sh"
     },
     {
-      "sha256": "a5553e8f8aa5fce73f1388c5cd371594e31ed5e172e78ce7f2af274249ea0274",
+      "sha256": "ee3f8cb4fa689594e3ddea6748d06fdae6c3b138ad9bcc4675ce981fcf6a20f2",
+      "path": "os/ci/installer_webui.py"
+    },
+    {
+      "sha256": "7a71674480aa54a6d9fc5c8c4e0d127f58266096360b317544c413857c833097",
+      "path": "os/ci/owner_media.py"
+    },
+    {
+      "sha256": "8c14e1361f3ab4b80d67066612d3dd1cca10baaee28cf3c803f86e54f4861dcb",
       "path": "os/ci/owner_vm.py"
     },
     {
       "sha256": "e70a25146dd9d38bd646afca15ed34c663bdb181451a3c20dff195eea0d3707d",
       "path": "os/ci/polkit-review.json"
+    },
+    {
+      "sha256": "32beb7c2ad70db9fa773dceedbdb774070610ffbc232a4b33791a8f9c5477894",
+      "path": "os/ci/release28_walk.py"
+    },
+    {
+      "sha256": "a9b7eb517bf5f1631df34f5d2c39c4f4bb37262ac2f53f31c914b944fe90028c",
+      "path": "os/ci/release29_chrome_probe.py"
+    },
+    {
+      "sha256": "00fb8acf8e26a438b3a2acf50e164812be29e8ced8ff0b55fd17517260c131d0",
+      "path": "os/ci/release29_probes.py"
     },
     {
       "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
@@ -89,6 +111,14 @@
     {
       "sha256": "cd93e547055e480e854d5d8e819fa0b35341dc041473e3a42052557971240e38",
       "path": "os/ci/toolchain_mirror.py"
+    },
+    {
+      "sha256": "267e49ec4a9c7feb749852d043371b961a727fd5cd91f433550a0715d185124e",
+      "path": "os/ci/tools_local.py"
+    },
+    {
+      "sha256": "b1ecd35a115637f95800a3b3f3eac86474e58b22ddc76de053e6f72137d5b2fe",
+      "path": "os/ci/two_disk_vm.py"
     },
     {
       "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
@@ -193,6 +223,10 @@
     {
       "sha256": "c14f19d4a2ae91673d0af2b3a39ee15f0a2c94add1bf7286b5fbc99e0df65a5a",
       "path": "os/tests/test_release28_rehearsal.py"
+    },
+    {
+      "sha256": "330e129cda00c75695e1b1313f9494d5bdc953aeebf886ae7ba034d42d30c06e",
+      "path": "os/tests/test_release29_rehearsal.py"
     },
     {
       "sha256": "c493d785f3219b34232f51613886f87ddde7d976b31d08bbabc6900e2f7858f5",

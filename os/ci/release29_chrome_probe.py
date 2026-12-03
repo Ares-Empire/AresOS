@@ -63,9 +63,9 @@ def listed_tab(reply, address):
     return next((dict(tab=int(tab), address=shown) for tab, shown in TAB_ROW.findall(listing) if shown == address), None)
 
 
-def cli(daily_command, verb, arguments):
+def cli(daily_command, verb, arguments, *, timeout=20):
     result = subprocess.run(daily_command + ['/usr/bin/aresos', 'chrome', verb, '--input', json.dumps(arguments)],
-                            cwd=HOME, capture_output=True, text=True, timeout=20)
+                            cwd=HOME, capture_output=True, text=True, timeout=timeout)
     try:
         reply = json.loads(result.stdout)
     except ValueError:
@@ -117,9 +117,10 @@ def run(out, live, staged, expected, refusals, placeholder, contents):
             # A first connection can refresh qualification before the service answers tabs.
             # The settings refusal is the readiness signal from the shipped service.
             deadline = time.monotonic() + 150
-            while time.monotonic() < deadline:
+            while (left := deadline - time.monotonic()) > 0:
                 assert browser.poll() is None, 'Chrome left the daily session before connecting'
-                result = cli(daily_command, 'tabs', {})
+                result = cli(daily_command, 'tabs', {}, timeout=min(20, left))
+                out['connection_replies'].append(result)
                 out['connection'] = result
                 code = error_code(result)
                 if code == refusals['tabs']:
@@ -160,8 +161,10 @@ def run(out, live, staged, expected, refusals, placeholder, contents):
                 # tab Chrome started on.
                 deadline = time.monotonic() + TAB_WAIT
                 transient = 0
-                while True:
-                    result = cli(daily_command, 'tabs', {})
+                out['start_tab'] = None
+                while (left := deadline - time.monotonic()) > 0:
+                    result = cli(daily_command, 'tabs', {}, timeout=min(20, left))
+                    out['after_write_replies'].append(result)
                     out['after_write'] = result
                     if error_code(result) in RETRYABLE_TABS and transient < 2:
                         transient += 1
@@ -192,7 +195,7 @@ def run(out, live, staged, expected, refusals, placeholder, contents):
 
 
 def main(live, staged, expected, refusals, placeholder, contents):
-    result = dict(calls={}, refusals={}, opened=False)
+    result = dict(calls={}, refusals={}, opened=False, connection_replies=[], after_write_replies=[])
     try:
         run(result, pathlib.Path(live), pathlib.Path(staged), expected, refusals, placeholder, contents)
     except Exception as error:

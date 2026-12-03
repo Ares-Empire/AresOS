@@ -30,6 +30,14 @@ def digest(path):
 
 
 def require_runner():
+    if os.environ.get('REHEARSAL_PACKAGE') == '375':
+        expected = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch',
+                        GITHUB_REPOSITORY='Ares-Empire/AresOS', GITHUB_REF_NAME='pkg/375-release-30',
+                        GITHUB_REF='refs/heads/pkg/375-release-30', GITHUB_RUN_ATTEMPT='1')
+        assert all(os.environ.get(key) == value for key, value in expected.items()) and os.environ.get('REHEARSAL_MODE') in (
+            'release-baseline', 'release-trial', 'release-qualify'), 'STOP: unauthorized B375 dispatch'
+        assert 'GHCR_READ_TOKEN' not in os.environ, 'STOP: B375 only uses the job token'
+        return
     if (os.environ.get('REHEARSAL_PACKAGE') == '331'
             or os.environ.get('REHEARSAL_MODE') in ('release-29-baseline', 'release-29')):
         from registry_auth import require_baseline_dispatch
