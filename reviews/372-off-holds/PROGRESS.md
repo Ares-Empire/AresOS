@@ -1,3 +1,32 @@
+# 372e
+
+## Durable writes and recovery
+
+This table was written before changing the supervisor. A replacement can itself die at any boundary. An unanswered socket request makes no promise. A reboot loses Java, the wrapper lock and the old login's choice.
+
+| Write or boundary | What survives | Successor action | What the caller has heard | Test |
+|---|---|---|---|---|
+| Before accepting off | Original settings and state | Adopt Java, settle a hand-off, or follow normal login policy | No answer | Off sweep, entry |
+| Open ordinary stop and set this login's closed in one durable state write | Launch, login, original start time, requested Picture, no save mark | Adopted live Java cancels a cancellable stop and clears its choice in the close write. A resumed shutdown follows current evidence. At boot latch unsaved. | No answer | Open cut and power-loss pairs |
+| Save refused or timed out before SIGTERM | Called-off record and previous choice in one write | Live game runs on. A final shutdown closes unsaved. A game already gone leaves unsaved. | Reason the style stayed as it was | Refusal and joined shutdown |
+| Save result and SIGTERM mark in one durable write, then deliver signal | Confirmed or unconfirmed close, original deadline and pick | Adopt and wait the remaining time. No automatic resend. A reboot proves exit, then check lock. | No answer | Both sides of signal, failed watch, double replacement |
+| Java exits, wrapper reports, then releases lock | Runtime identity or matching exit facts, open stop | Establish exit and positively observe free lock. While held or unknown keep pick open and both doors shut. | At 60 s a confirmed caller hears “Your home changes when Minecraft has closed.” | Late exit, lock overrun and sweep |
+| Create missing settings directories and sync their entries in their parents. Sync temporary file, rename, sync settings directory | Before rename, old or missing file. Before directory sync either version may survive power loss. Stop still open. | With proofs, repeat durable write. A replay encountering an unreadable whole file preserves bytes and closes without applying the pick. Explicit pick may repair it. | Failure identifies what closed and what could not be confirmed | Write faults and power-loss pairs |
+| Refresh supervisor style, account launch and close record durably, then retire runtime identity | Picture plus open or closed record | Replay open record, never repeat accounting. Closed record is history. | Success only after close. Failed close can be finished by repeating pick. | Record-close fault, sweep |
+| Clear this login's superseded records as Picture takes effect | Picture wins even if cleanup has not happened | Rest in Picture or STOPPING with evidence | Picture is home | Replacements at rest |
+| No game, no hand-off and positively free lock | First closed alone, then durable settings, no new stop | Between writes this login is closed and another login follows Minecraft. After sync Picture holds across logins. | No success before both writes | Empty pick, due restart and reboot pairs |
+
+## Requests that join a styled stop
+
+| Request | Before SIGTERM | After mark within 60 s | After 60 s | What survives, recovery and answer | Test |
+|---|---|---|---|---|---|
+| stop | Join same save | Join remaining close | Join settled result immediately, may resend to verified Java | Same record, save and style. No start. Caller learns save, close and any pending change. | Stop join sweep, all three times |
+| logout | Join without opening logout | Same close, no new logout | Immediate outcome | Style stays. No revival of logout on replacement. Caller hears whether logout happened. | Logout join sweep, all three times |
+| restart | Join, owe no start | Join, owe no start | Immediate outcome, owe no start | Style stays. Caller hears that Minecraft is not started again. | Restart join sweep, all three times |
+| shutdown | Write changed kind before admission block. Same save deadline. | Same mark and remaining time | Record final kind and block. No second waiting budget. | Confirmed save applies Picture after proofs. Otherwise old style and unsaved. Re-evaluate shutdown on replacement. | Shutdown join sweep, marked and unmarked power-loss pairs |
+| New request after replacement, ready Java with no observed signal delivery | Fresh ordinary save takes over the old style in the opening write | New save's mark governs close | Old confirmed save cannot vouch for subsequent play | A fresh failure keeps old style. Restart cannot acquire a launch over a pending pick. | Ready-game takeover |
+| world off or on | Refuse competing switch | Refuse competing switch | Still refuse while Java or the lock is present. Same explicit pick can finish a failed write once both proofs hold. | Original pick stays intact. Refusal names the reason. | Repeated pick and both doors |
+
 # 372d
 
 **After the fix round, by the lead (Claude):** the supervisor looks for the switch file itself and runs the settings program only when it is there, in `read_home_style()`. The round had it run that program on every
