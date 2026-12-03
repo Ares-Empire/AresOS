@@ -1441,7 +1441,9 @@ expect('windowSwitcher', '''<windowSwitcher preview="yes" outlines="yes" order="
     <osd show="yes" style="thumbnail" output="focused" thumbnailLabelFormat="%T" />
     </windowSwitcher>''')
 expect('keyboard/keybind[@key="A-S-Tab"]', '<keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>')
+expect('snapping', '<snapping><range outer="2" /></snapping>')
 expect('mouse', '''<mouse>
+    <doubleClickTime>350</doubleClickTime>
     <default />
     <context name="TitleBar">
       <mousebind direction="Up" action="Scroll"><action name="None" /></mousebind>

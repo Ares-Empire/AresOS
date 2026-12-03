@@ -17,6 +17,7 @@
     "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30.",
     "T713: record R29 booted on the laptop, R28 retained as rollback and owner tools version 7; update the status expectations in test_owner_path and test_owner_equality.",
     "T713 review 1: test_owner_path pins R29's laptop label, sentence and status row",
+    "373: title-bar drags: doubleClickTime and the outer snapping range in rc.xml, and their image checks; the checkout bytes wait here for the next rehearsal (R30).",
     "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
     "368b fix round 1: use the private release package and give store fills their own queue",
     "368b step 2 pulls the pinned Fedora store before building the image"
@@ -68,7 +69,7 @@
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
-      "sha256": "30b71a81ecccebb5fed996437cf9d614bb4498a94790616b53e52137b5bf35b1",
+      "sha256": "9e3dbd8bed744c73379acedc78475eb82d29b3914e44f13b54b853550420812f",
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {
