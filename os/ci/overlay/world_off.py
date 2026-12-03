@@ -362,6 +362,13 @@ def pressure_allocation(output):
     return max((int(line.split()[1]) for line in lines if line.startswith('ALLOCATED ')), default=0)
 
 
+def pressure_exit_note(returncode, output):
+    output.seek(0)
+    lines = output.read().decode(errors='replace').splitlines()
+    last = lines[-1] if lines else '(no output)'
+    return f'the memory-pressure source ended with return code {returncode}: {last}'
+
+
 def pressure_wait():
     before, samples, allocated = starts(), [], None
     with pressure_source() as (hog, output):
@@ -375,8 +382,14 @@ def pressure_wait():
             time.sleep(0.5)
         else:
             assert starts() == before, 'the game started without world on during the pressure attempt'
-            return dict(outcome='unavailable', why='the source did not establish PSI avg10 above 10', samples=samples,
-                        allocated_mib=allocated)
+            returncode = hog.poll()
+            if returncode is not None:
+                why = pressure_exit_note(returncode, output)
+            elif allocated is None:
+                why = 'the memory-pressure source did not report its scope'
+            else:
+                why = 'PSI avg10 did not stay above 10 for three samples'
+            return dict(outcome='unavailable', why=why, samples=samples, allocated_mib=allocated)
 
         result = cli('world', 'on')
         said = require_command(result, 'world on under pressure')
@@ -395,6 +408,8 @@ def pressure_wait():
                 proof = dict(why='PSI dropped before the waiting state could be sampled', psi=reading, command=command)
             else:
                 proof = observe_wait(hog, before) | dict(waited=dict(status=waiting, files=files, command=command))
+        if proof['why'] and (returncode := hog.poll()) is not None:
+            proof['why'] = pressure_exit_note(returncode, output)
     if 'waited' in proof:
         def no_start():
             assert starts() == before, 'a launch was attempted before the pressure cleared'

@@ -142,15 +142,30 @@ class HostWalkTest(unittest.TestCase):
         self.assertEqual(receipt['prism']['rss_kib'], 42)
         self.assertEqual(receipt['pressure'], 'passed')
 
-    def test_unavailable_pressure_still_uses_a_real_world_on_and_reaches_logout(self):
-        self.stages['world-wait'] = dict(outcome='unavailable', why='pressure was never high', samples=[0, 0])
-        self.assertEqual(self.drive()['pressure'], 'unavailable')
+    def assert_pressure_failure(self, note):
+        with mock.patch.object(host, 'print', create=True) as printed:
+            with self.assertRaisesRegex(AssertionError, note):
+                self.drive()
+        self.assertFalse(any(call.args[0].startswith('WORLD_OFF_VM_PASSED') for call in printed.call_args_list))
+        self.assertIn(('world-logout-cut', dict(jvm=JVMS[2])), self.calls)
+        self.assertIn(('world-logout-again', dict(labwc_signals=0)), self.calls)
+        self.assertEqual(self.calls[-1], (BOOT2, BOOT1))
+        receipt = json.loads((self.evidence / 'world-off.json').read_text())
+        self.assertEqual((receipt['pressure'], receipt['pressure_note']), ('unavailable', note))
+        self.assertEqual(receipt['boot_ids'], [BOOT1, BOOT2])
+        self.assertEqual([game['pid'] for game in receipt['games']], [jvm[0] for jvm in JVMS])
+
+    def test_unavailable_pressure_fails_after_a_real_world_on_and_logout(self):
+        note = 'pressure was never high'
+        self.stages['world-wait'] = dict(outcome='unavailable', why=note, samples=[0, 0])
+        self.assert_pressure_failure(note)
         self.assertEqual([call[1] for call in self.calls if isinstance(call, tuple) and call[0] == 'world-on'],
                          [dict(install_launcher=True), {}])
 
-    def test_a_wait_that_clears_early_is_reported_without_repeating_world_on(self):
-        self.stages['world-wait'].update(outcome='unavailable', why='pressure dropped', hold_seconds=2)
-        self.assertEqual(self.drive()['pressure'], 'unavailable')
+    def test_a_wait_that_clears_early_fails_without_repeating_world_on(self):
+        note = 'pressure dropped'
+        self.stages['world-wait'].update(outcome='unavailable', why=note, hold_seconds=2)
+        self.assert_pressure_failure(note)
         self.assertEqual([call[1] for call in self.calls if isinstance(call, tuple) and call[0] == 'world-on'],
                          [dict(install_launcher=True)])
 
@@ -540,6 +555,29 @@ class GuestTest(unittest.TestCase):
         with mock.patch.object(guest, 'psi', side_effect=(22.5, 10.1, 0.0)), mock.patch.object(guest.time, 'sleep'):
             self.assertEqual(guest.clear_pressure(while_high), 0.0)
         self.assertEqual(while_high.call_count, 2)
+
+    def test_guest_reports_source_exit_and_last_line_or_low_psi(self):
+        for returncode, output, reason in (
+            (17, b'an earlier line\nfailed to enter scope\n', 'return code 17: failed to enter scope'),
+            (0, b'', 'return code 0: (no output)'),
+            (None, b'', 'PSI avg10 did not stay above 10 for three samples'),
+        ):
+            with self.subTest(returncode=returncode), tempfile.TemporaryFile(dir=self.root) as log:
+                log.write(output)
+                log.flush()
+                hog = mock.Mock()
+                hog.poll.return_value = returncode
+                job = contextlib.nullcontext((hog, log))
+                with mock.patch.object(guest, 'pressure_source', return_value=job), \
+                        mock.patch.object(guest, 'pressure_allocation', return_value=0), \
+                        mock.patch.object(guest, 'psi', return_value=9), \
+                        mock.patch.object(guest.time, 'monotonic', side_effect=(0, 1, 30)), \
+                        mock.patch.object(guest.time, 'sleep'), mock.patch.object(guest, 'cli') as cli:
+                    result = guest.pressure_wait()
+                self.assertEqual(result['outcome'], 'unavailable')
+                self.assertIn(reason, result['why'])
+                self.assertNotIn('an earlier line', result['why'])
+                cli.assert_not_called()
 
     def test_guest_waits_then_starts_without_a_second_request(self):
         hog = mock.Mock()

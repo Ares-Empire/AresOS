@@ -267,5 +267,6 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
                    prism=off['prism'], pressure=pressure['outcome'], pressure_note=pressure.get('why'),
                    games=games, launcher_entries_us=entries, failed_units=failures)
     (evidence / 'world-off.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    assert receipt['pressure'] == 'passed', receipt['pressure_note']
     print(f'WORLD_OFF_VM_PASSED in {receipt["elapsed_seconds"]} s', flush=True)
     return receipt
