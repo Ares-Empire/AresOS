@@ -1,6 +1,7 @@
 package dev.aresos.zone;
 
 import dev.aresos.config.AppDefinition;
+import dev.aresos.hub.HubData;
 import dev.aresos.world.HomeSites;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -15,6 +16,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public final class LogoBuilder {
@@ -76,6 +78,8 @@ public final class LogoBuilder {
             if (!level.getBlockState(pos).isAir())
                 throw new IOException("Area isn't clear at " + pos.toShortString() + ". No blocks changed. Clear the face and zone in Build mode, then retry; overwrite is not supported.");
         }
+        HubData.checkEntranceWrites(level, plan.blocks.keySet(), Set.of());
+        data.checkLogoWrites(plan.zone.dimension(), plan.blocks.keySet(), Set.of());
         if (Neighbors.occupant(level, plan.blocks.keySet(), data.signs()) != null)
             throw new IOException("An entity occupies the logo. Move it away, then retry.");
         Neighbors.check(level, plan.blocks.keySet(), plan.blocks.keySet(), 2);

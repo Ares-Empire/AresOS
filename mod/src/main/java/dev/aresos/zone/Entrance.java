@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -23,8 +24,11 @@ import java.util.Set;
 public final class Entrance {
     private Entrance() { }
 
+    /** The positions that need saving, and all current edits including temporary occupation of empty cells. */
+    public record Inspection(HubData.Logo logo, Set<BlockPos> edits) { }
+
     /** Infer missing fixed cells even if the chunk hook saw another edit before the first loaded visit. */
-    public static HubData.Logo inspect(ServerLevel level, HubData.Logo logo, GatePlan plan) throws GateBuilder.NotLoaded {
+    public static Inspection inspect(ServerLevel level, HubData.Logo logo, GatePlan plan) throws GateBuilder.NotLoaded {
         var cells = plan.entranceCells();
         requireLoaded(level, cells);
         var recorded = new HashMap<BlockPos, String>();
@@ -35,14 +39,22 @@ public final class Entrance {
         for (int u = left; u < left + GateNumbers.DOOR_WIDTH; u++) for (int v = 0; v < GateNumbers.DOOR_HEIGHT; v++)
             fixed.add(plan.at(GateNumbers.NICHE_DEPTH, u, v));
 
-        var edits = new HashSet<>(logo.his().orElse(List.of()));
+        var saved = new HashSet<>(logo.his().orElse(List.of()));
+        var occupied = new HashSet<BlockPos>();
         for (var pos : cells) {
             var state = level.getBlockState(pos);
             var expected = recorded.get(pos);
-            if (expected != null ? !Placing.still(state, expected) : !state.isAir() || fixed.contains(pos)) edits.add(pos);
+            if (expected != null ? !Placing.still(state, expected) : fixed.contains(pos)) {
+                saved.add(pos);
+            } else if (expected == null) {
+                if (plan.doormat().contains(pos) && EntranceChange.matGround(state)) saved.remove(pos);
+                else if (!state.isAir()) occupied.add(pos);
+            }
         }
-        if (logo.his().isPresent() && edits.size() == logo.his().get().size()) return logo;
-        return logo.withEdits(edits);
+        if (logo.his().isEmpty() || saved.size() != logo.his().get().size() || !saved.containsAll(logo.his().get()))
+            logo = logo.withEdits(saved);
+        occupied.addAll(saved);
+        return new Inspection(logo, Set.copyOf(occupied));
     }
 
     private static void requireLoaded(ServerLevel level, Iterable<BlockPos> cells) throws GateBuilder.NotLoaded {
@@ -52,27 +64,35 @@ public final class Entrance {
     /** Draws the difference only. A matching cell is adopted without a write, including a partial drawing after a crash. */
     public static HubData.Logo redraw(ServerLevel level, HubData.Logo old, GatePlan.Sign oldSign,
                                       GatePlan plan, GatePicture picture) throws IOException {
-        var logo = inspect(level, old, plan);
+        var inspected = inspect(level, old, plan);
+        var logo = inspected.logo();
         // A gate built without a mat never acquired the floor there.
         var mat = logo.gate().ground().stream().map(AppZone.Placed::pos).filter(plan.doormat()::contains).toList();
         var desired = GateBuilder.plannedBlocks(plan, mat);
 
         var cells = plan.entranceCells();
-        var his = new HashSet<>(logo.his().orElseThrow());
+        var saved = new HashSet<>(logo.his().orElseThrow());
+        var foreign = ZoneData.get(level.getServer()).logoBlocks(level.dimension(), Set.of());
+        var otherTownBlocks = new HashSet<>(HubData.get(level.getServer()).blocks(level.dimension()).keySet());
+        old.gate().placed().forEach(block -> otherTownBlocks.remove(block.pos()));
+        foreign.addAll(otherTownBlocks);
         var writes = new LinkedHashMap<BlockPos, BlockState>();
         var before = new HashMap<BlockPos, BlockState>();
         var placed = new ArrayList<AppZone.Placed>();
         var air = Blocks.AIR.defaultBlockState();
         for (var pos : cells) {
+            if (foreign.contains(pos)) continue;
+            if (plan.doormat().contains(pos) && !mat.contains(pos)) continue;
             var next = desired.getOrDefault(pos, air);
             var current = level.getBlockState(pos);
             boolean same = next.isAir() ? current.isAir() : Placing.still(current, Placing.id(next));
-            if (same) his.remove(pos);
-            else if (!his.contains(pos)) {
+            if (same) saved.remove(pos);
+            else if (inspected.edits().contains(pos)) continue;
+            else {
                 writes.put(pos, next);
                 before.put(pos, current);
             }
-            if (!his.contains(pos) && !next.isAir()) placed.add(new AppZone.Placed(pos, Placing.id(next)));
+            if (!next.isAir()) placed.add(new AppZone.Placed(pos, Placing.id(next)));
         }
 
         checkWrites(level, logo, plan, writes);
@@ -102,7 +122,7 @@ public final class Entrance {
         if (owned && !oldSign.equals(plan.sign())) ((TextDisplayAccess)sign).aresos$setText(GateBuilder.text(plan.sign()));
         var gate = new AppZone.Gate(placed, logo.gate().ground(), Optional.of(sign.getUUID()), logo.gate().grass());
         return new HubData.Logo(logo.app(), logo.place(), picture.hash(), GatePicture.CONVERTER, plan.sign().name(),
-                Optional.ofNullable(plan.sign().shortName()), logo.zone(), gate, Optional.of(List.copyOf(his)));
+                Optional.ofNullable(plan.sign().shortName()), logo.zone(), gate, Optional.of(List.copyOf(saved)));
     }
 
     private static void checkWrites(ServerLevel level, HubData.Logo logo, GatePlan plan,
@@ -121,6 +141,17 @@ public final class Entrance {
         var exempt = zones.zones().stream().anyMatch(existing -> hub.made(logo, existing)) ? Set.of(logo.zone()) : Set.<String>of();
         String conflict = zones.conflict(zone, exempt);
         if (conflict != null) throw new IOException(conflict);
+        for (var other : zones.zones()) {
+            if (!other.dimension().equals(level.dimension()) || exempt.contains(other.id())) continue;
+            var trigger = other.box();
+            if (filled.stream().anyMatch(pos -> new AABB(pos).intersects(trigger)))
+                throw new IOException("The new picture would obstruct the doorway of " + other.app() + ".");
+            var floor = BlockPos.containing(other.exit().position()).below();
+            var next = writes.get(floor);
+            if (next != null && level.getBlockState(floor).isFaceSturdy(level, floor, Direction.UP)
+                    && (!next.isFaceSturdy(level, floor, Direction.UP) || next.is(Blocks.MAGMA_BLOCK)))
+                throw new IOException("The new picture would remove the floor under the return point of " + other.app() + ".");
+        }
         if (Neighbors.occupant(level, filled, Set.of()) != null)
             throw new IOException("An entity occupies a cell the new picture needs.");
         for (var entry : writes.entrySet()) {

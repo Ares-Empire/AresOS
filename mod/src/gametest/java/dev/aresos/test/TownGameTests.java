@@ -13,6 +13,7 @@ import dev.aresos.hub.TownMoves;
 import dev.aresos.hub.TownSeal;
 import dev.aresos.world.DesktopWorld;
 import dev.aresos.zone.AppZone;
+import dev.aresos.zone.Entrance;
 import dev.aresos.zone.GateBuilder;
 import dev.aresos.zone.GatePicture;
 import dev.aresos.zone.Placing;
@@ -1563,7 +1564,7 @@ public final class TownGameTests {
                         cells.add(plan.at(d, u, v));
                     var his = new HashSet<>(cells);
                     his.retainAll(edits.keySet());
-                    check(his.equals(Set.copyOf(logo.his().orElseThrow())), "Wrong saved edits at " + logo.place());
+                    check(his.equals(Entrance.inspect(level, logo, plan).edits()), "Wrong edits at " + logo.place());
                     for (var pos : cells) {
                         var state = edits.getOrDefault(pos, expected.getOrDefault(pos, Blocks.AIR.defaultBlockState()));
                         check(level.getBlockState(pos).equals(state), "Wrong entrance block at " + pos);
@@ -1590,7 +1591,8 @@ public final class TownGameTests {
                 var target = Town.plan(beforeFront, app, Place.parse(expectedPlaces.get(i)).orElseThrow(), fake.ring);
                 var from = current.entranceCells();
                 var to = target.entranceCells();
-                for (var pos : old.his().orElseThrow()) expectedEdits.put(to.get(from.indexOf(pos)), edits.get(pos));
+                for (var pos : Entrance.inspect(level, old, current).edits())
+                    expectedEdits.put(to.get(from.indexOf(pos)), edits.get(pos));
                 if (!old.place().equals(expectedPlaces.get(i))) {
                     current.entranceCells().forEach(pos -> vacated.put(pos, Blocks.AIR.defaultBlockState()));
                     old.gate().ground().forEach(ground -> vacated.put(ground.pos(), Placing.state(ground.block())));
@@ -1769,7 +1771,8 @@ public final class TownGameTests {
             fake.pass(server);
             check(place.name().equals(place(server, id)) && hub.holds(level, done), "Rule 6 did not reclaim the partial drawing in place");
             check(level.getBlockState(cleared).isAir() && !hub.holds(level, cleared) && hub.holds(level, filled)
-                    && hub.logo(id).orElseThrow().his().orElseThrow().equals(List.of(his)), "Partial air or new solid mistaken for his edit");
+                    && Entrance.inspect(level, hub.logo(id).orElseThrow(), plan).edits().equals(Set.of(his)),
+                    "Partial air or new solid mistaken for his edit");
             check(level.getBlockState(his).is(Blocks.GLASS) && !hub.holds(level, his), "Claimed his front block during recovery");
             dismantleFixture(level, hub, hub.logo(id).orElseThrow());
         });

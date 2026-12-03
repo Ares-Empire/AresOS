@@ -4,7 +4,6 @@ import dev.aresos.AresOs;
 import dev.aresos.catalogue.AppGroup;
 import dev.aresos.config.AppDefinition;
 import dev.aresos.config.AppsConfig;
-import dev.aresos.save.WorldSaveState;
 import dev.aresos.world.DesktopWorld;
 import dev.aresos.zone.AppZone;
 import dev.aresos.zone.EntranceChange;
@@ -370,7 +369,7 @@ public final class TownMoves {
         }
         ready.gone().discarded().stream().map(ready.level()::getEntity).filter(Objects::nonNull).forEach(Entity::discard);
         var pass = keeper.arranged(server, ready.hub(), from, to, lines, savePlaces);
-        if (!save(server)) done += " The world save did not finish. The entrance snapshot is " + backup.getFileName() + ".";
+        if (!Town.flush(server)) done += " The world save did not finish. The entrance snapshot is " + backup.getFileName() + ".";
         return new Said(true, done, pass);
     }
 
@@ -381,19 +380,6 @@ public final class TownMoves {
             AresOs.LOGGER.error("Could not roll back an entrance change", error);
         }
         return Said.no("The entrance change stopped and could not be fully rolled back. Its snapshot is " + backup.getFileName() + ".");
-    }
-
-    private static boolean save(MinecraftServer server) {
-        var failures = WorldSaveState.of(server).failures;
-        var before = failures.begin();
-        try {
-            boolean finished = server.saveEverything(false, true, true);
-            failures.awaitWrites();
-            return finished && failures.begin().revision() == before.revision();
-        } catch (RuntimeException error) {
-            AresOs.LOGGER.error("Could not flush the world after an entrance change", error);
-            return false;
-        }
     }
 
     private static Optional<String> refusal(MinecraftServer server, boolean complete) {

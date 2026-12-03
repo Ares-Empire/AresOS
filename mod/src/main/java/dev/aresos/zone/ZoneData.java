@@ -2,12 +2,18 @@ package dev.aresos.zone;
 
 import com.mojang.serialization.Codec;
 import dev.aresos.AresOs;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public final class ZoneData extends SavedData {
     /** The contents of {@code data/aresos/zones.dat}. */
@@ -20,6 +26,23 @@ public final class ZoneData extends SavedData {
     private ZoneData(List<AppZone> zones) { this.zones = new ArrayList<>(zones); }
     public static ZoneData get(MinecraftServer server) { return server.getDataStorage().computeIfAbsent(TYPE); }
     public List<AppZone> zones() { return List.copyOf(zones); }
+
+    /** Positions recorded to other logos, including older wall and floor logos without a gate record. */
+    Set<BlockPos> logoBlocks(ResourceKey<Level> dimension, Set<String> leaving) {
+        var blocks = new HashSet<BlockPos>();
+        for (var zone : zones) {
+            if (!zone.dimension().equals(dimension) || leaving.contains(zone.id())) continue;
+            blocks.addAll(zone.blocks());
+            zone.gate().ifPresent(gate -> gate.placed().forEach(block -> blocks.add(block.pos())));
+        }
+        return blocks;
+    }
+
+    void checkLogoWrites(ResourceKey<Level> dimension, Set<BlockPos> writes, Set<String> leaving) throws IOException {
+        var foreign = logoBlocks(dimension, leaving);
+        for (var pos : writes) if (foreign.contains(pos))
+            throw new IOException("Another logo owns the block at " + pos.toShortString() + ". No blocks changed.");
+    }
 
     /** Ownership is a saved coordinate and block ID, never membership of the colour palette. */
     public java.util.Map<net.minecraft.core.BlockPos, String> gateBlocks(net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension) {

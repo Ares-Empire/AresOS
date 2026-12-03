@@ -32,7 +32,7 @@ public final class EntranceChange {
 
     private EntranceChange() { }
 
-    public record Source(HubData.Logo logo, GatePlan plan, Map<BlockPos, BlockState> cells, Set<BlockPos> edits,
+    public record Source(HubData.Logo logo, GatePlan plan, Map<BlockPos, BlockState> cells, Set<BlockPos> edits, Set<BlockPos> saved,
                          Map<BlockPos, BlockState> cleared, Optional<UUID> sign) { }
 
     public record Target(HubData.Logo logo, AppZone zone, Map<BlockPos, BlockState> blocks, Entity sign) { }
@@ -77,7 +77,7 @@ public final class EntranceChange {
             cleared.put(pos, next);
         }
         var sign = logo.gate().sign().map(level::getEntity).filter(entity -> GateBuilder.made(level, entity, plan.sign())).map(Entity::getUUID);
-        return new Source(logo, plan, before, Set.copyOf(inspected.his().orElseThrow()), cleared, sign);
+        return new Source(logo, plan, before, inspected.edits(), Set.copyOf(inspected.logo().his().orElseThrow()), cleared, sign);
     }
 
     private static boolean portable(ServerLevel level, BlockPos pos, BlockState state) {
@@ -120,6 +120,7 @@ public final class EntranceChange {
         var plan = build.plan();
         var blocks = new LinkedHashMap<>(build.placed());
         var edits = new LinkedHashMap<BlockPos, BlockState>();
+        var saved = new HashSet<BlockPos>();
         if (carried != null) {
             var from = carried.plan();
             var rotation = rotation(from.outward(), plan.outward());
@@ -129,7 +130,9 @@ public final class EntranceChange {
                 var right = outward.getClockWise();
                 int depth = delta.getX() * outward.getStepX() + delta.getZ() * outward.getStepZ();
                 int column = delta.getX() * right.getStepX() + delta.getZ() * right.getStepZ();
-                edits.put(plan.at(depth, column, delta.getY()), carried.cells().get(pos).rotate(rotation));
+                var target = plan.at(depth, column, delta.getY());
+                edits.put(target, carried.cells().get(pos).rotate(rotation));
+                if (carried.saved().contains(pos) || plan.doormat().contains(target)) saved.add(target);
             }
         }
         blocks.putAll(edits);
@@ -156,7 +159,7 @@ public final class EntranceChange {
         var grass = plan.floor().stream().filter(pos -> gone.state(build.level(), pos).is(Blocks.GRASS_BLOCK)).toList();
         var gate = new AppZone.Gate(placed, ground, Optional.of(build.sign().getUUID()), grass);
         var logo = new HubData.Logo(build.zone().app(), place, picture.hash(), GatePicture.CONVERTER, plan.sign().name(),
-                Optional.ofNullable(plan.sign().shortName()), build.zone().id(), gate, Optional.of(List.copyOf(edits.keySet())));
+                Optional.ofNullable(plan.sign().shortName()), build.zone().id(), gate, Optional.of(List.copyOf(saved)));
         var zone = new AppZone(logo.zone(), logo.app(), plan.dimension(), plan.nicheMin(), plan.nicheMax(),
                 plan.exit(), blocks.entrySet().stream().filter(entry -> !entry.getValue().isAir()).map(Map.Entry::getKey).toList());
         return new Target(logo, zone, blocks, build.sign());
@@ -212,12 +215,7 @@ public final class EntranceChange {
         for (var target : targets) finalStates.putAll(target.blocks());
         var next = difference(level, finalStates);
         var before = new LinkedHashMap<BlockPos, BlockState>();
-        var foreign = new HashSet<BlockPos>();
-        for (var zone : ZoneData.get(level.getServer()).zones()) {
-            if (!level.dimension().equals(zone.dimension()) || gone.zones().contains(zone.id())) continue;
-            foreign.addAll(zone.blocks());
-            zone.gate().ifPresent(gate -> gate.placed().forEach(block -> foreign.add(block.pos())));
-        }
+        var foreign = ZoneData.get(level.getServer()).logoBlocks(level.dimension(), gone.zones());
         var hub = HubData.get(level.getServer());
         hub.fixed().blocks().forEach(block -> foreign.add(block.pos()));
         for (var pos : next.keySet()) {

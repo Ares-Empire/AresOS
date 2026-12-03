@@ -429,8 +429,8 @@ public final class GettingAroundGameTests {
                     try (var host = state.host) {
                         var hub = HubData.get(host.server);
                         var apps = hub.logos().stream().map(logo -> AresOs.app(logo.app())).toList();
-                        // The stones he removed from Discord's front layer remain his until a redraw sees air.
-                        check(!hub.logo("go-discord").orElseThrow().his().orElseThrow().isEmpty(), "Lost the entrance edits before redraw");
+                        // The removed stones stood in unpainted front-layer cells. Air there needs no saved edit.
+                        check(hub.logo("go-discord").orElseThrow().his().orElseThrow().isEmpty(), "Released front cells still reserve edits");
                         new TownKeeper().rebuild(host.server, new TownKeeper.Programs(apps, true), app -> Optional.of(picture()), spots -> {});
                         check(hub.logo("go-discord").orElseThrow().his().orElseThrow().isEmpty(), "Redraw did not reclaim the cleared way in");
                         for (var logo : hub.logos()) if (logo.app().startsWith("go-")) Town.remove(host.server, logo.app());

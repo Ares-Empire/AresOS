@@ -27,9 +27,11 @@ import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.SavedDataStorage;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -390,6 +392,24 @@ public final class HubData extends SavedData {
         return hub != null && hub.logoOfZone(zone.id()).filter(logo -> hub.made(logo, zone)).isPresent();
     }
 
+    /** A fresh logo cannot write into a town edit, even where mining left air. */
+    public static void checkEntranceWrites(ServerLevel level, Collection<BlockPos> writes, Set<BlockPos> cleared) throws IOException {
+        var hub = get(level.getServer());
+        if (hub == null || !level.dimension().equals(hub.home.dimension())) return;
+        var inspected = new HashMap<String, Set<BlockPos>>();
+        for (var pos : writes) {
+            var app = hub.entrances.get(pos);
+            if (app == null || cleared.contains(pos)) continue;
+            var edits = inspected.get(app);
+            if (edits == null) {
+                edits = Town.inspect(level, hub, hub.logo(app).orElseThrow()).edits();
+                inspected.put(app, edits);
+            }
+            if (edits.contains(pos))
+                throw new IOException("The town has an edited entrance at " + pos.toShortString() + ". No blocks changed.");
+        }
+    }
+
     /** Every block the record holds in this dimension, by position: what the mod built here and owns. */
     public Map<BlockPos, String> blocks(ResourceKey<Level> dimension) {
         return dimension.equals(home.dimension()) ? Map.copyOf(placed) : Map.of();
@@ -568,15 +588,13 @@ public final class HubData extends SavedData {
     }
 
     private void forget(BlockPos pos) {
-        var app = entrances.get(pos);
-        var released = placed.remove(pos);
-        if (released == null && app == null) return;
-        if (app == null && released != null) {
+        if (placed.remove(pos) == null) return;
+        var app = logoBlocks.remove(pos);
+        if (app == null) {
             fixed = new Fixed(fixed.blocks().stream().filter(block -> !block.pos().equals(pos)).toList(), fixed.names());
             setDirty();
+            return;
         }
-        logoBlocks.remove(pos);
-        if (app == null) return;
         for (int i = 0; i < town.logos.size(); i++) {
             var logo = town.logos.get(i);
             if (!logo.app().equals(app)) continue;

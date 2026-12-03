@@ -18,6 +18,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -124,6 +125,7 @@ public final class TownKeeper {
     private CompletableFuture<Map<String, Read>> reading;
     private boolean stale, due, pending;
     private long retryAt;
+    private final Set<Set<Long>> awaitingEntrances = new HashSet<>();
     private final TownLines.FirstBuild firstBuild = new TownLines.FirstBuild();
     private final TownHome home = new TownHome();
 
@@ -272,12 +274,18 @@ public final class TownKeeper {
             due = true;
         }
         boolean retry = pending && server.getTickCount() >= retryAt;
-        if (!stale && !due && !retry) return;
+        boolean checkEntrances = !awaitingEntrances.isEmpty() && server.getTickCount() % RETRY_TICKS == 0;
+        if (!stale && !due && !retry && !checkEntrances) return;
         var hub = HubData.get(server);
         // Refused or frozen: the town changes nothing in this world; trust asks for a pass.
         if (hub == null || !HubLayout.LOOK.equals(hub.look()) || hub.refusal().isPresent() || hub.frozen()) {
             stale = due = pending = false;
+            awaitingEntrances.clear();
             return;
+        }
+        if (!stale && !due && !retry) {
+            var level = server.getLevel(hub.home().dimension());
+            if (level == null || awaitingEntrances.stream().noneMatch(chunks -> GateBuilder.chunksLoaded(level, chunks))) return;
         }
         // Only while he is in the world: the lines are for him, and it is his presence that loads the places.
         if (host(server).isEmpty()) return;
@@ -418,6 +426,8 @@ public final class TownKeeper {
         }
         if (!replacements.isEmpty()) lines.changeStarted();
         var need = new LinkedHashSet<String>();
+        boolean redrew = false;
+        awaitingEntrances.clear();
         Round round;
         // A build refused in a place that looked free blocks that place, and the app goes on to its group's next
         // place in this same pass: a few more rounds, each only after a new refusal.
@@ -425,11 +435,13 @@ public final class TownKeeper {
             int refusals = refused.size();
             round = round(server, hub, apps, pictures, spots, lines);
             need.addAll(round.need());
+            redrew |= round.redrew();
             if (refused.size() == refusals || rounds == ROUNDS) break;
         }
         renew.retainAll(hub.logos().stream().map(HubData.Logo::app).collect(Collectors.toSet()));
         doorways(server, hub, lines);
         boolean roads = roads(level, hub, round.assignment());
+        if (redrew && !Town.flush(server)) once(lines, "The world save after the town redraw did not finish.");
         // Observe the actual pass, even when its first-build or replacement messages are still waiting.
         home.passed(server.getTickCount(), first, round.pending() || !need.isEmpty());
         var spoken = firstBuild.said(lines, first, rebuilt, round.waiting(),
@@ -438,7 +450,7 @@ public final class TownKeeper {
     }
 
     /** What one round of a pass left: who stands where, work that waits, pictures it lacked, rebuilt logos that wait. */
-    private record Round(Assignment assignment, boolean pending, Set<String> need, int waiting) { }
+    private record Round(Assignment assignment, boolean pending, Set<String> need, int waiting, boolean redrew) { }
 
     /** Points 1 to 4 and 6 of HUB.md 3.4, once. */
     private Round round(MinecraftServer server, HubData hub, Map<String, AppDefinition> apps, Function<AppDefinition, Optional<GatePicture>> pictures,
@@ -455,19 +467,22 @@ public final class TownKeeper {
             var place = Place.parse(logo.place()).orElseThrow();
             try {
                 var scanned = Town.inspect(level, hub, logo);
-                hub.update(scanned);
-                if (!scanned.his().orElseThrow().isEmpty()) retained.put(logo.app(), place);
+                hub.update(scanned.logo());
+                if (!scanned.edits().isEmpty()) retained.put(logo.app(), place);
             } catch (GateBuilder.NotLoaded unloaded) {
                 // Its empty cells may hold a build that was never in placed, even with a modern record.
                 retained.put(logo.app(), place);
                 unknown.add(logo.app());
+                var cells = hub.plan(place, logo.name(), logo.shortName().orElse(null)).entranceCells();
+                awaitingEntrances.add(cells.stream().map(ChunkPos::pack).collect(Collectors.toUnmodifiableSet()));
             }
         }
         var assignment = plan(server, hub, apps.values(), Set.of(), retained);
         entranceNotices.keySet().removeIf(id -> hub.logo(id).isEmpty());
 
         save(apps.values(), assignment, spots, lines, unknown);
-        boolean pending = !unknown.isEmpty();
+        boolean pending = false;
+        boolean redrew = false;
         int waiting = 0;
 
         // 2. Take down what should not stand or has been reassigned.
@@ -481,7 +496,12 @@ public final class TownKeeper {
                         + " stays because you built on it. Use /aresos hub clear " + logo.app() + " to take it down.");
                 continue;
             }
-            if (target != null && at.equals(Optional.of(target))) continue;
+            if (target != null && at.equals(Optional.of(target))) {
+                var app = apps.get(logo.app());
+                if (unknown.contains(logo.app()) && (target.group() != AppGroup.of(app) || !target.equals(saved.get(app.id()))))
+                    pending = true;
+                continue;
+            }
             if (target != null) {
                 replacements.computeIfAbsent(logo.app(), id -> new Replacement(apps.get(id), at.orElseThrow(), false));
                 lines.changeStarted();
@@ -524,6 +544,7 @@ public final class TownKeeper {
                 lines.changeStarted();
                 try {
                     Town.redraw(server, app, place, picture.get());
+                    redrew = true;
                     entranceNotices.remove(app.id());
                     renew.remove(app.id());
                     lines.add(TownLines.Kind.RENEWED, "The logo of " + app.name() + " was renewed.");
@@ -567,7 +588,7 @@ public final class TownKeeper {
         }
         for (var id : assignment.unplaced())
             once(lines, apps.get(id).name() + " has no free place in " + AppGroup.of(apps.get(id)).title() + ": every place there is blocked.");
-        return new Round(assignment, pending, need, waiting);
+        return new Round(assignment, pending, need, waiting, redrew);
     }
 
     /**

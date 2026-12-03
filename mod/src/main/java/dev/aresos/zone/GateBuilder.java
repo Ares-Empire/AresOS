@@ -2,6 +2,7 @@ package dev.aresos.zone;
 
 import dev.aresos.catalogue.AppGroup;
 import dev.aresos.config.AppDefinition;
+import dev.aresos.hub.HubData;
 import dev.aresos.icon.AppIcons;
 import dev.aresos.icon.TerminalAppearance;
 import dev.aresos.mixin.TextDisplayAccess;
@@ -237,6 +238,8 @@ public final class GateBuilder {
             throw new IOException("The exit point in front of the door isn't safe solid ground. No blocks changed.");
         var mat = takesDoormat(level, plan, gone) ? plan.doormat() : List.<BlockPos>of();
         var placed = plannedBlocks(plan, mat);
+        HubData.checkEntranceWrites(level, placed.keySet(), gone.blocks().keySet());
+        data.checkLogoWrites(plan.dimension(), placed.keySet(), gone.zones());
         var zone = new AppZone(UUID.randomUUID().toString(), app, plan.dimension(), plan.nicheMin(), plan.nicheMax(), plan.exit(),
                 List.copyOf(placed.keySet()), Optional.empty());
         String conflict = data.conflict(zone, gone.zones());
@@ -366,6 +369,10 @@ public final class GateBuilder {
     public static boolean loaded(ServerLevel level, Iterable<BlockPos> cells) {
         var chunks = new HashSet<Long>();
         for (var pos : cells) chunks.add(ChunkPos.pack(pos));
+        return chunksLoaded(level, chunks);
+    }
+
+    public static boolean chunksLoaded(ServerLevel level, Iterable<Long> chunks) {
         for (long chunk : chunks)
             if (!level.hasChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)) || !level.areEntitiesLoaded(chunk)) return false;
         return true;

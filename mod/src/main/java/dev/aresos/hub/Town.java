@@ -1,7 +1,9 @@
 package dev.aresos.hub;
 
 import dev.aresos.config.AppDefinition;
+import dev.aresos.AresOs;
 import dev.aresos.names.NameRules;
+import dev.aresos.save.WorldSaveState;
 import dev.aresos.zone.AppZone;
 import dev.aresos.zone.Entrance;
 import dev.aresos.zone.EntranceChange;
@@ -109,11 +111,11 @@ public final class Town {
     }
 
     private static void requireUnedited(ServerLevel level, HubData hub, HubData.Logo logo) throws IOException {
-        if (!inspect(level, hub, logo).his().orElseThrow().isEmpty())
+        if (!inspect(level, hub, logo).edits().isEmpty())
             throw new IOException("You built on this entrance. Its edits must move with it.");
     }
 
-    static HubData.Logo inspect(ServerLevel level, HubData hub, HubData.Logo logo) throws GateBuilder.NotLoaded {
+    static Entrance.Inspection inspect(ServerLevel level, HubData hub, HubData.Logo logo) throws GateBuilder.NotLoaded {
         var place = Place.parse(logo.place()).orElseThrow();
         return Entrance.inspect(level, logo, hub.plan(place, logo.name(), logo.shortName().orElse(null)));
     }
@@ -124,6 +126,20 @@ public final class Town {
         var old = hub.logo(app.id()).orElseThrow();
         if (!place.name().equals(old.place())) throw new IOException("The entrance has moved.");
         hub.update(Entrance.redraw(level(server, hub), old, hub.sign(old).orElseThrow(), plan(hub, app, place, picture), picture));
+    }
+
+    /** Both the town records and the affected chunks must reach the same complete world save. */
+    static boolean flush(MinecraftServer server) {
+        var failures = WorldSaveState.of(server).failures;
+        var before = failures.begin();
+        try {
+            boolean finished = server.saveEverything(false, true, true);
+            failures.awaitWrites();
+            return finished && failures.begin().revision() == before.revision();
+        } catch (RuntimeException error) {
+            AresOs.LOGGER.error("Could not flush the world after an entrance change", error);
+            return false;
+        }
     }
 
     /** The gate an app's logo is in a place of this town: its picture, its name and main short name on the sign. */
