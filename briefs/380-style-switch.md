@@ -27,7 +27,13 @@ sequence in `reviews/380-style-switch/PROGRESS.md` and stops.
    framed: Super and then Enter does nothing. He presses Down, clicks it, or types a part of its name.
 5. **One writer.** Every pick of `home` goes to the supervisor, whoever sends it. The only exception is the keeper's
    terminal after it has given up (step a).
-6. **The switch file goes last** (step g). Until then every step is dead code on a published image, so each can merge alone.
+6. **The switch file goes last** (step g), and until then a published image shows nothing new. Only the supervisor and the settings
+   command read that file, so the rest hangs on them: the supervisor sends `style` and `waits` only with the switch, the helper
+   offers `settings` and `world_power` only after it has received a `style`, and the home and the mod show their rows only with
+   those two. The keeper's terminal names `aresos-settings set home` only with the switch. Each step has a test for an image without it.
+7. **A pick's answer says what became of the pick,** not whether a game runs: `saved`, `pending` (it is applied when Minecraft
+   has closed) or `unchanged`, with one line of text. A world that can't start because of an earlier fault is still a saved pick
+   of the Minecraft world, with the fault as its text.
 
 ## The pieces
 
@@ -62,22 +68,27 @@ become known limits.
 
 ## 380a: the settings
 
-- **One lock.** Every writer holds an exclusive `flock` on the settings folder from its read to its folder sync: the command, the
-  supervisor's picks and replays, and the write of a new default. It waits at most 5 s, then says that another change is
-  still being saved and changes nothing. The supervisor must not stand still for it: it calls the writer where it may wait
-  that long, or uses a short limit and its existing retry. Say which, and why, in PROGRESS.
+- **One lock.** Whoever writes the file holds an exclusive `flock` on the settings folder from its read to its folder sync. That is
+  the supervisor for `home`, and the command for every other setting and for the way out below. The command never holds
+  the lock while it asks the supervisor. A writer waits at most 5 s, then raises an error of its own, says that another change is
+  still being saved and changes nothing. It never returns false as for an unreadable file: that closes the stop and drops the pick.
+- **The supervisor must not stand still for the lock.** Its limit is short. A pick owed by an open stop has its retry every minute. A pick with
+  no game and `world on` have none: there he is told to pick again.
 - **`aresos-settings set home picture|minecraft`** asks the supervisor (`world off --style picture`, `world on`) and prints its
-  answer. The exit code says whether the pick was accepted. A missed or late reply says that the change could not be
-  confirmed, and writes nothing.
-- **The way out.** When the keeper has given up after five failures, `set home picture` writes the file itself. It needs all
-  three proofs: the keeper's own note for this login that it gave up, no supervisor that accepts a connection, and the game lock
-  free. The keeper writes the note when it opens its terminal and removes it before it starts a supervisor again. An old login's
-  note counts for nothing. The terminal's text names the command. `set home minecraft` has no such way: the next login needs a
-  working supervisor anyway.
+  answer. The reply carries the result of "Settled here", 7. The exit code is 0 for `saved` and `pending`, otherwise 1. A missed
+  or late reply says that the change could not be confirmed, and writes nothing.
+- **`world on` while Minecraft already runs or starts** also writes the style when the file names another (GATE-2-OFF's known limit 31, which then goes).
+- **The way out.** When the keeper has given up after five failures, `set home` writes the file itself, either value: a supervisor that
+  fails in one style only must not hold him there. It needs all
+  three proofs: the keeper's own note for this login that it gave up (with labwc's PID and start ticks, checked against the live process),
+  no supervisor that accepts a connection, and the game lock free, tested without waiting. The keeper writes the note when it opens
+  its terminal and removes it before it starts a supervisor again. An old login's note counts for nothing. The terminal's text
+  names both commands.
 - **`picture`** as in "Settled here", 2. A durable `home` write carries both values in one file.
 - `get` is unchanged apart from `picture`.
 - *Tests:* two writers at once from a clean read and from a missing file, both values land; a held lock; each of the three proofs
-  missing, one at a time; a crash between the temporary file and the rename; an unreadable file.
+  missing, one at a time; a crash between the temporary file and the rename; an unreadable file; the three results, with a latched
+  fault, a close that overran after a confirmed save, and a world that runs while the file says Picture.
 
 ## 380b: the home is alive, and knows the style
 
@@ -97,37 +108,47 @@ become known limits.
 ## 380c: what he sees while the world is closed
 
 - **His quit and a plain `stop`** end in the home with its search, with no window, while a view `home` is connected and live. Without one,
-  today's window shows. If the home ends later and can't be brought back, the window comes then.
+  today's window shows.
+- **A home that can't come back never leaves him on an empty screen.** In every kind of OFF (`off`, `quit`, `waits`) the supervisor opens its
+  message window after the home's third failed start in a row, and when the helper reports that Super got no answer from a home
+  and there is no awake world (HOME-OUTSIDE section 12's chain, link 3, and route 3 of the search). The report needs its own field on the helper's ack. The window says two
+  things he can type: `retry` tries the home again, and `world on` starts the Minecraft world. `retry` in this window starts the home at once,
+  also in Picture, where it is refused today. The window starts nothing by itself and closes when a live home is back.
 - **A shutdown, a restart or a logout from OFF** keeps the home on the screen. There is nothing to save, so there is no black screen and no wait.
 - **Notices,** one line each through the existing `notice` packet: the world is closed and stays closed, or why not; the start waits for memory;
   the style was not changed and why. One notice for one event, and none for what he sees anyway.
 - **The four answers of GATE-2-OFF section 15** marked "Yes" read as plain sentences to someone who knows none of the program's words.
-- *Tests:* the endings of the state table in HOME-OUTSIDE section 6, with and without a home; a home that dies in OFF; shutdown from each kind of OFF.
+- *Tests:* the endings of the state table in HOME-OUTSIDE section 6, with and without a home; a home that fails three times in each kind
+  of OFF, after a login too; a hung home and Super; a home that comes back while the window is open; shutdown from each kind of OFF.
 
 ## 380d: outside
 
 - **`set_setting`** (`home` only, in this package) for the views and the desktop, and **`wake_world`** with `{"reason": "anyway"}` for the
   views. The helper starts the fixed command `aresos-settings set home <value>` or asks the supervisor, off its loop, and replies
-  `accepted` at once. The outcome shows in `screens` or comes as a notice. It refuses every other name, every path and a second
+  `accepted` at once. It refuses every other name, every path and a second
   change while one runs. Only a connection that has passed today's hello may ask.
+- **The outcome goes back to whoever asked,** as the event `setting_result`: the name, `saved`, `pending` or `unchanged`, and one line of
+  text. The mod gets no notices and no `screens`, so it has no other way to learn that the world stays open. It gets its row in the protocol table and its
+  examples. If the asker is gone by then, the line goes out as a notice.
 - **The search's rows.** They are not apps and never reach `open_app`.
 
-  | The home | The row | Enter or a click |
+  | The home | First row, also with nothing typed | Found only by typing |
   |---|---|---|
-  | Picture | "Home style: Minecraft world" | picks the Minecraft world |
-  | Minecraft, closed for now | "Start the Minecraft world" | starts it |
-  | Minecraft, waiting for memory | "Start the Minecraft world anyway" | starts it now |
-  | Minecraft, running | "Home style: Picture" | closes the world and shows the picture |
+  | Picture | "Home style: Minecraft world" | |
+  | Minecraft, closed for now | "Start the Minecraft world" | "Home style: Picture" |
+  | Minecraft, waiting for memory | "Start the Minecraft world anyway" | "Home style: Picture" |
+  | Minecraft, starting, running, or stopped by a fault | | "Home style: Picture" |
 
-  With nothing typed the row stands first, not framed, except in the last line of the table: there it shows only when he types. Typed text finds it
-  by the words home, style, world, minecraft and picture. Apps that match come first.
+  So from every state of the Minecraft style he can get to the picture without typing a command. A row that stands first with nothing typed is not framed. Typed text finds
+  the rows by the words home, style, world, minecraft and picture. Apps that match come first.
 - *Tests:* each line of the table; Super and then Enter does nothing; an app called like the row; a refused request; the helper replaced while a change runs.
 
 ## 380e: in the world
 
 - **The AresOS menu** gets the row "Home style…" under "Settings…". It opens a small screen: "Minecraft world" (marked as the one he has) and "Picture", with one
   line under it: "Your world is saved and closed. Pick Minecraft world again to come back." Picture sends `set_setting`. The screen then
-  says "Saving your world…" until the world closes, or shows the reason it stayed. Esc goes back and cancels nothing.
+  says "Saving your world…" until the world closes, or shows the line from `setting_result` when it stayed. With no result after
+  90 s it says that the change could not be confirmed. Esc goes back and cancels nothing.
 - Without a helper that offers `settings`, the row is not there.
 - **The world's search** finds "Home style: Picture" by the same words as outside.
 - The mod never runs a program and never writes the settings file.
@@ -142,8 +163,10 @@ After `world off` Prism stays in memory: about 418 MiB on the laptop while the g
   The lead answers it from Prism's source at the packaged version (how and when `accounts.json` and the instance files are written,
   what a token refresh does meanwhile) and from what the hosted VM can show without an account. `QuitAfterGameStop`
   is the other candidate: Prism then ends by itself.
-- **If it is safe:** after a world off, a quit and a plain stop, the supervisor ends every `aresos-desktop-*.scope` of this session once Java has gone and the lock is
-  free. Not after a restart, not during setup or sign-in, not in recovery.
+- **The second question:** what else is in Prism's scope? Only the managed game has its own. A browser that Prism's sign-in opened, or another Minecraft
+  started from Prism's window, can live in it, and ending the scope would take his work with it.
+- **If it is safe:** after a world off, a quit and a plain stop, once Java has gone and the lock is free, the supervisor ends Prism itself, by the process it
+  knows, and only when the scope holds nothing but Prism. It never signals a whole scope. Not after a restart, not during setup or sign-in, not in recovery.
 - **If it isn't, or it can't be shown:** Prism stays, and that is a known limit with its size. Nothing is guessed about his account.
 
 ## 380g: the switch goes
@@ -154,8 +177,9 @@ After `world off` Prism stays in memory: about 418 MiB on the laptop while the g
 - **The status field `home_healthy` and the after-update check stay.**
 - **The VM.** Passes 1 and 2 (the guardian's) run in the Minecraft style and show that nothing starts in Picture by itself. Pass 3 picks
   Picture through `aresos-settings set home picture`, the way he would by command. Everything it shows today stays.
-- **Documents:** HOME-OUTSIDE and GATE-2-OFF say what is built. `docs/EMERGENCY.md` gets two lines: how to get a home back from the keeper's
-  terminal, and that a return to the previous release starts the world again. Don't touch `docs/EMERGENCY.md`, `docs/INSTALL.md`,
+- **Documents:** HOME-OUTSIDE and GATE-2-OFF say what is built. `docs/EMERGENCY.md` gets short additions: how to get a home back from the keeper's
+  terminal, and that a return to the previous release starts the world again. Its recovery part also says that an unreadable settings file means
+  the Minecraft world until he picks again. Don't touch `docs/EMERGENCY.md`, `docs/INSTALL.md`,
   `docs/OWNER-TOOLS.md`, `os/owner-tools/` or `os/manifest/release*` before `linux-aresos` has said that release 30 is pinned.
 - **On the laptop, with the owner, after the release that carries it:** the lead measures the memory of the helper, the supervisor, the native home and Prism in both styles.
 
