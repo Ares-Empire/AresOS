@@ -71,6 +71,8 @@ HARNESS = textwrap.dedent('''\
     desktop.game_scope = lambda launch_id: []
     desktop.Runner.real = False
     desktop.SETTINGS, desktop.WORLD_SWITCH = config['settings'], config['world-switch']
+    if (Path(config['control']) / 'full-memory').exists():
+        desktop.Runner.memory_pressure = lambda self: 99.0
     if (Path(config['control']) / 'no-minecraft-inputs').exists():
         def unexpected(*args, **kwargs):
             raise AssertionError('Picture consulted a Minecraft input')
@@ -1273,6 +1275,7 @@ class GuardianLoopTest(base.Base):
         settings.parent.mkdir(parents=True)
         settings.write_text('{"version": 1, "home": "picture"}')
         (self.root / 'world-switch').touch()
+        (self.control / 'full-memory').touch()
         (self.control / 'no-minecraft-inputs').touch()
         (self.control / 'home-enabled').touch()
         self.start(keeper=True, wait=False)
@@ -1300,7 +1303,6 @@ class GuardianLoopTest(base.Base):
                 self.assertEqual(self.status(), before)
         reply = desktop.request(self.paths, {'op': 'wake'})
         self.assertEqual((reply['ok'], reply['error']), (False, 'unknown_operation'))
-        self.assertEqual(self.command('world', 'on'), (1, '', 'Starting the world from home is not available yet.\n'))
         self.assertEqual(self.command('world', 'off', '--style', 'video'),
                          (1, '', 'The available home style is picture.\n'))
         code, out, err = self.command('world', 'off', '--style', 'picture')
@@ -1322,6 +1324,26 @@ class GuardianLoopTest(base.Base):
         self.assertFalse((self.control / 'prism.pids').exists())
         self.assertFalse(pathlib.Path(self.paths.prism_data).exists())
         self.assertFalse(pathlib.Path(self.paths.worlds).exists())
+
+        self.assertEqual(self.command('world', 'on'),
+                         (0, 'Memory is nearly full. The world starts when there is room.\n', ''))
+        self.assertEqual((self.status()['state'], self.status()['reason']), ('OFF', 'waits'))
+        self.assertEqual(self.command('stop'), (0, 'The waiting start was cancelled.\n', ''))
+        self.assertEqual(self.status()['reason'], 'quit')
+
+    def test_world_on_anyway_starts_one_game_through_the_socket(self):
+        settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"version": 1, "home": "picture"}')
+        (self.root / 'world-switch').touch()
+        (self.control / 'full-memory').touch()
+        self.start(wait=False)
+        self.wait(lambda: self.status()['reason'] == 'off')
+        self.assertEqual(self.command('world', 'on', '--anyway'), (0, 'Minecraft is starting.\n', ''))
+        self.wait(self.game_ready)
+        self.assertEqual(self.games(), 1)
+        self.assertEqual(json.loads(settings.read_text())['home'], 'minecraft')
+        self.assertNotIn('choice', json.loads(pathlib.Path(self.paths.state_file).read_text()))
 
     def test_reset_instance_works_without_a_supervisor_and_preserves_the_world(self):
         self.assertFalse(pathlib.Path(self.paths.socket).exists())

@@ -1778,7 +1778,9 @@ class DueRunTest(Case):
     def test_every_healthy_desktop_is_one(self):
         """The program's own rule judges the answer, not the one state that the pass usually finds."""
         for reply in (dict(reason='setup_cancelled'), dict(reason='setup_closed'), dict(state='IN_WORLD', reason=None),
-                      dict(state='AUTH_REQUIRED', reason=None), dict(state='RECOVERY', reason='quit')):
+                      dict(state='AUTH_REQUIRED', reason=None), dict(state='RECOVERY', reason='quit'),
+                      dict(state='OFF', reason='off', latched=True), dict(state='OFF', reason='quit'),
+                      dict(state='OFF', reason='waits')):
             with self.subTest(reply=reply):
                 self.setUp()
                 self.reply.update(reply)
