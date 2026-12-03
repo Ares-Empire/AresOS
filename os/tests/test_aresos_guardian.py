@@ -2836,6 +2836,23 @@ class WorldOnTest(SessionBase):
         self.assertIsNone(again.block_kind)
         self.assertEqual(len(self.runner.prisms), 1)
 
+    def test_world_on_changes_nothing_while_the_system_really_stops(self):
+        self.sup.block_admission('shutdown')
+        for anyway in (False, True):
+            with self.subTest(anyway=anyway):
+                again = self.supervisor()
+                again.start()
+                self.assertEqual(again.block_kind, desktop.UNCONFIRMED)
+                self.runner.system = True
+                before = self.file.read_bytes()
+                self.assertFalse(self.world(sup=again, anyway=anyway)['ok'])
+                self.assertEqual((again.block_kind, again.home_style, again.chosen()), ('shutdown', 'picture', None))
+                self.assertEqual(self.file.read_bytes(), before)
+                self.advance(desktop.WORLD_WRITE_RETRY)
+                again.tick()
+                self.assertEqual(self.runner.prisms, [])
+                self.runner.system = None
+
     def test_inherited_wait_samples_only_after_shutdown_is_disproved(self):
         self.wait()
         self.sup.block_admission('shutdown')
@@ -2872,6 +2889,16 @@ class WorldOnTest(SessionBase):
                 self.advance(desktop.PRESSURE_SAMPLE)
                 again.tick()
                 self.assertEqual((again.state, again.reason, self.runner.prisms), ('OFF', 'quit', []))
+
+    def test_shutdown_over_a_wait_with_a_held_lock_is_not_called_off(self):
+        self.wait()
+        self.runner.system = True
+        self.runner.lock_held = True
+        reply, = self.stop(self.sup, 'shutdown')
+        self.assertEqual(reply['close'], 'failed')
+        self.assertEqual((self.sup.state, self.sup.block_kind), ('STOPPING', 'shutdown'))
+        self.assertEqual(self.stored()['choice']['what'], 'closed')
+        self.assertEqual(self.runner.prisms, [])
 
     def test_failed_write_leaves_cancellation_unconfirmed_when_lock_is_unknown(self):
         self.wait()

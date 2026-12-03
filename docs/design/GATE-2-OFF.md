@@ -142,11 +142,12 @@ The ten frozen keys in `os/tests/test_aresos_guardian.py:33-48` describe R28. R2
 **A replacement checks for shutdown itself.** The supervisor that ran the shutdown keeps STOPPING unless systemd
 clearly says the system is not stopping. A session-end signal or a known labwc exit still ends the session. A
 replacement needs positive evidence of its own. A clear negative removes the block. On a timeout it has no force
-and serves only as a reminder to check on `retry`. In either case finish an adopted shutdown as a plain stop.
+and serves only as a reminder to check on `retry` and `world on`. In either case finish an adopted shutdown as a plain stop.
 If it still needs a save, the plain stop can fail that check and leave the game running. After a confirmed close
-`rest()` usually gives *quit*. A promised Picture or a latch still counts. No timer asks again. On `retry`,
-`stopping` ends admission, a clear negative permits it, and another timeout leaves the home usable and the world
-closed. Tell him why the start could not be confirmed.
+`rest()` usually gives *quit*. A promised Picture or a latch still counts. No timer asks again. On `retry`
+or `world on`, `stopping` ends admission, a clear negative permits it, and another timeout leaves the home usable and
+the world closed. Tell him why the start could not be confirmed. Under Picture only `world on` asks, since `retry`
+there tells him to pick the Minecraft world.
 
 ### The structural change, and its cost
 
@@ -291,14 +292,15 @@ as the default. Distinguish a saved style from a save confirmation still only in
 
 **On.** Stage the request before changing what starts at login. If the world already runs, or its launch is
 loading Prism or waiting for the wrapper, say so and keep it. A second ordinary `world on` during a memory wait
-reports the wait without sampling.
+reports the wait without sampling. After a disk error or a shutdown that systemd has just ruled out it is a new try
+and takes a reading.
 
 | Step | A supervisor replaced here finds |
 |---|---|
 | 1. Write this login's `waits` durably. Retire the window and deadline this request supersedes. If staging fails, report it before changing the style. | With Picture still on disk, rule 2. With Minecraft already chosen (for example after *quit*), rule 5 waits. A latch takes precedence. |
 | 2. Write `home = minecraft`, fsync file and folder, update the style in memory. If a readable file explicitly names `minecraft`, the rewrite may be skipped, but an unconfirmed file or folder fsync is completed before the start is admitted or success is reported. | Rule 5 waits for this supervisor's first fresh sample. With a latch, rule 3 shows its window. Turning on never calls the latch reset. |
 | 3. With no latch, test admission now, or take his explicit "Start anyway". If admitted, consume the request on disk before entering door 1. | Before consumption, still waiting. After it, rule 7 owes the accepted start, or the new game or its hand-off is adopted. Door 1's checks still apply. |
-| 4. No fresh, clear sample and no override | OFF (`waits`). Tell him "Memory is nearly full. The world starts when there is room." Package 7 adds the toast. |
+| 4. No fresh, clear sample and no override | OFF (`waits`). Tell him "Memory is nearly full. The world starts when there is room." When the pressure can't be read, say that instead and name `world on --anyway`. Package 7 adds the toast. |
 
 If the on-write fails, leave `waits` in place until another request or the login ends. Say which style can be
 read and ask him to repeat the pick. A replacement that sees Picture drops the wait. One that sees Minecraft
@@ -367,8 +369,8 @@ socket refuses a root peer before it reads the request (`:4945-4954`).
 
 - **Made by his request.** Only `world on` stages `waits`. A timer on its own cannot create a choice.
 - **Tested on his request and then by the sampler.** Use `admit()` at both places. Take one reading when he
-  turns the world on, then one every 5 s while in OFF (`waits`). A status call, a helper message or another
-  ordinary `world on` takes no reading.
+  turns the world on, then one every 5 s while in OFF (`waits`). A status call or a helper message
+  takes no reading, and another ordinary `world on` only does in the two cases of section 6.
 - **Fresh means this supervisor's own readable sample**, at most 10 s old and at most 10% memory pressure
   (the `some avg10` reading, `:1140`, `:296-303`, `:3062-3073`). A missing, old or unreadable sample admits
   nothing. Replacement starts with no sample. Gate 3 decides what to measure at door 2. In G2 it enforces OFF
@@ -547,6 +549,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 32 | An accepted logout from a memory wait is waiting for labwc to exit | Status can still say that the world starts when there is room. The choice is already `closed` on disk and the sampler cannot start it. |
 | 33 | The first attempt to write an owed Picture pick fails, then the settings file cannot be read | The minute retry leaves the file alone and closes the pick. He can make the pick explicitly again to replace the unreadable file. |
 | 34 | A Picture pick reaches the supervisor before the exit event from his own quit, or the wrapper keeps the lock past the stop deadline | `unsaved` can latch and the pick can fail. Limit 16 covers the prolonged lock. |
+| 35 | `world on` from Prism's sign-in window waits for memory, and the supervisor is replaced | The start is covered like any other, so the sign-in can be hidden for up to 25 s. The cover ends by itself. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 

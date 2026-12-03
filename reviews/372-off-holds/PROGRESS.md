@@ -62,10 +62,11 @@ checks teardown before invoking admission. The timed entries require OFF
 (`waits`) and exclude an active stop. Session end either takes that stop
 path or leaves the waiting state before the next timer dispatch. The
 ending check inside `admit()` repeated those checks. Staging already
-clears the persisted window and deadline. Both results of the synchronous
-settings write go through `rest()`, which disarms the old launch timers
-before control returns to the loop. The disarm between the durable stage
-and the settings write repeated that work.
+clears the persisted window and deadline. After a successful settings
+write `rest()` disarms the old launch timers before control returns to
+the loop. After a failed one it doesn't (it keeps the unconfirmed wait),
+so an old timer can fire once: `begin()` then disarms it, finds Picture
+and the wait, and goes back to rest. Nothing starts (REVIEW-F2, point 7).
 
 | Other survivor kept | Test evidence |
 |---|---|
@@ -122,6 +123,10 @@ The closing size check found no file over 500 MB in `.work/`.
 All 20 binding digests match the checkout. `git diff --check` passed.
 
 ## Design readings and limits
+
+**After the confirming review, by the lead (Claude):** sections 5, 6 and 8 of the design now say what the
+code does, section 13 has limit 35, and two tests hold what REVIEW-F2 found untested: `world on` while the
+system really stops, and a shutdown over a wait with a held lock. The supervisor's bytes did not change.
 
 **PLAN-GAP.** Sections 5 and 7 describe `retry` as the shutdown recheck,
 which creates the dead end under Picture. The final brief adds
