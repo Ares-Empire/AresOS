@@ -1840,10 +1840,15 @@ class ReleaseChecksTest(unittest.TestCase):
         stubs = work / 'bin'
         stubs.mkdir()
         revision = 'a' * 40
-        for name, body in (('jq', 'echo stand-in'), ('git', f'echo {revision}'), ('python3', 'echo "python3 $*" >> calls'),
+        for name, body in (('jq', 'if [ "$1" = -er ]; then echo 2; else echo stand-in; fi'),
+                           ('git', f'echo {revision}'), ('python3', 'echo "python3 $*" >> calls'),
                            ('sudo', 'echo "sudo $*" >> calls\nif [ "$2" = build ]; then\n'
                                     f'echo "MOD_SOURCE {revision} {"c" * 64}"\necho "MOD_JAR_BUILT {"d" * 64} from {revision}"\n'
-                                    f'echo "MOD_JAR_PINNED {"d" * 64}"\nfi\n')):
+                                    f'echo "MOD_JAR_PINNED {"d" * 64}"\n'
+                                    'case "$*" in *ARESOS_BUILD_KIND=throwaway*) kind=throwaway;; *) kind=release;; esac\n'
+                                    f'echo "LOCKED_RPMS_CHECKED 2 files, all signed by {"e" * 40} kind=$kind"\n'
+                                    'echo "LOCKED_RPM_TRANSACTION 3 additions (including Chrome), 1 older replacements"\n'
+                                    'echo "DESKFLOW_STABLE_RECEIPT run=123 nevra=deskflow-0:1.0-1.fc44.x86_64"\nfi\n')):
             (stubs / name).write_text('#!/bin/sh\n' + body)
             (stubs / name).chmod(0o755)
         result = subprocess.run(['bash', 'os/ci/check-build.sh', 'build'], cwd=work, capture_output=True, text=True,

@@ -264,11 +264,11 @@ class LockedRpmsTest(unittest.TestCase):
     def test_receipt_is_required_only_for_release_after_the_same_file_checks(self):
         release, checked, error = self.check('release')
         self.assertEqual(release, 1)
-        self.assertIn('LOCKED_RPMS_CHECKED', checked)
+        self.assertIn(f'LOCKED_RPMS_CHECKED 5 files, all signed by {self.fedora.fingerprint} kind=release\n', checked)
         self.assertIn('Run check_build=resolve-deskflow-stable', error)
         throwaway, checked, error = self.check('throwaway')
         self.assertEqual((throwaway, error), (0, ''))
-        self.assertIn('LOCKED_RPMS_CHECKED', checked)
+        self.assertIn(f'LOCKED_RPMS_CHECKED 5 files, all signed by {self.fedora.fingerprint} kind=throwaway\n', checked)
         self.assertIn('DESKFLOW_STABLE_UNCONFIRMED', checked)
         (self.folder / locked_rpms.file_name(self.NEVRAS[0])).unlink()
         for kind in ('release', 'throwaway'):
@@ -548,6 +548,25 @@ class PinnedStoreTest(unittest.TestCase):
 
 
 class InstallTest(unittest.TestCase):
+    def test_build_verifies_the_store_before_install_and_compares_rpms_before_labwc(self):
+        build = (ROOT / 'os/build.sh').read_text().replace('\\\n', '')
+        packages = build.split('if [[ $1 == packages ]]; then\n', 1)[1]
+        verify = 'python3 -I -B /tmp/aresos/locked_rpms.py /tmp/aresos/packages.lock.json "$store" "${2:-release}"'
+        before = "rpm -qa --qf '%{NEVRA}\\n' | sort > /tmp/base-packages.txt"
+        install = "dnf5 --disable-repo='*' --setopt=install_weak_deps=False --setopt=localpkg_gpgcheck=True install -y"
+        after = "rpm -qa --qf '%{NEVRA}\\n' | sort > /usr/share/aresos/manifest/packages.txt"
+        compare = ('python3 -I -B /tmp/aresos/locked_rpms.py transaction /tmp/aresos/packages.lock.json '
+                   '/tmp/aresos/google-chrome.lock.json /tmp/base-packages.txt /usr/share/aresos/manifest/packages.txt')
+        normalized = [' '.join(line.split()) for line in packages.splitlines()]
+        commands = [verify, before, install + ' "$store"/*.rpm /tmp/ares-chrome/google-chrome.rpm', after, compare, 'exit 0']
+        positions = [normalized.index(command) if command in normalized else -1 for command in commands]
+        for command, position in zip(commands, positions):
+            self.assertGreaterEqual(position, 0, f'package step is missing {command}')
+        self.assertEqual(positions, sorted(positions))
+        container = ' '.join((ROOT / 'os/Containerfile').read_text().replace('\\\n', '').split())
+        self.assertIn('bash /tmp/aresos/build.sh packages "$ARESOS_BUILD_KIND" && test ! -e /tmp/aresos/input-portal && '
+                      'python3 -I /tmp/aresos/labwc/stage.py install', container)
+
     def test_release_accepts_the_real_receipt_and_refuses_a_mismatched_one(self):
         os_dir = ROOT / 'os'
         pins = locked_rpms.load_lock(os_dir / 'packages.lock.json')

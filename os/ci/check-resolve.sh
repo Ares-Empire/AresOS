@@ -13,6 +13,7 @@ trap 'rm -rf /evidence/labwc-resolved' EXIT
 source /tmp/aresos/deskflow-rpm.sh
 out=/evidence/resolve
 mkdir -p "$out"
+rm -f "$out/candidate-packages.lock.json" || exit 1
 section() { printf '\n===== %s\n' "$*"; }
 show() { for file in "$@"; do printf -- '--- %s\n' "$file"; cat "$file" 2>&1; done; }
 
@@ -244,25 +245,14 @@ PY
 
 # Candidate lock: the exact inputs, with each vanished or selected pin requested by name and architecture.
 mapfile -t names < /tmp/lock-requests.txt
-{
+if ! (
     printf 'Requested: %s %s\n' "${names[*]}" "$deskflow_nevra"
-    rm -rf /tmp/ares-rpms
-    mkdir -p /tmp/ares-rpms
-    if ! resolve_deskflow_candidate "$mode" /tmp/ares-rpms "${names[@]}" | tee "$out/deskflow.txt"; then
+    rm -rf /tmp/ares-rpms && mkdir -p /tmp/ares-rpms || exit 1
+    if ! resolve_deskflow_candidate "$mode" /tmp/ares-rpms "${names[@]}" 2>&1 | tee "$out/deskflow.txt"; then
         echo "Resolution did not produce the reviewed Deskflow RPM: $deskflow_nevra"
         exit 1
     fi
-    python3 - <<'PY'
-import hashlib, json, pathlib, subprocess
-packages = []
-for path in sorted(pathlib.Path('/tmp/ares-rpms').glob('*.rpm')):
-    nevra = subprocess.check_output(['rpm', '-qp', '--qf', '%{NEVRA}', str(path)], text=True)
-    name = subprocess.check_output(['rpm', '-qp', '--qf', '%{NAME}', str(path)], text=True)
-    installed = subprocess.run(['rpm', '-q', name], capture_output=True, text=True)
-    packages.append({'nevra': nevra, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
-    print(('UPGRADES-BASE ' + installed.stdout.strip()) if installed.returncode == 0 else 'new', nevra)
-pathlib.Path('/evidence/resolve/candidate-packages.lock.json').write_text(json.dumps({'packages': packages}, indent=2) + '\n')
-PY
+    shopt -s nullglob
     section java-files
     for rpm in /tmp/ares-rpms/java-25-openjdk*.rpm; do
         rpm -qp --qf '%{NEVRA}\n' "$rpm"
@@ -271,8 +261,23 @@ PY
         rpm -qp --scripts "$rpm" | head -80
     done
     section install-preview
-    dnf5 --disable-repo='*' --setopt=install_weak_deps=False install --assumeno /tmp/ares-rpms/*.rpm "$chrome/google-chrome.rpm"
-} > "$out/candidate.txt" 2>&1
+    # Chrome's latest RPM above is for information. The build uses this exact pin.
+    chrome_pin=/tmp/aresos/google-chrome.lock.json
+    chrome_url=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$chrome_pin") || exit 1
+    chrome_sha256=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$chrome_pin") || exit 1
+    pinned_chrome="$chrome/pinned-google-chrome.rpm"
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$pinned_chrome" "$chrome_url" || exit 1
+    printf '%s  %s\n' "$chrome_sha256" "$pinned_chrome" | sha256sum -c - || exit 1
+    dnf5 --disable-repo='*' --setopt=install_weak_deps=False install --downloadonly -y \
+        /tmp/ares-rpms/*.rpm "$pinned_chrome" || exit 1
+    keep_deskflow=()
+    if grep -q '^DESKFLOW_KEPT ' "$out/deskflow.txt"; then keep_deskflow=(--keep-deskflow); fi
+    python3 -I -B /tmp/aresos/ci/resolve_lock.py candidate /tmp/aresos/packages.lock.json /tmp/ares-rpms \
+        "$out/candidate-packages.lock.json" "${keep_deskflow[@]}"
+) > "$out/candidate.txt" 2>&1; then
+    cat "$out/candidate.txt" >&2
+    exit 1
+fi
 cat "$out/deskflow.txt"
 
 # Package 311: a candidate lock from what resolve-download.sh found on labwc's locked fedora:44 (os/ci/check-build.sh).

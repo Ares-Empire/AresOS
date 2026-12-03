@@ -70,6 +70,15 @@ case $mode in
         else
             grep -Ex 'MOD_JAR_PINNED [0-9a-f]{64}' evidence/build.log
         fi
+        locked_count=$(jq -er '.packages | length | select(. > 0)' os/packages.lock.json)
+        grep -Ex "LOCKED_RPMS_CHECKED $locked_count files, all signed by [0-9a-f]{40} kind=$kind" evidence/build.log ||
+            { echo "Build log is missing LOCKED_RPMS_CHECKED for $locked_count files and kind=$kind" >&2; exit 1; }
+        grep -E '^LOCKED_RPM_TRANSACTION ' evidence/build.log ||
+            { echo 'Build log is missing LOCKED_RPM_TRANSACTION' >&2; exit 1; }
+        if [[ $kind == release ]]; then
+            grep -E '^DESKFLOW_STABLE_RECEIPT ' evidence/build.log ||
+                { echo 'Release build log is missing DESKFLOW_STABLE_RECEIPT' >&2; exit 1; }
+        fi
         date +%s > evidence/build-end-time.txt
         sudo podman image inspect localhost/aresos:check > evidence/image-inspect.json
         bash os/ci/check-image.sh localhost/aresos:check "$kind"

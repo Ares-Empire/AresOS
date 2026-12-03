@@ -109,7 +109,7 @@ def require_signature(path, nevra, keyring):
                       f'(rpmkeys exit {code}):\n{output}')
 
 
-def check(lock, folder):
+def check(lock, folder, kind=None):
     pins = load_lock(lock)
     folder = pathlib.Path(folder)
     require_exact_files(pins, folder)
@@ -129,7 +129,8 @@ def check(lock, folder):
                 raise Refusal(f'{name} is really {actual!r}, the lock says {nevra} (rpm exit {code})')
             require_signature(folder / name, nevra, keyring)
             print(f'LOCKED_RPM {nevra} {digest}', flush=True)
-    print(f'LOCKED_RPMS_CHECKED {len(pins)} files, all signed by {KEY_FINGERPRINT}', flush=True)
+    build_kind = f' kind={kind}' if kind else ''
+    print(f'LOCKED_RPMS_CHECKED {len(pins)} files, all signed by {KEY_FINGERPRINT}{build_kind}', flush=True)
     return pins
 
 
@@ -184,7 +185,7 @@ def main(argv):
         elif len(argv) == 4 and argv[3] in ('release', 'throwaway'):
             lock, folder, kind = argv[1:]
             try:
-                pins = check(lock, folder)
+                pins = check(lock, folder, kind)
             except (Refusal, OSError) as error:
                 raise Refusal(f'{error}. Check the pinned store; see os/ci/pull-package-store.sh and os/README.md.') from error
             require_stable_deskflow(pins, pathlib.Path(lock).with_name('deskflow-stable.json'), kind)

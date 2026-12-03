@@ -33,6 +33,20 @@ resolve_deskflow_candidate() {
     fi
     match=$(dnf5 "${fedora_repos[@]}" repoquery --available --qf '%{full_nevra} %{repoid}\n' "$deskflow_nevra") || return
     case $match in
+        '')
+            if [[ $mode == resolve ]]; then
+                for other in fedora updates updates-testing; do
+                    exclude+=("--setopt=$other.excludepkgs=deskflow")
+                done
+                if (( $# )); then
+                    dnf5 "${fedora_repos[@]}" "${exclude[@]}" download --resolve --destdir="$dest" "$@" >&2 || return
+                fi
+                echo "DESKFLOW_KEPT $deskflow_nevra unavailable; the lock's Deskflow row was kept and not previewed"
+                return
+            fi
+            echo "Deskflow pin is absent from Fedora stable repositories: $deskflow_nevra" >&2
+            return 1
+            ;;
         "$deskflow_nevra fedora"|"$deskflow_nevra updates"|"$deskflow_nevra updates-testing")
             repo=${match##* }
             ;;

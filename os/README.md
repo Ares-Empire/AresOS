@@ -82,17 +82,48 @@ To renew Fedora pins:
    Fedora repositories and requests listed or vanished pins by name and
    architecture. Review and commit the proposed rows from
    `evidence/resolve/candidate-packages.lock.json` and empty the list again.
+   The job publishes a candidate only after an offline DNF transaction preview
+   with the pinned Chrome RPM. If the Deskflow pin has vanished, the job reports
+   that it kept the old lock row and left Deskflow out of the preview.
 3. Dispatch `check_build=package-store` on the same branch to fill the new
    store. The old digest stays available.
 4. Change the lock and the store digest in `os/Containerfile` in the same pull
    request. A Java renewal may also need updates in `test_r29_image.py` and
    `test_release28.py`.
 
-For Deskflow, set the exact pin in `os/deskflow-rpm.sh`, run
-`check_build=resolve-deskflow-stable`, and review the stable `updates` receipt
-in `os/deskflow-stable.json` before filling the store. Update Deskflow's check
-in `os/ci/image-checks.sh` in the same pull request. Release builds require
-the receipt for the exact locked Deskflow RPM.
+To renew Deskflow for a release:
+
+1. In a Fedora 44 environment, list the Deskflow builds in stable `updates`
+   with `dnf5 --repo=updates repoquery --available --arch=x86_64 --qf '%{full_nevra}\n' deskflow`.
+   Set `nevra` to the chosen full NEVRA, including its epoch (usually `0:`).
+   In an empty directory, run `dnf5 --repo=updates download --destdir=. "$nevra"`
+   and `sha256sum deskflow-*.rpm`. Use that NEVRA for `deskflow_nevra` and the
+   digest for `deskflow_sha256` in `os/deskflow-rpm.sh`. Commit both on the
+   renewal branch.
+2. Dispatch `check_build=resolve-deskflow-stable` on that branch. In the
+   successful run's log, find `DESKFLOW_RESOLVED repo=updates nevra=… sha256=…`.
+   Copy the Deskflow row from `evidence/resolve/candidate-packages.lock.json`
+   into `os/packages.lock.json` in place of the old row. Review any dependency
+   changes needed for that Deskflow version.
+3. Update all four fields in `os/deskflow-stable.json`. Copy `repo`,
+   `nevra` (with the epoch) and `sha256` from the log line. Set `run` to the
+   GitHub Actions run ID as a string, the number after `/actions/runs/` in
+   the run's URL. Release builds require this receipt to match the lock row.
+4. Update both checks in `os/ci/image-checks.sh`. Change the installed Deskflow
+   NEVRA in the `rpm -q` assertion and the NEVRA and SHA-256 in the manifest
+   lock assertion. Review the pin expectations in `os/tests/test_check_resolve.py`,
+   `os/tests/test_package_store.py` and `os/tests/test_r29_image.py`, update
+   them for the new pin as applicable, and run those modules.
+5. Commit these edits and dispatch `check_build=package-store` on the same
+   branch. Copy the verified digest from the `PACKAGE_STORE_PUSHED` line
+   into the `locked-packages` stage in `os/Containerfile` in the same pull
+   request.
+
+When moving to a new Bazzite base, compare its RPM inventory with the lock.
+Remove rows for exact RPMs already present in the new base before filling the
+store. If a redundant row remains, the build fails with
+`LOCKED_RPMS_REFUSED install did not add […]` naming that package, because
+the inventory comparison requires every lock row to be added by this build.
 
 If a store is lost, restore the deleted version in the GitHub package settings
 within 30 days. Otherwise remove the store pin from a recovery branch's
