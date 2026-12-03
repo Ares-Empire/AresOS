@@ -54,6 +54,17 @@ head, a head that moves with the mouse.
 A drawing that moves while the mouse only passes feels laggy: start it after the mouse has rested on the icon for about
 0.1 seconds.
 
+### Apps on the home screen and the search
+
+Similar to macOS (the owner, 2026-12-03):
+
+- **Home screen:** the owner puts on it what they want, wherever they want. Placing on a grid is optional. The ring with
+  apps is optional too.
+- **Colours:** the icon choices (white, the app's own colours, one colour, real) apply on the home screen as well. The
+  dock, the ring and the grid can each be coloured as a group, apart from the others.
+- **Search:** like Spotlight. The search bar appears as part of the background, and the apps show up below it without a
+  box around them, fading out towards the bottom. Super opens it, as decided on 2026-11-16.
+
 ### The start
 
 About four seconds after login, all in one flow of dots:
@@ -62,6 +73,27 @@ About four seconds after login, all in one flow of dots:
 2. The dots form the Ares logo (the line mark of the Ares Empire), which stands for about half a second.
 3. They fly apart to the marble head, the icons, the edge of the dock and the clock, and take the colour of the place they
    land on. Then the sharp picture fades in under them.
+
+### Motion is what makes it unique
+
+Wherever it fits, AresOS uses motion like the start: dots that gather into things, or scenes made in Blender. Pieces may
+be designed around such a motion (the owner, 2026-12-03). Every one of them can be turned off in the settings.
+
+Ideas so far:
+
+- **Opening an app for the first time:** its logo stands in the middle and spreads into the window. This can play while the
+  app loads, so it hides the wait instead of adding one.
+- **Minimizing:** the window breaks into dots that fly to its icon in the dock.
+- Others to look at: login, lock, shutdown, all apps, search.
+
+Advice for building:
+
+- Rare moments may take seconds. What happens many times a day stays under about 0.3 seconds and never holds up a click.
+- Dots are drawn live, so they can use the real logo, colours and places. Blender scenes are rendered beforehand and played
+  as pictures, so they fit fixed moments (login, shutdown) and not a window of any size.
+- Motion around a window needs to know where the window is, and minimizing also needs its picture. labwc 0.9.6 gives
+  our programs neither. The first version can cover apps that open full, where the place is known. The rest needs a labwc change.
+- Nothing of it runs while a game is in front.
 
 ### The glass
 
@@ -79,8 +111,7 @@ About four seconds after login, all in one flow of dots:
 
 ### Still open
 
-- How apps are reached from the home screen without spoiling it. Advice: the desktop stays empty, the dock holds the
-  favourites, and Super or simply typing opens all apps as the same white drawings beside the head, with search.
+- The specifics of apps on the home screen and of the search (below), when we get there.
 - The missing pieces in this style: all apps, quick settings, notifications, login and lock screen, power menu (there is no
   visible Shut down, Restart and Log out yet), Alt+Tab, password window.
 - A marble head of our own in the same style for anything public. The current one is for the owner's laptop only.
