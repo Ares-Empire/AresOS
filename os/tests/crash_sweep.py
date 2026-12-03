@@ -282,6 +282,20 @@ class Sweep:
             # Publishing an admission block commits to the close in the event table (section 5).
             self.facts = replace(facts, accepted=True)
 
+    def record_restart(self, previous, current):
+        """A restart's new start is accepted, and owed from then on, by the write that consumes his choice or the window
+        that waited for him: before anything is launched, and after the old game's end is closed (section 5, the event
+        table and row 8). A choice that is missing already when the stop closes was lost, not consumed."""
+        def waits_for_him(data):
+            record = json.loads(data) if data else {}
+            window = record.get('disposition') or {}
+            closed = not (record.get('stop') or {}).get('open')
+            return closed, bool(record.get('choice') or (window and window.get('retry_after') is None))
+
+        if (self.live and self.case.operation == 'restart' and not self.facts.dropped
+                and waits_for_him(previous) == (True, True) and waits_for_him(current) == (True, False)):
+            self.facts = replace(self.facts, restart_accepted=True)
+
     @contextmanager
     def observe(self):
         original_replace, original_unlink, original_fsync = os.replace, os.unlink, os.fsync
@@ -290,10 +304,12 @@ class Sweep:
             path = Path(destination)
             self.cut('rename before ' + path.name)
             result = original_replace(source, destination, *args, **kwargs)
-            self.files[path] = path.read_bytes()
+            previous, self.files[path] = self.files.get(path), path.read_bytes()
             if str(path) == self.paths.exit_file and self.wrapper is not None:
                 self.wrapper = replace(self.wrapper, exit_published=True)
             self.record_milestone(str(path))
+            if str(path) == self.paths.state_file:
+                self.record_restart(previous, self.files[path])
             self.cut('rename after ' + path.name)
             return result
 
@@ -339,9 +355,14 @@ class Sweep:
             return call
 
         with patch.object(os, 'replace', rename), patch.object(os, 'unlink', unlink), patch.object(os, 'fsync', fsync):
-            for name in methods(self.runner) if self.recording else ('start_prism',):
+            names = methods(self.runner) if self.recording else ('start_prism',)
+            for name in names:
                 setattr(self.runner, name, watch(name, getattr(self.runner, name)))
-            yield
+            try:
+                yield
+            finally:
+                for name in names:
+                    delattr(self.runner, name)  # the class's own again: a second observe() must not count a call twice
 
     def folder_name(self, folder):
         return 'state' if folder == self.roots[0] else folder.name

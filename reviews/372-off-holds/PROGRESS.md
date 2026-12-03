@@ -1,8 +1,7 @@
 # 372b his closed world stays closed
 
 Built in `os/config/usr/libexec/aresos-desktop`, from `docs/design/GATE-2-OFF.md`. Nothing he can see is added, and no part of
-the styles, OFF, `world` or `waits`. The sweep's table went from 865 rows to 21. Eight of those are known limit 6. The
-other 13 are in "Open for the lead": I know of no row that is left because the supervisor does the wrong thing.
+the styles, OFF, `world` or `waits`. The sweep's table went from 865 rows to 8, all of them known limit 6.
 
 ## Built, per section of the note
 
@@ -58,27 +57,19 @@ reading of the block in `blocked()`, `admission_blocked`, and the tails of `star
 - **A quick new login in a kept runtime folder** starts the world without the startup cover, as today: the cover goes with a new
   runtime file. He sees Minecraft's own start once. Not changed here.
 
-## Open for the lead
+## The three open points, answered by the lead
 
-1. **Twelve rows `restart/*` (`D2` and `R8`): the oracle and section 5 disagree on one moment.** The cases are `restart/world`,
-   `restart/handoff`, `restart/quit`, `restart/auth` and `restart/setup`. The cut is between the write that consumes his choice (or
-   window) for a restart and `start_prism`.
-   - The note: "Accept a start he asked for […]: Consume its choice and clear the old window and deadline before launching or
-     replying yes." and row 8: "A restart is owed only after its new start was accepted."
-   - The code: after that write the disk holds nothing that would keep the world closed, so the replacement starts it (rule 7).
-     Before the write it shows *quit*.
-   - The oracle sets `restart_accepted` only when `start_prism` was called, so it wants *quit*, `auth` or `setup_closed` there. No order
-     of the two steps can give that: one of them has to be first. 372a corrected the same expectation for `restart/due`.
-   - What would settle it: set `restart_accepted` at the write of `desktop.json` that has neither a choice nor an open stop.
-2. **One row `shutdown/quit/retry-same|named`, `R17-retry`: the sweep counts one start twice.** `continue_with_retry()` enters `observe()`
-   a second time on the same fake runner, and `observe()` never takes its wrapper of `start_prism` off again. `starts` says 2, the
-   fake runner was asked once. The row was hidden before: today's code refused that `retry`. `test_aresos_guardian` checks the same
-   path with one start (`test_a_shutdown_nobody_can_confirm_leaves_the_home_usable_and_the_world_closed`).
-3. **`stop/loading/late-wrapper`, two rows `R3` beside the six `D3` ones.** I count them to known limit 6. They are the same start,
-   admitted like a click of his own, with its supervisor dying in the hand-off: the start he did not want is then retried after its
-   crash delay.
+1. **Twelve rows `restart/*` (`D2` and `R8`): the oracle was wrong.** The note consumes his choice "before launching or replying yes", so
+   the start is owed from that write on. The sweep now counts a restart as accepted at the write that takes away his choice or the
+   window that waited for him, in a record whose stop is closed (`record_restart()`). A choice that is missing already when the stop
+   closes is still a lost one.
+2. **One row `shutdown/quit/retry-same`, `R17-retry`: the sweep counted one start twice.** `observe()` now takes its wrappers off again.
+3. **`stop/loading/late-wrapper`, two rows `R3` beside the six `D3` ones: known limit 6.** It is the same start he did not want, with its
+   supervisor dying in the hand-off.
 
-I changed nothing in `expected()`, the cases or the machinery. The table holds these rows with their reason beside it.
+Checked after the change: the supervisor from before 372b fails the sweep in 844 rows of `test_sweep`. Three scratch mutations are caught:
+the open stop writes no `closed` (128 rows), a restart starts without consuming his choice (8 rows), and the closing write of a
+restart drops the choice too early (34 rows).
 
 ## Tests that changed, with the note's sentence
 
@@ -98,17 +89,15 @@ I changed nothing in `expected()`, the cases or the machinery. The table holds t
 
 | The sweep | Before | Now |
 |---|---:|---:|
-| Baseline rows | 865 | 21 |
-| Mismatches in `test_sweep` | 19,798 | 102 |
+| Baseline rows | 865 | 8 |
+| Mismatches in `test_sweep` | 19,798 | 60 |
 | Cases, distinct cut images | 80, 1,558 | 80, 1,526 |
-| Replay endings judged | 44,848 | 43,745 |
+| Replay endings judged | 44,848 | 43,756 |
 | Distinct endings, distinct state and reason pairs | 156, 13 | 195, 12 |
 
 | Left in the table | Rows | Mismatches | Why |
 |---|---:|---:|---|
 | `stop/loading/late-wrapper`, `D3` and `R3` | 8 | 60 in the sweep, 1 named | Known limit 6 |
-| `restart/*`, `D2` and `R8` | 12 | 42 | Open 1 |
-| `shutdown/quit/retry-same`, `R17-retry` | 1 | 1 named | Open 2 |
 
 All runs on commit `3c426536`, one after the other, with `nice -n 15`. The commit that ends the step adds this report and the
 pending list, and no code.
@@ -170,7 +159,7 @@ modules catches every one. "Sweep" is `test_sweep` or a named check of it. In th
 
 ## Left in order
 
-1. The lead's answers to "Open for the lead", then the review.
+1. The review.
 2. 372c moves the pins behind the two start doors.
 3. 372d through 372f add styles and OFF, `world off` and `world on` behind the image switch. A style is row 2 of `rest()`, and its
    settings write belongs before `close_record()` closes a confirmed stop. `waits` is a second value in `chosen()` and row 5.

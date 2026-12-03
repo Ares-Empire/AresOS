@@ -632,24 +632,7 @@ class CrashSweepTest(unittest.TestCase):
 # What is left after step 372b:
 # - stop/loading/late-wrapper, D3 and R3: GATE-2-OFF section 13, known limit 6. The wrapper that Prism sent off before
 #   the stop is admitted like a click of his own. R3 is the same start, with its supervisor dying in the hand-off.
-# Neither of the other two is a known limit (reviews/372-off-holds/PROGRESS.md, "Open for the lead"):
-# - restart/*, D2 and R8: the oracle and section 5 disagree on the moment between consuming `closed` for a restart and
-#   starting Prism.
-# - shutdown/quit/retry-same, R17-retry: one start, counted twice by the sweep itself (observe() wraps start_prism again).
 BASELINE = """
-restart/auth|same|1|R8|2-3|4e9d0daa828a3125e07c50ea589e983e4228d4f96c2d48f2baa8d9da6f58755c|rename after desktop.json#1: (('state', 'STARTING', 'AUTH_REQUIRED'), ('reason', None, 'auth'), ('window', False, True), ('starts', 1, 0))
-restart/auth|same|2|R8|3-7|467f52b4650037b649cf10e5ec5d55eab851762b7505e069c6f43bea1ee24bd8|rename after desktop.json#1 > runner before start_helper#1: (('state', 'STARTING', 'AUTH_REQUIRED'), ('reason', None, 'auth'), ('window', False, True), ('starts', 1, 0))
-restart/handoff|same|1|D2|29-30|3eae37897122f66bc467ccf28472ce9b3b5d58b54245cf721506e0b27ebe2c4d|rename after desktop.json#5: (('state', 'STARTING', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('starts', 1, 0))
-restart/handoff|same|2|D2|120-124|05dbc5823af74954623f4b51bbe6dacdfdc10be861c93d34f9f5b7783329ec0f|rename after desktop.json#5 > runner before start_helper#1: (('state', 'STARTING', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('starts', 1, 0))
-restart/quit|same|1|R8|2-3|7ae2642aed3240c4f778f3d657b6098e3df803f5c4cfaea89500210860d510ce|rename after desktop.json#1: (('state', 'STARTING', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('starts', 1, 0))
-restart/quit|same|2|R8|3-7|6662bd92997179e9df89fddb3988aede620b1a2a997e64705670f2e562393b97|rename after desktop.json#1 > runner before start_helper#1: (('state', 'STARTING', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('starts', 1, 0))
-restart/setup|same|1|R8|2-3|23f35d5078dd1c45170243e609c51d0ae4189c23be4c3bf1c3fc4a078ff6e6b1|rename after desktop.json#1: (('reason', 'setup', 'setup_closed'), ('starts', 1, 0))
-restart/setup|same|2|R8|3-7|3563e47d0ef0c7722c81a20b261fa685fff4a2bae0dd2a5f81802bfbc898e620|rename after desktop.json#1 > runner before start_helper#1: (('reason', 'setup', 'setup_closed'), ('starts', 1, 0))
-restart/world|same|1|D2|23-24|672fdacc25f7b5b06edea21be6e1373035b68f0b5ba7a2e7078a36d060b95aa5|rename after desktop.json#4: (('state', 'STARTING', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('starts', 1, 0))
-restart/world|same|2|D2|57-61|b79b6d061ecb658330aa2eb80a95c1026753dbd72740f9aae6946d20116de075|rename after desktop.json#4 > runner before start_helper#1: (('state', 'STARTING', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('starts', 1, 0))
-restart/world|unknown|1|D2|23-24|672fdacc25f7b5b06edea21be6e1373035b68f0b5ba7a2e7078a36d060b95aa5|rename after desktop.json#4: (('state', 'STARTING', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('starts', 1, 0))
-restart/world|unknown|2|D2|57-61|b79b6d061ecb658330aa2eb80a95c1026753dbd72740f9aae6946d20116de075|rename after desktop.json#4 > runner before start_helper#1: (('state', 'STARTING', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('starts', 1, 0))
-shutdown/quit/retry-same|named|1|R17-retry|2|101c33b539debc66e59f1ed02c676546757324659ef6c598595d0537cc7538e8|after retry: (('starts', 2, 1),)
 stop/loading/late-wrapper|live|0|D3|1-2|c585d9e62e5a24a53d5ab7569957689d0d4df39f7a7b4d29a65960bb3653b047|at rest: (('state', 'IN_WORLD', 'RECOVERY'), ('reason', None, 'quit'), ('window', False, True), ('search', 'world', 'view'), ('game', True, False), ('lock', True, False), ('admissions', 1, 0))
 stop/loading/late-wrapper|named|0|D3|1|c3f0ecf6d025501a0373ef525d982dfe9fbbefd7ddb13dd8b12e8fc86f9cfc3b|answer and late wrapper: (('caller 1 (stop)', 'nothing to stop, then Java ran', 'world closed'),)
 stop/loading/late-wrapper|next|1|D3|10-13|b14e064d32b2c35014bf5e442e3d3fe523f17956613a75f53bb55394f8467be4|runner before alive#1: (('caller 1 (stop)', 'nothing to stop, then Java ran', 'world closed'),)
