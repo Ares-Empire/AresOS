@@ -27,6 +27,99 @@ This table was written before changing the supervisor. A replacement can itself 
 | New request after replacement, ready Java with no observed signal delivery | Fresh ordinary save takes over the old style in the opening write | New save's mark governs close | Old confirmed save cannot vouch for subsequent play | A fresh failure keeps old style. Restart cannot acquire a launch over a pending pick. | Ready-game takeover |
 | world off or on | Refuse competing switch | Refuse competing switch | Still refuse while Java or the lock is present. Same explicit pick can finish a failed write once both proofs hold. | Original pick stays intact. Refusal names the reason. | Repeated pick and both doors |
 
+### Corrections from the implementation
+
+- Java's proven exit stays in memory while the runtime file retains its PID and start ticks. A replacement repeats the identity check. The wrapper's exit status describes how it ended. Even if the status arrives before the pidfd event, a styled request checks the live process before treating it as gone.
+- At step 4, a replacement can see the previous writer's state rename before its directory sync. It writes the open confirmation durably again before committing Picture. The same write stages a confirmation first learned at exit, such as a wrapper proving that Java never ran. A reboot finding an unconfirmed styled stop keeps Minecraft and latches unsaved, including when a separate old exit file describes a failed hand-off.
+- An expired close can be waiting solely for the wrapper lock. The home and search are available while it waits. Its caller learns that Minecraft closed and that the home change is pending. A confirmed save, exit and free lock also apply Picture if Java's exit status was disorderly. The reply reports the actual close.
+- A failed settings rename or settings directory sync keeps the open stop and runtime identity. The reply names the visible setting and the durability failure. A failed state close after a successful settings sync reports that Picture is home and that the close needs recording. Repeating the pick checks the lock and finishes the write. A missing settings file starts from the defaults. A dangling settings link is an unreadable entry and survives replay.
+- The no-game stage writes only the choice. This login's kept window or deadline is cleared after the style is durable. A foreign login's disposition survives this cleanup.
+- A wrapper can arrive after the previous game's quit report but before its pidfd callback. Settling the exit inside that socket request can change the state to OFF. The final admission check reads the resulting state too.
+
+## Built
+
+- `aresos-desktop world off [--style picture]` uses the socket operation `world` with `action` and an optional `style`. The supervisor validates the pick. The unmarked image refuses `world` and keeps its quit window. On the marked image `world on` explains that starting the world from home is unavailable. Retry and restart can still explicitly reopen OFF (quit).
+- A styled stop uses the existing lid, save, signal and deadline machinery. A shutdown may change its kind. Its launch, login, save and start time survive joins. A later exit or unlock can finish the original pick after all the waiting callers have gone. Both start doors refuse while that work is pending.
+- The settings program owns reading, merging and durable writing. An explicit pick can repair unreadable contents. Automatic replay preserves them, logs why and retires the stop. One invalid entry does not prevent merging the valid settings.
+- The guardian exercises the six power-loss pairs, injected rename, directory-sync and state-close failures on temporary files, the accepted wrapper hand-off, a failed PID watch, a lock with unknown status, a fresh-save takeover and both start doors. The loop exercises the command, socket, helper and native home with isolated stand-ins. The off sweep checks save, exit, lock release, the stored style, accounting, starts and replies, including a reboot after each successor cut. The timelines put off among the requests arriving around an exit, another stop or a replacement.
+
+## Verification on the final code
+
+After the quota interruption, all nine modules ran again serially at `52f6bb4d`. Each command was
+`nice -n 15 bash .work/372/<runner> <module>`. The runners used isolated homes, an open confirmed styled record in
+the sandbox home, and a private runtime directory. Cases with their own temporary homes supplied their own records.
+The switchless guardian case placed the record in its supervisor's actual fixture, verified that the record
+closed and the Minecraft start proceeded, and checked both world-command refusals. Only feature cases supplied the image marker.
+
+| Module | Runner | Fresh result |
+|---|---|---|
+| `test_aresos_crash_sweep` | `sweep-runner.sh` | `Ran 11 tests in 57.369s`, `OK` |
+| `test_aresos_stop_timelines` | `sweep-runner.sh` | `Ran 5 tests in 4.302s`, `OK` |
+| `test_aresos_guardian` | `sweep-runner.sh` | `Ran 253 tests in 3.368s`, `OK` |
+| `test_aresos_guardian_loop` | `run-one.sh` | `Ran 57 tests in 140.971s`, `OK` |
+| `test_aresos_desktop` | `run-one.sh` | `Ran 237 tests in 285.416s`, `OK (skipped=1)` |
+| `test_aresos_prism_start` | `run-one.sh` | `Ran 22 tests in 12.996s`, `OK` |
+| `test_after_update` | `run-one.sh` | `Ran 101 tests in 15.881s`, `OK` |
+| `test_aresos_settings` | `run-one.sh` | `Ran 26 tests in 0.349s`, `OK (skipped=2)` |
+| `test_aresos_indicator` | `run-one.sh` | `Ran 24 tests in 0.428s`, `OK` |
+
+The modules ran 736 tests, with 733 passes and 3 environment skips. The desktop JVM scope test needs a user systemd
+manager. The two settings integration tests need their private namespace. The switchless sweep retained
+80 cases and 43,469 endings, including its existing 25 D3 and 31 R3 observations. The Picture sweep retained
+14 cases, 570 first replays and 3,410 second replays. The new off sweep ran 17 cases, 2,220 first replays and
+22,456 second replays. The timeline module ran 1,200 seeded histories, seven examples, 80 Picture histories
+and 80 histories with world off.
+
+## Mutation evidence
+
+After the two unchanged control modules passed, each variant ran on its own with the same runner and module.
+The 25 supervisor variants used `ARESOS_SWEEP_DESKTOP=<variant>` with `test_aresos_guardian`.
+The three settings variants used `ARESOS_372_SETTINGS_VARIANT=<variant>` with `test_aresos_settings`.
+Each ran the control's full test count and reported a failure in the test named below. All 28 results come
+from runs after the interruption.
+
+| Variant | Change | Test that detected it |
+|---|---|---|
+| 1 | Split the choice from the open record | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 2 | Omit the style from the opening write | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 3 | Ask for the save before opening the record | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 4 | Send SIGTERM before recording it | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 5 | Publish Picture before Java exits | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 6 | Publish Picture before the lock is free | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 7 | Close the record before writing Picture | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 8 | Omit the launch from final accounting | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 9 | Clear the runtime PID before lock release | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 10 | Replace unreadable settings during replay | `test_replay_preserves_broken_bytes_then_explicit_pick_replaces_them` |
+| 11 | Lose Picture when a fresh save takes over | `test_ready_adopted_game_fresh_save_takes_over_style` |
+| 12 | Stop polling the lock after exit | `test_lock_overrun_keeps_both_doors_shut_and_finishes_without_a_caller` |
+| 13 | Open the wrapper door while the pick is pending | `test_both_doors_refuse_at_boot_while_waiting_for_a_foreign_lock` |
+| 14 | Allow a default start over an open pick | `test_both_doors_refuse_at_boot_while_waiting_for_a_foreign_lock` |
+| 15 | Show the old recovery window on a marked image after quit | `test_off_quit_closes_wrapper_and_accepts_explicit_starts` |
+| 16 | Apply a styled record on a switchless image | `test_published_image_settles_record_and_refuses_world` |
+| 17 | Write Picture when staging the empty stop failed | `test_no_game_must_stage_closed_before_writing_picture` |
+| 18 | Forget the open record after the close write fails | `test_failure_at_record_close` |
+| 19 | Remove the overrun promise | `test_lock_overrun_keeps_both_doors_shut_and_finishes_without_a_caller` |
+| 20 | Answer success after a failed style write | `test_failure_at_settings_directory_sync` |
+| 21 | Promote a stale exit file to a save confirmation at boot | `test_power_minecraft_open_unconfirmed_stop` |
+| 22 | Treat a socket exit report as proof while Java lives | `test_exit_report_alone_cannot_commit_style_over_live_java` |
+| 23 | Omit the directory sync for the SIGTERM mark | `test_write_order_through_exit_lock_style_sync_accounting_and_reply` |
+| 24 | Skip the OFF check after the incoming wrapper settles the quit | `test_next_wrapper_settles_a_quit_before_its_own_admission` |
+| 25 | Erase the kept window while staging an empty stop | `test_no_game_stages_only_closed_and_picture_cleans_only_this_login` |
+| 26 | Omit parent-directory sync on the first write | `test_first_write_makes_new_config_and_settings_folders_durable` |
+| 27 | Sync the settings directory before the rename | `test_the_new_file_is_written_beside_it_flushed_and_renamed_into_place` |
+| 28 | Overwrite a dangling settings link on replay | `test_only_an_explicit_pick_can_replace_a_dangling_settings_link` |
+
+The release command `python3 reviews/27-first-update-release/rebind.py pending` with the 372e change summary
+reported `pending: 18 bound files differ from the active bindings, 0 removed`. Checkout verification matched all
+18 pending bindings. Python source parsing and `git diff --check` passed. No file over 500 MB remained under `.work/`.
+
+## Design readings and limits
+
+Section 4 described a settings writer that stopped at rename. This checkout already synced the containing directory. The addition makes newly created directory entries durable too. Section 6's generic post-SIGTERM rule and section 13's limit 5 differ for a ready, adopted game. This build follows the 372e brief and limit 5. A fresh request carries the style into a new save. If that save is refused, Minecraft keeps running and the old style stays. An earlier confirmation cannot cover subsequent play.
+
+The local evidence models process death, login replacement, power loss on either side of directory sync, and current systemd evidence. It does not measure storage-controller behavior during actual power loss or the appearance of the owner's session. Next are 372f's world-on request, waiting start and admission, then the 372g VM pass. The live-view check and settings-folder lock remain package 7 work.
+
+
 # 372d
 
 **After the fix round, by the lead (Claude):** the supervisor looks for the switch file itself and runs the settings program only when it is there, in `read_home_style()`. The round had it run that program on every
