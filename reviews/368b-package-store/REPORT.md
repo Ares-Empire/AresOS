@@ -189,3 +189,107 @@ None affecting the owner's experience or the release layout.
 ## Open questions
 
 None beyond the hosted checks above. This step ran no workflow dispatch, registry sign-in or registry write.
+
+## Fix round 2
+
+1. The resolver fetches Chrome from the reviewed URL and checks its SHA-256. It runs DNF with
+   `--disable-repo='*' --setopt=install_weak_deps=False install --downloadonly -y` on that RPM and the downloaded
+   Fedora files. A refusal reaches the job log and leaves no candidate file, including on a replay over stale evidence.
+2. An empty successful Deskflow query in ordinary resolve carries the existing lock row forward and reports that
+   the preview excluded it. Other pins can renew. Stable resolve still requires the exact pin in Fedora `updates`.
+   Query, download and verification failures reach the job log.
+3. The build verifier's success line includes the build kind. The build driver checks that kind and the lock's
+   row count, the transaction line, and the stable receipt line for releases. Tests exercise those log gates,
+   pin the two build calls relative to the install and labwc swap, and run the real image-check and layer-scan
+   entry points against a hidden RPM and invalid locks.
+4. The README gives the Deskflow digest, pin, resolve, lock row, four receipt fields, both image checks, named tests,
+   fill and repin steps. Its new-base paragraph explains how to handle already-installed lock rows.
+
+### Scratch Deskflow renewal
+
+Replayed the README with a synthetic older pin in a scratch checkout and the saved Fedora-signed Deskflow RPM as
+the replacement. The hosted steps used stand-ins for DNF repository access, the Chrome download and the registry
+output. The actual RPM query and SHA-256 provided the reviewed bytes. Stable resolve printed
+`DESKFLOW_RESOLVED repo=updates nevra=deskflow-0:1.27.0-1.fc44.x86_64 sha256=21a404d8bd0488fdc7ec635ed26447d623b132dc4ae3d12e5f944991ab76484b`.
+The candidate held 32 rows, with only Deskflow replaced. Copying that row kept RPM's implicit epoch 0 in the lock.
+The receipt kept the explicit epoch and took the run ID as a string. The walkthrough confirmed the two assertions
+to edit in `image-checks.sh` and the pin references in the three named tests. The README now includes the Fedora
+query that identifies the full NEVRA and the exact `PACKAGE_STORE_PUSHED` line to use for the final edit.
+
+The real fetch code selected 31 files from the stand-in old store and printed
+`PACKAGE_STORE_SOURCE updates deskflow-0:1.27.0-1.fc44.x86_64`. The real verifier printed
+`LOCKED_RPMS_CHECKED 32 files, all signed by 36f612dcf27f7d1a48a835e4dbfcf71c6d9f90a6 kind=release`
+and `DESKFLOW_STABLE_RECEIPT run=46495770925` with that NEVRA and SHA-256. The store-pin parser read back the
+simulated digest from the scratch Containerfile. The temporary fill was removed. Running the verifier directly
+on the saved RPMs with `throwaway` printed the same count and signature fingerprint with `kind=throwaway`.
+
+The new-base rehearsal substituted today's `util-linux` into the before inventory. The transaction checker
+printed `LOCKED_RPMS_REFUSED install did not add ['util-linux-0:2.41.6-1.fc44.x86_64']; unexpected additions []`.
+Removing its row from the scratch lock produced `LOCKED_RPM_TRANSACTION 32 additions (including Chrome), 10 older replacements`.
+
+### Verification
+
+Ran `python3 -B -m unittest discover -s os/tests -p '<module>.py'` one module at a time with a worktree-local
+`TMPDIR`. The filtered rows used the listed `-k` selections.
+
+| Module | Output |
+| --- | --- |
+| `test_check_resolve` | `Ran 9 tests in 1.120s`, `OK` |
+| `test_input_portal_layers` | `Ran 6 tests in 0.298s`, `OK` |
+| `test_package_store` | `Ran 54 tests in 17.000s`, `OK`. The outage fixtures printed `repository unavailable` four times. |
+| `test_r29_image` | `Ran 10 tests in 0.011s`, `OK` |
+| `test_check_build` | `Ran 1 test in 0.012s`, `OK` |
+| `test_release28` | `Ran 94 tests in 78.347s`, `OK` |
+| `test_release29_workflow` | `Ran 31 tests in 2.829s`, `OK` |
+| `test_aresos_desktop` | `Ran 233 tests in 284.300s`, `OK (skipped=1)` |
+| `test_labwc_stage` | `Ran 147 tests in 20.156s`, `OK` |
+| `test_bench_dispatch` | `Ran 7 tests in 0.317s`, `OK` |
+| `test_guardian_vm -k test_the_check_build_requires_both_guardian_boots` | `Ran 1 test in 0.001s`, `OK` |
+| `test_console_keymap -k test_vm_and_check_build_require_the_check_before_the_pass_marker` | `Ran 1 test in 0.003s`, `OK` |
+| `test_control_vm -k test_the_layer_installs_the_chrome_actions_and_the_runner_asks_each_once` | `Ran 1 test in 0.097s`, `OK` |
+| `test_control_image -k test_image_and_runner_wire_all_chrome_checks -k test_resolve_is_informational_on_success_failure_and_malformed_reply` | `Ran 2 tests in 0.018s`, `OK` |
+
+After the README replay, the three named modules ran from the scratch checkout too. They printed
+`Ran 9 tests in 1.125s`, `Ran 54 tests in 16.491s` and `Ran 10 tests in 0.007s`, each followed by `OK`.
+Earlier fixture runs exposed a Deskflow filename that missed the shell glob and a stand-in log assertion
+that used the wrong stream. The fixture filename and assertion stream were corrected.
+
+Ran `dnf5 install --downloadonly -y` with disabled repos and a worktree-local installroot against two saved RPMs.
+The solvable one exited 0 with `The operation will only download packages for the transaction.` and `Complete!`.
+Deskflow exited 1 with `Failed to resolve the transaction:` and `nothing provides /usr/bin/sh needed by deskflow-1.27.0-1.fc44.x86_64 from @commandline`.
+The scratch RPM inventory still had 0 rows. The resolve test separately injected
+`fixture DNF: nothing provides chrome-dependency` and checked that the error reached the log and no candidate survived.
+[DNF5 install command](https://dnf5.readthedocs.io/en/latest/commands/install.8.html)
+
+`bash -n` on each changed shell script and `git diff --check` exited 0 with no output. Comparing changed
+paths with the active binding tables printed `Changed files in active bindings: []`. No `.work/` file exceeded 500 MB.
+
+### Deliberate breakages
+
+Ran `python3 -B .work/fix-round-2/scratch.py mutate`. Each copy ran one selected test. The tests all exited 1
+and the harness exited 0 after observing these failures.
+
+| Broken copy | Test output |
+| --- | --- |
+| Remove the verifier call from `build.sh` | `package step is missing python3 -I -B /tmp/aresos/locked_rpms.py` with the store arguments, `FAILED (failures=1)` |
+| Force the verifier argument to `throwaway` | The same assertion names the missing `"${2:-release}"` argument, `FAILED (failures=1)` |
+| Remove the inventory comparison from `build.sh` | `package step is missing python3 -I -B /tmp/aresos/locked_rpms.py transaction`, `FAILED (failures=1)` |
+| Give the layer scanner an empty lock | Both invalid-lock cases reached the next check and gave `AssertionError: 73 != 1`, `FAILED (failures=2)` |
+| Remove the layer scan from `check-image.sh` | `AssertionError: 73 != 1 : REACHED_MERGED_IMAGE_CHECK` with the hidden RPM present, `FAILED (failures=1)` |
+| Ignore the transaction preview failure | `AssertionError: 0 != 1`, `FAILED (failures=1)` |
+
+### Pending hosted verification
+
+The lead's final `check_build=build` and `checks_only` runs, the signed R29 inventory comparison and release 30's
+dry run remain pending. A real stable renewal against Fedora and the private store was rehearsed with stand-ins.
+The known same-filename epoch-only renewal still stops at the fill's final hash check. The inventory comparison
+still accepts an older version left beside a new version of the same name and architecture.
+
+### For release 30
+
+- Run the tools step, then `pull-package-store.sh` in its own step with the token, then `check-build.sh build`
+  without the token. Release 30's job name selects `release`.
+- Update the allowlist assertion in `test_package_store.py` when the release job begins calling the pull script.
+- Account for the removed `var/lib/dnf/repos/{fedora,updates}-*/countme` paths when adapting R29's image comparison
+  in `release_diff.py`.
+- Add `os/locked_rpms.py` and `os/deskflow-stable.json` to the release source list.
