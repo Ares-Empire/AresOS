@@ -39,7 +39,8 @@
     "370 step 6: the guides for one password per update",
     "370 step 6 fixes: the guides after their review",
     "375: the release branch starts from main through cbc0279d and owner tools version 8; both sides' notes kept.",
-    "comparison: bind release 30 to release 29 and verify the image delta"
+    "comparison: bind release 30 to release 29 and verify the image delta",
+    "comparison: verify release 30 linker mappings, image metadata and installed RPM states"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
