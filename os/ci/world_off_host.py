@@ -21,7 +21,7 @@ REQUEST_LIMITS = {
     'world-arm': 425,          # 120 + 12 for setup, 20 to seed, 120 to launch, 120 + 12 for IN_WORLD
     'world-off': 130,          # 12 for the first status, 75 for the CLI, 15 for exit, 12 for status
     'world-reboot': 60,        # Three 15-second commands
-    'world-picture': 465,      # 272 for home, 150 for the boot unit, 25 for one health query
+    'world-picture': 555,      # 272 for home, 150 for the boot unit, 90 + 25 for a healthy status
     'world-replace': 365,      # 15 for the old supervisor, 60 for the new one, 272 for home
     'world-on': 300,           # 15 to install, 60 for PSI, 75 for the CLI, 120 + 12 for IN_WORLD
     'world-wait': 365,         # 30 + 75 + 12 + 6 to test pressure, 30 to clean up, 60 + 120 + 12 to admit
@@ -186,6 +186,7 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
     assert boot2 != armed['boot_id'], 'guest boot ID did not change'
     picture(booted, off)
     saved_close(booted, 'stop', style='picture')
+    assert booted['status']['home_healthy'] is True, 'Picture status did not confirm a steady native home'
     assert booted['health'] == 'healthy', 'after-update did not judge the Picture session healthy'
     assert booted['after_update_unit']['Result'] == 'success' and booted['after_update_unit']['ExecMainStatus'] == '0'
     screenshot('picture-home.png')

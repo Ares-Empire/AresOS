@@ -360,8 +360,9 @@ nothing: the window's own reason stays, its text does without names, and the fol
 happens under a normal style, for *quit*, or for a session that is ending. Reading `status` must never load pins, even to format its message.
 `reset-instance` stays a command of its own that works without a supervisor; it reads the pins in its own process.
 
-For the check after an update, all three OFF reasons count as healthy. So does RECOVERY (`quit`) without the
-switch. Keep the existing state meanings and report a dormant latch in Picture. The `ready` field still means a
+For the check after an update, all three OFF reasons count as healthy when the helper is live and `home_healthy`
+is true. The switch enables that field in `status` for a live, non-rotating native home that has run for sixty
+seconds. RECOVERY (`quit`) still counts as healthy without the switch. Report a dormant latch in Picture. The `ready` field still means a
 ready JVM and is false in OFF. Ask as the session user, as CI does in `os/ci/overlay/checks.py:263-272`. The
 socket refuses a root peer before it reads the request (`:4945-4954`).
 
@@ -436,7 +437,7 @@ a running native home. OFF needs no second copy of the style, no "start owed" fi
 |---|---|---|
 | Package 7 | Open `set home` on the published image and add the menu and search rows. Check the home view, add notices, put the home in place of the quit window, and show `waits` in `screens`. Remove the image switch. | This is when he can choose the style. |
 | Package 7 | Decide how to treat a previously stored `home` when removing the switch. | A value from a test image or a hand-edited file can survive other settings writes. |
-| Package 7 | Report in `status` when the native home never came up under Picture and make the post-update health check use that state. | Under Picture the native home is all he sees. Today OFF alone counts as healthy. |
+| Package 7 | Keep the native-home status and post-update health check when the switch is removed. | Under Picture the native home is all he sees. |
 | Package 7 | Lock the settings folder across read, merge, rename and folder fsync for every writer. Let `set home picture` write directly when the keeper has given up and the game lock is proven free. | A dead keeper must leave him a way out. A busy socket or a missed reply alone is not that proof. |
 | Package 7 | Check closing Prism's scopes and its memory use, keep the normal home visible at shutdown, and add a line in `docs/EMERGENCY.md` that a return to the previous release starts the world again. | These affect the home he sees and his way back. |
 | Package 3V | The Video style and the player. | No new kind of world stop. |
@@ -492,7 +493,7 @@ Then drive a successor on each copy until the answer can be judged, including a 
 **VM pass.** Use the same unpublished test image as the guardian passes. A VM credential enables the switch before
 greetd on both boots of pass 3. The guardian passes assert the file is absent. Boot a world, pick Picture, check the
 confirmed save, free game lock, Java's exit and `home = picture`. Count any surviving Prism for package 7.
-Reboot. The helper and `aresos-home.scope` run, neither Prism nor Java runs, and `status` says OFF (`off`).
+Reboot. The helper and `aresos-home.scope` run, neither Prism nor Java runs, and after-update judges OFF (`off`) healthy.
 Replace the supervisor through the keeper and check again. Run `world on` and reach IN_WORLD. Cut a logout
 after Java exits and before labwc is signalled (T645). Verify that search works and a second logout succeeds.
 

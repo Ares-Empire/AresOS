@@ -1842,6 +1842,7 @@ class Supervisor:
         # A retry, a scope command, or a watched home (our child or an adopted pidfd).
         self.home_due = self.home_step_by = None
         self.home_step = self.home_child = self.home_started = None
+        self.home_adopted_pid = None
         self.home_ends = 0
         self.home_pidfd = self.home_kill_at = None
         self.home_rotating = False
@@ -3397,6 +3398,7 @@ class Supervisor:
                 return
             self.runner.watch_home(fd)
             self.home_pidfd, fd = fd, None
+            self.home_adopted_pid = pid
             self.home_started = self.clock() - HOME_HEALTHY
             if token is not None and hmac.compare_digest(token, self.view_token.encode('ascii')):
                 LOG.info('adopted the native home scope')
@@ -3444,6 +3446,7 @@ class Supervisor:
         if fd != self.home_pidfd:
             return
         self.home_pidfd = self.home_kill_at = None
+        self.home_adopted_pid = None
         try:
             self.runner.unwatch_home(fd)
         except HOME_ERRORS as error:
@@ -3722,9 +3725,25 @@ class Supervisor:
         self.save()
         return True, 'The next start makes a fresh flat home by itself. Type retry.'
 
+    def home_healthy(self):
+        # Package 366 recycles a silent native search while it holds the keyboard.
+        # Process age also screens out repeated launch failures when search is closed.
+        if self.home_started is None or self.home_rotating or self.home_step is not None:
+            return False
+        try:
+            if self.home_pidfd is not None:
+                # Adoption counts as a healthy run for backoff. For status, check the actual age.
+                started = self.runner.home_ticks(self.home_adopted_pid) / os.sysconf('SC_CLK_TCK')
+                return (time.clock_gettime(time.CLOCK_BOOTTIME) - started >= HOME_HEALTHY
+                        and self.runner.home_pidfd_alive(self.home_pidfd))
+            return (self.home_child is not None and self.clock() - self.home_started >= HOME_HEALTHY
+                    and self.home_child.poll() is None)
+        except HOME_ERRORS:
+            return False
+
     def status(self):
         launch = self.launch
-        return dict(state=self.state, reason=self.reason, latched=self.persisted.latched,
+        reply = dict(state=self.state, reason=self.reason, latched=self.persisted.latched,
                     consecutive=self.persisted.consecutive, failures=len(self.persisted.failures),
                     hub_seen=self.persisted.hub_seen, instance=self.instance,
                     launch=launch.id if launch else None, jvm_pid=launch.jvm_pid if launch else None,
@@ -3742,6 +3761,9 @@ class Supervisor:
                     # New homes that never became the home (4.5): listed, never deleted.
                     leftovers=[] if self.state == OFF else self.leftovers()[:MAX_WINDOWS],
                     message=self.message() if self.state else '')
+        if self.world_switch:
+            reply['home_healthy'] = self.home_healthy()
+        return reply
 
     # -- world folders: package 48's leftovers (package 25, brief section 4)
 

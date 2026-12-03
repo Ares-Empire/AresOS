@@ -3136,6 +3136,42 @@ class NativeHomeBase(Base):
 
 
 class NativeHomeTest(NativeHomeBase):
+    def test_only_switch_status_reports_a_live_home_after_the_health_interval(self):
+        sup = self.start()
+        original = sup.status()
+        self.assertNotIn('home_healthy', original)
+        sup.world_switch = True
+        self.assertEqual(sup.status(), dict(original, home_healthy=False))
+
+        self.answer(sup)
+        child = sup.home_child
+        self.runner.home_matches.add(child.pid)
+        self.advance(desktop.HOME_SCOPE_WAIT)
+        sup.tick()
+        self.advance(desktop.HOME_HEALTHY - desktop.HOME_SCOPE_WAIT - 1)
+        self.assertIs(sup.status()['home_healthy'], False)
+        self.advance(1)
+        self.assertIs(sup.status()['home_healthy'], True)
+        child.code = 1  # already dead, before the event loop reaps it
+        self.assertIs(sup.status()['home_healthy'], False)
+
+    def test_adopted_home_status_uses_its_actual_age_and_rejects_rotation(self):
+        (self.root / 'world-switch').touch()
+        sup = self.start()
+        self.active_scope(sup)
+        self.answer(sup)
+        self.assertEqual(sup.home_pidfd, self.HOME_PID)
+        started = self.runner.home_ticks(self.HOME_PID) / os.sysconf('SC_CLK_TCK')
+        with mock.patch.object(desktop.time, 'clock_gettime', return_value=started + desktop.HOME_HEALTHY - 1) as now:
+            self.assertIs(sup.status()['home_healthy'], False)
+            now.return_value += 2
+            self.assertIs(sup.status()['home_healthy'], True)
+            sup.rotate_home(None)
+            self.assertIs(sup.status()['home_healthy'], False)
+            sup.home_rotating = False
+            self.runner.home_gone = True
+            self.assertIs(sup.status()['home_healthy'], False)
+
     def test_start_orders_the_query_and_only_its_result_launches_a_home(self):
         order = []
         for method, label in ((self.runner.start_helper, 'helper'), (self.runner.watch_labwc, 'labwc'),

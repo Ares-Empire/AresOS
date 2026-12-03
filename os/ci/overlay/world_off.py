@@ -27,11 +27,13 @@ PRISM = '/usr/bin/prismlauncher'
 LAUNCHER = guardian.HERE / 'world-launch.sh'
 PRESSURE = pathlib.Path('/proc/pressure/memory')
 PRESSURE_PORTION = 6  # observe at least one of the supervisor's five-second sampler intervals
+PICTURE_HEALTH_WAIT = 90  # HOME_HEALTHY is one minute, plus time to bring up the scope and helper.
 OFF_REPLY = 'Stopped: the home was saved first; Minecraft closed. Picture is now your home.'
 ON_REPLY = 'Minecraft is starting.'
 WAIT_REPLY = 'Memory is nearly full. The world starts when there is room.'
 LOGOUT_REPLY = 'Logged out: Minecraft was not running.'
-STATUS_FIELDS = ('ok', 'state', 'reason', 'ready', 'jvm_pid', 'helper', 'labwc', 'lifecycle', 'stopping', 'latched')
+STATUS_FIELDS = ('ok', 'state', 'reason', 'ready', 'jvm_pid', 'helper', 'labwc', 'lifecycle', 'stopping', 'latched',
+                 'home_healthy')
 STOP_FIELDS = ('open', 'kind', 'phase', 'save', 'sigterm', 'close', 'status', 'style')
 
 
@@ -254,10 +256,11 @@ def home_snapshot():
 
 
 def picture_boot():
-    snapshot = home_snapshot()
-    snapshot['after_update_unit'] = after_update_probe.own_run()
-    snapshot['health'] = after_update_probe.shipped().ask_desktop()
-    return snapshot
+    unit = after_update_probe.own_run()
+    program = after_update_probe.shipped()
+    wait('after-update to judge the Picture session healthy', PICTURE_HEALTH_WAIT,
+         lambda: program.ask_desktop() == program.HEALTHY, interval=1)
+    return dict(home_snapshot(), after_update_unit=unit, health=program.HEALTHY)
 
 
 def handoff(old):

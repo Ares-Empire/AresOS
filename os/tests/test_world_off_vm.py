@@ -44,7 +44,7 @@ def launcher_row(at):
 
 def reply(state, reason=None, jvm=None):
     return dict(ok=True, labwc=True, helper=True, state=state, reason=reason, stopping=False, latched=False,
-                ready=jvm is not None, jvm_pid=jvm, lifecycle=jvm is not None)
+                ready=jvm is not None, jvm_pid=jvm, lifecycle=jvm is not None, home_healthy=False)
 
 
 def command(message):
@@ -72,7 +72,7 @@ def stage_results():
     prism = dict(count=1, rss_kib=42, processes=[dict(pid=8, rss_kib=42)])
     off = dict(boot_id=BOOT1, status=reply('OFF', 'off'), files=saved_files(), starts=armed['starts'],
                command=command(host.OFF_REPLY), jvm_gone=True, lock='free', prism=prism)
-    picture = home(SESSION, reply('OFF', 'off'), saved_files(choice=None), armed['starts'])
+    picture = home(SESSION, dict(reply('OFF', 'off'), home_healthy=True), saved_files(choice=None), armed['starts'])
     picture.update(health='healthy', after_update_unit=dict(Result='success', ExecMainStatus='0'))
     replacement = dict(picture, session=NEW, before=SESSION, after=NEW)
     on = dict(game(BOOT2, JVMS[1], 2, 2), before=armed['starts'], files=saved_files('minecraft', None),
@@ -166,6 +166,7 @@ class HostWalkTest(unittest.TestCase):
             ('world-picture', lambda r: r.update(boot_id=BOOT1), AssertionError),
             ('world-picture', lambda r: r.update(java=[17]), AssertionError),
             ('world-picture', lambda r: r.update(home_scope='inactive'), AssertionError),
+            ('world-picture', lambda r: r['status'].update(home_healthy=False), AssertionError),
             ('world-picture', lambda r: r.update(health='no-answer'), AssertionError),
             ('world-replace', lambda r: r.update(after=SESSION, session=SESSION), AssertionError),
             ('world-replace', lambda r: r.update(starts=dict(launcher=2, jvm=1)), AssertionError),
@@ -491,6 +492,36 @@ class GuestTest(unittest.TestCase):
                 self.assertNotIn((SESSION['supervisor'], guest.signal.SIGKILL), calls)
                 self.assertEqual(calls[-2:], [(SESSION['supervisor'], guest.signal.SIGCONT),
                                              (SESSION['helper'], guest.signal.SIGCONT)])
+
+    def test_picture_boot_waits_for_the_shipped_health_verdict(self):
+        program = mock.Mock(HEALTHY='healthy')
+        program.ask_desktop.side_effect = ('home-failing', 'no-answer', 'healthy')
+        unit = {'Result': 'success'}
+        with mock.patch.object(guest.after_update_probe, 'own_run', return_value=unit), \
+                mock.patch.object(guest.after_update_probe, 'shipped', return_value=program), \
+                mock.patch.object(guest, 'home_snapshot', return_value={'home_scope': 'active'}), \
+                mock.patch.object(guest.time, 'sleep'):
+            self.assertEqual(guest.picture_boot(), dict(home_scope='active', after_update_unit=unit, health='healthy'))
+        self.assertEqual(program.ask_desktop.call_count, 3)
+
+    def test_picture_boot_fails_if_health_never_settles(self):
+        program = mock.Mock(HEALTHY='healthy')
+        program.ask_desktop.return_value = 'home-failing'
+        now = 0
+
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        with mock.patch.object(guest.after_update_probe, 'own_run'), \
+                mock.patch.object(guest.after_update_probe, 'shipped', return_value=program), \
+                mock.patch.object(guest, 'home_snapshot') as snapshot, \
+                mock.patch.object(guest.time, 'monotonic', side_effect=lambda: now), \
+                mock.patch.object(guest.time, 'sleep', side_effect=sleep):
+            with self.assertRaisesRegex(TimeoutError, 'after-update to judge the Picture session healthy'):
+                guest.picture_boot()
+        self.assertEqual(now, guest.PICTURE_HEALTH_WAIT)
+        snapshot.assert_not_called()
 
     def test_pressure_allocator_requires_the_scope_and_records_real_allocations(self):
         with tempfile.TemporaryFile(dir=self.root) as file:
