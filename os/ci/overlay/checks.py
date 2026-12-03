@@ -401,14 +401,18 @@ def memory_protection():
 PRESSURE_UNIT = 'aresos-ci-pressure.scope'
 # The pressure source says where it runs, then how much it holds after each step (64 MiB, every page touched).
 HOG = """
-import os, time
+import os, sys, time
 print('SCOPE', os.getpid(), open('/proc/self/cgroup').read().strip().replace('\\n', ' '), flush=True)
 chunks = []
-while True:
+chunk_limit = int(sys.argv[1]) if len(sys.argv) > 1 else None
+deadline = time.monotonic() + 55
+while chunk_limit is None or time.monotonic() < deadline:
     chunk = bytearray(64 << 20)
     chunk[::4096] = b'\\1' * (len(chunk) // 4096)
     chunks.append(chunk)
     print('ALLOCATED', len(chunks) * 64, flush=True)
+    if chunk_limit is not None and len(chunks) >= chunk_limit:
+        chunks.pop(0)
     time.sleep(0.05)
 """
 # The source must reach at least this much before it is killed, so the kill comes from real memory pressure.
@@ -417,9 +421,10 @@ PRESSURE_MIN_MIB = 1024
 RESPONSIVE = 30.0
 
 
-def pressure_command():
+def pressure_command(*, properties=(), chunk_limit=None):
     return [*AS_ARES, '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--slice=aresos.slice',
-            f'--unit={PRESSURE_UNIT}', '--property=MemorySwapMax=0', '/usr/bin/python3', '-c', HOG]
+            f'--unit={PRESSURE_UNIT}', '--property=MemorySwapMax=0', *properties, '/usr/bin/python3', '-c', HOG,
+            *([] if chunk_limit is None else [str(chunk_limit)])]
 
 
 def timed_status():
@@ -809,6 +814,9 @@ def check(action, request):
         # here: a layer that carries this file without guardian.py loses only this action.
         import guardian
         return guardian.arm(request)
+    if action.startswith('world-'):
+        import world_off
+        return world_off.check(action, request)
     if action == 'export':
         return dict(returncode=0, files={name: export_bytes(pathlib.Path(path).read_bytes())
                                        for name, path in EXPORTS.items() if pathlib.Path(path).exists()})
