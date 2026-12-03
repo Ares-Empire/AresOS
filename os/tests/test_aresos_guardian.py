@@ -2540,13 +2540,14 @@ class WorldOffTest(StopBase):
                 sup.persisted.disposition = kept
                 sup.save()
                 stage = []
-                writer = sup.write_home
+                rename = os.replace
 
-                def write(*args, **kwargs):
-                    stage.append(self.stored())
-                    return writer(*args, **kwargs)
+                def replace(source, target):
+                    if pathlib.Path(target) == self.file:
+                        stage.append(self.stored())
+                    return rename(source, target)
 
-                with mock.patch.object(sup, 'write_home', write):
+                with mock.patch.object(os, 'replace', replace):
                     self.assertTrue(self.off(sup)[0]['ok'])
                 self.assertEqual((stage[0]['choice']['what'], stage[0]['disposition']), ('closed', kept))
                 self.assertNotIn('stop', stage[0])
