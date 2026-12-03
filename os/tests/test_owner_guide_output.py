@@ -170,6 +170,8 @@ class OwnerGuideOutputTest(unittest.TestCase):
                 ['git', 'show', f'41b06513:os/owner-tools/payload/{filename}'], cwd=ROOT, text=True)
             candidates |= output_templates(archived, {})
         commands = json.loads((TOOLS / 'commands.json').read_text())
+        repeat = shlex.split(commands['update-again-routine'])
+        candidates.add(repeat[repeat.index('-p') + 1])
         self.assertIn("print('PASS ' + ' '.join(sys.argv[1:]))", source)
         candidates.add(pass_line('update-again-routine'))
         known = next(node.value for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Assign)
@@ -194,8 +196,9 @@ class OwnerGuideOutputTest(unittest.TestCase):
         wording = re.findall(r'Exit (\d+) means `([^`]+)`', route)
         for code, answer in reader.ANSWERS.items():
             self.assertIn((str(code), answer), wording)
-            if code in (reader.CONFIRMED, reader.FINISH_ERROR, reader.DID_NOT_FINISH, reader.NOT_CONFIRMED):
-                self.assertIn('`' + answer + '`', card)
+            self.assertIn('`' + answer + '`', card)
+        wrong_release = re.search(r'with the reason `([^`]+)`', route).group(1)
+        self.assertIn(wrong_release, output_templates((TOOLS / 'result.py').read_text(), {}))
         commands = json.loads((TOOLS / 'commands.json').read_text())
         for name in ('update-routine', 'update-again-routine', 'check-routine', 'export-routine', 'tools-routine'):
             words = shlex.split(commands[name])

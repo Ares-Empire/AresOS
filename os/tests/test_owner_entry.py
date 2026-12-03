@@ -6,6 +6,7 @@ the final stdout PASS line execute unchanged. No sudo command is executed.
 """
 import contextlib
 import functools
+import hashlib
 import io
 import json
 import pathlib
@@ -122,6 +123,18 @@ def check_documented_pass_lines(documents):
 class EntryTest(unittest.TestCase):
     def test_every_real_entry_pass_line_equals_the_guide(self):
         check_documented_pass_lines({name:(ROOT/'docs'/name).read_text() for name in OWNER_PAGES})
+
+    def test_step_four_pins_the_windows_result_and_stick_bootstrap_fingerprints(self):
+        guide = (ROOT / 'docs/INSTALL.md').read_text()
+        step_four = guide.split('## 4. Install and prepare corrected stock\n', 1)[1].split('\n## 5.', 1)[0]
+        sums = ROOT / 'os/owner-tools/payload/SHA256SUMS'
+        fingerprint = hashlib.sha256(sums.read_bytes()).hexdigest()
+        self.assertIn(f'Require `PASS tools manifest SHA256 {fingerprint}` and '
+                      '`PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.`',
+                      step_four)
+        bootstrap, = [block for block in re.findall(r'^```bash\n(.*?)^```$', step_four, re.M | re.S)
+                      if 'STOP bootstrap:' in block]
+        self.assertIn(f'echo "{fingerprint}  SHA256SUMS" | sha256sum -c --strict', bootstrap.splitlines())
 
     def test_short_or_wrong_layout_pass_mutation_is_rejected_in_every_owner_page(self):
         documents={name:(ROOT/'docs'/name).read_text() for name in OWNER_PAGES}

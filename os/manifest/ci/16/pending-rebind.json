@@ -25,7 +25,8 @@
     "370 steps 2 to 4: the record of a change, the two guards, check after-start (tools version 8)",
     "370 step 5: the one-password lines and the reader",
     "370 step 5 fixes: the reader and the line's last words",
-    "370 step 6: the guides for one password per update"
+    "370 step 6: the guides for one password per update",
+    "370 step 6 fixes: the guides after their review"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -34,7 +35,7 @@
       "path": ".github/workflows/os-image.yml"
     },
     {
-      "sha256": "c43a6876645d8e627cbfa1b16b6b8cd932d6b69568e8285fb146fa5f30b8d370",
+      "sha256": "ea8a3f14fa4de07a7e670b0d506847838553e7a2fe4f6e68d29bc3058a60ba1c",
       "path": "docs/EMERGENCY.md"
     },
     {
@@ -42,11 +43,11 @@
       "path": "docs/INSTALL-PROCEDURES.md"
     },
     {
-      "sha256": "100a580ad6dd1a81cd1e78ff59808a1c1525530b3bdbc1b9b3588d7234f89b31",
+      "sha256": "fb0431f82526d39ae3ec5feac94a4a24030e85df3eaeefe70678956c2d4c7c1f",
       "path": "docs/INSTALL-REFERENCE.md"
     },
     {
-      "sha256": "8bfd5c7fdaa33b716176881e54e85c290cd6bc95ee03f4aef9f1a7f5f217a155",
+      "sha256": "3ebc42ef52f5eaebe64934fc5029fb96d6e8d1e6eb3f3479907ea4eab73afeee",
       "path": "docs/INSTALL.md"
     },
     {
@@ -154,7 +155,7 @@
       "path": "os/tests/test_owner_bootstrap.py"
     },
     {
-      "sha256": "53cd9d5de4d933bacdc3cba3d6cff8771aa2d09ac68b67e9a325b2af21641b6b",
+      "sha256": "2e626c734d1116accb2a1c53d52c13c23eb6a3fa331e2b87e2bf29ebdcb85145",
       "path": "os/tests/test_owner_entry.py"
     },
     {
@@ -162,7 +163,7 @@
       "path": "os/tests/test_owner_equality.py"
     },
     {
-      "sha256": "7e4bf2c7ab641aeb8a5e75ef54410e12cbcc7f8e4e952752df8e0002d8f0c124",
+      "sha256": "d9e5f966f5703bfbcc159b7f104fb578b1ca7f2f92591cf06e2c0df98b0a0efa",
       "path": "os/tests/test_owner_path.py"
     },
     {

@@ -1,5 +1,12 @@
 # B370 owner tools progress
 
+## Step 6 — Guide review fixes
+
+- Applied all eight items in `FIXES-GUIDES-1.md`. Black-screen recovery is the first symptom on the emergency card. The phone item is 53 words. Claude has separate restart rules for a staged update and a boot into the earlier release.
+- All 21 deliberate breaks in a temporary copy failed their intended assertions. They cover readiness, confirmation, the closing rule and added alternatives, the first-start wait, the box's 10-minute rule, F12 and both step 4 fingerprints.
+- Ran `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s os/tests -p '<module>.py'` one module at a time. Thirteen modules printed `OK` with 276 tests. Owner path (54), guide output (3), entry (4), step limits (4), walk (41), bootstrap (20), checkout sources (10), release 29 (46), GRUB BLS (6), system keyboard (7), stock prepare (7), owner session (16), ways-back probe (58). Owner equality passed 11 of 12. The historical Chrome first-use fixture hit the sandbox's `PermissionError: [Errno 1] Operation not permitted` on both runs. The separate inline command check passed for all seven guide pages.
+- Rebinding reported 40 differing bound files and zero removals. `git diff --check` passed. The fenced blocks and owner-tools files match the committed bytes. No files in `.work/` exceed 500 MB. The live phone item, password window and restart remain for the Step 7 rehearsal.
+
 ## Step 6 — One password guide
 
 - Step 8 opens with the phone item, password window, restart and automatic check. Claude's rules sit with the byte-equal command blocks. The console and stick route stays below. The emergency card starts with the password-free result reader. The status table holds the new route for the release announcement and rehearsal.

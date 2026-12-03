@@ -2,6 +2,26 @@
 
 Keep this on your phone. Pick the symptom below. **Ctrl = Strg**; Super = Windows-logo key.
 
+## Failed or bad update
+
+**Can't open Claude on the laptop (black or broken screen)?** Wait 5 minutes. Restart normally once. Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. Still bad? Restart normally and choose **F12** → **Windows Boot Manager**, then get [Help](INSTALL-REFERENCE.md#help) from your phone. If you can't restart normally, get Help from your phone.
+
+**Windows opened?** Restart normally once. Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. If the restart hangs, use the [10-minute rule](INSTALL-REFERENCE.md#hung-shutdown-or-restart).
+
+**Open Claude and say “check the update”.** Reading the result needs no password.
+
+- **`under way, or waiting for the restart`.** Leave the laptop on. Wait for Claude to tell you what finished.
+- **`stopped before any change`.** The update stopped. Keep the STOP text and get [Help](INSTALL-REFERENCE.md#help).
+- **`did not finish`.** Stay on the AresOS that started. Going to the older AresOS now can take you back one release too far. Get [Help](INSTALL-REFERENCE.md#help) before trying the update again.
+- **`runs, but the finish reported an error`.** Stay on this AresOS and get [Help](INSTALL-REFERENCE.md#help). The new release can start even when shutdown reported an error.
+- **`not confirmed yet` and Claude says the new release is installed but the earlier release is running.** Say yes if you're ready for a normal restart. Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. Ask Claude to check again.
+- **Other `not confirmed yet` results.** Keep the phone item open. If the new AresOS just started, give its check a few minutes. Ask Claude what is missing. If Claude says the check stopped, keep the STOP text and get [Help](INSTALL-REFERENCE.md#help).
+- **`confirmed`, but the new AresOS misbehaves.** [Return to the older AresOS](INSTALL.md#return-to-the-older-aresos).
+
+For an update, [Help](INSTALL-REFERENCE.md#help) is the AresOS maintainer session (`linux-aresos`). Claude gives it the log and `outcome.json`. If Help approves a repeat, say go again. If Help ran the update, it explains the cause and asks you to approve the repeat. The new window says **repeat the update to AresOS**. Check the release number and [the same 8 characters](INSTALL.md#update-aresos-to-a-new-release).
+
+**Without Claude**, keep any check result you already have. [Check the update at the console](INSTALL.md#check-the-update-at-the-console). If release 28 needs a restart, [save and close Minecraft](INSTALL.md#save-the-minecraft-home-before-restarting) first.
+
 ## Frozen laptop
 
 **Action:** try **Super+Ctrl+Esc (Ctrl = Strg)** for a normal-user terminal.
@@ -15,21 +35,6 @@ The staged stock title is provisional. Do not try a GRUB row, repeat the switch 
 Stock KDE returning instead of AresOS also fails: `PASS check` can describe valid stock and does not prove the switch finished.
 **STOP → go to [Help](INSTALL-REFERENCE.md#help)**; return to [step 6](INSTALL.md#6-switch-to-aresos) only after help and the step 5 proof are complete.
 
-## Failed or bad update
-
-**Open Claude and say “check the update”.** Reading the result needs no password.
-
-- **`did not finish`.** Stay on the AresOS that started. Going to the older AresOS now can take you back one release too far. Get [Help](INSTALL-REFERENCE.md#help) before trying the update again.
-- **`runs, but the finish reported an error`.** Stay on this AresOS and get [Help](INSTALL-REFERENCE.md#help). The new release can start even when shutdown reported an error.
-- **`not confirmed yet`.** Keep the phone item open. If the new AresOS just started, give its check a few minutes. Claude tells you what is missing. If Claude says the check stopped, keep the STOP text and get [Help](INSTALL-REFERENCE.md#help).
-- **`confirmed`, but the new AresOS misbehaves.** [Return to the older AresOS](INSTALL.md#return-to-the-older-aresos).
-
-If Help approves a repeat, say go again. One separate password approves that attempt. The window names **repeat the update to AresOS** and the announced number. Check its 8 characters by [the same password rule](INSTALL.md#update-aresos-to-a-new-release).
-
-**Windows opened?** Restart normally once. Press **F12** (or **Fn+F12**) → **Bazzite**, then leave GRUB alone. If the old AresOS or a wrong-looking screen comes back, stay there and ask Claude to check. If Linux still will not start, use **F12** → **Windows Boot Manager** and get [Help](INSTALL-REFERENCE.md#help). A hung restart uses the [10-minute rule](INSTALL-REFERENCE.md#hung-shutdown-or-restart).
-
-**Without Claude**, keep any check result you already have. [Check the update at the console](INSTALL.md#check-the-update-at-the-console). If release 28 needs a restart, [save and close Minecraft](INSTALL.md#save-the-minecraft-home-before-restarting) first.
-
 ## Blue MOK menu on first stock boot
 
 **Action:** only on **Perform MOK management**, select **Continue boot**, Enter. Never enroll or change keys. [Expected screen](INSTALL-REFERENCE.md#mok-screen).
@@ -37,7 +42,7 @@ Normal stock boot continues → Return to [step 4](INSTALL.md#4-install-and-prep
 
 ## Shutdown or restart hangs
 
-**Action:** keep AC/lid open; wait **at least 10 minutes** with no progress, including after a switch. Keep waiting if progress changes. Force off only after a successful completed install/tool command and normal shutdown request. **Idle-live-session exception:** no successful install/tool command is required for an idle live session after requesting desktop shutdown. In either case, no firmware/BIOS update, media write/export or layout trial may be in progress. Unknown completion or an error → Help; do not force off. After a switch, require the recorded switch/title PASS and the checked reboot request first. After an update, check the recorded readiness. [Full conditions and interrupted-switch outcome](INSTALL-REFERENCE.md#hung-shutdown-or-restart).
+**Action:** keep AC/lid open; wait **at least 10 minutes** with no progress, including after a switch. Keep waiting if progress changes. Force off only after a successful completed install/tool command and normal shutdown request. **Idle-live-session exception:** no successful install/tool command is required for an idle live session after requesting desktop shutdown. In either case, no firmware/BIOS update, media write/export or layout trial may be in progress. Unknown completion or an error → Help; do not force off. After a switch, require the recorded switch/title PASS and the checked reboot request first. After an update with Claude, “AresOS … is ready. Restart now?” is your readiness record. For a console update, use the recorded update/title PASS. [Full conditions and interrupted-switch outcome](INSTALL-REFERENCE.md#hung-shutdown-or-restart).
 If those conditions permit a power hold, do it once until off → **F12 → Windows Boot Manager**. **STOP → go to [Help](INSTALL-REFERENCE.md#help)** before resuming; no switch retry or provisional GRUB title. Return to [step 4](INSTALL.md#4-install-and-prepare-corrected-stock) or the recorded calling step only after resolution; after a switch, Return to [step 6](INSTALL.md#6-switch-to-aresos) with step 5 proof rechecked. After an update, return to the [update route](INSTALL.md#update-aresos-to-a-new-release).
 
 ## Stale or missing stock title
@@ -68,7 +73,7 @@ Export includes private records and persistent STOP diagnostics from `/var/lib/a
 
 ## A routine tools command stopped
 
-Claude copies every STOP line to you. Keep the log. On a separate go Claude may run the [export line in step 8](INSTALL.md#update-aresos-to-a-new-release) while Help looks at the cause. The window says **AresOS owner tools 186cfbd7: export the records**. Use the same password rule. A `STOP tools folder` opens no window and needs no export. Cancel means the line in that window never ran.
+Claude copies every STOP line to you. Keep the log. **No second try. Do not restart.** On a separate go Claude may run the [export line in step 8](INSTALL.md#update-aresos-to-a-new-release) while Help looks at the cause. The window says **AresOS owner tools 186cfbd7: export the records**. Use the same password rule. A `STOP tools folder` opens no window and needs no export. Cancel means the line in that window never ran.
 
 If the tools say **Keep the current administrator session open**, leave any open console session in place. Follow **do not reboot** while Help checks the cause. Without the stick, the export is in `/run/ares-records` and a restart deletes it. Require `PASS export`. If a stick is attached, wait for **SAFE TO REMOVE ARESTOOLS** before unplugging. Claude keeps the records private.
 

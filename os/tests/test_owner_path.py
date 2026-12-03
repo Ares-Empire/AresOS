@@ -991,7 +991,7 @@ class OwnerPathTest(unittest.TestCase):
                     'A tools command stopped', 'Text covers the prompt after stick hotplug or removal',
                     'Forgotten tools stick at power-on', 'Battery warning sign',
                     'Windows missing or not starting', 'Leaving AresOS permanently')
-        self.assertNotIn('## ', card[:card.index('## ' + symptoms[0])])
+        self.assertEqual(re.search(r'^## (.+)$', card, re.M).group(1), 'Failed or bad update')
         for symptom in symptoms:
             heading = '## ' + symptom + '\n'
             start = card.index(heading)
@@ -1165,12 +1165,14 @@ class OwnerPathTest(unittest.TestCase):
         texts = documents()
         commands = json.loads((ROOT/'os/owner-tools/commands.json').read_text())
         card = section(texts['EMERGENCY.md'], 'failed-or-bad-update')
-        self.assertTrue(card.splitlines()[2].startswith('**Open Claude and say “check the update”.**'))
-        order = ('Reading the result needs no password', '`did not finish`', 'one release too far',
+        self.assertTrue(card.splitlines()[2].startswith("**Can't open Claude on the laptop"))
+        order = ('Wait 5 minutes.', 'Restart normally once.', '**F12** (or **Fn+F12**) → **Bazzite**',
+                 'Leave GRUB alone.', '**F12** → **Windows Boot Manager**', 'from your phone',
+                 'Windows opened?', '**Open Claude and say “check the update”.**',
+                 'Reading the result needs no password', '`did not finish`', 'one release too far',
                  '`runs, but the finish reported an error`', '`not confirmed yet`',
                  'Claude says the check stopped', '`confirmed`, but', '(INSTALL.md#return-to-the-older-aresos)',
-                 'If Help approves a repeat', '**repeat the update to AresOS**', 'same password rule',
-                 'Restart normally once.', '**Bazzite**, then leave GRUB alone', '**Windows Boot Manager**',
+                 '`linux-aresos`', '`outcome.json`', 'If Help approves a repeat', '**repeat the update to AresOS**',
                  '(INSTALL.md#check-the-update-at-the-console)')
         positions = [card.index(value) for value in order]
         self.assertEqual(positions, sorted(positions))
@@ -1392,7 +1394,8 @@ class OwnerPathTest(unittest.TestCase):
         order = ("if you already have this boot's passing check, use it", 'Otherwise [run the boot check]',
                  '`PASS check`', '**Update to … was not applied', 'Do **not** run previous',
                  'Keep the check result', 'Tools version 8 can repeat the ending in **Last change:**',
-                 'A STOP containing', '[Failed or bad update](EMERGENCY.md#failed-or-bad-update)', 'Wait for Help')
+                 'A STOP containing', 'or any other STOP → [Help](INSTALL-REFERENCE.md#help)',
+                 'Wait for Help', '[Failed or bad update](EMERGENCY.md#failed-or-bad-update)')
         positions = [check.index(value) for value in order]
         self.assertEqual(positions, sorted(positions))
 
@@ -1758,11 +1761,14 @@ class OwnerPathTest(unittest.TestCase):
         fingerprint = hashlib.sha256((tools / 'payload/SHA256SUMS').read_bytes()).hexdigest()
         bootstrap = common.module('bootstrap')
         label = bootstrap.label(fingerprint, f'update to AresOS {release}')
-        phone = (f'AresOS {release} is not confirmed yet. If Windows appears: restart, F12, Bazzite. '
-                 "If the old version appears or the screen looks wrong: open Claude and say 'check the update'.")
+        phone = (f'AresOS {release} is not confirmed yet. Windows opened? Restart normally. Press F12, choose Bazzite. '
+                 "Old AresOS? Open Claude and say 'check the update'. Black or broken screen? Wait 5 minutes. "
+                 'Restart normally once. F12 (or Fn+F12), Bazzite. Leave GRUB alone. Still bad? Restart normally. '
+                 'F12, Windows Boot Manager. Get Help from your phone.')
         closing = ('Claude closes the phone item only when the reader says confirmed, you have seen a failure, '
                    'or you pressed Cancel in the update window.')
         self.assertEqual(re.findall(r'^     > (.+)$', box, re.M), [phone])
+        self.assertLessEqual(len(phone.split()), 60)
         self.assertEqual(re.findall(r'[*][*](Claude closes the phone item[^*]+)[*][*]', box), [closing])
         order = ('Before you say go', 'which AresOS will go and which will stay', 'ordinary shutdown tries to finish it',
                  'Plug in the laptop', 'up to 10 minutes', 'when your registry token expires', 'Say go.',
@@ -1770,6 +1776,7 @@ class OwnerPathTest(unittest.TestCase):
                  '**Password:**', '**OK** and **Cancel**', 'you just told Claude to go', '**AresOS owner tools**',
                  'its 8 characters match line 1', '`github.com/Ares-Empire/AresOS/blob/main/docs/OWNER-TOOLS.md`',
                  'the page says `main`', 'your own bookmark', 'press **Cancel**',
+                 'An unanswered window closes after 10 minutes. The update never started.',
                  'Your password gives the program administrator access', 'The label cannot verify the command',
                  'Keep using the laptop', 'the exact STOP', f'AresOS {release} is ready. Restart now?',
                  'Save any open documents', '**later**', 'restart from the menu', '**F12**', '**Bazzite**',
@@ -1779,6 +1786,36 @@ class OwnerPathTest(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         status = next(line for line in texts['INSTALL-STATUS.md'].splitlines() if line.startswith('| One password per update'))
         self.assertIn('**WAIT for the release announcement and rehearsal**', status)
+
+    def test_one_password_restart_steps_keep_the_wait_and_boot_choice(self):
+        texts = documents()
+        route = section(texts['INSTALL.md'], UPDATE)
+        restart = next(line for line in route.splitlines() if line.startswith('  5. When the update is ready'))
+        self.assertIn('That question is your record that the update was ready.', restart)
+        self.assertIn('If the restart hangs, use the [10-minute rule](INSTALL-REFERENCE.md#hung-shutdown-or-restart).',
+                      restart)
+        card = section(texts['EMERGENCY.md'], 'failed-or-bad-update')
+        black_screen = card.splitlines()[2]
+        self.assertIn('Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone.', black_screen)
+        wrong_release = next(line for line in card.splitlines() if 'earlier release is running' in line)
+        self.assertIn('Say yes if you\'re ready for a normal restart. Press **F12** (or **Fn+F12**) → **Bazzite**. '
+                      'Leave GRUB alone.', wrong_release)
+        for page in ('EMERGENCY.md', 'INSTALL-REFERENCE.md'):
+            anchor = 'shutdown-or-restart-hangs' if page == 'EMERGENCY.md' else 'hung-shutdown-or-restart'
+            self.assertIn('“AresOS … is ready. Restart now?” is ', section(texts[page], anchor))
+
+    def test_claude_has_one_rule_for_closing_the_phone_item(self):
+        rules = section(documents()['INSTALL.md'], 'for-claude')
+        closing = ('- **Use `board done` to close the phone item only on reader exit 0, after the owner has seen a failure, '
+                   'or after the owner has pressed Cancel in the update window.** '
+                   "Ignore the board's reminder to close this item after answering.")
+        mentions_closing = re.compile(
+            r'\bboard\s+done\b|\b(?:close|resolve|complete)\w*\s+(?:the |this |that )?(?:phone |board )?(?:item|it)\b|'
+            r'\bmark\w*\b[^.!?\n]*\b(?:item|it) (?:as )?(?:done|closed|resolved|complete)\b|'
+            r'\b(?:phone|board) item\b[^.!?\n]*\b(?:closes?|closed|resolved|done|completed)\b',
+            re.I)
+        # Check the whole section so a later rule cannot silently add a reason to close it.
+        self.assertEqual([line for line in rules.splitlines() if mentions_closing.search(line)], [closing])
 
     def test_claude_uses_the_log_and_installed_tools_for_update_recovery(self):
         import test_owner_tools as common
@@ -1799,31 +1836,46 @@ class OwnerPathTest(unittest.TestCase):
                       'without a pipe to Claude', 'Require `SHA256SUMS: OK` before the window line',
                       '`STOP tools folder` opens no window and needs no export',
                       'Cancel and an unanswered window both give `sudo: no password was provided` and exit 1',
-                      'Close the item for Cancel only when the owner actually pressed it',
                       'After 10 minutes with no answer, stop only the password helper you opened',
                       'If the owner already answered or you cannot identify that one helper',
                       'A wrong password prints `Sorry, try again.`',
-                      "the last PASS marker must be `PASS update` (or `PASS update again` for Help's repeat)",
+                      'If the first-start check (`aresos-after-update.service`) is queued or running, '
+                      'wait for it to finish before starting a new go.',
+                      'Use readiness from this boot only.',
+                      "the last PASS marker must be `PASS update` (or `PASS update again` for Help's repeat), "
+                      'with the announced release staged and its saved title.',
                       '`… already starts next; nothing changed` and `It runs now`', 'There is no restart to ask for',
-                      'neither a final update PASS nor a STOP', 'Look for a running owner.py first',
+                      'neither a final update PASS nor a STOP',
+                      'Check for a `sudo` process with **AresOS owner tools** in its label, its password window, '
+                      'or an `owner.py` process. Wait while any of them runs, then read the log again.',
                       "Then, on the owner's go, use **check-routine**",
+                      'If the check shows the announced release staged, save its title. On a new go, run the update line again.',
                       'For any STOP, copy every STOP line exactly', 'Use only **export-routine** on a separate go',
-                      'After a rerun, a STOP that says `waits for the restart: restart first` means ready only',
+                      'After a rerun, a STOP that says `waits for the restart: restart first` means ready only '
+                      'in this boot, when it names this update and the saved title shows the announced release staged.',
                       'For any other STOP, do not ask for a restart',
-                      'no other Claude session may be in the middle of work', '`lsblk -o LABEL` must show no ARESTOOLS',
+                      'Save the lines in chat and with `board leave aresos`.', '400 characters per note',
+                      'no other Claude session is in the middle of work', '`lsblk -o LABEL` shows no ARESTOOLS',
                       '`/usr/bin/systemctl --no-ask-password reboot`',
                       'Read the result only when no owner command is running',
-                      'The reader alone never authorizes a restart', 'exit 11 can describe a change still under way',
+                      'Report confirmation only on exit 0, when the running release and matching outcome and health pass agree.',
+                      'exit 11 can describe a change still under way',
+                      'Ask for a normal restart and wait for yes. This restart needs no readiness signal.',
                       '`lines` in `/var/lib/aresos-change/health.json`',
                       '`finish` in `/var/lib/aresos-change/outcome.json`',
                       '15 minutes after start', 'Its PASS cannot stand in for the reader',
                       'Take **check-routine** and **update-again-routine** from the commit whose tools are actually installed',
-                      "A failed attempt after a restart needs Help's approval for each repeat"):
+                      'Use the full `manifest SHA256` from the last successful tools install in the log',
+                      'or use the session note that records the installed commit and fingerprint',
+                      "A failed attempt after a restart needs Help's approval for each repeat",
+                      'The session that ran the update cannot approve its own repeat.',
+                      "The owner's yes is the approval."):
             self.assertIn(value, rules)
         bootstrap = common.module('bootstrap')
         fingerprint = hashlib.sha256((tools / 'payload/SHA256SUMS').read_bytes()).hexdigest()
         card = section(texts['EMERGENCY.md'], 'a-routine-tools-command-stopped')
         for value in ('Claude copies every STOP line to you', 'On a separate go', 'while Help looks at the cause',
+                      '**No second try. Do not restart.**',
                       '`STOP tools folder` opens no window and needs no export',
                       '**Keep the current administrator session open**', '**do not reboot**',
                       '**' + bootstrap.label(fingerprint, bootstrap.ACTIONS['export-routine']) + '**',
