@@ -9,6 +9,7 @@ import pathlib
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,62 @@ DESKFLOW_TRANSLATION = 'usr/share/deskflow/translations/deskflow_en.qm'
 LINKER_CACHE = 'etc/ld.so.cache'
 LINKER_ROWS = ('libportal.so.1 (libc6,x86-64) => /usr/lib64/libportal.so.1',
                'libportal.so.1 (libc6,x86-64) => /usr/lib64/other/libportal.so.1')
+CHROME_LOCKS = dict(old=GIT_BYTES(OLD, rd.CHROME_LOCK), new=(r29.ROOT / rd.CHROME_LOCK).read_bytes())
+CHROME_BINARY = 'usr/lib/opt/google/chrome/chrome'
+CHROME_DESKTOP = 'usr/share/applications/google-chrome.desktop'
+CHROME_FIXTURE = r29.ROOT / 'os/tests/fixtures/chrome-158-rpm-files.tsv'
+
+
+def fixture_chrome_verify(paths):
+    return '\n'.join(['missing     /' + rel for rel in paths
+                      if rel.startswith('opt/google/') or rel == 'etc/cron.daily/google-chrome']
+                     + ['....L....    /usr/bin/google-chrome-stable'])
+
+
+class ChromePayload30Test(unittest.TestCase):
+    def test_real_chrome_rpm_paths_are_bound_and_mapped(self):
+        raw = CHROME_FIXTURE.read_text()
+        records = rd.rpm_files(raw)
+        self.assertEqual(len(records), 268)
+        self.assertEqual(sum(rel.startswith('opt/google/') for rel in records), 259)
+        inventory = {}
+        for rel, (row,) in records.items():
+            if rel in rd.CHROME_LINKS or rel == rd.CHROME_CRON:
+                continue
+            dest = 'usr/lib/' + rel if rel.startswith('opt/google/') else rel
+            kind = stat.S_IFMT(row['mode'])
+            value = dict(kind=kind, mode=stat.S_IMODE(row['mode']), uid=0, gid=0, xattrs={})
+            if kind == stat.S_IFREG:
+                value.update(sha256=row['digest'], bytes=row['size'])
+            if kind == stat.S_IFLNK:
+                value['target'] = row['target']
+            inventory[dest] = value
+        inventory['usr/lib/opt/google'] = dict(kind=stat.S_IFDIR, mode=0o755, uid=0, gid=0, xattrs={})
+        inventory['etc/default/google-chrome'] = dict(kind=stat.S_IFREG, mode=0o644, uid=0, gid=0,
+                                                     xattrs={}, sha256=hashlib.sha256(rd.CHROME_DEFAULTS).hexdigest())
+        for rel, target in (rd.CHROME_LINKS | rd.CHROME_NSS_LINKS).items():
+            inventory[rel] = dict(kind=stat.S_IFLNK, mode=0o777, uid=0, gid=0, xattrs={}, target=target)
+
+        query = {
+            ('-ql', rd.CHROME_NEVRA_30): '\n'.join('/' + rel for rel in records),
+            ('-q', '--qf', rd.CHROME_RPM_FILE_FORMAT, rd.CHROME_NEVRA_30): raw,
+            ('-q', '--qf', r'[%{FILESTATES:fstate}|%{FILENAMES}\n]', rd.CHROME_NEVRA_30):
+                '\n'.join('normal|/' + rel for rel in records),
+        }
+
+        def command(*args):
+            operation = args[args.index('image') + 1:]
+            if operation == ('-V', '--nomtime', rd.CHROME_NEVRA_30):
+                raise subprocess.CalledProcessError(1, args, output=fixture_chrome_verify(records))
+            return query[operation]
+
+        with patch.object(image_diff, 'command', side_effect=command):
+            paths, evidence = rd.package_payload30('image', [rd.CHROME_NEVRA_30], inventory)
+        self.assertEqual(len(paths), 265)
+        self.assertIn(CHROME_DESKTOP, paths)
+        self.assertIn(rd.CHROME_SANDBOX, paths)
+        self.assertEqual(inventory[rd.CHROME_SANDBOX]['mode'], 0o4755)
+        self.assertEqual(evidence['payload'][rd.CHROME_NEVRA_30]['verification']['line_count'], 261)
 
 
 def desktop_lock(revision):
@@ -182,6 +239,7 @@ class Comparison30Test(unittest.TestCase):
         self.payloads, self.jar_pins, self.owners = {}, {}, {}
         self.rpm_states, self.source_overrides = {}, {}
         self.rpm_verification_error = None
+        self.chrome_verify_extra = ''
         self.linker_rows = dict(installed=LINKER_ROWS, rebuilt=LINKER_ROWS)
         self.linker_command_failure = None
         self.portal_bytes = b'stand-in portal executable'
@@ -201,8 +259,8 @@ class Comparison30Test(unittest.TestCase):
             installed = {row['nevra']: rd.rpm_name(row['nevra']) for row in PACKAGE_ENTRIES[side]}
             del installed[rd.LABWC_FEDORA_29]
             installed[self.labwc_lock['result']['nevra']] = 'labwc'
-            chrome = json.loads(GIT_BYTES(revision, 'os/google-chrome.lock.json'))['nevra']
-            installed[chrome] = 'google-chrome-stable'
+            chrome = json.loads(CHROME_LOCKS[side])['nevra']
+            installed[chrome] = rd.CHROME_PACKAGE
             self.rpms[side] = installed
             self.write(side, rd.LABWC_RECORD, self.lock_bytes(side))
             self.write(side, rd.MANIFEST + 'packages.lock.json', json.dumps(dict(packages=PACKAGE_ENTRIES[side]), indent=2) + '\n')
@@ -234,6 +292,10 @@ class Comparison30Test(unittest.TestCase):
                 'java-25-openjdk-headless': {JAVA_FILE: self.rpm_record(side, JAVA_FILE)},
                 'java-25-openjdk-crypto-adapter': {'usr/lib64/java-nss.cfg': self.rpm_record(side, 'usr/lib64/java-nss.cfg')},
             }
+            self.install_chrome(side)
+            rpm_rows = self.payloads[side][rd.CHROME_PACKAGE].values()
+            raw = '\n'.join(sorted('\t'.join(row) for row in rpm_rows)) + '\n'
+            stack.enter_context(patch.dict(rd.CHROME_HEADER_SHA256_30, {chrome: hashlib.sha256(raw.encode()).hexdigest()}))
         for rel in rd.COUNTME_30:
             self.write('old', rel, 'countme marker\n')
         (self.roots['new'] / 'var/lib/dnf').mkdir(parents=True, exist_ok=True)
@@ -270,6 +332,8 @@ class Comparison30Test(unittest.TestCase):
             side = next((name for name, sha in self.versions.items() if sha == revision), None)
             if side and rel == rd.LABWC_LOCK_29:
                 return self.lock_bytes(side)
+            if side and rel == rd.CHROME_LOCK:
+                return CHROME_LOCKS[side]
             if side and rel == 'os/minecraft/desktop.lock.json':
                 lock = desktop_lock(revision)
                 jar_row(lock)['sha256'] = self.jar_pins[side]
@@ -292,6 +356,27 @@ class Comparison30Test(unittest.TestCase):
 
     def lock_bytes(self, side):
         return (json.dumps(self.labwc_locks[side], indent=2) + '\n').encode()
+
+    def install_chrome(self, side):
+        self.write(side, rd.CHROME_RECORD, CHROME_LOCKS[side])
+        self.write(side, 'etc/default/google-chrome', rd.CHROME_DEFAULTS)
+        for rel, target in (rd.CHROME_LINKS | rd.CHROME_NSS_LINKS).items():
+            self.link(side, (rel, target))
+        self.write(side, CHROME_BINARY, f'fixture {side} Chrome', 0o755)
+        self.write(side, rd.CHROME_SANDBOX, 'fixture Chrome sandbox', 0o4755)
+        self.write(side, CHROME_DESKTOP, 'fixture Chrome desktop entry')
+        records = {}
+        for rel in (CHROME_BINARY, rd.CHROME_SANDBOX, CHROME_DESKTOP, 'usr/lib/opt/google/chrome'):
+            original = rel.removeprefix('usr/lib/') if rel.startswith(rd.CHROME_IMAGE_OPT) else rel
+            row = self.rpm_record(side, rel)
+            row[0] = '/' + original
+            records[original] = row
+        # Preserve the packaged definitions of the three entries the build rewrites or removes.
+        for line in CHROME_FIXTURE.read_text().splitlines():
+            rel = line.split('\t', 1)[0][1:]
+            if rel == rd.CHROME_CRON or rel in rd.CHROME_LINKS:
+                records[rel] = line.split('\t')
+        self.payloads[side][rd.CHROME_PACKAGE] = records
 
     def install_mod(self, side, raw):
         revision = self.versions[side]
@@ -352,13 +437,17 @@ class Comparison30Test(unittest.TestCase):
         if op == '-V':
             if self.rpm_verification_error in params:
                 raise subprocess.CalledProcessError(1, args, output='fixture rpm verification failure')
+            if rd.rpm_name(params[-1]) == rd.CHROME_PACKAGE:
+                self.assertEqual(params, ['--nomtime', json.loads(CHROME_LOCKS[side])['nevra']])
+                output = fixture_chrome_verify(self.payloads[side][rd.CHROME_PACKAGE])
+                raise subprocess.CalledProcessError(1, args, output=output + self.chrome_verify_extra)
             return ''
         name = rd.rpm_name(params[-1])
         records = self.labwc_records[side] if name == 'labwc' else self.payloads[side][name]
         if op == '-ql':
             return '\n'.join('/' + rel for rel in sorted(records))
         self.assertEqual(op, '-q')
-        if params[1] == rd.RPM_FILE_FORMAT:
+        if params[1] == (rd.CHROME_RPM_FILE_FORMAT if name == rd.CHROME_PACKAGE else rd.RPM_FILE_FORMAT):
             return '\n'.join('\t'.join(row) for row in records.values())
         self.assertEqual(params[1], r'[%{FILESTATES:fstate}|%{FILENAMES}\n]')
         return '\n'.join(f"{self.rpm_states.get((side, rel), 'net shared' if rel == rd.DESKFLOW_ENTRY else 'normal')}|/{rel}"
@@ -384,7 +473,11 @@ class Comparison30Test(unittest.TestCase):
                 self.assertEqual(result['problems'], [])
                 self.assertEqual(result['unexplained'], [])
                 self.assertEqual({row['change'] for row in result['packages']}, {'added', 'removed'})
-                self.assertEqual(len(result['packages']), 8)
+                self.assertEqual(len(result['packages']), 10)
+                chrome_rows = [row for row in result['packages'] if rd.rpm_name(row['nevra']) == rd.CHROME_PACKAGE]
+                self.assertEqual({row['change']: row['nevra'] for row in chrome_rows},
+                                 {change: json.loads(CHROME_LOCKS[side])['nevra']
+                                  for change, side in (('removed', 'old'), ('added', 'new'))})
                 self.assertEqual(set(result['alternatives']['old']), {'java', 'jre_openjdk', 'jre_25', 'jre_25_openjdk'})
                 self.assertEqual(result['alternatives']['old'], result['alternatives']['new'])
                 self.assertEqual(result['control']['source_revision'], candidate)
@@ -401,6 +494,9 @@ class Comparison30Test(unittest.TestCase):
                 self.assertIn('366', classified[rd.HOME_MODULES + '/search.py']['reason'])
                 self.assertIn('net-shared', classified[rd.DESKFLOW_ENTRY]['reason'])
                 self.assertIn('370', classified[rd.AFTER_UPDATE_LINK[0]]['reason'])
+                self.assertIn('375d', classified[rd.CHROME_RECORD]['reason'])
+                self.assertIn('moved from /opt/google', classified[CHROME_BINARY]['reason'])
+                self.assertIn('373b', classified[rd.LABWC_RECORD]['reason'])
                 for rel in ('usr/share/deskflow', 'usr/share/deskflow/translations'):
                     self.assertIn('Deskflow payload', classified[rel]['reason'])
                 self.assertIn('Fedora icon trigger', classified[rd.ICON_CACHE_30]['reason'])
@@ -413,7 +509,7 @@ class Comparison30Test(unittest.TestCase):
 
     def change_source_pin(self, rel, edit):
         revision = self.versions['new']
-        pin = json.loads(GIT_BYTES(revision, rel))
+        pin = json.loads(rd.git_bytes(revision, rel))
         edit(pin)
         self.source_overrides[revision, rel] = json.dumps(pin).encode()
 
@@ -502,6 +598,14 @@ class Comparison30Test(unittest.TestCase):
             self.payloads['new']['deskflow'].pop(DESKFLOW_ICON)
             (self.roots['new'] / DESKFLOW_ICON).unlink()
 
+        def substitute_chrome():
+            pinned = json.loads(CHROME_LOCKS['new'])['nevra']
+            self.rpms['new'][pinned.replace('8127.107', '8127.108')] = self.rpms['new'].pop(pinned)
+
+        def remove_chrome_file_and_record():
+            (self.roots['new'] / CHROME_BINARY).unlink()
+            self.payloads['new'][rd.CHROME_PACKAGE].pop(CHROME_BINARY.removeprefix('usr/lib/'))
+
         def retarget_desktop_command():
             rel, _ = rd.DESKTOP_COMMAND
             for side in self.versions:
@@ -518,8 +622,38 @@ class Comparison30Test(unittest.TestCase):
             ('changed Java pin', lambda _: self.change_source_pin(rd.PACKAGES_LOCK,
                 lambda pin: next(row for row in pin['packages'] if rd.rpm_name(row['nevra']) in rd.JAVA_NAMES_30)
                 .update(sha256='0' * 64)), 'Java differs from the 368c pins', ()),
-            ('changed Chrome pin', lambda _: self.change_source_pin('os/google-chrome.lock.json',
-                lambda pin: pin.update(sha256='0' * 64)), 'Chrome RPM pin differs from release 29', ()),
+            ('changed Chrome pin', lambda _: self.change_source_pin(rd.CHROME_LOCK,
+                lambda pin: pin.update(sha256='0' * 64)), 'Chrome RPM pins differ from the reviewed', ()),
+            ('other Chrome version', lambda _: substitute_chrome(), 'missing locked RPM ' + rd.CHROME_NEVRA_30, ()),
+            ('wrong old installed Chrome lock', lambda _: self.write('old', rd.CHROME_RECORD, CHROME_LOCKS['new']),
+             'pinned input or image record missing or different: ' + rd.CHROME_RECORD, ()),
+            ('wrong new installed Chrome lock', lambda _: self.write('new', rd.CHROME_RECORD, CHROME_LOCKS['old']),
+             'pinned input or image record missing or different: ' + rd.CHROME_RECORD, ()),
+            ('wrong relocated Chrome bytes', lambda _: self.write('new', CHROME_BINARY, 'fixture bad Chrome', 0o755),
+             'missing or different non-ghost RPM file: /' + CHROME_BINARY, ()),
+            ('missing Chrome desktop entry', lambda _: (self.roots['new'] / CHROME_DESKTOP).unlink(),
+             'missing or different non-ghost RPM file: /' + CHROME_DESKTOP, ()),
+            ('removed Chrome file and header record', lambda _: remove_chrome_file_and_record(),
+             'Chrome RPM file records differ from the reviewed header', ()),
+            ('extra Chrome neighbour', lambda _: self.write('new', rd.CHROME_IMAGE_OPT + 'chrome/extra.so', 'extra'),
+             'extra paths in the Chrome tree', ()),
+            ('Chrome cron job returned', lambda _: self.write('new', rd.CHROME_CRON, 'restored cron job', 0o755),
+             'Chrome cron job returned', ()),
+            ('Chrome repository returned', lambda _: self.write('new', 'etc/yum.repos.d/google-chrome.repo', 'restored repo'),
+             'Chrome repository file returned', ()),
+            ('wrong Chrome sandbox mode', lambda _: (self.roots['new'] / rd.CHROME_SANDBOX).chmod(0o755),
+             'missing or different non-ghost RPM file: /' + rd.CHROME_SANDBOX, ()),
+            ('missing rewritten Chrome command', lambda _: (self.roots['new'] / rd.CHROME_STABLE_COMMAND).unlink(),
+             'missing or different Chrome link: /' + rd.CHROME_STABLE_COMMAND, ()),
+            ('unexpected Chrome file state', lambda _: self.rpm_states.update({('new', rd.CHROME_CRON): 'not installed'}),
+             'unexpected RPM file state not installed: /' + rd.CHROME_CRON, ()),
+            ('unexpected Chrome rpm verification', lambda _: setattr(self, 'chrome_verify_extra',
+                '\nS.5......    /' + CHROME_DESKTOP), 'unexpected Chrome rpm verification', ()),
+            ('Chrome left in var after relocation', lambda _: self.write('new', 'var/opt/google/chrome/extra', 'extra'),
+             'unexpected Chrome files outside the image tree', ()),
+            ('unrelated file beside Chrome desktop entry', lambda _: self.write('new',
+                'usr/share/applications/other-google-chrome.desktop', 'extra'), '',
+             ('usr/share/applications/other-google-chrome.desktop',)),
             ('changed Deskflow pin', lambda _: self.change_source_pin('os/deskflow-stable.json',
                 lambda pin: pin.update(sha256='0' * 64)), 'Deskflow RPM differs from the stable receipt', ()),
             ('old RPM file retained', lambda _: self.retained_rpm_file(kept), 'removed RPM payload retained: ' + kept, ()),

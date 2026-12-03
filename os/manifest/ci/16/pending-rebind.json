@@ -79,7 +79,10 @@
     "walk: verify the surviving update log and make boot fixtures safe across release returns",
     "walk: nothing asks for the deployments while release 30 checks itself, and the guide says the same to Claude",
     "walk: the reviewed disk audit stays as it is, and the readers beside it follow the overlay",
-    "375: the cut takes main through a7aa50e4; both sides' notes kept."
+    "375: the cut takes main through a7aa50e4; both sides' notes kept.",
+    "chrome: pin stable 158.0.8127.107 and verify the release 30 RPM replacement",
+    "375d: Chrome 158 and its place in release 30's comparison",
+    "375d: release 28's replay keeps release 28's Chrome"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [

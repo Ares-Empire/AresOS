@@ -593,7 +593,7 @@ class InstallTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             lock, chrome_lock, before, after = (pathlib.Path(folder) / name for name in ('lock', 'chrome', 'before', 'after'))
             new = ['lib-example-1.10-1.x86_64', 'lib-example-2:1.0-1.i686', 'tool-1.1-1.noarch']
-            chrome = 'google-chrome-stable-157.0.8103.50-1.x86_64'
+            chrome = json.loads((ROOT / 'os/google-chrome.lock.json').read_text())['nevra']
             lock.write_text(json.dumps({'packages': [{'nevra': nevra, 'sha256': 'a' * 64} for nevra in new]}))
             chrome_lock.write_text(json.dumps({'nevra': chrome}))
 

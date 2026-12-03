@@ -681,12 +681,12 @@ def rpm_files(output):
     return files
 
 
-def rpm_file_matches(records, after):
+def rpm_file_matches(records, after, *, allowed_special_mode=0):
     """Verify non-ghost RPM records against the mounted image inventory."""
     if not records or after is None or after['uid'] or after['gid'] or after['xattrs'] \
             or after['kind'] not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK):
         return False
-    if after['kind'] != stat.S_IFLNK and after['mode'] & 0o7022:
+    if after['kind'] != stat.S_IFLNK and after['mode'] & (0o7022 & ~allowed_special_mode):
         return False
     for record in records:
         if record['flags'] & RPMFILE_GHOST or (record['user'], record['group']) != ('root', 'root') \
@@ -2780,6 +2780,25 @@ PREVIOUS_30 = 'os/manifest/releases/29.json'
 PREVIOUS_SOURCE_30 = '6731aafe4ddda2ff8e6a832e7c089517b4d673c6'
 PREVIOUS_RECORD_SHA256_30 = '10a31c283cc401ebf14b02d8fa58c5d32e343ec0677a3c5904cade4d71c271e7'
 PACKAGES_LOCK = 'os/packages.lock.json'
+CHROME_PACKAGE = 'google-chrome-stable'
+CHROME_LOCK = 'os/google-chrome.lock.json'
+CHROME_RECORD = MANIFEST + 'google-chrome.lock.json'
+CHROME_NEVRA_29 = 'google-chrome-stable-157.0.8103.50-1.x86_64'
+CHROME_NEVRA_30 = 'google-chrome-stable-158.0.8127.107-1.x86_64'
+CHROME_SHA256_30 = '064db0770a166e392d4b4d545b7651aeaf213d14a51105b3d777671b5d84816d'
+# Chrome 157's header uses long sizes; RPM also exposes ordinary sizes through this tag.
+CHROME_RPM_FILE_FORMAT = RPM_FILE_FORMAT.replace('%{FILESIZES}', '%{LONGFILESIZES}')
+# CHROME_RPM_FILE_FORMAT, sorted in C locale. R29 comes from the installed 157 RPM
+# header; R30 comes from Google's signature-checked RPM (resolve 47100741340).
+CHROME_HEADER_SHA256_30 = {
+    CHROME_NEVRA_29: 'a961ca0ef4c8f6d2778a19123a0e53ec3ac43f6e40880e1e6e73df2fbe11e476',
+    CHROME_NEVRA_30: 'c2a922cc286843a999c6039bd9b2314a4229b8bdd274a2035da4498bcd6edfb7',
+}
+CHROME_RPM_OPT = 'opt/google/'
+CHROME_IMAGE_OPT = 'usr/lib/' + CHROME_RPM_OPT
+CHROME_CRON = 'etc/cron.daily/google-chrome'
+CHROME_STABLE_COMMAND = 'usr/bin/google-chrome-stable'
+CHROME_SANDBOX = CHROME_IMAGE_OPT + 'chrome/chrome-sandbox'
 PORTAL_PIN = 'os/manifest/input-portal.sha256'
 PORTAL_RECORD = MANIFEST + 'input-portal.sha256'
 PORTAL_BINARY = 'usr/libexec/aresos-input-portal'
@@ -2807,6 +2826,7 @@ PACKAGE_REASONS_30 = {
     'deskflow': '321: add the Fedora Deskflow RPM from the stable receipt',
     'libportal': '321: add the libportal runtime required by Deskflow',
     'labwc': '321 and 368: rebuild labwc with capture-layer fixes. 373b adds delayed double-click when its patch is in the lock',
+    CHROME_PACKAGE: '375d: replace Chrome 157 with the pinned stable Chrome 158 RPM',
 }
 HOME_MODULES = 'usr/lib/aresos-home/aresos_home'
 CONFIG_REASONS_30 = {
@@ -2853,7 +2873,7 @@ LINKER_CACHE_30 = 'etc/ld.so.cache'
 GENERATED_30 = {path: '368b, 368c and 321: ' + reason for path, reason in GENERATED_29.items()
                 if path not in COUNTME_30}
 GENERATED_30[LINKER_CACHE_30] = '321 and 368c: ldconfig cache mappings match a fresh rebuild from the installed libraries'
-GENERATED_30[RPM_DATABASE] = '321 and 368c: RPM database for Deskflow, libportal, labwc and Java, with full NEVRA lists compared'
+GENERATED_30[RPM_DATABASE] = '321, 368c and 375d: RPM database for Deskflow, libportal, labwc, Java and Chrome, with full NEVRA lists compared'
 
 
 def previous_release30():
@@ -2934,6 +2954,15 @@ def rpm_name(nevra):
     return nevra.rsplit('-', 2)[0]
 
 
+def chrome_pins30(old, new):
+    previous, candidate = map(json.loads, (old, new))
+    expected = previous | dict(nevra=CHROME_NEVRA_30, sha256=CHROME_SHA256_30,
+                               url=previous['url'].replace(previous['nevra'], CHROME_NEVRA_30))
+    assert previous['nevra'] == CHROME_NEVRA_29 and candidate == expected, \
+        'STOP: Chrome RPM pins differ from the reviewed release 29 and 375d pins'
+    return dict(old=previous['nevra'], new=candidate['nevra'])
+
+
 def package_diff30(old, new, old_entries, new_entries, chrome, labwc):
     assert [row for row in old_entries if rpm_name(row['nevra']) not in JAVA_NAMES_30] == [
         row for row in new_entries if rpm_name(row['nevra']) not in JAVA_NAMES_30 | DESKFLOW_PACKAGES
@@ -2950,11 +2979,11 @@ def package_diff30(old, new, old_entries, new_entries, chrome, labwc):
         locked = [row['nevra'] for row in entries]
         assert locked.count(pin['replaces']) == 1 and pin['replaces'] == LABWC_FEDORA_29, 'STOP: unexpected Fedora labwc swap input'
         lock = {nevra: rpm_name(nevra) for nevra in locked if nevra != pin['replaces']}
-        lock.update({pin['nevra']: 'labwc', chrome: 'google-chrome-stable'})
+        lock.update({pin['nevra']: 'labwc', chrome[side]: CHROME_PACKAGE})
         effective[side] = list(lock)
         for nevra, name in lock.items():
             assert installed.get(nevra) == name, f'STOP: {side} image is missing locked RPM {nevra}'
-        for name in PACKAGE_REASONS_30.keys() | {'google-chrome-stable', 'gh'}:
+        for name in PACKAGE_REASONS_30.keys() | {'gh'}:
             actual = {nevra for nevra, rpm in installed.items() if rpm == name}
             assert actual == {nevra for nevra, rpm in lock.items() if rpm == name}, f'STOP: {side} has an unexpected {name} RPM'
     rows, added, removed = package_diff(old, new, effective['old'], effective['new'], PACKAGE_REASONS_30)
@@ -2973,31 +3002,76 @@ def check_rpm_states30(rpm, nevra, paths, net_shared=()):
         assert state == ('net shared' if path in net_shared else 'normal'), f'unexpected RPM file state {state}: {path}'
 
 
+def chrome_payload30(image, nevra, records, inventory, payload):
+    """Check what the packages layer leaves after Chrome's RPM transaction."""
+    for rel, target in (CHROME_LINKS | CHROME_NSS_LINKS).items():
+        assert exact_link(inventory.get(rel), target), 'missing or different Chrome link: /' + rel
+    directory = CHROME_IMAGE_OPT.rstrip('/')
+    assert plain_directory(inventory.get(directory)), 'missing or different Chrome directory: /' + directory
+    defaults = inventory.get('etc/default/google-chrome')
+    assert plain_file(defaults, 0o644) and defaults['sha256'] == hashlib.sha256(CHROME_DEFAULTS).hexdigest(), \
+        'Chrome updater defaults differ from the build'
+    expected = set(payload) | {'/' + rel for rel in CHROME_NSS_LINKS}
+    extra = {rel for rel in inventory if rel.startswith(CHROME_IMAGE_OPT) and '/' + rel not in expected}
+    assert not extra, 'extra paths in the Chrome tree: ' + ', '.join(sorted(extra))
+    assert CHROME_CRON not in inventory, 'Chrome cron job returned: /' + CHROME_CRON
+    repos = [rel for rel in inventory if rel.startswith('etc/yum.repos.d/') and
+             ('google' in rel.lower() or 'chrome' in rel.lower())]
+    assert not repos, 'Chrome repository file returned: ' + ', '.join(sorted(repos))
+    assert not {'opt/google', 'var/opt/google', 'etc/apparmor.d/google-chrome-stable'} & inventory.keys(), \
+        'unexpected Chrome files outside the image tree'
+    # RPM keeps normal file states after mv/rm/ln. Its verification still uses the
+    # original paths and is expected to see the missing files and the retargeted link.
+    verification = rpm_verify(image, [nevra], options=('--nomtime',))
+    expected = {('missing', '/' + rel) for rel in records if rel.startswith(CHROME_RPM_OPT) or rel == CHROME_CRON}
+    expected.add(('....L....', '/' + CHROME_STABLE_COMMAND))
+    actual = {tuple(line.split()) for line in verification['lines']}
+    assert verification['exit_code'] == 1 and verification['line_count'] == len(expected) and actual == expected, \
+        f'unexpected Chrome rpm verification for {nevra}: missing {sorted(expected - actual)[:5]}, ' \
+        f'extra {sorted(actual - expected)[:5]}, exit {verification["exit_code"]}, lines {verification["line_count"]}'
+    return verification
+
+
 def package_payload30(image, nevras, inventory):
     """Every non-ghost payload row is checked, including paths equal in both images."""
     rpm = ('podman', 'run', '--pull=never', '--network=none', '--read-only', '--rm', '--entrypoint=/usr/bin/rpm', image)
     paths = collections.defaultdict(set)
-    evidence = dict(verification=rpm_verify(image, nevras), payload={})
-    assert not evidence['verification']['exit_code'] and not evidence['verification']['line_count'], \
+    verification = rpm_verify(image, [nevra for nevra in nevras if rpm_name(nevra) != CHROME_PACKAGE])
+    evidence = dict(verification=verification, payload={})
+    assert not verification or (not verification['exit_code'] and not verification['line_count']), \
         'rpm verification failed or produced unexpected output'
     for nevra in nevras:
         name = rpm_name(nevra)
+        chrome = name == CHROME_PACKAGE
         listed = image_diff.command(*rpm, '-ql', nevra).splitlines()
-        records = rpm_files(image_diff.command(*rpm, '-q', '--qf', RPM_FILE_FORMAT, nevra))
+        output = image_diff.command(*rpm, '-q', '--qf', CHROME_RPM_FILE_FORMAT if chrome else RPM_FILE_FORMAT, nevra)
+        records = rpm_files(output)
         assert records and len(listed) == len(records) and set(listed) == {'/' + rel for rel in records}, \
             'RPM file list and records differ: ' + nevra
+        if chrome:
+            digest = hashlib.sha256(('\n'.join(sorted(output.splitlines())) + '\n').encode()).hexdigest()
+            assert digest == CHROME_HEADER_SHA256_30[nevra], 'Chrome RPM file records differ from the reviewed header: ' + nevra
         net_shared = ['/' + DESKFLOW_ENTRY] if name == 'deskflow' else []
         check_rpm_states30(rpm, nevra, listed, net_shared)
         payload = []
         for rel, rows in records.items():
             assert posixpath.normpath('/' + rel) == '/' + rel and len(rows) == 1, 'invalid RPM path: /' + rel
+            if chrome:
+                if rel == CHROME_CRON or rel in CHROME_LINKS:
+                    continue
+                if rel.startswith(CHROME_RPM_OPT):
+                    rel = 'usr/lib/' + rel
             if rows[0]['flags'] & RPMFILE_GHOST or '/' + rel in net_shared:
                 continue
-            assert rpm_file_matches(rows, inventory.get(rel)), 'missing or different non-ghost RPM file: /' + rel
+            allowed = 0o4000 if chrome and rel == CHROME_SANDBOX else 0
+            assert rpm_file_matches(rows, inventory.get(rel), allowed_special_mode=allowed), \
+                'missing or different non-ghost RPM file: /' + rel
             paths[rel].add(name)
             payload.append('/' + rel)
         assert payload, 'no verified RPM payload: ' + nevra
         evidence['payload'][nevra] = dict(files=sorted(payload), net_shared=net_shared)
+        if chrome:
+            evidence['payload'][nevra]['verification'] = chrome_payload30(image, nevra, records, inventory, payload)
     return paths, evidence
 
 
@@ -3040,8 +3114,9 @@ class Classifier30(Classifier29):
     }
     MANIFEST_REASONS = {
         MANIFEST + 'packages.lock.json': '321 and 368c: download lock adds Deskflow and libportal and renews Java',
-        MANIFEST + 'packages.txt': '321 and 368c: installed RPM inventory after the labwc and Java replacements and Deskflow install',
-        LABWC_RECORD: '321 and 368: installed labwc lock from the source of each rebuild',
+        MANIFEST + 'packages.txt': '321, 368c and 375d: installed RPM inventory after the labwc, Java and Chrome replacements and Deskflow install',
+        CHROME_RECORD: '375d: installed Chrome RPM lock from each image source',
+        LABWC_RECORD: '321, 368 and 373b: installed labwc lock from the source of each rebuild',
         MOD_JAR: '361: session helper support in the AresOS jar. 368d: checked store jar when using the prebuilt stage',
         MOD_RECORD: '361 and 368d: bind the installed jar SHA-256 and pin to the image source revision',
         DESKTOP_LOCK: '361 and 368d: renew the AresOS jar pin and record the prebuilt store when present',
@@ -3101,6 +3176,8 @@ class Classifier30(Classifier29):
                                    AFTER_UPDATE_REASONS[UPDATERS])
 
     def manifest_matches(self, side, rel, value):
+        if rel == CHROME_RECORD:
+            return plain_file(value, 0o644) and self.read(side, rel) == git_bytes(self.revisions[side], CHROME_LOCK)
         if rel == AFTER_UPDATE_ALLOWLIST:
             return plain_file(value, 0o644) and self.read(side, rel) == git_bytes(
                 self.revisions[side], 'os/policy/updater-allowlist.json')
@@ -3142,7 +3219,10 @@ class Classifier30(Classifier29):
         old, new = (self.policy['payloads'][side].get(rel, set()) for side in ('old', 'new'))
         # Package metadata was checked against the exact inventories before classification.
         if (old or before is None) and (new or after is None) and (old or new):
-            return 'package', '. '.join(PACKAGE_REASONS_30[name] for name in sorted(old | new))
+            reason = '. '.join(PACKAGE_REASONS_30[name] for name in sorted(old | new))
+            if CHROME_PACKAGE in old | new and rel.startswith(CHROME_IMAGE_OPT):
+                reason += '. RPM payload moved from /opt/google to /usr/lib/opt/google by the packages layer'
+            return 'package', reason
         return None
 
     def generated_rule(self, rel, before, after):
@@ -3294,13 +3374,13 @@ def package_diff(old, new, old_lock, new_lock, reasons=None):
     return rows, added, removed
 
 
-def rpm_verify(image, nevras):
+def rpm_verify(image, nevras, *, options=()):
     """rpm -V of the added packages. Release 28 requires a clean verification, as dry runs 3 and 4 recorded."""
     if not nevras:
         return None
     try:
         output, code = image_diff.command('podman', 'run', '--pull=never', '--network=none', '--read-only', '--rm',
-                                          '--entrypoint=/usr/bin/rpm', image, '-V', *nevras), 0
+                                          '--entrypoint=/usr/bin/rpm', image, '-V', *options, *nevras), 0
     except subprocess.CalledProcessError as error:
         output, code = (error.output or '').strip(), error.returncode
     lines = output.splitlines()
@@ -3377,13 +3457,13 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
         elif release == '30':
             old_labwc = labwc_pin30(source)
             new_labwc = labwc_pin30(revision)
-            assert chrome == git_bytes(source, 'os/google-chrome.lock.json'), 'STOP: Chrome RPM pin differs from release 29'
+            chrome_pins = chrome_pins30(git_bytes(source, CHROME_LOCK), chrome)
             stable = json.loads(git_bytes(revision, 'os/deskflow-stable.json'))
             deskflow = dict(nevra=stable['nevra'].replace('-0:', '-', 1), sha256=stable['sha256'])
             assert stable['repo'] == 'updates' and rpm_name(deskflow['nevra']) == 'deskflow' \
                 and deskflow in new_entries, 'STOP: Deskflow RPM differs from the stable receipt'
             package_rows, added, removed = package_diff30(names['old'], names['new'], old_entries, new_entries,
-                                                          json.loads(chrome)['nevra'],
+                                                          chrome_pins,
                                                           dict(old=old_labwc[0], new=new_labwc[0]))
         else:
             package_rows, added, removed = package_diff(names['old'], names['new'], old_lock, new_lock, profile['reasons'])
