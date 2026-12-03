@@ -67,7 +67,8 @@
     "372f: two tests and the design's words after the confirming review.",
     "372g adds the throwaway two-boot VM pass for Picture, world on, and interrupted logout, with independent disk-journal evidence.",
     "372g: the memory wait asks for pressure, and 372f's last tests.",
-    "372d to 372g on main with 375b."
+    "372d to 372g on main with 375b.",
+    "372g: the switch only in pass 3, a cut without a race, ordinary settings writes as before, OFF healthy only with a live home."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -140,11 +141,11 @@
       "path": "os/ci/verify_release.py"
     },
     {
-      "sha256": "69bf8273887b98b7d0ee77095e2ef5e3f82393569466c951de727ae520461ddc",
+      "sha256": "2d3772482649a35de3917c9091d6883bbc8f789b5be208a4d890e5d0a7691bde",
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "c8db8ee8b9b72dd079ce93945cf5e4e20c64e2ed430cbf4e19759fc93d34e1a1",
+      "sha256": "49e5d094316290f7dceb83bde66fb80d9229a8e9d8cc115c1b3c3b075e1083dc",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
