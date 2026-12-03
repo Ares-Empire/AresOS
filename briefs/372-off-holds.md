@@ -350,3 +350,24 @@ think that his home is gone.
 **End** as before: six modules green, at least eight mutations of the changed lines, `rebind.py pending`, `PROGRESS.md` (the chapter "372c" brought up to date, its table of pin readers too). Commit, push, stop.
 
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Then:** one fresh Claude reviewer of the whole step, and the OS lead's read of `os/config`.
+
+### 372c, after the review
+
+`reviews/372-off-holds/REVIEW-C1.md` (a fresh Claude reviewer of `c729640b`): SAFE, three things to fix. All three are taken, with two of the small limits. After this round only its own diff is confirmed.
+
+1. **Who got the signal** (finding 1). The lead's sentence "a game that still reports its home ready never got the signal" is wrong: the mod's heartbeat repeats the last value from its own thread, so a close that hangs early stays ready. The supervisor
+   remembers it: `Launch.signalled`, set from `signal_jvm()`'s result in `step_close()`, and `overran()` asks `(launch.signalled or not launch.ready)`. It is not written to the disk: a replacement can't know, and
+   asks for a new save (known limit 5 says so). The tried version is `.work/372/probes/review-c1/fixed`. Every other place that sends the signal, `repeat_stop()` among them, sets it too.
+   The two fixtures that were changed to stop reporting ready after SIGTERM (`crash_sweep.py`, the `ignore-term` game of `test_aresos_guardian_loop.py`) go back to a Java that stays ready when it hangs.
+   If the sweep then has new rows, read them before you touch its table: a row is either this fault or limit 5's, and the report says which.
+2. **The `inputs` window after a repair** (finding 2). Its text ends with how to go on: once an update or a rollback has repaired them, type `retry`. `load_pins()` writes the same hint into the latch's detail, short, so that release 29 shows it after a
+   rollback. No text says it twice.
+3. **Tests** (finding 3) for the three door lines, and one table of broken pin files for `load_lock()`: each check has a file that only it refuses. A deeply nested file (`RecursionError`) and a name with a lone surrogate (refuse it as
+   invalid, in `plain_world_name()`'s callers or with one check of the whole text) are rows of it.
+4. **An adopted game's windows** (first known limit): `self.load_pins()` before the two `enter()` calls the review names (`:2133`, `:3385`), so the text is the one of today.
+5. **Known limits** for section 13: limit 5 corrected; an adopted game with an unreadable pin file shows `slow_start` once over a working game; and that same game's later shutdown can report an old save when the first supervisor died between the
+   record and the signal. Each with what he can do.
+
+**End** as before: the six modules, a mutation for each changed line, `rebind.py pending`, `PROGRESS.md`. Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`.
