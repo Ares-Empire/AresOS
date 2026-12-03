@@ -535,7 +535,7 @@ class AlternativesAdminTest(unittest.TestCase):
     @staticmethod
     def scriptlet_groups():
         """Independent expectations from the committed, pinned RPM's postinstall scriptlet."""
-        source = ROOT / 'reviews/23-minecraft-starts/runs/resolve-43466199049/candidate.txt'
+        source = ROOT / 'reviews/368c-java-renewal/runs/resolve-47005533589/candidate.txt'
         script = source.read_text().split('postinstall scriptlet (using /bin/sh):', 1)[1].split('preuninstall scriptlet', 1)[0]
         groups = {}
         for line in script.replace('\\\n', ' ').splitlines():
@@ -563,13 +563,13 @@ class AlternativesAdminTest(unittest.TestCase):
         self.assertEqual(sum(len(group['links']) for group in expected.values()), 12)
         self.assertEqual(rd.reviewed_alternatives(packages), expected)
         manifest = json.loads((ROOT / rd.ALTERNATIVES_MANIFEST_28).read_text())
-        resolved = json.loads((ROOT / 'reviews/23-minecraft-starts/runs/resolve-43466199049/candidate-packages.lock.json').read_text())
+        resolved = json.loads((ROOT / 'reviews/368c-java-renewal/runs/resolve-47005533589/candidate-packages.lock.json').read_text())
         self.assertIn(manifest['package'], resolved['packages'])
 
     def test_the_manifest_stops_on_a_renewed_nevra_or_hash_or_an_absent_package(self):
         lock = json.loads((ROOT / 'os/packages.lock.json').read_text())
         package, = [row for row in lock['packages'] if row['nevra'].startswith('java-25-openjdk-headless-')]
-        for change in ({'sha256': '0' * 64}, {'nevra': package['nevra'].replace('3.1.fc44', '3.2.fc44')}):
+        for change in ({'sha256': '0' * 64}, {'nevra': package['nevra'].replace('1.1.fc44', '1.2.fc44')}):
             changed = copy.deepcopy(lock)
             next(row for row in changed['packages'] if row['nevra'] == package['nevra']).update(change)
             read_text = pathlib.Path.read_text
@@ -672,7 +672,7 @@ class Classifier28Test(unittest.TestCase):
     CACERTS = 'usr/lib/jvm/java-25/lib/security/cacerts'  # a link of the package, as Java's is
     LOCK = 'usr/share/aresos/manifest/packages.lock.json'
     PACKAGES = 'usr/share/aresos/manifest/packages.txt'
-    INSTALLED = ['java-25-openjdk-headless-1:25.0.5.0.8-3.1.fc44.x86_64', 'tzdata-java-2026f-1.fc44.noarch']
+    INSTALLED = ['java-25-openjdk-headless-1:25.0.5.1.2-1.1.fc44.x86_64', 'tzdata-java-2026f-1.fc44.noarch']
 
     @staticmethod
     def audit(*added, console_keymap=False, **changes):
@@ -1749,16 +1749,20 @@ class WorkflowGateTest(unittest.TestCase):
         self.assertTrue(condition(reserve['if'], mode='', **{'github.ref_name': BRANCH}))
         for other in ('main', 'pkg/22d-tools-without-stick', 'pkg/27-first-update-release'):
             self.assertFalse(condition(reserve['if'], mode='', **{'github.ref_name': other}))
-        # Package 367 (brief review 1, S5): one later step holds the job token, the tool mirror's fetch step. It only
-        # lists and downloads artifacts and never fails the job. The install step after it holds no token.
+        # Resolve uses the tool mirror token for its fetch. The later store pull gets a token only for image builds.
+        # The tool install and the resolve or image-build step receive no token.
         holders = [index for index, step in enumerate(steps) if step.get('env', {}).get('GH_TOKEN')]
-        self.assertEqual(len(holders), 2)
-        fetch = steps[holders[1]]
-        self.assertEqual((holders[0], fetch['name'], fetch['run'], fetch['continue-on-error']),
+        guard_step, fetch_step, pull_step = holders
+        fetch, pull = steps[fetch_step], steps[pull_step]
+        self.assertEqual((guard_step, fetch['name'], fetch['run'], fetch['continue-on-error']),
                          (1, 'Fetch the signed tool mirror (never fails the job)',
                           'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch', 'true'))
-        self.assertIn('bash os/ci/install-tools.sh', steps[holders[1] + 1]['run'])
-        self.assertNotIn('env', steps[holders[1] + 1])
+        self.assertIn('bash os/ci/install-tools.sh', steps[fetch_step + 1]['run'])
+        self.assertNotIn('env', steps[fetch_step + 1])
+        self.assertEqual((pull['run'], pull['env']), ('bash os/ci/pull-package-store.sh', {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}'}))
+        for mode in ('resolve', 'resolve-deskflow-stable'):
+            self.assertFalse(condition(pull['if'], mode='', **{'inputs.check_build': mode, 'github.ref_name': BRANCH}))
+        self.assertEqual(steps[pull_step + 1]['env'], {'CHECK_BUILD_MODE': '${{ inputs.check_build }}'})
         # The checks-only run reads its cap on this branch before the suite.
         steps = WORKFLOW['jobs']['regressions']['steps']
         reserve, = [i for i, step in enumerate(steps) if 'rehearsal_guard.py ci' in step.get('run', '')]
@@ -1828,6 +1832,7 @@ class ReleaseChecksTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, work)
         (work / 'os/ci').mkdir(parents=True)
         shutil.copy(ROOT / 'os/ci/check-build.sh', work / 'os/ci/check-build.sh')
+        (work / 'os/ci/pull-package-store.sh').write_text('test "$1" = check\necho "package-store check" >> calls\n')
         (work / 'os/ci/check-image.sh').write_text('mkdir -p evidence/image\necho "check-image $*" >> calls\n')
         (work / 'evidence/vm-pass-1').mkdir(parents=True)
         (work / 'evidence/vm-pass-1/policy-result.json').write_text('ARESOS_ACTIVE_SESSION_POLKIT_PASSED\n')
@@ -1835,10 +1840,15 @@ class ReleaseChecksTest(unittest.TestCase):
         stubs = work / 'bin'
         stubs.mkdir()
         revision = 'a' * 40
-        for name, body in (('jq', 'echo stand-in'), ('git', f'echo {revision}'), ('python3', 'echo "python3 $*" >> calls'),
+        for name, body in (('jq', 'if [ "$1" = -er ]; then echo 2; else echo stand-in; fi'),
+                           ('git', f'echo {revision}'), ('python3', 'echo "python3 $*" >> calls'),
                            ('sudo', 'echo "sudo $*" >> calls\nif [ "$2" = build ]; then\n'
                                     f'echo "MOD_SOURCE {revision} {"c" * 64}"\necho "MOD_JAR_BUILT {"d" * 64} from {revision}"\n'
-                                    f'echo "MOD_JAR_PINNED {"d" * 64}"\nfi\n')):
+                                    f'echo "MOD_JAR_PINNED {"d" * 64}"\n'
+                                    'case "$*" in *ARESOS_BUILD_KIND=throwaway*) kind=throwaway;; *) kind=release;; esac\n'
+                                    f'echo "LOCKED_RPMS_CHECKED 2 files, all signed by {"e" * 40} kind=$kind"\n'
+                                    'echo "LOCKED_RPM_TRANSACTION 3 additions (including Chrome), 1 older replacements"\n'
+                                    'echo "DESKFLOW_STABLE_RECEIPT run=123 nevra=deskflow-0:1.0-1.fc44.x86_64"\nfi\n')):
             (stubs / name).write_text('#!/bin/sh\n' + body)
             (stubs / name).chmod(0o755)
         result = subprocess.run(['bash', 'os/ci/check-build.sh', 'build'], cwd=work, capture_output=True, text=True,
@@ -1857,6 +1867,8 @@ class ReleaseChecksTest(unittest.TestCase):
                 self.assertNotIn('env', steps[checked])
                 calls = self.run_check_build(job)
                 build, = [i for i, call in enumerate(calls) if call.startswith('sudo podman build') and 'os/Containerfile' in call]
+                self.assertLess(calls.index('package-store check'), build)
+                self.assertTrue(calls[build].startswith('sudo podman build --pull=missing '))
                 self.assertIn('--build-arg ARESOS_BUILD_KIND=release', calls[build])
                 self.assertIn('--tag localhost/aresos:check', calls[build])
                 check, = [i for i, call in enumerate(calls) if call.startswith('check-image ')]
