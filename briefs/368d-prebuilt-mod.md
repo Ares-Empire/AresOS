@@ -15,12 +15,19 @@ doesn't have to build it again. It can take the exact file that a hosted job bui
 ## Goal
 
 A release build and its dry run never start Gradle and never contact a Maven server. They take one jar from our private storage and accept
-it only if its hash is the pinned one and the release commit has the same `mod/` folder the jar was built from.
+it only if its hash is the pinned one and the release commit has the same sources and the same build recipe the jar was built with.
 
 ## Design
 
 1. **Pin** (`os/minecraft/desktop.lock.json`, the `aresos.jar` row). Next to `sha256`, a `prebuilt` part: `image` (the store reference by
-   digest), `mod_tree` (the git tree id of `mod/`), `revision` (the commit it was built from) and `run` (the hosted run).
+   digest), `revision` (the commit it was built from), `run` (the hosted run) and the **identity**, which is everything that decides the
+   jar's bytes (release lead's condition):
+   - the git tree id of `mod/` (it holds the Gradle, Loom, loader and Fabric API versions);
+   - the SHA-256 of the script that builds the jar and of `os/ci/build-mod.sh`;
+   - the builder image by digest, which is also the JDK's pin.
+
+   `os/build.sh` changes with nearly every package, so its `source` and `mod` modes move to a small script of their own. Otherwise every
+   unrelated edit would need a new fill. One function computes the identity from a checkout, and the fill and the release both use it.
 2. **Store:** a data-only image in the existing private package `ghcr.io/ares-empire/aresos`, holding `aresos.jar` and nothing else, under
    a new tag `mod-<first 12 of the hash>-<run>-<attempt>`. No new package, nothing overwritten or deleted, no Mojang or third-party file.
 3. **Fill:** a hosted job of its own, `check_build=mod-store`, with the same limits as `package-store` (its choice alone, no release
@@ -29,9 +36,9 @@ it only if its hash is the pinned one and the release commit has the same `mod/`
 4. **Pull:** a script like `os/ci/pull-package-store.sh`, with the token in its own step, before the build. It checks the digest and puts
    the jar where the Containerfile's `mod` stage finds it. The build itself gets no token.
 5. **Build:** with `ARESOS_BUILD_KIND=release` the `mod` stage takes the prebuilt jar and never starts Gradle. A missing jar, another hash
-   or another `mod/` tree stops the build with a line that says what to renew. With `throwaway` it builds from source as today, so a
+   or any difference in the identity stops the release with a line that names the part that differs and what to renew. With `throwaway` it builds from source as today, so a
    changed mod is always really built in checks. The hash check in the `configure` step stays.
-6. **Log lines** that `os/ci/check-build.sh` requires: for a release `MOD_JAR_PREBUILT <hash> tree <mod tree> from <revision>` and
+6. **Log lines** that `os/ci/check-build.sh` requires: for a release `MOD_JAR_PREBUILT <hash> tree <mod tree> from <revision> run <run>` and
    `MOD_JAR_PINNED`, and no `MOD_JAR_BUILT`. For a throwaway build the lines stay as they are.
 7. **Throwaway builds** repeat a failed Gradle run up to two times with a pause, in the same Gradle home, so a 429 only has to let the
    missing files through.
@@ -46,7 +53,7 @@ it only if its hash is the pinned one and the release commit has the same `mod/`
 
 ## Tests
 
-Each of these has a test that fails when its check is removed: wrong hash, wrong `mod/` tree, missing jar, an extra file in the store,
+Each of these has a test that fails when its check is removed: wrong hash, each part of the identity changed on its own, missing jar, an extra file in the store,
 Gradle started in a release build, a release log without `MOD_JAR_PREBUILT`, the job's limits, the token outside its steps. One test runs
 the release path of the `mod` mode with no `gradlew` at all.
 
@@ -55,7 +62,10 @@ the release path of the `mod` mode with no `gradlew` at all.
 - The builder is Codex, in one step. It pushes and stops; it dispatches nothing.
 - A fresh Claude agent reviews it, because it decides which jar a release ships. The release lead reads the `os/` and workflow diff.
 - Then, one at a time on the final head: `check_build=mod-store`, the pin commit, `check_build=build`, `checks_only`.
-- Release 30's dry run is the first full run of the release path. If `mod/` changes before the cut, the fill and the pin are repeated.
+- Release 30's dry run is the first full run of the release path. If the identity changes before the cut, the fill and the pin are repeated.
+- **Written gate for every cut** (release lead's condition; in the report's part for release 30 and in `os/README.md`): before a dry run, one
+  green `check_build=build` on content with the same identity has built the jar from source and printed `MOD_JAR_PINNED`. So the fill job
+  is never the only one that says what the jar is.
 
 ## Also list, don't solve
 
