@@ -695,7 +695,7 @@ class ScriptTest(unittest.TestCase):
         self.checkout, self.runner_temp, tools = (self.tmp / name for name in ('checkout', 'runner-temp', 'tools'))
         self.runner_temp.mkdir()
         tools.mkdir()
-        for name in ('os/ci/package-store.sh', 'os/ci/pull-package-store.sh', 'os/ci/package_store.py',
+        for name in ('os/ci/package-store.sh', 'os/ci/pull-package-store.sh', 'os/ci/package_store.py', 'os/ci/store-registry.sh',
                      'os/locked_rpms.py', 'os/labwc/stage.py',
                      'os/packages.lock.json', 'os/manifest/base.json'):
             (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
@@ -966,6 +966,7 @@ class WorkflowTest(unittest.TestCase):
         'checks-29-authorize': READ, 'regressions': READ, 'model': {'contents': 'read'}, 'check-build': READ,
         'toolchain-cache': {'contents': 'read', 'actions': 'read'},
         'package-store': {'contents': 'read', 'packages': 'write'},
+        'mod-store': {'contents': 'read', 'packages': 'write'},
         'image': PUBLISH, 'release-27': PUBLISH, 'release-28': PUBLISH, 'release-29': PUBLISH,
         'release-28-dry-run': READ, 'release-29-authorize': READ, 'release-29-dry-run': READ, 'release-29-rehearsal': READ,
         'switch': READ, 'rehearsal': READ,

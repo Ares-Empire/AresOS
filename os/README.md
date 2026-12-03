@@ -64,8 +64,8 @@ qualifies hardware Secure Boot.
 
 `packages.lock.json` records the NEVRAs and SHA-256 hashes of the Fedora RPMs
 added to the pinned base. `Containerfile` pins their copy in the private
-release package by digest. That package is private, so only this organisation
-can build the image exactly as it is. Hosted full image builds run
+release package by digest. That package is private, so the
+unmodified image builds only with read access to it. Hosted full image builds run
 `os/ci/pull-package-store.sh` first to pull that digest into rootful Podman
 with the read-only job token. The pull removes its sign-in before the build.
 The packages stage mounts the files read-only, checks the exact set, hashes,
@@ -128,8 +128,9 @@ store. If a redundant row remains, the build fails with
 `LOCKED_RPMS_REFUSED install did not add […]` naming that package, because
 the inventory comparison requires every lock row to be added by this build.
 If the new base has a newer version than the lock, the build refuses the
-downgrade with `LOCKED_RPMS_REFUSED unexpected removal …`: remove or renew that
-row.
+downgrade with `LOCKED_RPMS_REFUSED unexpected removal …`: renew that row, or
+remove it if no image check reads it (`os/ci/image-checks.sh` looks Java up in
+the lock).
 
 If a store is lost, restore the deleted version in the GitHub package settings
 within 30 days. Otherwise remove the store pin from a recovery branch's
@@ -157,16 +158,70 @@ Minecraft desktop needs except Minecraft itself, which Prism downloads after the
 owner signs in: Prism Launcher's official Linux bundle (installed under
 `/usr/lib/prismlauncher` without its updater or portable mode; Prism is not in
 Fedora), the Fabric Loader libraries, Fabric API and the AresOS mod jar. Java 25
-(`java-25-openjdk-headless`) is in `packages.lock.json`. The mod jar is built
-from `mod/` by `ci/build-mod.sh` in a digest-pinned JDK container and must match
-its pin; build it before building the image, as `check_build` does (`-f
-check_build=resolve` builds it twice and prints its hash). The image ships these
+(`java-25-openjdk-headless`) is in `packages.lock.json`. The image ships these
 inputs in `/usr/share/aresos/minecraft`. labwc's autostart runs
 `/usr/libexec/aresos-desktop session`, which creates the Prism instance
 `AresDesktop` and `~/.local/share/aresos/worlds` once, never changes an existing
 instance or world, and starts the hub; `aresos-desktop status|retry|forget-hub|
 reset-instance` are the owner's commands. Its states, restart policy and files
 are described at the top of `config/usr/libexec/aresos-desktop`.
+
+**Release mod jar (package 368d).** On an integration branch, dispatch
+`check_build=mod-store` on its own. The job builds the jar twice from source
+in the digest-pinned JDK and publishes the equal bytes in the private AresOS
+package. From the repo root, enter the successful fill run's ID and update
+the `aresos.jar` row with its receipt.
+
+```bash
+mkdir -p .work
+read -r -p 'Fill run ID? ' fill_run
+lock=os/minecraft/desktop.lock.json
+gh run view "$fill_run" --log > .work/mod-fill.log &&
+  jq -eRn '[inputs | split("\t")[2] // "" | sub("^[^ ]+ "; "") | fromjson? |
+            objects | select(has("sha256") and has("prebuilt"))] |
+           if length == 1 then .[0] else error("expected one mod store pin") end' \
+    .work/mod-fill.log > .work/mod-pin.json &&
+  jq -e --slurpfile pin .work/mod-pin.json \
+    '(.mods[] | select(.file == "aresos.jar")) |= (. + ($pin[0] // error("missing mod store pin")))' \
+    "$lock" > .work/desktop.lock.json &&
+  mv .work/desktop.lock.json "$lock"
+```
+
+Commit that lock change as one pin commit. The `prebuilt` record names the
+OCI digest, producer revision, run, and build identity. The identity covers
+the `mod/` Git tree, both build scripts, the JDK image digest, the instructions
+in the `mod-throwaway` stage, and the root `.gitattributes`.
+Run `python3 -I -B os/mod_store.py identity "$(git rev-parse HEAD)"` to inspect it.
+
+**Gate for every release cut.** Before the dry run, require one green
+`check_build=build` run on content with the same mod build identity. Green
+alone isn't enough: with another recipe the run is green too and only warns
+"Mod jar is not its pin". The log must show that it built the jar from source
+(`MOD_JAR_BUILT`) and that the jar is the pinned one (`MOD_JAR_PINNED`). Check
+both lines with the source build run's ID. The identity doesn't cover the
+Containerfile's `source` stage, so repeat the run after an edit there.
+
+```bash
+mkdir -p .work
+read -r -p 'Source build run ID? ' build_run
+lock=os/minecraft/desktop.lock.json
+gh run view "$build_run" --log > .work/mod-source-build.log &&
+  jar_hash=$(jq -er '.mods[] | select(.file == "aresos.jar") | .sha256' "$lock") &&
+  grep -F "MOD_JAR_BUILT $jar_hash from " .work/mod-source-build.log &&
+  grep -F "MOD_JAR_PINNED $jar_hash" .work/mod-source-build.log
+```
+
+Then run `checks_only` on the final head. Repeat the fill, pin, and checks if
+the identity changes.
+
+The release and its dry run pull the pinned mod store with
+`bash os/ci/pull-mod-store.sh` in their own authenticated step, alongside the
+separate Fedora store pull. Give each pull step a packages-read job token
+through `GH_TOKEN`. Run `bash os/ci/check-build.sh build` in a later step with
+no registry token. The release build verifies the mod jar and identity,
+requires `MOD_JAR_PREBUILT` and `MOD_JAR_PINNED` in its log, and refuses a
+missing pin. Throwaway builds use Gradle with up to two retries in the same
+Gradle home. `check_build=resolve` also builds twice and prints the jar hash.
 
 **The Control tools (package 18c).** The image carries the tool service from
 `control/` of the build commit (the source stage keeps it beside `mod/`):

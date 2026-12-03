@@ -1108,7 +1108,7 @@ class ContainerfileTest(unittest.TestCase):
         self.assertEqual([line for line in containerfile.splitlines() if line.startswith('COPY') and 'control' in line],
                          ['COPY --from=source /source/control /tmp/aresos/control'])
         self.assertFalse((ROOT / 'os/control').exists(), 'the os/ build context must not carry a second control/')
-        build = (ROOT / 'os/build.sh').read_text()
+        build = (ROOT / 'os/mod-build.sh').read_text()
         source = build.split('if [[ $1 == source ]]', 1)[1].split('\nfi\n', 1)[0]
         self.assertIn('root="AresOS-$revision"', source)
         extract = source.split('tar -xzf ', 1)[1].split('\n    test ', 1)[0]

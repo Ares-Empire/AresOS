@@ -21,6 +21,7 @@
     "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
     "368b fix round 1: use the private release package and give store fills their own queue",
     "368b step 2 pulls the pinned Fedora store before building the image",
+    "368d adds the source qualification job and the prebuilt release mod path",
     "370 step 1: the check after an update and its probe in the check build's VM pass",
     "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks",
     "371: a stop, logout or shutdown while the start waits for the internet ends that start, and a retry replaces it (aresos-desktop end_wait)",
@@ -28,14 +29,22 @@
     "371 merges main through 8c229b54 (the takeover tests and R29's record); both sides' notes kept.",
     "371 merges main through c1ba3134 (the pinned package store and the title bars); both sides' notes kept.",
     "371 merges main through be9f721e (the check after an update, Java's November update); both sides' notes kept.",
+    "368d merges main through 88328465 (the home starts without Prism's offline question); both sides' notes kept.",
     "372b: his closed world stays closed whatever process dies in between: the login on every record, his choice, one rest() for every ending, and evidence before a shutdown's block is inherited (aresos-desktop)",
     "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies.",
     "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save.",
     "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save.",
     "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
+    "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
+    "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
+    "375a merges main through 063c39f2 (the prebuilt mod jar); both sides' notes kept.",
+    "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
     "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read.",
     "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close.",
     "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths.",
+    "372c merges main through cbc0279d (his closed world stays closed).",
+    "372c on main with PR208: the pins are read behind the doors.",
+    "372c with the 90-minute limit of 375a (PR215).",
     "372d adds the home setting, the VM-only world switch, Picture OFF and post-update health, plus the 372c recovery and repeated-stop follow-ups.",
     "372d review fixes the image settings check, gates home writes on the shared image switch, hardens the settings fallback and restores Picture after a called-off stop without a game.",
     "372d: a switchless image never runs the settings program at the supervisor's start.",
@@ -47,7 +56,7 @@
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "4859115f1e79e0d712f536476cf1c51ece7a87e40cb4ef36e0a426d6f706e5f2",
+      "sha256": "fd84294d753e35a23165c619ed229b14625e219d244866627ff55b6ae01bedd9",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -65,6 +74,10 @@
     {
       "sha256": "e70a25146dd9d38bd646afca15ed34c663bdb181451a3c20dff195eea0d3707d",
       "path": "os/ci/polkit-review.json"
+    },
+    {
+      "sha256": "51065d2eea7f74143490b0ab9cec6bf3f94b28898fa682c31fa8f228a2af3ba3",
+      "path": "os/ci/rehearsal-packages.json"
     },
     {
       "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
@@ -99,7 +112,7 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "174dfd9cd2a6ceaebb15829b8b41ea632da16d98738321136e733b568759ed84",
+      "sha256": "626bb608877ae306370bb301f1e7d64f9b3e9dce5c32d3b9d0b104f47cc9931e",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
@@ -117,6 +130,10 @@
     {
       "sha256": "a21164fccf3ab47d22eea4c5fbae2e0d5a062e0670f9fca68a625cabc9c5516d",
       "path": "os/tests/test_owner_walk.py"
+    },
+    {
+      "sha256": "588ef3dae429528d666b09e834760a55551135439786cead47576843641357de",
+      "path": "os/tests/test_rehearsal_budget.py"
     }
   ],
   "unwalked_commands": [],

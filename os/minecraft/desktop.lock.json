@@ -95,7 +95,20 @@
       "version": "0.1.0",
       "build": "os/ci/build-mod.sh",
       "builder": "docker.io/library/eclipse-temurin:25.0.5_8-jdk-noble@sha256:95e350ad1eb738f943e141640f7e3d797e483359a3b33c3864255bfd1ad71f8a",
-      "sha256": "4846c24fbdd5fd69000bd68a4bac26a011aba6e3c6c8f8324852978aba00ab5f"
+      "sha256": "211711fe8ef066929c616930e27e43492454f41378fcd0fda6d8de8469610583",
+      "prebuilt": {
+        "image": "ghcr.io/ares-empire/aresos@sha256:12058856efdf56188d0fc46b9a9d538f072560c7bd4346b82a6d0bb2a6e4213d",
+        "revision": "55706460387e3fc310d8e6133fe0d6a39824ceec",
+        "run": "47035934241",
+        "identity": {
+          "mod_tree": "49e08cb705ce5d877677cc15d406c023e5963102",
+          "build_mod_sha256": "7133e107f2495c52998b2dc62b02a16fa086077013b59f2e97968e3610aadb4e",
+          "attributes_sha256": "f26078d31ff5ecf2b031799d4d98fc6ae6c3727f024675dd86edfc30426932f3",
+          "recipe_sha256": "c6f04cce5993c36937225dc130be0065e747468b9c6336ef776dd2870ba275af",
+          "builder": "docker.io/library/eclipse-temurin:25.0.5_8-jdk-noble@sha256:95e350ad1eb738f943e141640f7e3d797e483359a3b33c3864255bfd1ad71f8a",
+          "stage_sha256": "97eabbe2866f38bce9d22f738c4447dc225c3579fe8f53eb31d7e0a014a13e52"
+        }
+      }
     }
   ]
 }

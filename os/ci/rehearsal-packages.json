@@ -198,7 +198,7 @@
       "dry-run-28": 180,
       "publish-28": 180,
       "resolve": 120,
-      "checks": 60,
+      "checks": 90,
       "release-28": 345
     },
     "titles": {
@@ -223,13 +223,13 @@
       "dry-run-29": 180,
       "publish-29": 185,
       "resolve": 120,
-      "checks": 100,
+      "checks": 130,
       "release-29-baseline": 345,
       "release-29": 345
     },
     "job_bounds": {
       "checks-29-authorize": 5,
-      "Regression checks only (no image build or VM)": 60,
+      "Regression checks only (no image build or VM)": 90,
       "Full ways-back model when its sources changed (no image build or VM)": 35,
       "Throwaway image build and checks (never pushed, signed or published)": 120,
       "release-29-authorize": 5,

@@ -13,6 +13,7 @@ run-name: >-
   !inputs.rehearsal && inputs.check_build == 'resolve' && 'OS image check build (resolve, never published)')))) || 'OS image') ||
   inputs.dry_run_29 && 'Package 29 image dry run (never published)' ||
   inputs.rehearsal && format('Two-disk rehearsal ({0})', inputs.rehearsal) ||
+  inputs.check_build == 'mod-store' && 'Mod store fill (pushes one qualified jar, no AresOS image)' ||
   inputs.check_build == 'package-store' && 'Package store fill (pushes the locked Fedora RPMs, no AresOS image)' ||
   inputs.check_build && format('OS image check build ({0}, never published)', inputs.check_build) ||
   inputs.checks_only && 'OS regressions only (no VM)' ||
@@ -65,9 +66,9 @@ on:
         type: string
         default: ''
       check_build:
-        description: 'Throwaway image (package 21): resolve inputs or build and check this ref; toolchain-cache proves, renews or fills the signed tool mirror (package 367); never pushes, signs or publishes an AresOS image. package-store fills the private store of locked Fedora RPMs and pushes it (package 368b)'
+        description: 'Throwaway image (package 21): resolve inputs or build and check this ref; toolchain-cache proves, renews or fills the signed tool mirror (package 367); never pushes, signs or publishes an AresOS image. package-store fills the private store of locked Fedora RPMs and pushes it (package 368b); mod-store fills the private store with a reproducible AresOS mod jar (package 368d)'
         type: choice
-        options: ['', resolve, resolve-deskflow-stable, build, control, bench, deskflow, toolchain-cache, package-store]
+        options: ['', resolve, resolve-deskflow-stable, build, control, bench, deskflow, toolchain-cache, package-store, mod-store]
         default: ''
       bench_script:
         description: 'Hosted bench script from this ref (reviews/<package>/bench/<name>.json)'
@@ -88,7 +89,7 @@ concurrency:
   # Bench jobs build on disposable runners. Keep each commit's batch independent. A fill of the tool
   # mirror (package 367) or the package store (368b) has its own queue per ref, so a fill cannot replace
   # a waiting image run.
-  group: ${{ inputs.check_build == 'bench' && format('os-bench-{0}-{1}', github.ref, github.sha) || inputs.check_build == 'toolchain-cache' && format('os-toolchain-{0}', github.ref) || inputs.check_build == 'package-store' && format('os-package-store-{0}', github.ref) || format('os-image-{0}', github.ref) }}
+  group: ${{ inputs.check_build == 'bench' && format('os-bench-{0}-{1}', github.ref, github.sha) || inputs.check_build == 'toolchain-cache' && format('os-toolchain-{0}', github.ref) || inputs.check_build == 'package-store' && format('os-package-store-{0}', github.ref) || inputs.check_build == 'mod-store' && format('os-mod-store-{0}', github.ref) || format('os-image-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
@@ -114,7 +115,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: checks
-        run: python3 os/ci/rehearsal_guard.py ci 100
+        run: python3 os/ci/rehearsal_guard.py ci 130
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: 331-checks-authorization
@@ -125,7 +126,7 @@ jobs:
     name: Regression checks only (no image build or VM)
     needs: checks-29-authorize
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && !inputs.rehearsal &&
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' && !inputs.rehearsal &&
       github.ref_name != 'pkg/16-staged-release' && !inputs.release_29 && !inputs.dry_run_29 &&
       (github.ref_name != 'pkg/331-release-29' || github.ref == 'refs/heads/pkg/331-release-29' &&
        !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
@@ -135,8 +136,9 @@ jobs:
     # The suite explores a bounded slice of 22c's ways-back model; the full model
     # runs in the model job below (22c stage 1b, addition 1). Main's suite needs
     # about 23 minutes; run 43669481694 was cut at 25 (22d step 2). Package 42's suite took 27 to 38
-    # minutes and run 44710509866 was cut at 40, in test_ways_back_probe (2026-11-20).
-    timeout-minutes: 60
+    # minutes and run 44710509866 was cut at 40, in test_ways_back_probe (2026-11-20). By 2026-12-03 it took
+    # 40 to 53 minutes, and run 47056752395 was cut at 60 on a runner half as fast.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -151,7 +153,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: checks
-        run: python3 os/ci/rehearsal_guard.py ci ${{ github.ref_name == 'pkg/42-release-28' && 60 || 15 }}
+        run: python3 os/ci/rehearsal_guard.py ci ${{ github.ref_name == 'pkg/42-release-28' && 90 || 15 }}
       - name: Install framebuffer regression dependency on disposable runner
         run: |
           sudo apt-get update -qq
@@ -224,7 +226,7 @@ jobs:
     name: Full ways-back model when its sources changed (no image build or VM)
     needs: checks-29-authorize
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && !inputs.rehearsal &&
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' && !inputs.rehearsal &&
       github.ref_name != 'pkg/16-staged-release' && !inputs.release_29 && !inputs.dry_run_29 &&
       (github.ref_name != 'pkg/331-release-29' || github.ref == 'refs/heads/pkg/331-release-29' &&
        !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
@@ -262,7 +264,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (github.ref_name != 'pkg/16-staged-release' || inputs.check_build == 'bench') &&
       (inputs.check_build != 'bench' || !inputs.probe_run && !inputs.full_model) &&
-      inputs.check_build != '' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' &&
+      inputs.check_build != '' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' &&
       !inputs.rehearsal && !inputs.checks_only && !inputs.switch_from_run &&
       !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
       !inputs.release_29 && !inputs.dry_run_29 &&
@@ -497,6 +499,42 @@ jobs:
       - name: Remove the registry sign-in
         if: always()
         run: bash os/ci/package-store.sh sign-out
+  mod-store:
+    name: Qualify and store the AresOS mod jar (publishes no OS image)
+    # Package 368d. Only the push step gets the package credential.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' &&
+      startsWith(github.ref, 'refs/heads/') && inputs.check_build == 'mod-store' &&
+      !inputs.rehearsal && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
+      !inputs.release_29 && !inputs.dry_run_29 && !inputs.checks_only && !inputs.probe_run &&
+      !inputs.switch_from_run && !inputs.bench_script && !inputs.full_model &&
+      github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/16-staged-release' &&
+      github.ref_name != 'pkg/27-first-update-release' && github.ref_name != 'pkg/42-release-28' &&
+      github.ref_name != 'pkg/331-release-29'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Make room for the pinned base
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/local/.ghcup /usr/share/dotnet /usr/share/swift
+          df -h /
+      - name: Build the mod twice and verify the scratch image
+        timeout-minutes: 70
+        run: bash os/ci/mod-store.sh build
+      - name: Push the checked jar under a new tag and print the pin
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash os/ci/mod-store.sh push
+      - name: Remove the registry sign-in
+        if: always()
+        run: bash os/ci/mod-store.sh sign-out
   image:
     if: github.event_name == 'workflow_dispatch' && inputs.release_13 && github.ref_name == 'pkg/13-keyboard-layout' && inputs.check_build == '' && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.rehearsal && !inputs.release_29 && !inputs.dry_run_29
     runs-on: ubuntu-24.04
@@ -1485,7 +1523,7 @@ jobs:
   switch:
     name: Published-image switch and rollback
     needs: image
-    if: always() && !cancelled() && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.rehearsal && (needs.image.result == 'success' || inputs.switch_from_run != '') && !inputs.release_29 && !inputs.dry_run_29 && github.ref_name != 'pkg/331-release-29'
+    if: always() && !cancelled() && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.rehearsal && (needs.image.result == 'success' || inputs.switch_from_run != '') && !inputs.release_29 && !inputs.dry_run_29 && github.ref_name != 'pkg/331-release-29'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
@@ -1559,7 +1597,7 @@ jobs:
           if-no-files-found: error
   rehearsal:
     name: Pinned live ISO inspection and two-disk rehearsal
-    if: github.event_name == 'workflow_dispatch' && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.rehearsal != '' && (github.ref_name != 'pkg/16-staged-release' || (inputs.rehearsal == 'probe' && !inputs.release_13 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run)) && (inputs.rehearsal == 'update') == (github.ref_name == 'pkg/27-first-update-release') && (github.ref_name == 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run || github.ref_name != 'pkg/27-first-update-release') && (inputs.rehearsal == 'reorder-probe' || inputs.rehearsal == 'ways-back') == (github.ref_name == 'pkg/22c-ways-back-after-update') && (inputs.rehearsal == 'tools-local') == (github.ref_name == 'pkg/22d-tools-without-stick') && (inputs.rehearsal == 'release-28') == (github.ref_name == 'pkg/42-release-28') && (github.ref_name != 'pkg/42-release-28' || !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && (github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' || !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && !inputs.release_29 && !inputs.dry_run_29 && github.ref_name != 'pkg/331-release-29' && inputs.rehearsal != 'release-29' && inputs.rehearsal != 'release-29-baseline'
+    if: github.event_name == 'workflow_dispatch' && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' && inputs.rehearsal != '' && (github.ref_name != 'pkg/16-staged-release' || (inputs.rehearsal == 'probe' && !inputs.release_13 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run)) && (inputs.rehearsal == 'update') == (github.ref_name == 'pkg/27-first-update-release') && (github.ref_name == 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run || github.ref_name != 'pkg/27-first-update-release') && (inputs.rehearsal == 'reorder-probe' || inputs.rehearsal == 'ways-back') == (github.ref_name == 'pkg/22c-ways-back-after-update') && (inputs.rehearsal == 'tools-local') == (github.ref_name == 'pkg/22d-tools-without-stick') && (inputs.rehearsal == 'release-28') == (github.ref_name == 'pkg/42-release-28') && (github.ref_name != 'pkg/42-release-28' || !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && (github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' || !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && !inputs.release_29 && !inputs.dry_run_29 && github.ref_name != 'pkg/331-release-29' && inputs.rehearsal != 'release-29' && inputs.rehearsal != 'release-29-baseline'
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28') && 345 || inputs.rehearsal == 'update' && 300 || inputs.rehearsal == 'owner-tools' && 240 || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && inputs.rehearsal == 'probe' && 70 || (inputs.rehearsal == 'part-b' || inputs.rehearsal == 'keyboard') && 130 || 40 }}
     permissions:
