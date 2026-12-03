@@ -1,3 +1,31 @@
+# 372d
+
+## Route audit before implementation
+
+| Route | Behavior under OFF (`off`) | Test |
+|---|---|---|
+| `aresos-session` → labwc autostart → `session` keeper → `supervise` / `Loop` / `start` / `rest` | Identify the login, read the style once, start helper and native home, settle records, then show Picture. The session script starts labwc and the keeper watches its child's exit code. Neither parses desktop state. | Isolated keeper and loop boot with missing Minecraft inputs, and crash sweep replacement. |
+| Door 1 `begin` → lock/guard, `load_pins` → `preflight`, `verify_inputs`, `provision`, `validate` and `start_launch` → Prism or its network wait script | Refuse before any of these checks, folder operations or launch. | Guardian tripwires for lock, guard, pins, provisioning and starting Prism. |
+| Crash retry timer, kept restart deadline, wrapper-lock retry timer, and restart's timed stop tail | Clear or bypass the start. A restart tail still reaches the Picture refusal even if its stop originated outside Picture. | Guardian timer and restart-tail cases, crash sweep and stop timelines. |
+| Kept setup/sign-in/recovery window or login choice | Discard this login's window, choice and deadline. Keep the durable latch and accounting. | Guardian record cleanup and latch round trip, crash sweep. |
+| Prism's Play button (also reachable from the independent app launcher), forwarded click or old managed launch → Java wrapper → `on_jvm_start` | Wrapper takes its runtime lock and prints Picture's refusal. Door 2 refuses before identity paths, pins or guard. Independent app launching and unmanaged games are outside the managed desktop. | Guardian cold and warm refusal, desktop wrapper subprocess. |
+| Unaccepted Prism output, exit, grace and startup cover | Forget the launch in memory and runtime. Later callbacks cannot change the rest state. | Guardian old launch, callbacks and timers. |
+| Accepted hand-off, JVM watch or exit timer, `jvm_failed`, `jvm_exited`, exit file and late reconciliation including another login | Settle an accepted launch before rest. Reconcile matching late facts and preserve accounting, then return to Picture. | Guardian hand-off and late reports, crash sweep and stop timelines. |
+| Adopted Java's latch, slow-start, ready heartbeat, first-home accounting and save | Leave Java running. Existing game-specific paths can use its pins and world while it runs, and finish its accounting and stop. Picture takes over at rest. | Guardian adoption and cold slow-start, Picture sweep and timelines. |
+| `retry` and `restart` | Refuse a new start before resets, first-home movement or stopping a game. Retry of an existing game can clear its recovery window. | Guardian replies and state snapshots, timelines for an adopted game. |
+| `forget-hub` → world check and latch reset | Refuse before loading pins, looking at the world or clearing a latch. | Guardian refusal and unchanged folder/records. |
+| `use-home` → dated-home validation and move | With no pins in memory, explain that the folder could not be checked. Never load pins in Picture for this command. Cached pins can serve the existing explicit move with its normal safety checks. | Guardian cold refusal and cached move. |
+| `reset-instance` CLI | Independent repair command. It reads pins and takes the wrapper lock before changing the instance and saves link. | Desktop CLI tests with no supervisor and with free, held and unknown locks. |
+| `status` and `explain`, including message, dated homes, leftovers and log paths | Return OFF with `off`, Picture and any dormant latch. Cold status has an empty leftover list and no folder access. | Guardian field and message checks, isolated loop socket. |
+| `save`, lifecycle hello/replies, `jvm_started` | Without a game or an accepted wrapper, there is no channel or world to check. | Guardian save and lifecycle, loop socket and wrapper. |
+| `stop`, `logout`, session end and shutdown guard | Keep the no-game answers and teardown. Startup can replay a guard fallback record for accounting. Stops and the separate guard can check the runtime lock for proof. | Guardian route replies, timelines, existing guard fallback and logout cases. |
+| `search`, `hide-cover`, unknown wake and future world/sampler requests | Native view search and cover handling remain. Unknown operations refuse. | Guardian and loop socket. |
+| Helper ack/beats/restarts, native home start/restarts, black screen, save deadline, killed-latch pressure and healthy timers | Continue applicable upkeep and pressure sampling. No admission. | Guardian timer checks, crash sweep and timelines. |
+| `aresos-shell` helper pipe → screens/search; `aresos-home` and `aresos-laptop-home` screens/identity | The helper already accepts `world: off`, selects view search, and passes the screens event to the native home. Home needs the session instance and token. | Guardian helper snapshot and existing loop helper/home fixtures. |
+| `aresos-after-update` → status as the session user | Treat the three specified OFF reasons as healthy, including a dormant latch. Unknown reason remains unhealthy. | `test_after_update` judgment rows. |
+| VM checks, guardian probe, release walk and bench agent | The probes read status, runtime identity/launch and, for guardian, stop and fallback records. Their game-specific assertions run in Minecraft, the default. Picture VM coverage belongs to 372g. | Nine named local modules now, lead's VM pass later. |
+| Java wrapper / mod lifecycle client; CLI `status`, `explain` and recovery terminal | Wrapper reads admission and launch fields only on acceptance. The mod lifecycle gets no connection without a game. Status prints the existing fields; explain prints the supervisor's message. | Desktop wrapper and lifecycle tests, loop socket and guardian status. |
+
 # 372c
 
 ## Pin readers
