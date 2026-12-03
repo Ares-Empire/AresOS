@@ -45,9 +45,9 @@ LINUX = sys.platform.startswith('linux')
 TERM, KILL = int(signal.SIGTERM), 9
 
 
-def end(status=None, reason=None, sent=(), session=None):
+def end(status=None, reason=None, sent=()):
     """How Java ended, as the wrapper reports it (desktop.End)."""
-    return desktop.End(status, reason, tuple(sent), session)
+    return desktop.End(status, reason, tuple(sent))
 
 
 def fake_share(folder, lock=LOCK):
@@ -246,6 +246,9 @@ class FakeRunner:
 
     def guard_active(self):
         return self.guard
+
+    def system_stopping(self, timeout=desktop.SYSTEM_STATE_WAIT):
+        return None  # no clear answer
 
     def helper_running(self):
         return self.helper_alive
@@ -2585,7 +2588,8 @@ class AdoptionTest(Base):
             self.paths.state_file)
         os.makedirs(self.paths.run_dir, exist_ok=True)
         pathlib.Path(self.paths.runtime_file).write_text(json.dumps(
-            {'instance': 'desk-old', 'nonce': 'n' * 32, 'launch': 'a', 'mode': 'hub', 'jvm_pid': 99, 'jvm_ticks': 1}))
+            {'instance': 'desk-old', 'nonce': 'n' * 32, 'launch': 'a', 'mode': 'hub', 'jvm_pid': 99, 'jvm_ticks': 1,
+             'login': {'instance': 'desk-old', 'labwc': None}}))
         if record:
             self.write_record(launch='a', pid=99, ticks=1, status=status)
         sup = self.supervisor()
@@ -2696,7 +2700,7 @@ class AdoptionTest(Base):
                 self.runner.lock_held = held
                 pathlib.Path(self.paths.runtime_file).write_text(json.dumps(
                     {'instance': 'desk-old', 'nonce': 'n' * 32, 'launch': 'b', 'mode': 'hub', 'accepted': True,
-                     'jvm_pid': None, 'jvm_ticks': None}))
+                     'jvm_pid': None, 'jvm_ticks': None, 'login': {'instance': 'desk-old', 'labwc': None}}))
                 if record:
                     self.write_record(**dict(record, launch='b', pid=5))
                 sup = self.supervisor()
@@ -3282,9 +3286,10 @@ class NativeHomeTest(NativeHomeBase):
             with self.subTest(sigterm_sent=sent):
                 first = self.start(FakeRunner())
                 pid, _ = self.run_game(first)
+                first.choose(desktop.CLOSED)
+                first.record_stop(open=True, kind='logout', launch=first.launch.id, login=first.login,
+                                  started=self.wall[0], sigterm=sent, save='saved')
                 first.block_admission('logout')
-                first.record_stop(open=True, kind='logout', launch=first.launch.id, started=self.wall[0],
-                                  sigterm=sent, save='saved')
                 second = self.supervisor(environ=first.environ)
                 second.start()
                 self.assertEqual(self.steps(), ['query', 'query'])

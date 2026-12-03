@@ -48,6 +48,22 @@ def r28_load(data):
                 unresolved=data.get('unresolved') if isinstance(data.get('unresolved'), dict) else None)
 
 
+# The optional keys release R29 knows besides R28's, frozen here for the way back (docs/design/GATE-2-OFF.md 4).
+R29_OPTIONAL = ('stop', 'first_home')
+
+
+def r29_load(data):
+    """What R29's Persisted.load makes of a desktop.json."""
+    return dict(r28_load(data), **{key: data.get(key) if isinstance(data.get(key), dict) else None
+                                   for key in R29_OPTIONAL})
+
+
+def r29_save(state):
+    """The desktop.json R29 writes: schema 1, its own keys, and the optional ones it has."""
+    return dict(schema=1, **{key: state[key] for key in R28_KEYS[1:]},
+                **{key: state[key] for key in R29_OPTIONAL if state[key] is not None})
+
+
 class StopRunner(base.FakeRunner):
     """FakeRunner with what a stop needs: systemd's word on a shutdown, and SIGTERM through the watched pidfd."""
 
@@ -94,7 +110,7 @@ class StopRunner(base.FakeRunner):
             self.lid_stops.append(kill_at)
         return running
 
-    def system_stopping(self):
+    def system_stopping(self, timeout=desktop.SYSTEM_STATE_WAIT):
         return self.system
 
     def watch_labwc(self, pid, runtime):
@@ -1010,6 +1026,7 @@ class StopTest(StopBase):
         # A shutdown that had not got its save goes on with the save: the adopted game's hello comes a moment later.
         sup, pid, peer = self.connected()
         self.stop(sup, 'shutdown')
+        self.runner.system = True  # on systemd's word of its own (GATE-2-OFF 5)
         self.advance(5)
         second = self.supervisor()
         second.start()
@@ -1024,6 +1041,16 @@ class StopTest(StopBase):
         self.assertEqual(self.runner.signals, ['SIGTERM'])
         self.end_game(second, pid, 143)
         self.assertEqual((self.record()['save'], self.record()['close'], second.state), ('saved', 'exited', 'STOPPING'))
+        # Without it the shutdown is finished as a plain stop, and the world stays closed (GATE-2-OFF 5, row 17).
+        self.runner.system = None
+        sup, pid, peer = self.connected()
+        self.stop(sup, 'shutdown')
+        self.confirm(sup, peer)
+        second = self.supervisor()
+        second.start()
+        self.assertEqual((second.state, second.stop.kind, second.stop.phase), ('STOPPING', 'stop', 'close'))
+        self.end_game(second, pid, 143)
+        self.assertEqual((second.state, second.reason, self.runner.signals), ('RECOVERY', 'quit', ['SIGTERM']))
 
     def test_the_next_start_closes_a_record_whose_launch_is_gone(self):
         # The machine went down in the middle of the save: `stopped`, never a crash, and `unsaved` is latched.
@@ -1040,6 +1067,7 @@ class StopTest(StopBase):
         self.stop(sup, 'shutdown')
         self.confirm(sup, peer)
         self.runner.processes.pop(pid)
+        self.runner.system = True
         views = len(self.runner.views)
         second = self.supervisor()
         second.start()
@@ -1049,6 +1077,7 @@ class StopTest(StopBase):
         self.assertEqual((stored['stop']['open'], stored['stop']['save'], stored['stop']['close']),
                          (False, 'saved', 'failed'))
         self.assertEqual((len(self.runner.prisms), len(self.runner.views)), (1, views))  # nothing starts or shows
+        self.runner.system = None
         # A plain stop whose game ended while no supervisor ran: this session waits at the quit window.
         sup, pid, peer = self.connected()
         self.stop(sup)
@@ -1057,29 +1086,6 @@ class StopTest(StopBase):
         second = self.supervisor()
         second.start()
         self.assertEqual((second.state, second.reason, len(self.runner.prisms)), ('RECOVERY', 'quit', 1))
-
-    def test_the_admission_block_is_bound_to_the_session(self):
-        sup, pid, peer = self.connected()
-        self.stop(sup, 'shutdown')
-        block = json.loads(pathlib.Path(self.paths.stop_block).read_text())
-        self.assertEqual((block['instance'], block['labwc'], block['kind']), (sup.instance, None, 'shutdown'))
-        # The runtime folder outlived the session: the next session has another labwc, so the block does not hold.
-        self.runner.processes[77] = (1, 770, '')
-        environ = {'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime, 'LABWC_PID': '77'}
-        later = desktop.Supervisor(self.paths, self.lock, self.runner, clock=lambda: self.now[0],
-                                   wall=lambda: self.wall[0], nvidia=False, environ=environ)
-        later.instance = sup.instance
-        self.assertFalse(later.blocked())
-        later.block_admission('logout')
-        block = json.loads(pathlib.Path(self.paths.stop_block).read_text())
-        self.assertEqual((block['labwc'], block['kind']), ([77, 770], 'logout'))
-        again = desktop.Supervisor(self.paths, self.lock, self.runner, clock=lambda: self.now[0],
-                                   wall=lambda: self.wall[0], nvidia=False, environ=environ)
-        again.instance = sup.instance
-        self.assertTrue(again.blocked())  # a replacement supervisor of the same session
-        self.runner.processes[77] = (1, 771, '')  # the same PID, another process
-        again.admission_blocked = False
-        self.assertFalse(again.blocked())
 
     def test_the_new_windows_and_the_new_keys_through_r28s_key_list(self):
         persisted = desktop.Persisted()
@@ -1097,7 +1103,7 @@ class StopTest(StopBase):
         def through_r28():
             stored = self.stored()
             self.assertEqual(stored['schema'], 1)
-            self.assertEqual(set(stored) - set(R28_KEYS), {'stop'})  # the one new key, which R28 never reads
+            self.assertEqual(set(stored) - set(R28_KEYS), {'stop', 'choice'})  # the new keys, which R28 never reads
             mine = desktop.Persisted.load(self.paths.state_file)
             self.assertEqual(r28_load(stored), {key: getattr(mine, key) for key in R28_KEYS[1:]})
             return r28_load(stored)
@@ -1573,6 +1579,1423 @@ class SessionTest(SessionBase):
         self.assertNotIn("'--exit'", source)  # never `labwc --exit`
 
 
+class ClosedTest(SessionBase):
+    """His world stays closed until he starts it or that login ends (docs/design/GATE-2-OFF.md 4 to 7). What a dead
+    supervisor leaves at each point is the crash sweep's (test_aresos_crash_sweep.py); here are the records' form, the
+    order of the writes, the answers' words and the writes that fail."""
+    LABWC = (1, 770, '')
+    FULL = OSError(28, 'No space left on device')
+
+    def session(self, **options):
+        sup, pid, peer = super().session(**options)
+        self.runner.system = False
+        return sup, pid, peer
+
+    def successor(self, labwc=..., watched='watched'):
+        """Another supervisor on the same runtime folder. `labwc`: what process 77 is for it."""
+        if labwc is not ...:
+            self.runner.processes.pop(77, None)
+            if labwc is not None:
+                self.runner.processes[77] = labwc
+        self.runner.labwc = watched
+        sup = self.supervisor()
+        sup.start()
+        return sup
+
+    def closed(self, sup):
+        return {'login': sup.login, 'what': 'closed'}
+
+    def block(self):
+        return json.loads(pathlib.Path(self.paths.stop_block).read_text())
+
+    def runtime(self):
+        return json.loads(pathlib.Path(self.paths.runtime_file).read_text())
+
+    def shows(self, sup):
+        return sup.state, sup.reason
+
+    def written(self, seen=lambda: None):
+        """Every file the supervisor writes from here on, in order: (its name, its content, whether its folder was
+        fsynced too, what `seen()` gave at that moment)."""
+        writes, atomic, durable = [], desktop.write_atomic, desktop.write_durable
+
+        def write(path, data, mode=0o644):
+            writes.append([os.path.basename(path), json.loads(data), False, seen()])
+            atomic(path, data, mode)
+
+        def write_and_sync(path, data, mode=0o644):
+            durable(path, data, mode)
+            writes[-1][2] = True
+
+        self.enterContext(mock.patch.object(desktop, 'write_atomic', write))
+        self.enterContext(mock.patch.object(desktop, 'write_durable', write_and_sync))
+        return writes
+
+    def full_disk(self, *names):
+        """desktop.json (or the files named) cannot be written inside this context."""
+        names, atomic = names or ('desktop.json',), desktop.write_atomic
+
+        def write(path, data, mode=0o644):
+            if os.path.basename(path) in names:
+                raise self.FULL
+            atomic(path, data, mode)
+
+        return mock.patch.object(desktop, 'write_atomic', write)
+
+    def test_a_request_waiting_for_a_report_keeps_its_choice_before_a_replacement(self):
+        for kind in ('stop', 'logout', 'shutdown', 'restart'):
+            with self.subTest(kind=kind):
+                sup, pid, _ = self.session()
+                self.runner.system = True
+                self.runner.processes.pop(pid)
+                self.runner.lock_held = True
+                sup.on_jvm_gone()
+                with mock.patch.object(desktop, 'write_durable', wraps=desktop.write_durable) as durable:
+                    replies = self.stop(sup, kind)
+                self.assertEqual((sup.stop.phase, replies, self.record()), ('prior', [], None))
+                if kind == 'restart':
+                    durable.assert_not_called()
+                    self.assertNotIn('choice', self.stored())
+                else:
+                    durable.assert_called_once()
+                    self.assertEqual(self.stored().get('choice'), self.closed(sup))
+                self.runner.system = False
+                self.write_record(launch=sup.launch.id, status=1, pid=pid, ticks=pid * 7)
+                self.runner.lock_held = False
+                again = self.successor()
+                self.assertEqual(again.reason, 'restarting' if kind == 'restart' else 'quit')
+
+    def test_a_request_waiting_for_the_old_lock_already_keeps_the_world_closed(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        self.runner.lock_held = True
+        replies = self.stop(sup)
+        self.assertEqual((sup.stop.phase, replies, self.record()), ('prior', [], None))
+        self.assertEqual(self.stored().get('choice'), self.closed(sup))
+        self.runner.lock_held = False
+        self.assertEqual(self.successor().reason, 'quit')
+
+    def test_a_stop_joining_a_restart_in_prior_drops_the_start_and_keeps_closed(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        self.runner.lock_held = True
+        restart = self.stop(sup, 'restart')
+        self.assertEqual(sup.stop.phase, 'prior')
+        stop = self.stop(sup)
+        self.assertEqual(self.stored().get('choice'), self.closed(sup))
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+        self.assertEqual((restart[0]['ok'], restart[0]['restart'], stop[0]['ok']), (False, 'dropped', True))
+        self.assertEqual((sup.reason, len(self.runner.prisms)), ('quit', 1))
+
+    def test_a_shutdown_joining_in_prior_finishes_as_a_shutdown(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        self.runner.lock_held = True
+        first = self.stop(sup)
+        self.runner.system = True
+        shutdown = self.stop(sup, 'shutdown')
+        self.assertEqual((sup.stop.phase, sup.stop.kind, self.runner.black_up), ('prior', 'shutdown', True))
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+        self.assertEqual([reply[0]['kind'] for reply in (first, shutdown)], ['shutdown', 'shutdown'])
+        self.assertEqual(self.block()['kind'], 'shutdown')
+
+    def test_door_two_cancels_the_watch_of_an_ended_java_even_when_it_refuses_the_click(self):
+        sup, pid, _ = self.session()
+        with mock.patch.object(self.runner, 'watch_jvm', return_value=False):
+            again = self.successor()
+        self.assertIsNotNone(again.launch.watch_at)
+        self.runner.processes.pop(pid)
+        self.runner.lock_held = True
+        self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual(again.reason, 'killed')
+        with mock.patch.object(self.runner, 'watch_jvm') as watch:
+            self.advance(desktop.JVM_WATCH_AGAIN)
+            again.tick()
+        watch.assert_not_called()
+
+    def test_an_overrun_waiting_only_for_the_wrapper_does_not_show_stuck(self):
+        sup, pid, peer = self.session()
+        replies = self.stop(sup)
+        self.confirm(sup, peer)
+        self.runner.lock_held = True
+        self.end_game(sup, pid, 143)
+        self.assertFalse(sup.live())
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual((replies[0]['close'], sup.reason), ('overrun', 'quit'))
+
+    def test_a_reported_exit_before_the_pidfd_does_not_open_a_new_stop(self):
+        sup, pid, peer = self.session()
+        self.runner.processes.pop(pid)
+        sup.on_jvm_report(pid, 0)
+        replies = self.stop(sup)
+        self.assertEqual((sup.stop.phase, self.record(), peer.sent), ('prior', None, []))
+        sup.tick()
+        self.assertEqual((replies[0]['save'], replies[0]['close'], sup.reason), ('nothing', 'none', 'quit'))
+
+    def test_a_save_never_records_sigterm_while_java_is_unwatched(self):
+        sup, pid, _ = self.session()
+        with mock.patch.object(self.runner, 'watch_jvm', return_value=False):
+            again = self.successor()
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        self.stop(again)
+        self.confirm(again, peer)
+        self.assertEqual((again.stop.phase, self.record()['sigterm'], self.runner.signals), ('close', False, []))
+        self.advance(desktop.JVM_WATCH_AGAIN)
+        again.tick()
+        self.assertEqual((self.record()['sigterm'], self.runner.signals), (True, ['SIGTERM']))
+
+    def test_an_expired_stop_of_a_java_that_is_gone_keeps_the_choice(self):
+        sup, pid, _ = self.session()
+        self.stop(sup)
+        self.runner.processes.pop(pid)
+        self.runner.lock_held = True
+        self.advance(desktop.STOP_BUDGET)
+        again = self.successor()
+        replies = self.stop(again)
+        again.tick()
+        self.assertEqual((replies[0]['close'], self.record()['open'], self.stored().get('choice')),
+                         ('overrun', True, self.closed(again)))
+        self.assertNotIn('keeps running', replies[0]['message'])
+        self.runner.lock_held = False
+        again.on_jvm_report(pid, 1)
+        again.tick()
+        self.assertEqual((self.record()['open'], again.reason), (False, 'unsaved'))
+
+    def test_a_replacement_resumes_an_ended_stop_before_sigterm_for_the_join(self):
+        sup, pid, _ = self.session()
+        self.stop(sup)
+        self.runner.processes.pop(pid)
+        self.runner.lock_held = True
+        again = self.successor()
+        replies = self.stop(again)
+        self.assertTrue(self.record()['open'])
+        self.assertFalse(self.record()['sigterm'])
+        again.on_jvm_report(pid, 1)
+        self.runner.lock_held = False
+        again.tick()
+        self.assertEqual((replies[0]['result'], self.record()['open'], again.reason), ('unsaved', False, 'unsaved'))
+        self.assertEqual(again.status()['failures'], 0)
+
+    def test_a_shutdown_rechecks_systemd_before_closing_after_a_save_refusal(self):
+        for answer, seconds_left, evidence, calls in (
+                (False, 50, None, 1), (None, 50, None, 1), (True, 50, None, 1),
+                (False, desktop.SYSTEM_STATE_WAIT, None, 1),
+                (False, desktop.SYSTEM_STATE_WAIT / 2, None, 0),
+                (False, 50, 'signal', 0), (False, 50, 'labwc', 0)):
+            with self.subTest(answer=answer, seconds_left=seconds_left, evidence=evidence):
+                sup, pid, peer = self.session()
+                self.runner.system = True
+                replies = self.stop(sup, 'shutdown')
+                self.advance(desktop.STOP_BUDGET - seconds_left)
+                self.runner.system = answer
+                if evidence == 'signal':
+                    sup.session_over = 'SIGTERM'
+                elif evidence == 'labwc':
+                    sup.on_labwc_gone()
+                with mock.patch.object(self.runner, 'system_stopping', wraps=self.runner.system_stopping) as system:
+                    sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                    sup.tick()
+                self.assertEqual(system.call_count, calls)
+                if answer is False and calls:
+                    self.assertEqual((replies[0]['kind'], replies[0]['close'], sup.reason),
+                                     ('stop', 'called_off', 'save_failed'))
+                    self.assertEqual(self.runner.signals, [])
+                    self.assertFalse(sup.blocked() or self.runner.black_up or self.runner.lid_up)
+                    self.assertFalse(os.path.exists(self.paths.stop_block))
+                else:
+                    self.assertEqual((replies, self.runner.signals), ([], ['SIGTERM']))
+
+    def test_a_called_off_plain_stop_preserves_an_earlier_shutdown_reminder(self):
+        sup, pid, _ = self.session()
+        sup.block_admission('shutdown')
+        self.runner.system = None
+        again = self.successor()
+        self.assertEqual(again.block_kind, desktop.UNCONFIRMED)
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        replies = self.stop(again)
+        again.on_lifecycle_message(peer, self.refused(1, 'error'))
+        again.tick()
+        self.assertEqual(replies[0]['close'], 'called_off')
+        self.assertEqual(again.block_kind, desktop.UNCONFIRMED)
+        self.assertEqual(self.block()['kind'], 'shutdown')
+
+    def test_door_two_reads_the_exit_record_for_an_unresolved_end(self):
+        sup, pid, _ = self.session()
+        launch = sup.launch.id
+        self.runner.processes.pop(pid)
+        sup.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        sup.tick()
+        self.assertEqual(sup.reason, 'killed')
+        self.write_record(launch=launch, status=1, pid=pid, ticks=pid * 7)
+        self.runner.lock_held = True
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual(sup.status()['failures'], 1)
+
+    def test_logout_deadlines_survive_prisms_grace_and_the_other_session_timers(self):
+        histories = ('hub grace', 'setup grace', 'crash deadline', 'lock wait', 'lost wrapper', 'late exit', 'save')
+        for history, reply_windows in itertools.product(histories, (False, True)):
+            with self.subTest(history=history, reply_windows=reply_windows):
+                world = pathlib.Path(self.paths.worlds, self.lock['world'])
+                if history == 'setup grace':
+                    shutil.rmtree(world, ignore_errors=True)
+                elif not world.exists():
+                    base.make_world(self.paths, self.lock)
+                sup, pid, peer = self.session(game=history in ('crash deadline', 'lock wait', 'late exit', 'save'))
+                if history.endswith('grace'):
+                    sup.on_prism_exit(0)
+                    self.advance(desktop.PRISM_GRACE - 1)
+                elif history == 'crash deadline':
+                    self.end_game(sup, pid, 1)
+                    self.assertIsNotNone(sup.retry_at)
+                elif history == 'lock wait':
+                    self.end_game(sup, pid, 0)
+                    self.runner.lock_held = True
+                    sup.retry()
+                    self.assertIsNotNone(sup.lock_at)
+                elif history == 'lost wrapper':
+                    self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+                    self.runner.lock_held = True
+                    sup = self.successor()
+                    self.advance(desktop.LOST_HANDOFF_WAIT - 1)
+                    self.write_record(launch=sup.launch.id, reason='Java could not start')
+                elif history == 'late exit':
+                    self.runner.processes.pop(pid)
+                    sup.on_jvm_gone()
+                    self.advance(desktop.EXIT_REPORT_WAIT)
+                    sup.tick()
+                    self.assertEqual(sup.reason, 'killed')
+                    self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=1)
+                    self.advance(desktop.UNRESOLVED_CHECK - 1)
+
+                def windows(request):
+                    if reply_windows:
+                        sup.on_helper_status(dict(event='windows', count=0, names=[], request=request))
+                    return True
+
+                sup.on_helper_status(dict(event='windows', count=0, names=[]))
+                self.runner.request_windows = windows
+                self.runner.ack_helper = False
+                started = sup.clock()
+                replies = self.stop(sup, 'logout')
+                if history == 'save':
+                    self.close_game(sup, pid, peer)
+                self.runner.lock_held = False
+                while not replies and sup.clock() < started + desktop.STOP_BUDGET:
+                    self.advance(0.5)
+                    sup.tick()
+                    self.assertGreater(sup.deadline(), 0)
+                self.assertEqual(replies[0]['logout'], 'stayed' if reply_windows else 'apps_unknown')
+                self.assertLessEqual(sup.clock() - started, desktop.STOP_BUDGET)
+                self.assertIsNone(sup.stop)
+
+    def test_handoff_report_cannot_undo_a_save_that_was_refused_or_still_owed(self):
+        for adopted, answered in itertools.product((False, True), repeat=2):
+            with self.subTest(adopted=adopted, answered=answered):
+                sup, pid, peer = self.session()
+                if adopted:
+                    sup = self.successor()
+                    peer = FakePeer(pid)
+                    self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+                self.runner.system = True
+                replies = self.stop(sup, 'shutdown')
+                if answered:
+                    sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                sup.on_jvm_failed(sup.launch.id, desktop.End(143, 'hand-off reply lost', (15,)))
+                self.runner.processes.pop(pid)
+                sup.on_jvm_gone()
+                sup.tick()
+                self.assertFalse(replies[0]['ok'])
+                self.assertEqual(sup.persisted.reason, 'unsaved')
+                if answered:
+                    self.assertEqual(replies[0]['save'], 'error')
+
+    def test_a_java_its_wrapper_ended_in_the_hand_off_had_no_home_open_unless_it_was_seen(self):
+        for seen, expected in ((None, ('confirmed', None)), ('reported', ('confirmed', None)),
+                               ('hello', ('unsaved', 'unsaved')), ('hello, gone', ('unsaved', 'unsaved')),
+                               ('ready', ('unsaved', 'unsaved'))):
+            with self.subTest(seen=seen):
+                sup, _, _ = self.session(game=False)
+                ok, answer = sup.on_jvm_start(self.jvm_request())
+                self.assertTrue(ok)
+                if seen is not None:
+                    pid = 4321
+                    self.runner.processes[pid] = (4320, 4321, '')
+                    self.assertTrue(sup.on_jvm_started(4320, pid, answer['launch'])[0])
+                    if seen.startswith('hello'):
+                        peer = FakePeer(pid)
+                        self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+                        if seen == 'hello, gone':
+                            sup.on_lifecycle_gone(peer)
+                    elif seen == 'ready':
+                        self.ready(sup)
+                self.runner.system = True
+                replies = self.stop(sup, 'shutdown')
+                sup.on_jvm_failed(answer['launch'], desktop.End(143, 'hand-off reply lost', (15,)))
+                if seen is not None:
+                    self.runner.processes.pop(pid)
+                    sup.on_jvm_gone()
+                sup.tick()
+                self.assertEqual((replies[0]['result'], sup.persisted.reason), expected)
+
+    def test_pidfd_requires_a_positive_tick_match_after_open(self):
+        runner = desktop.Runner(self.paths, mock.Mock())
+        with (mock.patch.object(desktop.os, 'pidfd_open', return_value=123) as opened,
+              mock.patch.object(desktop.os, 'close') as closed,
+              mock.patch.object(desktop.signal, 'pidfd_send_signal') as send):
+            def unreadable(pid):
+                opened.assert_called_once_with(pid)
+                raise PermissionError()
+            with mock.patch.object(desktop, 'process_ticks', side_effect=unreadable):
+                self.assertFalse(runner.watch_jvm(456, 789))
+            closed.assert_called_once_with(123)
+            self.assertFalse(runner.signal_jvm())
+            send.assert_not_called()
+            with mock.patch.object(desktop, 'process_ticks', return_value=789):
+                self.assertTrue(runner.watch_jvm(456, 789))
+            self.assertTrue(runner.signal_jvm())
+            send.assert_called_once_with(123, desktop.signal.SIGTERM)
+
+    def test_retry_over_signalled_java_leaves_an_independent_latch(self):
+        sup, pid, peer = self.session()
+        sup.latch('world_damaged', 'invalid saved world')
+        self.stop(sup)
+        self.confirm(sup, peer)
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual(sup.reason, 'stuck')
+        self.assertTrue(sup.retry()[0])
+        self.assertEqual(sup.state, 'STARTING')
+        self.end_game(sup, pid, 143)
+        self.assertEqual((sup.reason, self.stored()['reason']), ('world_damaged', 'world_damaged'))
+
+    def test_a_full_disk_still_shows_why_a_start_failed(self):
+        sup = self.supervisor()
+        with self.full_disk(), mock.patch.object(desktop, 'verify_inputs', return_value=['damaged input']):
+            sup.start()
+            self.assertEqual(self.shows(sup), ('RECOVERY', 'inputs'))
+            self.assertIn('damaged input', sup.view)
+            self.assertIn('could not be recorded', sup.retry()[1])
+            self.assertEqual(sup.reason, 'inputs')
+
+    def test_a_clear_no_restores_the_latch_before_retry_can_refuse_for_pressure(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 137)
+        self.runner.system = None
+        self.stop(sup, 'shutdown')
+        self.assertEqual(sup.state, 'STOPPING')
+        self.runner.system = False
+        self.runner.pressure = None
+        self.assertFalse(sup.retry()[0])
+        self.assertEqual(self.shows(sup), ('RECOVERY', 'killed'))
+        self.assertTrue(sup.home_wanted())
+        self.assertIsNotNone(sup.view)
+
+    def test_prism_rechecks_a_shutdown_block_at_its_own_door(self):
+        sup, pid, peer = self.session()
+        self.runner.system = None
+        self.stop(sup, 'shutdown')
+        self.close_game(sup, pid, peer)
+        self.assertFalse(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.system = False
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_a_shutdown_record_outlasts_a_missing_or_logout_block_and_a_failed_logout(self):
+        for previous in (None, 'logout'):
+            with self.subTest(previous=previous):
+                sup, pid, _ = self.session()
+                self.runner.system = None
+                if previous:
+                    self.stop(sup, previous)
+                with mock.patch.object(sup, 'block_admission'):  # replacement before the block write
+                    self.stop(sup, 'shutdown')
+                first = self.successor()
+                self.assertEqual(first.block_kind, desktop.UNCONFIRMED)
+                self.assertFalse(first.retry()[0])
+                peer = FakePeer(pid)
+                self.assertTrue(first.on_lifecycle_hello(peer, self.hello(first)))
+                first.tick()
+                self.close_game(first, pid, peer)
+                self.assertEqual(first.reason, 'quit')
+                again = self.successor()
+                self.assertIn('cannot tell whether', again.retry()[1])
+                again.on_helper_status(dict(event='windows', count=0, names=[]))
+                self.runner.request_windows = lambda request: False
+                self.assertFalse(self.stop(again, 'logout')[0]['ok'])
+                for current in (again, self.successor()):
+                    self.assertIn('cannot tell whether', current.retry()[1])
+                self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_shutdown_answers_inside_one_budget_including_systemds_silence(self):
+        sup, _, _ = self.session()
+        def silent(timeout=desktop.SYSTEM_STATE_WAIT):
+            self.advance(timeout)
+            return None
+        self.runner.system_stopping = silent
+        started, wall = sup.clock(), sup.wall()
+        replies = []
+        sup.request_stop('shutdown', lambda reply: replies.append((sup.clock() - started, reply)))
+        self.assertEqual(self.record()['started'], wall)
+        self.advance(started + desktop.STOP_BUDGET - sup.clock())
+        sup.tick()
+        self.assertEqual(replies[0][0], desktop.STOP_BUDGET)
+        self.assertEqual(replies[0][1]['close'], 'overrun')
+
+    def test_a_second_guard_question_fits_the_first_callers_remaining_time(self):
+        sup, _, _ = self.session()
+
+        def silent(timeout=desktop.SYSTEM_STATE_WAIT):
+            self.advance(timeout)
+            return None
+
+        self.runner.system_stopping = silent
+        started = sup.clock()
+        answered = []
+        done = lambda reply: answered.append((sup.clock() - started, reply['close']))
+        sup.request_stop('shutdown', done)
+        self.advance(started + desktop.STOP_BUDGET - 0.5 - sup.clock())
+        sup.request_stop('shutdown', done)
+        sup.tick()
+        self.assertEqual(answered, [(desktop.STOP_BUDGET, 'overrun')] * 2)
+
+    def test_joined_callers_get_their_own_exit_status(self):
+        for shutdown in (True, False):
+            with self.subTest(shutdown=shutdown):
+                sup, pid, peer = self.session()
+                self.runner.system = shutdown
+                logout = self.stop(sup, 'logout')
+                restart = self.stop(sup, 'restart')
+                plain = self.stop(sup)
+                if shutdown:
+                    self.stop(sup, 'shutdown')
+                self.close_game(sup, pid, peer)
+                self.advance(desktop.STOP_BUDGET)
+                sup.tick()
+                self.assertEqual([r[0]['ok'] for r in (logout, restart, plain)], [shutdown, False, True])
+
+    def test_restart_after_cancelled_setup_starts_prism_again(self):
+        shutil.rmtree(os.path.join(self.paths.worlds, self.lock['world']))
+        sup, _, _ = self.session(game=False)
+        sup.on_prism_exit(0)
+        self.advance(desktop.PRISM_GRACE)
+        sup.tick()
+        self.stop(sup)
+        self.assertEqual(sup.reason, 'setup_cancelled')
+        reply, = self.stop(sup, 'restart')
+        self.assertEqual((reply['restart'], len(self.runner.prisms), sup.chosen()), ('started', 2, None))
+
+    def test_restart_that_waits_for_the_wrapper_reports_starting(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 0)
+        with mock.patch.object(self.runner, 'jvm_lock_state', side_effect=['free', 'held']):
+            reply, = self.stop(sup, 'restart')
+        self.assertEqual((reply['restart'], reply['ok']), ('starting', True))
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+        self.assertEqual(len(self.runner.prisms), 2)
+
+    def test_failed_last_stop_writes_are_reported_and_replayable(self):
+        for phase in ('ended', 'overrun', 'called_off'):
+            with self.subTest(phase=phase):
+                sup, pid, peer = self.session()
+                replies = self.stop(sup)
+                if phase != 'called_off':
+                    self.confirm(sup, peer)
+                with self.full_disk():
+                    if phase == 'ended':
+                        self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=143)
+                        self.end_game(sup, pid, 143)
+                    elif phase == 'overrun':
+                        self.advance(desktop.STOP_BUDGET)
+                        sup.tick()
+                    else:
+                        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                        sup.tick()
+                self.assertFalse(replies[0]['recorded'])
+                self.assertIn('could not be recorded', replies[0]['message'])
+                self.assertTrue(self.record()['open'])
+                self.assertEqual(self.runtime()['jvm_pid'], pid)
+                again = self.successor()
+                if phase == 'overrun':
+                    self.end_game(again, pid, 143)
+                self.assertFalse(self.record()['open'])
+                self.assertEqual(self.record()['save'], None if phase == 'called_off' else 'saved')
+
+    def test_prism_settles_the_previous_exit_before_admission(self):
+        for status, accept in ((1, True), (137, False), (None, False)):
+            for notified in (False, True):
+                with self.subTest(status=status, notified=notified):
+                    sup, pid, _ = self.session()
+                    old = sup.launch.id
+                    self.runner.processes.pop(pid)
+                    if notified:
+                        sup.on_jvm_gone()
+                    if status is not None:
+                        self.write_record(launch=old, pid=pid, ticks=pid * 7, status=status)
+                    self.runner.lock_held = True
+                    ok, _ = sup.on_jvm_start(self.jvm_request())
+                    self.assertEqual((ok, sup.persisted.accounted), (accept, old))
+                    self.assertEqual(sup.persisted.consecutive, int(status == 1))
+                    if not accept:
+                        self.assertEqual((sup.reason, sup.launch.id), ('killed', old))
+
+    def test_old_pidfd_event_after_prism_admission_belongs_only_to_the_old_launch(self):
+        sup, pid, _ = self.session()
+        self.runner.processes.pop(pid)
+        self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=0)
+        allowed, answer = sup.on_jvm_start(self.jvm_request())
+        self.assertTrue(allowed)
+        loop = mock.Mock(supervisor=sup)
+        old, new = 123, 124
+        loop.runner.jvm_fd = old
+        # The selector delivers the old exit after door 2 replied and before the new wrapper reports Java.
+        desktop.Loop.on_jvm(loop, mock.Mock(fd=old), None)
+        self.assertIsNone(sup.launch.jvm_ended)
+        self.runner.processes[5001] = (5000, 5001 * 7, '')
+        self.assertTrue(sup.on_jvm_started(5000, 5001, answer['launch'])[0])
+        # If the new watch was installed first, the old registration has already been closed.
+        loop.runner.jvm_fd = new
+        loop.forget_fd.reset_mock()
+        desktop.Loop.on_jvm(loop, mock.Mock(fd=old), None)
+        loop.forget_fd.assert_not_called()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        sup.tick()
+        self.assertEqual((sup.launch.jvm_pid, sup.launch.jvm_ended), (5001, None))
+
+    def test_requests_join_a_replacements_saved_close_while_it_waits_for_the_wrapper(self):
+        for kind in ('stop', 'restart', 'logout', 'shutdown'):
+            with self.subTest(kind=kind):
+                sup, pid, peer = self.session()
+                self.stop(sup)
+                self.confirm(sup, peer)
+                saved = self.record()
+                self.runner.processes.pop(pid)
+                self.runner.lock_held = True
+                again = self.successor()
+                self.runner.system = kind == 'shutdown'
+                replies = self.stop(again, kind)
+                for key in ('launch', 'sigterm', 'save', 'why'):
+                    self.assertEqual(self.record()[key], saved[key])
+                again.on_jvm_report(pid, 143)
+                self.runner.lock_held = False
+                again.tick()
+                reply, = replies
+                self.assertEqual((reply['ok'], reply['save'], reply['close']),
+                                 (kind in ('stop', 'shutdown'), 'saved', 'exited'))
+                self.assertFalse(again.persisted.latched)
+                self.assertEqual((len(self.runner.signals), len(self.runner.prisms)), (1, 1))
+
+    def test_empty_request_after_a_crash_uses_the_remaining_budget_and_its_own_choice(self):
+        for kind in ('stop', 'restart', 'logout', 'shutdown'):
+            with self.subTest(kind=kind):
+                sup, pid, _ = self.session()
+                self.runner.system = kind == 'shutdown'
+                self.runner.processes.pop(pid)
+                self.runner.lock_held = True
+                sup.on_jvm_gone()
+                began = sup.clock()
+                replies = self.stop(sup, kind)
+                self.assertIsNone(self.record())
+                sup.on_jvm_report(pid, 1)
+                sup.tick()
+                self.assertEqual((replies, sup.persisted.consecutive), ([], 1))
+                self.advance(desktop.BACKOFF + 1)
+                sup.tick()
+                self.assertEqual((replies, len(self.runner.prisms)), ([], 1))
+                self.runner.lock_held = False
+                self.advance(desktop.STOP_LOCK_CHECK)
+                sup.tick()
+                if kind == 'logout':
+                    self.advance(began + desktop.STOP_BUDGET - sup.clock())
+                    sup.tick()
+                reply, = replies
+                self.assertEqual((reply['save'], reply['close']), ('nothing', 'none'))
+                self.assertEqual(len(self.runner.prisms), 2 if kind == 'restart' else 1)
+                self.assertEqual(sup.chosen(), None if kind == 'restart' else 'closed')
+                self.assertTrue(reply['seconds'] <= desktop.STOP_BUDGET)
+
+    def test_late_failed_handoff_after_called_off_stop_keeps_the_owners_close(self):
+        sup, _, _ = self.session(game=False)
+        _, reply = sup.on_jvm_start(self.jvm_request())
+        self.stop(sup)
+        pid = 4001
+        self.runner.processes[pid] = (4000, pid * 7, '')
+        self.assertTrue(sup.on_jvm_started(4000, pid, reply['launch'])[0])
+        again = self.successor()
+        self.assertEqual(self.record()['close'], 'called_off')
+        self.runner.processes.pop(pid)
+        self.runner.lock_held = True
+        again.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        again.tick()
+        replies = self.stop(again)
+        self.assertEqual(self.record()['launch'], reply['launch'])
+        again.on_jvm_failed(reply['launch'], desktop.End(143, 'hand-off reply lost', (15,)))
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        again.tick()
+        self.assertEqual((replies[0]['ok'], again.reason, len(self.runner.prisms)), (True, 'quit', 1))
+
+    def test_prism_click_consumes_the_old_window_before_the_new_game_ends(self):
+        for setup, status in itertools.product((False, True), (0, 1)):
+            with self.subTest(setup=setup, status=status):
+                if setup:
+                    shutil.rmtree(os.path.join(self.paths.worlds, self.lock['world']), ignore_errors=True)
+                sup, _, _ = self.session(game=False)
+                sup.on_prism_exit(0)
+                self.advance(desktop.PRISM_GRACE)
+                sup.tick()
+                self.assertEqual(sup.reason, 'setup_cancelled' if setup else 'auth')
+                pid, _ = self.run_game(sup)
+                self.assertIsNone(self.stored()['disposition'])
+                if setup:
+                    base.make_world(self.paths, self.lock)
+                self.ready(sup)
+                self.end_game(sup, pid, status)
+                self.assertEqual(self.successor().reason, 'quit' if status == 0 else 'restarting')
+
+    def test_called_off_unseen_stop_after_quit_keeps_quit_on_replacement(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 0)
+        self.runner.lock_held = True
+        replies = self.stop(sup)
+        self.assertEqual(replies, [])
+        self.advance(desktop.LOST_HANDOFF_WAIT)
+        sup.tick()
+        self.assertEqual(replies[0]['close'], 'called_off')
+        self.runner.lock_held = False
+        self.assertEqual((self.successor().reason, len(self.runner.prisms)), ('quit', 1))
+
+    def test_third_failed_start_during_a_stop_latches_across_replacement(self):
+        sup, pid, _ = self.session()
+        for failure in (1, 2):
+            self.end_game(sup, pid, 1)
+            self.advance(sup.retry_at - sup.clock())
+            sup.tick()
+            if failure == 1:
+                pid, _ = self.run_game(sup)
+        allowed, answer = sup.on_jvm_start(self.jvm_request())
+        self.assertTrue(allowed)
+        # No possible unsaved world on this last hand-off. Its crash count alone must hold the next launch.
+        shutil.rmtree(os.path.join(self.paths.worlds, self.lock['world']))
+        self.stop(sup)
+        sup.on_jvm_failed(answer['launch'], desktop.End(143, 'hand-off failed', (15,)))
+        sup.tick()
+        self.assertEqual((sup.reason, self.stored()['consecutive']), ('crashes', 3))
+        self.assertEqual((self.successor().reason, len(self.runner.prisms)), ('crashes', 3))
+
+    def test_a_replacement_caps_the_backoff_when_the_wall_clock_moves_back(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        self.wall[0] -= 3600
+        again = self.successor()
+        self.assertEqual(again.retry_at, again.clock() + desktop.MAX_BACKOFF)
+        self.advance(desktop.MAX_BACKOFF)
+        again.tick()
+        self.assertEqual(len(self.runner.prisms), 2)
+
+    def test_lifting_a_shutdown_block_with_no_choice_starts_only_once(self):
+        self.session(game=False)
+        self.runner.system = True
+        sup = self.successor()
+        self.assertEqual((sup.state, sup.chosen()), ('STOPPING', None))
+        self.runner.system = False
+        count = len(self.runner.prisms)
+        self.assertTrue(sup.retry()[0])
+        self.assertEqual(len(self.runner.prisms), count + 1)
+
+    def test_refused_prism_click_still_settles_a_disproved_shutdown(self):
+        self.session(game=False)
+        self.runner.system = True
+        sup = self.successor()
+        self.assertEqual((sup.state, sup.chosen()), ('STOPPING', None))
+        self.runner.system = False
+        self.runner.lock_held = True
+        self.assertFalse(sup.on_jvm_start(self.jvm_request(instance='another'))[0])
+        self.assertEqual(self.shows(sup), ('RECOVERY', 'locked'))
+        self.assertTrue(sup.home_wanted())
+
+    def test_restart_keeps_the_exit_identity_when_the_final_write_fails(self):
+        sup, pid, peer = self.session()
+        replies = self.stop(sup, 'restart')
+        self.confirm(sup, peer)
+        self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=143)
+        with self.full_disk():
+            self.end_game(sup, pid, 143)
+        self.assertFalse(replies[0]['recorded'])
+        self.assertEqual((self.record()['open'], self.runtime()['jvm_pid']), (True, pid))
+        self.assertEqual((self.successor().reason, self.record()['save'], self.record()['open']),
+                         ('quit', 'saved', False))
+
+    # -- the records
+
+    def test_every_record_of_one_login_names_it(self):
+        sup, _, _ = self.session(game=False)
+        self.assertEqual(sup.login, {'instance': sup.instance, 'labwc': None})  # a labwc nobody could look at
+        self.runner.processes[77] = self.LABWC
+        sup = self.successor()
+        login = {'instance': sup.instance, 'labwc': [77, 770]}
+        self.assertEqual(sup.login, login)
+        pid, _ = self.run_game(sup)
+        self.assertEqual(self.runtime()['login'], login)
+        # An open stop and its block, and his choice.
+        sup.on_helper_status({'event': 'windows', 'count': 0, 'names': []})
+        replies = self.stop(sup, 'logout')
+        stored = self.stored()
+        self.assertEqual((stored['stop']['login'], stored['choice']), (login, self.closed(sup)))
+        block = self.block()
+        self.assertEqual((block.pop('since'), block), (self.wall[0], dict(login, kind='logout')))
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual(replies[0]['result'], 'called_off')
+        # It keeps its name when that labwc has ended, also for an adopted game.
+        self.runner.processes.pop(77)
+        sup.on_labwc_gone()
+        self.assertEqual(sup.login, login)
+        self.runner.processes[77] = self.LABWC
+        sup = self.successor()
+        self.assertEqual((sup.launch.adopted, sup.launch.login), (True, login))
+        # A restart after a crash, an end nobody explained, and a window.
+        self.end_game(sup, pid, 1)
+        self.assertEqual((self.stored()['disposition']['login'], self.shows(sup)), (login, ('STARTING', 'restarting')))
+        self.advance(desktop.BACKOFF)
+        sup.tick()
+        self.assertEqual((self.stored()['disposition'], self.runtime()['login']), (None, login))
+        sup.on_prism_exit(7)
+        self.assertEqual((self.stored()['disposition']['login'], self.shows(sup)),
+                         (login, ('RECOVERY', 'prism_failed')))
+        self.assertTrue(sup.retry()[0])
+        pid, _ = self.run_game(sup)
+        self.runner.processes.pop(pid)
+        sup.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        sup.tick()
+        self.assertEqual(self.stored()['unresolved']['login'], login)
+
+    def test_a_login_is_compared_whole(self):
+        other, unseen = (1, 771, ''), None
+        for before, after, same in ((self.LABWC, self.LABWC, True), (self.LABWC, other, False),
+                                    (self.LABWC, unseen, False), (unseen, self.LABWC, False),
+                                    (unseen, unseen, True)):  # known limit 9
+            with self.subTest(before=before, after=after):
+                # His quit, a window that waits for him, and the restart after a crash.
+                for status, kept in ((0, ('RECOVERY', 'quit')), (1, ('STARTING', 'restarting')),
+                                     (None, ('AUTH_REQUIRED', 'auth'))):
+                    self.session(game=False)
+                    sup = self.successor(before)
+                    if status is None:
+                        sup.prism_gave_up()
+                    else:
+                        pid, _ = self.run_game(sup)
+                        self.end_game(sup, pid, status)
+                    self.assertEqual(self.shows(sup), kept)
+                    prisms = len(self.runner.prisms)
+                    again = self.successor(after)
+                    self.assertEqual(self.shows(again), kept if same else ('STARTING', None))
+                    self.assertEqual(len(self.runner.prisms), prisms + (not same))
+                    # The crash is counted once, whoever it belonged to.
+                    self.assertEqual(self.stored()['consecutive'], 1 if status == 1 else 0)
+                # A block: one that has another name is never read, whatever systemd says or does not say.
+                self.session(game=False)
+                sup = self.successor(before)
+                self.runner.system = None
+                self.stop(sup, 'shutdown')
+                again = self.successor(after)
+                self.assertEqual((again.block_kind, self.shows(again)),
+                                 (desktop.UNCONFIRMED, ('RECOVERY', 'quit')) if same else (None, ('STARTING', None)))
+
+    def test_a_record_without_a_login_or_with_an_unknown_choice_is_no_word_of_his(self):
+        def left(**changes):
+            sup, _, _ = self.session(game=False)
+            sup.save()
+            stored = dict(self.stored(), **{key: value(sup) for key, value in changes.items()})
+            pathlib.Path(self.paths.state_file).write_text(json.dumps(stored))
+            return self.successor()
+
+        self.assertEqual(self.shows(left(choice=self.closed)), ('RECOVERY', 'quit'))
+        for choice in (lambda sup: dict(self.closed(sup), what='waits'),  # a later version's
+                       lambda sup: dict(self.closed(sup), what=['closed']), lambda sup: {'what': 'closed'},
+                       lambda sup: {'login': sup.login}, lambda sup: dict(self.closed(sup), login=sup.instance),
+                       lambda sup: [self.closed(sup)], lambda sup: 'closed'):
+            self.assertEqual(self.shows(left(choice=choice)), ('STARTING', None))
+        window = dict(launch='a', state='RECOVERY', reason='prism_failed', detail='', retry_after=None)
+        self.assertEqual(self.shows(left(disposition=lambda sup: dict(window, login=sup.login))),
+                         ('RECOVERY', 'prism_failed'))
+        # R29's, with the instance alone: never given the reader's name.
+        self.assertEqual(self.shows(left(disposition=lambda sup: dict(window, instance=sup.instance))),
+                         ('STARTING', None))
+        self.assertEqual(self.shows(left(disposition=lambda sup: dict(
+            window, instance=sup.instance, state='STARTING', reason='restarting', retry_after=self.wall[0] + 5))),
+            ('STARTING', None))
+        # A launch without one is accounted for, and decides nothing here.
+        for status, counted in ((0, 0), (1, 1)):
+            sup, pid, _ = self.session()
+            runtime = self.runtime()
+            del runtime['login']
+            pathlib.Path(self.paths.runtime_file).write_text(json.dumps(runtime))
+            self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=status, sent=[])
+            self.runner.processes.pop(pid)
+            again = self.successor()
+            stored = self.stored()
+            self.assertEqual((self.shows(again), stored['accounted'], stored['consecutive'], stored.get('choice')),
+                             (('STARTING', None), sup.launch.id, counted, None))
+
+    def test_release_29_reads_these_files_and_they_come_back(self):
+        def through_r29():
+            stored = self.stored()
+            self.assertEqual(stored['schema'], 1)
+            self.assertLessEqual(set(stored), {*R28_KEYS, *R29_OPTIONAL, 'choice'})
+            state = r29_load(stored)
+            mine = desktop.Persisted.load(self.paths.state_file)
+            self.assertEqual(state, {key: getattr(mine, key) for key in (*R28_KEYS[1:], *R29_OPTIONAL)})
+            pathlib.Path(self.paths.state_file).write_text(json.dumps(r29_save(state)))
+            return state
+
+        # R29 reads past his choice and drops it when it saves. Back here that login's quit is gone, nothing else.
+        sup, pid, peer = self.session()
+        self.end_game(sup, pid, 0)
+        state = through_r29()
+        self.assertEqual((state['latched'], state['disposition'], state['accounted']), (False, None, sup.launch.id))
+        self.assertEqual(self.shows(self.successor()), ('STARTING', None))
+        # A window and a deadline carry the instance R29 asks for, and come back with their login.
+        for status, kept in ((7, ('RECOVERY', 'prism_failed')), (None, ('STARTING', 'restarting'))):
+            sup, pid, peer = self.session(game=status is None)
+            if status is None:
+                self.end_game(sup, pid, 1)
+            else:
+                sup.on_prism_exit(status)
+            state = through_r29()
+            self.assertEqual((state['disposition']['instance'], state['disposition']['state']), (sup.instance, kept[0]))
+            self.assertEqual(self.shows(self.successor()), kept)
+        # An open stop with its save: R29 finds the launch, the instance and the save it knows, and here it closes
+        # as confirmed. His world is not held closed any more, because R29 dropped his choice.
+        sup, pid, peer = self.session()
+        self.stop(sup)
+        self.confirm(sup, peer)
+        state = through_r29()
+        self.assertEqual({key: state['stop'][key] for key in ('open', 'launch', 'instance', 'kind', 'save', 'sigterm')},
+                         dict(open=True, launch=sup.launch.id, instance=sup.instance, kind='stop', save='saved',
+                              sigterm=True))
+        self.runner.processes.pop(pid)
+        again = self.successor()
+        self.assertEqual((self.record()['open'], self.record()['save'], self.stored()['latched'], self.shows(again)),
+                         (False, 'saved', False, ('STARTING', None)))
+        # A latch is the same latch on both sides.
+        sup, pid, peer = self.session()
+        self.end_game(sup, pid, 137)
+        self.assertEqual((through_r29()['reason'], self.shows(self.successor())), ('killed', ('RECOVERY', 'killed')))
+
+    # -- the order of the writes
+
+    def test_a_stop_and_his_choice_are_one_durable_write_before_anything_else(self):
+        for kind in ('stop', 'restart', 'logout', 'shutdown'):
+            with self.subTest(kind):
+                sup, pid, peer = self.session()
+                self.runner.system = None
+                writes = self.written(lambda: (len(peer.sent), list(self.runner.signals)))
+                self.stop(sup, kind)
+                name, state, durable, seen = writes[0]
+                self.assertEqual((name, durable, seen), ('desktop.json', True, (0, [])))
+                self.assertEqual((state['stop']['open'], state['stop']['login'], state['choice']),
+                                 (True, sup.login, self.closed(sup)))
+                self.assertEqual([entry[0] for entry in writes[1:]],
+                                 ['desktop-stopping.json'] if kind in ('logout', 'shutdown') else [])
+                if kind == 'shutdown':
+                    continue
+                # Called off: the record closes and the choice goes, in one write as well.
+                del writes[:]
+                sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                sup.tick()
+                (name, state, durable, _), = writes
+                self.assertEqual((name, durable, state['stop']['close'], 'choice' in state),
+                                 ('desktop.json', True, 'called_off', False))
+
+    def test_with_nothing_running_his_choice_is_durable_before_the_block_and_the_answer(self):
+        for kind in ('stop', 'logout', 'shutdown'):
+            with self.subTest(kind):
+                sup, pid, _ = self.session()
+                self.runner.system = None
+                self.end_game(sup, pid, 1)
+                self.assertIsNotNone(sup.retry_at)
+                replies = []
+                writes = self.written(lambda: len(replies))
+                sup.request_stop(kind, replies.append)
+                name, state, durable, answered = writes[0]
+                self.assertEqual((name, durable, answered, state['choice'], 'stop' in state),
+                                 ('desktop.json', True, 0, self.closed(sup), False))
+                self.assertEqual([entry[0] for entry in writes[1:]],
+                                 ['desktop-stopping.json'] if kind != 'stop' else [])
+                # The restart that was due is off, also for a replacement.
+                self.assertIsNone(sup.retry_at)
+                if kind == 'stop':
+                    self.assertEqual((len(replies), self.shows(sup)), (1, ('RECOVERY', 'quit')))
+                    self.assertEqual(self.shows(self.successor()), ('RECOVERY', 'quit'))
+
+    def test_a_late_word_on_an_older_launch_changes_nothing_he_asked_for_since(self):
+        for mode in ('hub', 'setup'):
+            for status, counted in ((0, 0), (1, 1)):
+                with self.subTest(mode=mode, status=status):
+                    sup, pid, _ = self.session()
+                    sup.launch.mode = mode
+                    self.runner.processes.pop(pid)
+                    sup.on_jvm_gone()
+                    self.advance(desktop.EXIT_REPORT_WAIT)
+                    sup.tick()
+                    self.assertEqual(self.shows(sup), ('RECOVERY', 'killed'))
+                    self.stop(sup)
+                    self.assertEqual(self.shows(sup), ('RECOVERY', 'killed'))  # a stop never clears a latch
+                    self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=status, sent=[])
+                    self.advance(desktop.UNRESOLVED_CHECK)
+                    sup.tick()
+                    stored = self.stored()
+                    self.assertEqual((self.shows(sup), stored['latched'], stored['disposition'], stored['consecutive']),
+                                     (('RECOVERY', 'quit'), False, None, counted))
+                    self.assertEqual((stored['choice'], len(self.runner.prisms)), (self.closed(sup), 1))
+
+    def test_a_window_that_waits_for_him_outlasts_a_stop_with_nothing_running(self):
+        sup, _, _ = self.session(game=False)
+        sup.prism_gave_up()
+        self.assertEqual(self.stop(sup)[0]['message'], 'Nothing to stop: Minecraft is not running.')
+        self.assertEqual((self.shows(sup), self.stored()['choice']), (('AUTH_REQUIRED', 'auth'), self.closed(sup)))
+        self.assertEqual(self.shows(self.successor()), ('AUTH_REQUIRED', 'auth'))
+
+    def test_a_start_he_asks_for_ends_his_choice_before_anything_is_launched(self):
+        def quit_session():
+            sup, pid, _ = self.session()
+            self.end_game(sup, pid, 0)
+            self.assertEqual((self.shows(sup), self.stored()['choice']), (('RECOVERY', 'quit'), self.closed(sup)))
+            return sup
+
+        for ask in ('retry', 'restart'):
+            sup = quit_session()
+            writes = self.written(lambda: len(self.runner.prisms))
+            self.assertTrue(sup.retry()[0] if ask == 'retry' else self.stop(sup, ask)[0]['ok'])
+            name, state, _, prisms = writes[0]
+            self.assertEqual((name, 'choice' in state, state['disposition'], prisms, len(self.runner.prisms)),
+                             ('desktop.json', False, None, 1, 2))
+        # His click in Prism: the launch is on the disk as accepted first, then his choice goes (section 7).
+        sup = quit_session()
+        writes = self.written()
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual([entry[0] for entry in writes[:2]], ['desktop-runtime.json', 'desktop.json'])
+        self.assertTrue(writes[0][1]['accepted'])
+        self.assertNotIn('choice', writes[1][1])
+
+    # -- the answers
+
+    def test_a_dropped_restart_is_what_every_caller_hears(self):
+        for kind in ('stop', 'logout', 'shutdown'):
+            with self.subTest(kind):
+                sup, pid, peer = self.session()
+                self.runner.system = None
+                first = self.stop(sup, 'restart')
+                second = self.stop(sup, kind)
+                self.assertEqual((sup.stop.kind, self.record()['kind'], self.stored()['choice']),
+                                 ('shutdown' if kind == 'shutdown' else 'stop',) * 2 + (self.closed(sup),))
+                self.close_game(sup, pid, peer)
+                done = 'Stopped: the home was saved first; Minecraft closed. Minecraft is not started again.'
+                self.assertEqual((first[0]['ok'], first[0]['restart'], first[0]['message']), (False, 'dropped', done))
+                self.assertEqual((second[0]['ok'], second[0]['restart'], second[0]['message']),
+                                 (kind != 'logout', 'dropped', done + (' Not logged out.' if kind == 'logout' else '')))
+                self.assertEqual((len(self.runner.prisms), self.runner.labwc_signals), (1, 0))
+                self.assertEqual(self.shows(sup), ('STOPPING', 'session') if kind == 'shutdown' else
+                                 ('RECOVERY', 'quit'))
+        # A restart that joins a stop adds no start, and is told so.
+        sup, pid, peer = self.session()
+        first, second = self.stop(sup), self.stop(sup, 'restart')
+        self.close_game(sup, pid, peer)
+        self.assertEqual((first[0]['ok'], first[0]['message'], second[0]['ok'], second[0]['message']),
+                         (True, 'Stopped: the home was saved first; Minecraft closed.', False,
+                          'Stopped: the home was saved first; Minecraft closed. Minecraft is not started again.'))
+
+    def test_a_logout_that_joins_a_stop_hears_whether_it_happened(self):
+        sup, pid, peer = self.session()
+        first, second = self.stop(sup), self.stop(sup, 'logout')
+        self.close_game(sup, pid, peer)
+        self.assertEqual((first[0]['ok'], second[0]['ok'], self.runner.labwc_signals), (True, False, 0))
+        self.assertTrue(second[0]['message'].endswith('Minecraft closed. Not logged out.'))
+        # A shutdown that joins the logout ends the session he asked to leave; systemd's clear no means it stays.
+        for system, ok in ((None, True), (False, False)):
+            sup, pid, peer = self.session()
+            self.runner.system = None
+            first, second = self.stop(sup, 'logout'), self.stop(sup, 'shutdown')
+            self.assertEqual((sup.stop.kind, self.block()['kind']), ('shutdown', 'shutdown'))
+            self.confirm(sup, peer)
+            self.runner.system = system
+            self.end_game(sup, pid, 143)
+            self.assertEqual((first[0]['ok'], first[0]['logout'], sup.blocked()),
+                             (ok, 'ending' if ok else 'stayed', ok))
+            self.assertEqual(self.shows(sup), ('STOPPING', 'session') if ok else ('RECOVERY', 'quit'))
+
+    def test_a_request_after_the_overrun_is_answered_at_once_and_keeps_the_close(self):
+        for began in ('stop', 'restart'):
+            for kind, sent in (('stop', 2), ('logout', 1), ('restart', 1), ('shutdown', 2)):
+                with self.subTest(began=began, then=kind):
+                    sup, pid, peer = self.session()
+                    self.runner.system = None
+                    self.stop(sup, began)
+                    self.confirm(sup, peer)
+                    self.advance(desktop.STOP_BUDGET)
+                    sup.tick()
+                    self.assertEqual(self.shows(sup), ('RECOVERY', 'stuck'))
+                    (reply,) = self.stop(sup, kind)  # no second wait of 60 s
+                    self.assertEqual((reply['ok'], reply['save'], reply['close'], sup.stop),
+                                     (False, 'saved', 'overrun', None))
+                    self.assertEqual('Minecraft is not started again.' in reply['message'],
+                                     'restart' in (began, kind))
+                    self.assertEqual('Not logged out.' in reply['message'], kind == 'logout')
+                    self.assertEqual((len(peer.sent), self.runner.signals), (1, ['SIGTERM'] * sent))
+                    record = self.record()
+                    self.assertEqual((record['open'], record['save'], record['sigterm'], record['close']),
+                                     (True, 'saved', True, 'overrun'))
+                    self.assertEqual((self.stored()['choice'], sup.blocked()), (self.closed(sup), kind == 'shutdown'))
+                    self.assertEqual(self.shows(sup), ('STOPPING', 'overrun') if kind == 'shutdown' else
+                                     ('RECOVERY', 'stuck'))
+                    self.end_game(sup, pid, 143)
+                    self.assertEqual((self.record()['open'], self.stored()['latched'], self.stored()['consecutive'],
+                                      len(self.runner.prisms)), (False, False, 0, 1))
+                    self.assertEqual(self.shows(sup), ('STOPPING', 'session') if kind == 'shutdown' else
+                                     ('RECOVERY', 'quit'))
+
+    def test_a_stop_of_an_earlier_login_gets_this_logins_choice_only_when_he_asks_here(self):
+        for asks in (False, True):
+            self.session(game=False)
+            sup = self.successor(self.LABWC)
+            pid, _ = self.run_game(sup)
+            peer = FakePeer(pid)
+            self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+            self.ready(sup)
+            self.stop(sup)
+            self.confirm(sup, peer)
+            again = self.successor((1, 771, ''))
+            self.assertEqual((self.shows(again), again.chosen()), (('STOPPING', 'stop'), None))
+            if asks:
+                self.stop(again)
+                self.assertEqual((self.stored()['choice'], self.record()['login']), (self.closed(again), sup.login))
+            self.end_game(again, pid, 143)
+            self.assertEqual(self.shows(again), ('RECOVERY', 'quit') if asks else ('STARTING', None))
+
+    def test_a_shutdown_nobody_can_confirm_leaves_the_home_usable_and_the_world_closed(self):
+        unsure = ('AresOS cannot tell whether the laptop is shutting down (the system did not answer), so Minecraft is '
+                  'not started. Type retry to ask again.')
+        for word, answer, shows in (
+                (False, (True, 'State: STARTING'), ('STARTING', None)),
+                (True, (False, 'AresOS is shutting down or logging out, so nothing is started any more.'),
+                 ('STOPPING', 'session')),
+                (None, (False, unsure), ('RECOVERY', 'quit'))):
+            with self.subTest(word=word):
+                sup, pid, peer = self.session()
+                self.runner.system = None
+                self.stop(sup, 'shutdown')
+                self.close_game(sup, pid, peer)
+                self.assertEqual(self.shows(sup), ('STOPPING', 'session'))  # it ran the shutdown: it keeps its word
+                again = self.successor()
+                self.assertEqual((self.shows(again), again.blocked(), again.home_wanted()),
+                                 (('RECOVERY', 'quit'), False, True))
+                self.assertEqual(again.on_jvm_start(self.jvm_request()), (False, {'message': unsure}))
+                (reply,) = self.stop(again, 'restart')
+                self.assertEqual((reply['ok'], reply['restart']), (False, 'refused'))
+                self.assertTrue(reply['message'].endswith(f'Minecraft is not started again. {unsure}'))
+                self.runner.system = word
+                prisms = len(self.runner.prisms)
+                self.assertEqual(again.retry(), answer)
+                self.assertEqual((self.shows(again), os.path.exists(self.paths.stop_block)), (shows, word is not False))
+                self.assertEqual(len(self.runner.prisms) - prisms, 1 if word is False else 0)
+
+    def test_the_supervisor_that_ran_the_shutdown_goes_on_only_on_systemds_clear_no(self):
+        sup, pid, peer = self.session()
+        self.runner.system = None
+        self.stop(sup, 'shutdown')
+        self.close_game(sup, pid, peer)
+        self.assertEqual((sup.retry()[0], self.shows(sup)), (False, ('STOPPING', 'session')))
+        self.assertEqual((self.runner.black_up, self.runner.lid_up), (True, True))
+        self.runner.system = False
+        self.assertEqual((sup.retry()[0], self.shows(sup), os.path.exists(self.paths.stop_block)),
+                         (True, ('STARTING', None), False))
+        self.assertEqual((self.runner.black_up, self.runner.lid_up), (False, False))  # what the stop held (3.4)
+
+    def test_an_unconfirmed_shutdown_whose_save_fails_leaves_an_ordinary_game(self):
+        sup, pid, peer = self.session()
+        self.runner.system = None
+        self.stop(sup, 'shutdown')
+        again = self.successor()
+        self.assertEqual((again.stop.kind, again.stop.phase, again.blocked()), ('stop', 'save', False))
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        self.advance(desktop.STOP_ASK_AGAIN)
+        again.tick()
+        again.on_lifecycle_message(peer, self.refused(1, 'error'))
+        again.tick()
+        self.assertEqual((self.shows(again), self.runner.signals, 'choice' in self.stored()),
+                         (('RECOVERY', 'save_failed'), [], False))
+        self.assertFalse(os.path.exists(self.paths.stop_block))
+        self.end_game(again, pid, 1)  # a crash is a crash again
+        self.assertEqual(self.shows(again), ('STARTING', 'restarting'))
+
+    def test_retry_over_a_stuck_game_clears_the_window_and_nothing_else(self):
+        sup, pid, peer = self.session()
+        self.runner.system = None
+        self.stop(sup, 'shutdown')
+        self.confirm(sup, peer)
+        again = self.successor()  # finishes it as a plain stop
+        self.advance(desktop.STOP_BUDGET)
+        again.tick()
+        self.assertEqual(self.shows(again), ('RECOVERY', 'stuck'))
+        before = self.stored()
+        self.assertEqual(again.retry(), (True, 'Minecraft is still running; the recovery state is cleared.'))
+        self.assertEqual((again.state, self.stored()), ('STARTING', before))
+        self.assertEqual((before['stop']['open'], before['choice']), (True, self.closed(again)))
+        self.end_game(again, pid, 143)
+        self.assertEqual((self.shows(again), len(self.runner.prisms)), (('RECOVERY', 'quit'), 1))
+
+    def test_retry_waits_for_an_end_that_is_still_being_accounted_for(self):
+        moment = (False, 'Minecraft is starting or has just ended. Type retry again in a moment.')
+        sup, pid, _ = self.session()
+        self.runner.processes.pop(pid)
+        sup.on_jvm_gone()
+        self.assertEqual((sup.retry(), len(self.runner.prisms)), (moment, 1))
+        self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=1, sent=[])
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        sup.tick()
+        self.assertEqual((self.shows(sup), self.stored()['consecutive']), (('STARTING', 'restarting'), 1))
+        sup, _, _ = self.session(game=False)
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])  # in the hand-off
+        self.assertEqual((sup.retry(), len(self.runner.prisms)), (moment, 1))
+
+    def test_what_prism_does_after_he_closed_the_world_opens_no_window(self):
+        for code in (7, 1, -9):
+            for waiting in (True, False):  # a Prism that is only a wait is ended; one he sees (setup) is his to close
+                sup, _, _ = self.session(game=False)
+                sup.launch.waiting = waiting
+                self.stop(sup)
+                self.assertEqual(len(self.runner.prisms_ended), waiting)
+                sup.on_prism_exit(code)
+                self.advance(desktop.PRISM_GRACE)
+                sup.tick()
+                self.assertEqual((self.shows(sup), self.stored()['latched']), (('RECOVERY', 'quit'), False), code)
+
+    # -- a write that fails
+
+    def test_a_choice_that_cannot_be_written_still_holds_and_is_said(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        with self.full_disk():
+            (reply,) = self.stop(sup)
+            self.assertEqual((reply['ok'], reply['recorded'], reply['message']),
+                             (False, False, 'Nothing to stop: Minecraft is not running. That it stays closed could not '
+                                            'be recorded on the disk.'))
+            self.advance(3600)
+            sup.tick()
+            self.assertEqual((self.shows(sup), len(self.runner.prisms)), (('RECOVERY', 'quit'), 1))
+            # A logout goes on as well.
+            replies = self.stop(sup, 'logout')
+            self.assertEqual((replies, self.runner.labwc_signals, self.block()['kind']), ([], 1, 'logout'))
+        # The disk knows only the restart that was due. After a shutdown nobody can confirm no timer starts it.
+        sup, pid, _ = self.session()
+        self.runner.system = None
+        self.end_game(sup, pid, 1)
+        with self.full_disk():
+            self.stop(sup, 'shutdown')
+        again = self.successor()
+        self.assertEqual((self.shows(again), again.retry_at, 'choice' in self.stored()),
+                         (('RECOVERY', 'quit'), None, False))
+
+    def test_a_stop_that_cannot_be_recorded_leaves_the_record_and_the_choice_before_it(self):
+        sup, pid, peer = self.session()
+        self.stop(sup)
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        before = self.stored()
+        with self.full_disk():
+            for kind in ('stop', 'restart', 'logout'):
+                (reply,) = self.stop(sup, kind)
+                self.assertEqual((reply['result'], reply['recorded']), ('called_off', False))
+                self.assertTrue(reply['message'].endswith('The stop could not be recorded on the disk.'))
+        self.assertEqual((sup.persisted.stop, sup.persisted.choice, self.stored()), (before['stop'], None, before))
+        self.assertFalse(os.path.exists(self.paths.stop_block))
+
+    def test_a_join_that_cannot_be_recorded_is_said_and_the_stop_goes_on(self):
+        for kind in ('stop', 'shutdown'):
+            sup, pid, peer = self.session()
+            self.runner.system = None
+            first = self.stop(sup, 'restart')
+            with self.full_disk():
+                second = self.stop(sup, kind)
+            self.assertEqual((sup.stop.kind, sup.blocked()), (kind, kind == 'shutdown'))
+            self.close_game(sup, pid, peer)
+            for (reply,) in (first, second):
+                self.assertEqual((reply['ok'], reply['recorded'], reply['restart']), (False, False, 'dropped'))
+                self.assertTrue(reply['message'].endswith('The stop could not be recorded on the disk. Minecraft is '
+                                                          'not started again.'))
+            self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_a_start_that_cannot_be_recorded_goes_on_and_is_said(self):
+        for ask in ('retry', 'restart'):
+            sup, pid, _ = self.session()
+            self.end_game(sup, pid, 0)
+            with self.full_disk():
+                text = sup.retry()[1] if ask == 'retry' else self.stop(sup, ask)[0]['message']
+            self.assertEqual(text, 'State: STARTING. That you started it could not be recorded on the disk.'
+                             if ask == 'retry' else 'Nothing to stop: Minecraft is not running. Minecraft is starting '
+                                                    'again. That it starts again could not be recorded on the disk.')
+            self.assertEqual((self.shows(sup), len(self.runner.prisms)), (('STARTING', None), 2))
+            # The game he gets is his, whatever the old word on the disk says.
+            pid, _ = self.run_game(sup)
+            self.assertNotIn('choice', self.stored())
+
+    def test_an_end_that_cannot_be_recorded_is_accounted_for_by_the_next_supervisor(self):
+        for status, shows in ((0, ('RECOVERY', 'quit')), (1, ('STARTING', 'restarting')),
+                              (137, ('RECOVERY', 'killed'))):
+            sup, pid, _ = self.session()
+            launch = sup.launch.id
+            self.write_record(launch=launch, pid=pid, ticks=pid * 7, status=status, sent=[])
+            with self.full_disk():
+                self.end_game(sup, pid, status)
+                self.assertEqual(self.shows(sup), shows)
+            self.assertEqual((self.runtime()['launch'], self.runtime()['jvm_pid']), (launch, pid))
+            again = self.successor()
+            self.assertEqual((self.shows(again), self.stored()['accounted'], self.stored()['consecutive']),
+                             (shows, launch, 1 if status == 1 else 0))
+            self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_a_call_off_that_cannot_be_recorded_is_done_again_by_the_next_supervisor(self):
+        sup, pid, peer = self.session()
+        self.stop(sup)
+        with self.full_disk():
+            sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+            sup.tick()
+        self.assertEqual((self.shows(sup), sup.chosen()), (('RECOVERY', 'save_failed'), None))
+        self.assertTrue(self.record()['open'])
+        again = self.successor()
+        self.assertEqual((again.stop, self.record()['close'], 'choice' in self.stored(), again.launch.jvm_pid),
+                         (None, 'called_off', False, pid))
+
+    def test_a_block_that_cannot_be_written_or_removed_holds_and_goes_in_this_supervisor(self):
+        sup, _, _ = self.session(game=False)
+        self.runner.system = None
+        with self.full_disk('desktop-stopping.json'):
+            (reply,) = self.stop(sup, 'shutdown')
+        self.assertEqual((reply['ok'], sup.blocked(), self.shows(sup)), (True, True, ('STOPPING', 'session')))
+        self.assertFalse(os.path.exists(self.paths.stop_block))
+        sup, pid, peer = self.session()
+        self.stop(sup, 'logout')
+        with mock.patch.object(desktop.os, 'unlink', side_effect=self.FULL):
+            sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+            sup.tick()
+        self.assertEqual((sup.blocked(), self.shows(sup)), (False, ('RECOVERY', 'save_failed_logout')))
+        self.assertEqual(self.block()['kind'], 'logout')
+        self.runner.system = None
+        self.assertFalse(self.successor().blocked())  # a logout's block ends with its supervisor, whatever systemd says
+        self.assertFalse(os.path.exists(self.paths.stop_block))
+
+    # -- settling what the last supervisor left
+
+    def test_a_start_that_is_owed_waits_for_the_wrapper_to_let_go_of_the_lock(self):
+        def owed():
+            self.session(game=False)
+            sup = self.successor(self.LABWC)
+            pid, _ = self.run_game(sup)
+            self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=0, sent=[])
+            self.runner.processes.pop(pid)
+            self.runner.lock_held = True
+            del self.runner.prisms[:]
+            sup = self.successor((1, 771, ''))  # another login: his quit was the last one's, so a start is owed here
+            self.assertEqual((self.shows(sup), self.runner.prisms, sup.retry_at), (('STARTING', None), [], None))
+            self.advance(desktop.STOP_LOCK_CHECK)
+            sup.tick()
+            self.assertEqual(self.runner.prisms, [])
+            return sup
+
+        sup = owed()
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+        self.assertEqual((self.shows(sup), len(self.runner.prisms)), (('STARTING', None), 1))
+        sup = owed()  # a Minecraft nobody knows about: the window, after the wrapper's whole time
+        self.advance(desktop.LOST_HANDOFF_WAIT)
+        sup.tick()
+        self.assertEqual((self.shows(sup), self.runner.prisms), (('RECOVERY', 'locked'), []))
+        sup = owed()  # he closes the world meanwhile
+        self.runner.lock_held = False
+        self.stop(sup)
+        self.advance(desktop.LOST_HANDOFF_WAIT)
+        sup.tick()
+        self.assertEqual((self.shows(sup), self.runner.prisms), (('RECOVERY', 'quit'), []))
+
+    def test_an_error_while_looking_at_java_proves_no_end(self):
+        runner = desktop.Runner.__new__(desktop.Runner)
+        for error, there in ((FileNotFoundError(), False), (ProcessLookupError(), False),
+                             (PermissionError(), True), (OSError(24, 'Too many open files'), True),
+                             (ValueError(), True)):
+            with mock.patch.object(desktop, 'process_ticks', side_effect=error):
+                self.assertIs(runner.alive(4001, 7), there, error)
+        with mock.patch.object(desktop, 'process_ticks', return_value=8):
+            self.assertFalse(runner.alive(4001, 7))  # another process under its PID
+        # An adopted game that cannot be watched is adopted and looked at again, never accounted for.
+        sup, pid, _ = self.session()
+        self.runner.watch_jvm = lambda pid, ticks: False
+        again = self.successor()
+        self.assertEqual((again.launch.adopted, again.launch.jvm_pid, again.state), (True, pid, 'STARTING'))
+        self.advance(desktop.JVM_WATCH_AGAIN)
+        again.tick()
+        self.assertEqual((again.launch.jvm_pid, again.launch.watch_at is None), (pid, False))
+        self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=0, sent=[])
+        self.runner.processes.pop(pid)
+        self.advance(desktop.JVM_WATCH_AGAIN)
+        again.tick()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        again.tick()
+        self.assertEqual((self.shows(again), len(self.runner.prisms)), (('RECOVERY', 'quit'), 1))
+        # One that can be watched the next time is simply watched.
+        sup, pid, _ = self.session()
+        del self.runner.watched[:]
+        with mock.patch.object(self.runner, 'watch_jvm', return_value=False):
+            again = self.successor()
+        self.advance(desktop.JVM_WATCH_AGAIN)
+        again.tick()
+        self.assertEqual((self.runner.watched, again.launch.watch_at), ([pid], None))
+
+    def test_the_guards_record_waits_until_nothing_can_write_any_more(self):
+        def record(launch):
+            pathlib.Path(self.paths.guard_file).write_text(json.dumps(dict(launch=launch, lock='held')))
+
+        # A wrapper that may still report: first its word on the start, then the guard's, and only then a decision.
+        sup, _, _ = self.session(game=False)
+        launch = sup.on_jvm_start(self.jvm_request())[1]['launch']
+        record(launch)
+        self.runner.lock_held = True
+        again = self.successor()
+        self.assertEqual((self.shows(again), os.path.exists(self.paths.guard_file)), (('STARTING', None), True))
+        self.runner.lock_held = False
+        again.on_jvm_failed(launch, desktop.failed_start({'reason': 'Java could not be started'}))
+        again.tick()
+        self.assertEqual((self.shows(again), os.path.exists(self.paths.guard_file), len(self.runner.prisms)),
+                         (('RECOVERY', 'unsaved'), False, 1))
+        # An adopted game: his stop of it is the better word on the same launch.
+        sup, pid, _ = self.session()
+        record(sup.launch.id)
+        again = self.successor()
+        self.assertTrue(os.path.exists(self.paths.guard_file))
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        self.stop(again)
+        again.on_lifecycle_message(peer, self.refused(1, 'error'))
+        again.tick()
+        self.assertEqual((self.shows(again), os.path.exists(self.paths.guard_file)), (('RECOVERY', 'save_failed'), True))
+        self.stop(again)
+        self.close_game(again, pid, peer, ident=2)
+        self.assertEqual((self.shows(again), self.stored()['latched'], os.path.exists(self.paths.guard_file)),
+                         (('RECOVERY', 'quit'), False, False))
+
+
 class BlackTest(SessionBase):
     """3.4 (the owner's answer on board #379): the black screen and the lid block."""
     LIMIT = desktop.STOP_BUDGET + desktop.BLACK_EXTRA
@@ -1784,6 +3207,7 @@ class BlackTest(SessionBase):
         # with it); the black screen went too, and no helper has reported to the new one.
         sup, pid, peer = self.session()
         self.stop(sup, 'shutdown')
+        self.runner.system = True
         second = self.supervisor()
         second.start()
         self.assertEqual((second.stop.kind, second.lid_held, second.black), ('shutdown', True, False))
