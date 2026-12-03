@@ -21,6 +21,7 @@
     "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
     "368b fix round 1: use the private release package and give store fills their own queue",
     "368b step 2 pulls the pinned Fedora store before building the image",
+    "368d adds the source qualification job and the prebuilt release mod path",
     "370 step 1: the check after an update and its probe in the check build's VM pass",
     "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks",
     "371: a stop, logout or shutdown while the start waits for the internet ends that start, and a retry replaces it (aresos-desktop end_wait)",
@@ -28,6 +29,7 @@
     "371 merges main through 8c229b54 (the takeover tests and R29's record); both sides' notes kept.",
     "371 merges main through c1ba3134 (the pinned package store and the title bars); both sides' notes kept.",
     "371 merges main through be9f721e (the check after an update, Java's November update); both sides' notes kept.",
+    "368d merges main through 88328465 (the home starts without Prism's offline question); both sides' notes kept.",
     "372b: his closed world stays closed whatever process dies in between: the login on every record, his choice, one rest() for every ending, and evidence before a shutdown's block is inherited (aresos-desktop)",
     "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies.",
     "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save.",
@@ -40,12 +42,22 @@
     "370 step 6 fixes: the guides after their review",
     "375: the release branch starts from main through cbc0279d and owner tools version 8; both sides' notes kept.",
     "comparison: bind release 30 to release 29 and verify the image delta",
-    "comparison: verify release 30 linker mappings, image metadata and installed RPM states"
+    "comparison: verify release 30 linker mappings, image metadata and installed RPM states",
+    "walk: bind the one-password release trial and qualification driver",
+    "walk: the one-password update in the VM, the trial from 28 to 29 and the baseline's own receipt",
+    "comparison: bind release 30 to release 29 and verify the image delta",
+    "375: the walk and the comparison together; both sides' notes kept.",
+    "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
+    "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
+    "375b: starts from 368d with the 90 minutes of 375a; both sides' notes kept.",
+    "jobs: consolidate current release authorization, builds and rehearsal dispatch",
+    "375: the walk and the release jobs together; both sides' notes kept.",
+    "375: the comparison's fixes with the walk and the jobs; both sides' notes kept."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "4859115f1e79e0d712f536476cf1c51ece7a87e40cb4ef36e0a426d6f706e5f2",
+      "sha256": "d31b2cedb3d12be9d8a6b163f4ac05f6f5baf556112ee68633e91fe74273c4d6",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -73,12 +85,56 @@
       "path": "os/ci/install-tools.sh"
     },
     {
-      "sha256": "a5553e8f8aa5fce73f1388c5cd371594e31ed5e172e78ce7f2af274249ea0274",
+      "sha256": "56a7c32002acf8d6176c5b93e576725abbcaa59fbd4909f0ca4b9d32ea5caa31",
+      "path": "os/ci/installer_webui.py"
+    },
+    {
+      "sha256": "36b2304c3989082691d5560351324cae05ede2cc0b2ad8167434458a1a449fdc",
+      "path": "os/ci/owner_capabilities.py"
+    },
+    {
+      "sha256": "4227033a6f2b4cfa7fda934474ff1ee832b60a451ca692823e487cc1e98f2266",
+      "path": "os/ci/owner_counter_kernel.py"
+    },
+    {
+      "sha256": "6bc1c97a9ad245c4379af7bb73cebcbf5e4f3637904cbb3bebe3f65e4bc8a9f1",
+      "path": "os/ci/owner_devices.py"
+    },
+    {
+      "sha256": "5307449f2a212cc66d758437329a018986ee2aeb941db614bc573561ece46932",
+      "path": "os/ci/owner_media.py"
+    },
+    {
+      "sha256": "7fddff7faffd54f6055ad3c792d22971815a20985acd95abfc06d31907497385",
       "path": "os/ci/owner_vm.py"
     },
     {
       "sha256": "e70a25146dd9d38bd646afca15ed34c663bdb181451a3c20dff195eea0d3707d",
       "path": "os/ci/polkit-review.json"
+    },
+    {
+      "sha256": "db719e1ffdaefc5e6fa0d3796865f6930f7d4545af3d6aaecf70d768247ed312",
+      "path": "os/ci/registry_auth.py"
+    },
+    {
+      "sha256": "fc7771811a6cb73ccc5db825a71b73c54027b5707d259917914f7e8f219bb9d4",
+      "path": "os/ci/rehearsal-packages.json"
+    },
+    {
+      "sha256": "9ea984f914687ff911a91eef0f31442b8255b190171a9ddb308a7541b7e631ca",
+      "path": "os/ci/rehearsal_guard.py"
+    },
+    {
+      "sha256": "32beb7c2ad70db9fa773dceedbdb774070610ffbc232a4b33791a8f9c5477894",
+      "path": "os/ci/release28_walk.py"
+    },
+    {
+      "sha256": "a9b7eb517bf5f1631df34f5d2c39c4f4bb37262ac2f53f31c914b944fe90028c",
+      "path": "os/ci/release29_chrome_probe.py"
+    },
+    {
+      "sha256": "00fb8acf8e26a438b3a2acf50e164812be29e8ced8ff0b55fd17517260c131d0",
+      "path": "os/ci/release29_probes.py"
     },
     {
       "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
@@ -91,6 +147,18 @@
     {
       "sha256": "cd93e547055e480e854d5d8e819fa0b35341dc041473e3a42052557971240e38",
       "path": "os/ci/toolchain_mirror.py"
+    },
+    {
+      "sha256": "267e49ec4a9c7feb749852d043371b961a727fd5cd91f433550a0715d185124e",
+      "path": "os/ci/tools_local.py"
+    },
+    {
+      "sha256": "9a849946cc0cf3bf640f8c0d3729ed3f5245c5a77f68a74f60a2a2451cef5bc2",
+      "path": "os/ci/two_disk_vm.py"
+    },
+    {
+      "sha256": "8bf3a212adb612c1a6be2a5d1590ced37bf254323aecfe91140d6e9092750626",
+      "path": "os/ci/verify_release.py"
     },
     {
       "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
@@ -161,12 +229,24 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "174dfd9cd2a6ceaebb15829b8b41ea632da16d98738321136e733b568759ed84",
+      "sha256": "bc7a91bea116a05e92d9081b9feccce306f3ce0089011b8ff2c092964d5fa5e8",
       "path": "os/tests/test_ci_api_permissions.py"
+    },
+    {
+      "sha256": "ed0708b96c8afc0eaf0ee5e3e275b2a55cbde73094022794ee2c04c8ddf8e102",
+      "path": "os/tests/test_ci_step_environment.py"
     },
     {
       "sha256": "b9a691bd50d62e60dfbda79fc3de3c58c554ba107874c45035b188853bae08d7",
       "path": "os/tests/test_owner_bootstrap.py"
+    },
+    {
+      "sha256": "ffa6bde001d739706ddeda89200331e774dbcffbc7189d03df0be02506373b6e",
+      "path": "os/tests/test_owner_capabilities.py"
+    },
+    {
+      "sha256": "95ba059df72851815862d24ade32be0cf2b103e1c904fa8ef46db26331e6fd34",
+      "path": "os/tests/test_owner_devices_native.py"
     },
     {
       "sha256": "2e626c734d1116accb2a1c53d52c13c23eb6a3fa331e2b87e2bf29ebdcb85145",
@@ -177,11 +257,15 @@
       "path": "os/tests/test_owner_equality.py"
     },
     {
+      "sha256": "576784e12bee04ba754e153e4c4172d00923bbd157067df28e2bdb512cb06485",
+      "path": "os/tests/test_owner_guard.py"
+    },
+    {
       "sha256": "d9e5f966f5703bfbcc159b7f104fb578b1ca7f2f92591cf06e2c0df98b0a0efa",
       "path": "os/tests/test_owner_path.py"
     },
     {
-      "sha256": "624bc9184a6184fc9171239af975c59f67a5b530bf907e0007caa71b26b0bb60",
+      "sha256": "9f6ba37f6c827d1af74931ed4f56e80fd2482c139ca76cb0182e51d675f74935",
       "path": "os/tests/test_owner_staged_release.py"
     },
     {
@@ -193,15 +277,27 @@
       "path": "os/tests/test_owner_walk.py"
     },
     {
-      "sha256": "c14f19d4a2ae91673d0af2b3a39ee15f0a2c94add1bf7286b5fbc99e0df65a5a",
+      "sha256": "f999ac0f5bac00ca8b71d814a1b141f79d8be273b8c6cda3b4c387361c1d3f68",
+      "path": "os/tests/test_rehearsal_budget.py"
+    },
+    {
+      "sha256": "428702e97b76d1c0d3d923d38521eaec995ccda6e339be0f75c0293896d6f33f",
       "path": "os/tests/test_release28_rehearsal.py"
+    },
+    {
+      "sha256": "330e129cda00c75695e1b1313f9494d5bdc953aeebf886ae7ba034d42d30c06e",
+      "path": "os/tests/test_release29_rehearsal.py"
+    },
+    {
+      "sha256": "a1a9a088b316d2051c747d559ab57a199e8817fb4d9a3c2cb5bf58c1aa24f0e6",
+      "path": "os/tests/test_tools_local_wiring.py"
     },
     {
       "sha256": "c493d785f3219b34232f51613886f87ddde7d976b31d08bbabc6900e2f7858f5",
       "path": "os/tests/test_ways_back.py"
     },
     {
-      "sha256": "21f1d952979e02c130ea314c7308040469db62bf16c36c46d2bfbc1d335c8351",
+      "sha256": "fee9782dce0e86102bb590026e1e6a9a9b89be7a543a23b5bdd766e0103e8864",
       "path": "os/tests/test_ways_back_probe.py"
     }
   ],

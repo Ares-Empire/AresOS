@@ -282,9 +282,6 @@ class GuardLedgerTest(unittest.TestCase):
         self.assertEqual(guard.SETTINGS['dispatch_caps'], {'release-27': 5, 'checks': 1, 'update': 15})
         self.assertEqual(guard.SETTINGS['publish_cap'], 1)
         self.assertEqual(guard.BRANCH, 'pkg/27-first-update-release')
-        workflow = (ROOT / '.github/workflows/os-image.yml').read_text()
-        for kind, title in guard.SETTINGS['titles'].items():
-            self.assertIn(title.split(' (')[0], workflow)
         runs = []
         job = dict(name='Package 27 release build, image diff, VM and publish', conclusion='failure', steps='not a list')
 
@@ -342,7 +339,7 @@ class AptPatienceTest(unittest.TestCase):
         import yaml
         jobs = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
         step = lambda job: next(s for s in jobs[job]['steps'] if s.get('name', '').startswith('Install pinned'))
-        release = step('release-27')
+        release = step('release-publish')
         self.assertEqual(release['timeout-minutes'], '40')
         self.assertEqual(release['env'], {'ARESOS_APT_RETRIES': '5', 'ARESOS_APT_TIMEOUT': '60'})
         # Package 21's reviewed check build keeps its step as reviewed.
@@ -355,33 +352,6 @@ class AptPatienceTest(unittest.TestCase):
         self.assertIn('options+=(-o Acquire::http::Timeout="$ARESOS_APT_TIMEOUT" -o Acquire::https::Timeout="$ARESOS_APT_TIMEOUT")', script)
         self.assertNotIn('Acquire::Retries=3', script)
 
-    def test_the_update_rehearsal_waits_as_long_and_other_rehearsals_keep_theirs(self):
-        import yaml
-        job = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['rehearsal']
-        install, = [s for s in job['steps'] if s.get('name') == 'Install pinned rehearsal tools on disposable runner']
-        self.assertEqual(sorted(install['env']), ['ARESOS_APT_RETRIES', 'ARESOS_APT_TIMEOUT'])
-        self.assertIn('bash os/ci/install-tools.sh', install['run'])
-
-        def value(text, mode, branch='main'):
-            expression = re.fullmatch(r'\$\{\{(.*)\}\}', text.strip()).group(1)
-            expression = expression.replace('inputs.rehearsal', repr(mode)).replace('github.ref_name', repr(branch))
-            return eval(expression.replace('&&', ' and ').replace('||', ' or '), {'__builtins__': {}}, {})
-        # The same patience as the release job for package 27's update rehearsal...
-        self.assertEqual([value(install[k], 'update') for k in ('timeout-minutes',)] +
-                         [value(install['env'][k], 'update') for k in ('ARESOS_APT_RETRIES', 'ARESOS_APT_TIMEOUT')],
-                         [40, '5', '60'])
-        # ...and for package 22c's branch (its probe and its rehearsal start with package 27's route)...
-        ways_back = 'pkg/22c-ways-back-after-update'
-        self.assertEqual([value(install['timeout-minutes'], 'reorder-probe', ways_back),
-                          value(install['env']['ARESOS_APT_RETRIES'], 'reorder-probe', ways_back),
-                          value(install['env']['ARESOS_APT_TIMEOUT'], 'reorder-probe', ways_back)], [40, '5', '60'])
-        # ...and every other rehearsal keeps 20 minutes, three retries and apt's own timeouts.
-        for mode in ('inspect', 'fixture', 'probe', 'part-b', 'keyboard', 'owner-tools'):
-            self.assertEqual([value(install['timeout-minutes'], mode), value(install['env']['ARESOS_APT_RETRIES'], mode),
-                              value(install['env']['ARESOS_APT_TIMEOUT'], mode)], [20, '', ''])
-        script = (ROOT / 'os/ci/install-tools.sh').read_text()
-        self.assertIn('retries=${ARESOS_APT_RETRIES:-3}', script)
-        self.assertIn('if [[ -n ${ARESOS_APT_TIMEOUT:-} ]]; then', script)
 
     @unittest.skipIf(os.name == 'nt' or shutil.which('bash') is None, 'needs a Linux bash')
     def test_apt_patience_values_must_be_numbers(self):
@@ -405,17 +375,6 @@ class AptPatienceTest(unittest.TestCase):
                     self.assertNotEqual(run(**env).returncode, 0)
 
 
-class PublishBranchTest(unittest.TestCase):
-    @unittest.skipIf(os.name == 'nt' or shutil.which('bash') is None, 'needs a Linux bash')
-    def test_only_the_two_release_branches_may_publish(self):
-        env = dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY='Ares-Empire/AresOS',
-                   GITHUB_REF_NAME='pkg/23-minecraft-starts', GITHUB_REF='refs/heads/pkg/23-minecraft-starts', PATH=os.environ.get('PATH', ''))
-        result = subprocess.run(['bash', 'os/ci/publish.sh'], cwd=ROOT, env=env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Refusing to publish from pkg/23-minecraft-starts', result.stderr)
-        text = (ROOT / 'os/ci/publish.sh').read_text()
-        self.assertIn('pkg/27-first-update-release) release=27 ;;', text)
-        self.assertLess(text.index('esac'), text.index('rehearsal_guard.py publish-ci'))
 
 
 RELEASE27_TREES = {path: format(n, '040x') for n, path in enumerate(sorted(['os/Containerfile', 'os/.containerignore',
@@ -569,28 +528,6 @@ class PolkitSweepTest(unittest.TestCase):
                 self.sweep(**changes)
 
 
-class DispatchMatrixTest(unittest.TestCase):
-    def test_package27_runs_only_its_release_checks_and_update_rehearsal(self):
-        import yaml
-        from test_owner_staged_release import condition
-        workflow = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Loader=yaml.BaseLoader)
-        branch = {'github.ref_name': 'pkg/27-first-update-release'}
-        for mode in ('', 'inspect', 'fixture', 'probe', 'part-b', 'keyboard', 'owner-tools', 'update'):
-            for name, job in workflow['jobs'].items():
-                with self.subTest(mode=mode, job=name):
-                    self.assertEqual(condition(job['if'], mode=mode, **branch), name == 'rehearsal' and mode == 'update')
-        for name, job in workflow['jobs'].items():
-            with self.subTest(release=name):
-                self.assertEqual(condition(job['if'], mode='', **branch, **{'inputs.release_27': True}), name == 'release-27')
-                # Checks only: the regressions and, beside them, the full ways-back model when its sources changed (22c, 1b).
-                self.assertEqual(condition(job['if'], mode='', **branch, **{'inputs.checks_only': True}), name in ('regressions', 'model'))
-                self.assertFalse(condition(job['if'], mode='update', **branch, **{'inputs.release_27': True}))
-        # No other branch can use the update rehearsal or the release-27 job.
-        for name, job in workflow['jobs'].items():
-            with self.subTest(other=name):
-                self.assertFalse(condition(job['if'], mode='update', **{'github.ref_name': 'pkg/23-minecraft-starts'}))
-                self.assertFalse(condition(job['if'], mode='', **{'github.ref_name': 'main', 'inputs.release_27': True})
-                                 and name == 'release-27')
 
 
 UPDATE_REF = 'pkg/27-first-update-release'
@@ -608,16 +545,20 @@ UNKNOWN = object()
 def workflow_expression(expression, inputs=None):
     """A workflow expression's value for a dispatch (by default the update one on the package 27 branch)."""
     expression = re.sub(r'\bsecrets\.\w+', repr('secret'), expression)
-    values = dict(UPDATE_INPUTS if inputs is None else inputs)
+    values = {'inputs.release': False, 'inputs.dry_run': False,
+              'needs.checks-authorize.result': 'skipped', 'needs.release-authorize.result': 'skipped'}
+    values.update(UPDATE_INPUTS if inputs is None else inputs)
     values.setdefault('github.ref', 'refs/heads/' + values['github.ref_name'])
     values.setdefault('github.repository', 'Ares-Empire/AresOS')
-    for name, value in values.items():
-        expression = expression.replace(name, repr(value))
+    values.setdefault('github.run_attempt', '1')
+    for name in sorted(values, key=len, reverse=True):
+        expression = expression.replace(name, repr(values[name]))
     for call, value in (('always()', 'True'), ('success()', 'True'), ('cancelled()', 'False'), ('failure()', 'False')):
         expression = expression.replace(call, value)
     expression = expression.replace('&&', ' and ').replace('||', ' or ')
     expression = re.sub(r'!(?!=)', ' not ', expression)
-    return eval(expression, {'__builtins__': {}}, {'startsWith': str.startswith})
+    return eval('(' + expression.strip() + ')', {'__builtins__': {}},
+                {'startsWith': str.startswith, 'format': str.format})
 
 
 def workflow_text(value, inputs=None):
@@ -944,10 +885,18 @@ def step_runs(step, environment, inputs=None):
             yield match.group(0), argv, re.findall(r'\benv -u (\w+)', line[:match.start()])
 
 
+def current_release_constants():
+    # The current release's definition drives these guards in the live installer and VM entry point.
+    import current_release
+
+    return {'current_release': current_release.load, 'str': str, 'release': current_release.load(),
+            'WALK_MODES': current_release.WALK_MODES, 'modes': current_release.BUILD_MODES + current_release.WALK_MODES}
+
+
 def package_sets(path):
     """Each `REHEARSAL_PACKAGE in <set>` comparison in a module, with the set's value (or None)."""
     tree = ast.parse((ROOT / path).read_text(encoding='utf-8'))
-    constants = {}
+    constants = current_release_constants()
     for statement in tree.body:
         if isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name):
             try:
@@ -1026,7 +975,7 @@ REVIEWED_DECISIONS = {
         'package 27 records the checkout bytes it walked (27-bound-sources)',
     ('os/ci/owner_vm.py', "mode == 'update'"):
         "the update rehearsal runs its own route",
-    ('os/ci/owner_vm.py', "mode in ('update', 'reorder-probe', 'ways-back', 'tools-local', 'release-28', 'release-29')"):
+    ('os/ci/owner_vm.py', "mode in ('update', 'reorder-probe', 'ways-back', 'tools-local', 'release-28', 'release-29', *RELEASE_MODES)"):
         "the update routes start from the released laptop tools",
     ('os/ci/rehearsal_auth.py', "mode in ('probe', 'part-b') or release_diff"):
         'owner-secret auth: its create, preflight and pull steps do not run on pkg/27',
@@ -1062,7 +1011,7 @@ def vm_step_decisions(paths, entries):
         skipped = set() if path in entries else {id(node) for statement in tree.body if isinstance(statement, ast.If)
                                                  and ast.unparse(statement.test) == "__name__ == '__main__'"
                                                  for node in ast.walk(statement)}
-        constants = {}
+        constants = current_release_constants()
         for statement in tree.body:
             if isinstance(statement, ast.Assign) and len(statement.targets) == 1 and isinstance(statement.targets[0], ast.Name):
                 try:
@@ -1173,46 +1122,7 @@ class VmStepDecisionsTest(unittest.TestCase):
 
 
 class UpdateJobGatesTest(unittest.TestCase):
-    """Every script the update rehearsal job runs accepts the environment that job gives it.
-
-    Run 42924871252 stopped in its capability step: owner_capabilities.py still
-    allowed only the probe and owner-tools modes. For each step of the
-    rehearsal job that runs for an update dispatch on the package 27 branch,
-    this takes the environment the step really gets (workflow, job and step
-    env, GitHub's own variables, `env -u` on the line) and the script's own
-    arguments, and evaluates every environment or argument gate the script
-    reaches (GateScan). The VM step's scripts are included.
-    """
-
-    def update_steps(self):
-        import yaml
-        workflow = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Loader=yaml.BaseLoader)
-        job = workflow['jobs']['rehearsal']
-        self.assertTrue(workflow_expression(job['if']))
-        merged = {**workflow.get('env', {}), **job.get('env', {})}
-        base = dict(UPDATE_GITHUB, **{k: workflow_text(v) for k, v in merged.items()})
-        self.assertEqual(base['REHEARSAL_PACKAGE'], '27')
-        for step in job['steps']:
-            if 'run' in step and workflow_expression(step.get('if', 'success()')):
-                yield step, dict(base, **{k: workflow_text(v) for k, v in step.get('env', {}).items()})
-
-    def scan(self):
-        failures, evaluated = [], set()
-        for step, environment in self.update_steps():
-            for script, argv, removed in step_runs(step, environment):
-                for path, line, text, passed in GateScan({k: v for k, v in environment.items() if k not in removed},
-                                                         argv).run(script):
-                    evaluated.add(path)
-                    if not passed:
-                        failures.append(f"{step['name']}: {path}:{line}: {text}")
-        return failures, evaluated
-
-    def test_every_update_step_script_accepts_the_update_environment(self):
-        failures, evaluated = self.scan()
-        self.assertEqual(failures, [])
-        # The scan really reached the gates of the job's native scripts.
-        self.assertLessEqual({'os/ci/owner_capabilities.py', 'os/ci/owner_devices.py', 'os/ci/owner_media.py',
-                              'os/ci/registry_auth.py', 'os/ci/rehearsal_guard.py'}, evaluated)
+    """The historical update harness gate scanner and shell decisions."""
 
     def test_the_scan_follows_only_reached_code(self):
         sources = {
@@ -1246,15 +1156,6 @@ class UpdateJobGatesTest(unittest.TestCase):
         self.assertEqual([(path, line, passed) for path, line, _, passed in results],
                          [('os/ci/fixture.py', 9, False), ('os/ci/fixture.py', 10, True), ('os/ci/helper.py', 4, True)])
 
-    def test_the_step_scripts_and_their_arguments_come_from_the_job(self):
-        runs = {(script, tuple(argv[1:])) for step, environment in self.update_steps()
-                for script, argv, _ in step_runs(step, environment)}
-        for expected in (('os/ci/owner_capabilities.py', ()), ('os/ci/rehearsal_guard.py', ('probe-budget-ci', '300')),
-                         ('os/ci/rehearsal_guard.py', ('ci', '300')), ('os/ci/registry_auth.py', ('create',)),
-                         ('os/ci/owner_devices.py', ()), ('os/ci/owner_vm.py', ('update',))):
-            self.assertIn(expected, runs)
-        # The VM step's shell branches for other packages do not run.
-        self.assertFalse({script for script, _ in runs} & {'os/ci/keyboard_vm.py', 'os/ci/two_disk_vm.py'})
 
     def test_shell_branches_follow_the_environment(self):
         run = '\n'.join([

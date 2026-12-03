@@ -64,8 +64,8 @@ qualifies hardware Secure Boot.
 
 `packages.lock.json` records the NEVRAs and SHA-256 hashes of the Fedora RPMs
 added to the pinned base. `Containerfile` pins their copy in the private
-release package by digest. That package is private, so only this organisation
-can build the image exactly as it is. Hosted full image builds run
+release package by digest. That package is private, so the
+unmodified image builds only with read access to it. Hosted full image builds run
 `os/ci/pull-package-store.sh` first to pull that digest into rootful Podman
 with the read-only job token. The pull removes its sign-in before the build.
 The packages stage mounts the files read-only, checks the exact set, hashes,
@@ -128,8 +128,9 @@ store. If a redundant row remains, the build fails with
 `LOCKED_RPMS_REFUSED install did not add […]` naming that package, because
 the inventory comparison requires every lock row to be added by this build.
 If the new base has a newer version than the lock, the build refuses the
-downgrade with `LOCKED_RPMS_REFUSED unexpected removal …`: remove or renew that
-row.
+downgrade with `LOCKED_RPMS_REFUSED unexpected removal …`: renew that row, or
+remove it if no image check reads it (`os/ci/image-checks.sh` looks Java up in
+the lock).
 
 If a store is lost, restore the deleted version in the GitHub package settings
 within 30 days. Otherwise remove the store pin from a recovery branch's
@@ -157,16 +158,70 @@ Minecraft desktop needs except Minecraft itself, which Prism downloads after the
 owner signs in: Prism Launcher's official Linux bundle (installed under
 `/usr/lib/prismlauncher` without its updater or portable mode; Prism is not in
 Fedora), the Fabric Loader libraries, Fabric API and the AresOS mod jar. Java 25
-(`java-25-openjdk-headless`) is in `packages.lock.json`. The mod jar is built
-from `mod/` by `ci/build-mod.sh` in a digest-pinned JDK container and must match
-its pin; build it before building the image, as `check_build` does (`-f
-check_build=resolve` builds it twice and prints its hash). The image ships these
+(`java-25-openjdk-headless`) is in `packages.lock.json`. The image ships these
 inputs in `/usr/share/aresos/minecraft`. labwc's autostart runs
 `/usr/libexec/aresos-desktop session`, which creates the Prism instance
 `AresDesktop` and `~/.local/share/aresos/worlds` once, never changes an existing
 instance or world, and starts the hub; `aresos-desktop status|retry|forget-hub|
 reset-instance` are the owner's commands. Its states, restart policy and files
 are described at the top of `config/usr/libexec/aresos-desktop`.
+
+**Release mod jar (package 368d).** On an integration branch, dispatch
+`check_build=mod-store` on its own. The job builds the jar twice from source
+in the digest-pinned JDK and publishes the equal bytes in the private AresOS
+package. From the repo root, enter the successful fill run's ID and update
+the `aresos.jar` row with its receipt.
+
+```bash
+mkdir -p .work
+read -r -p 'Fill run ID? ' fill_run
+lock=os/minecraft/desktop.lock.json
+gh run view "$fill_run" --log > .work/mod-fill.log &&
+  jq -eRn '[inputs | split("\t")[2] // "" | sub("^[^ ]+ "; "") | fromjson? |
+            objects | select(has("sha256") and has("prebuilt"))] |
+           if length == 1 then .[0] else error("expected one mod store pin") end' \
+    .work/mod-fill.log > .work/mod-pin.json &&
+  jq -e --slurpfile pin .work/mod-pin.json \
+    '(.mods[] | select(.file == "aresos.jar")) |= (. + ($pin[0] // error("missing mod store pin")))' \
+    "$lock" > .work/desktop.lock.json &&
+  mv .work/desktop.lock.json "$lock"
+```
+
+Commit that lock change as one pin commit. The `prebuilt` record names the
+OCI digest, producer revision, run, and build identity. The identity covers
+the `mod/` Git tree, both build scripts, the JDK image digest, the instructions
+in the `mod-throwaway` stage, and the root `.gitattributes`.
+Run `python3 -I -B os/mod_store.py identity "$(git rev-parse HEAD)"` to inspect it.
+
+**Gate for every release cut.** Before the dry run, require one green
+`check_build=build` run on content with the same mod build identity. Green
+alone isn't enough: with another recipe the run is green too and only warns
+"Mod jar is not its pin". The log must show that it built the jar from source
+(`MOD_JAR_BUILT`) and that the jar is the pinned one (`MOD_JAR_PINNED`). Check
+both lines with the source build run's ID. The identity doesn't cover the
+Containerfile's `source` stage, so repeat the run after an edit there.
+
+```bash
+mkdir -p .work
+read -r -p 'Source build run ID? ' build_run
+lock=os/minecraft/desktop.lock.json
+gh run view "$build_run" --log > .work/mod-source-build.log &&
+  jar_hash=$(jq -er '.mods[] | select(.file == "aresos.jar") | .sha256' "$lock") &&
+  grep -F "MOD_JAR_BUILT $jar_hash from " .work/mod-source-build.log &&
+  grep -F "MOD_JAR_PINNED $jar_hash" .work/mod-source-build.log
+```
+
+Then run `checks_only` on the final head. Repeat the fill, pin, and checks if
+the identity changes.
+
+The release and its dry run pull the pinned mod store with
+`bash os/ci/pull-mod-store.sh` in their own authenticated step, alongside the
+separate Fedora store pull. Give each pull step a packages-read job token
+through `GH_TOKEN`. Run `bash os/ci/check-build.sh build` in a later step with
+no registry token. The release build verifies the mod jar and identity,
+requires `MOD_JAR_PREBUILT` and `MOD_JAR_PINNED` in its log, and refuses a
+missing pin. Throwaway builds use Gradle with up to two retries in the same
+Gradle home. `check_build=resolve` also builds twice and prints the jar hash.
 
 **The Control tools (package 18c).** The image carries the tool service from
 `control/` of the build commit (the source stage keeps it beside `mod/`):
@@ -297,8 +352,8 @@ or power coordinator yet; critical-battery handling must be implemented and
 qualified before hardware/battery use.
 
 The workflow uses standard Ubuntu hosted runners and manual dispatch only.
-The image job has a 90-minute limit; its dependent stock switch/rollback job
-has a 75-minute limit. `ci/toolchain.json` selects an immutable Ubuntu archive snapshot;
+The current release has a 180-minute publish job and a separate read-only
+authorization job. `ci/toolchain.json` selects an immutable Ubuntu archive snapshot;
 `ci/install-tools.sh` isolates APT from the runner's mutable repositories,
 selects exact snapshot package versions, and reinstalls Podman, Skopeo, QEMU
 and OVMF/SeaBIOS/iPXE firmware from that signed archive. Evidence records exact
@@ -320,22 +375,21 @@ before manually rerunning it. Exhausting the declared run/minute budget or
 runner disk capacity is a stop condition; a failed step remains a failed run.
 Evidence/report-only commits do not rebuild the large image. The report records
 the exact source commit and green run that produced its committed evidence.
-For regression work without another image build, manually dispatch
-`gh workflow run os-image.yml --ref pkg/06-image-release -f checks_only=true`.
-That mode is labelled **OS regressions only (no VM)** and skips the image job;
-it runs regressions/syntax checks and queries the real hosted system manager's
-unit-file and live unit states. It also verifies package privacy/access and
-resolves signed base/official ISO metadata. No image layer, disk or VM is built.
+For regression work, manually dispatch
+`gh workflow run os-image.yml --ref main -f checks_only=true`.
+**OS regressions only (no VM)** runs regressions and syntax checks and queries
+the hosted system manager's unit files and live unit states. It records
+package metadata access and resolves signed base and official ISO metadata.
 Its green result does not qualify the VM acceptance gate. Ordinary image runs
 still require both fresh VM passes.
 
-For a harness-only switch retry, dispatch with
-`-f checks_only=false -f switch_from_run=<qualified-run-id>` after checks-only CI.
-That mode downloads the earlier release evidence and requires its image job
-(including both VM passes and publication) to have succeeded. It checks the
-source SHA and refuses any change to runtime configuration, policy, packages,
-base, audit or verification key before booting the same published digest.
-It cannot qualify a changed release image or overwrite an immutable tag.
+The package 06 published-image switch retry (`switch_from_run`) is historical.
+Its report records the stock switch and rollback of the exact signed digest.
+The current workflow offers `checks_only`, the live ISO probes, and read-only
+release rehearsals from the branch in `ci/current-release.json`. Dispatch
+`dry_run=true` there for the build and comparison. The publish dispatch
+requires both publish caps and a reviewed cut with passing checks and full
+model. See the current release brief for the cut and acceptance steps.
 
 The graph audit (`ci/activation_audit.py`), activation-canary prototype and Fedora
 container preflight are preserved for the follow-up and are not run by either

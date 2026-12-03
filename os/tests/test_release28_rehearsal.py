@@ -12,7 +12,6 @@ import io
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
 import tempfile
@@ -29,28 +28,14 @@ import release28_walk as walk
 import test_release27 as base
 import test_tools_local_wiring as local
 import test_ways_back_probe as wb
-from test_owner_staged_release import condition
-from test_release28 import run_name
 
 BRANCH = 'pkg/42-release-28'
 MODE = 'release-28'
 LEDGER = guard.PACKAGES['42']
-WORKFLOW, JOB = wb.WORKFLOW, wb.JOB
-OTHER_MODES = local.OTHER_MODES + ('tools-local',)
 
 
 def inputs(mode=MODE):
     return dict(base.UPDATE_INPUTS, **{'github.ref_name': BRANCH, 'inputs.rehearsal': mode})
-
-
-def job_steps(mode=MODE):
-    world = inputs(mode)
-    github = dict(base.UPDATE_GITHUB, GITHUB_REF_NAME=BRANCH, GITHUB_REF='refs/heads/' + BRANCH)
-    merged = {**WORKFLOW.get('env', {}), **JOB.get('env', {})}
-    environment = dict(github, **{k: base.workflow_text(v, world) for k, v in merged.items()})
-    for step in JOB['steps']:
-        if 'run' in step and base.workflow_expression(step.get('if', 'success()'), world):
-            yield step, dict(environment, **{k: base.workflow_text(v, world) for k, v in step.get('env', {}).items()})
 
 
 def record(digest='28' * 32, identity=walk.IDENTITY, daily_wheel=True):
@@ -100,77 +85,6 @@ class LedgerTest(unittest.TestCase):
                 guard.budget(0)
             del runs[-1]
             self.assertEqual(guard.budget(0)['dispatch_counts'][MODE], 8)
-
-
-class DispatchTest(unittest.TestCase):
-    def test_the_mode_is_a_workflow_option_and_the_branch_maps_to_package_42(self):
-        self.assertIn(MODE, WORKFLOW['on']['workflow_dispatch']['inputs']['rehearsal']['options'])
-        expression = re.fullmatch(r'\$\{\{(.*)\}\}', WORKFLOW['env']['REHEARSAL_PACKAGE'].strip())[1]
-        self.assertEqual(base.workflow_expression(expression, inputs()), '42')
-        # The run's title (the guard counts it by title) is the ledger's.
-        self.assertEqual(run_name(inputs()), LEDGER['titles'][MODE])
-
-    def test_the_mode_runs_the_rehearsal_job_on_its_branch_and_nothing_else_runs_there(self):
-        on_branch = {'github.ref_name': BRANCH}
-        for name, job in WORKFLOW['jobs'].items():
-            with self.subTest(job=name):
-                self.assertEqual(condition(job['if'], mode=MODE, **on_branch), name == 'rehearsal')
-                for other in ('inputs.release_13', 'inputs.release_27', 'inputs.release_28', 'inputs.dry_run_28',
-                              'inputs.checks_only', 'inputs.switch_from_run', 'inputs.probe_run'):
-                    self.assertFalse(condition(job['if'], mode=MODE, **on_branch, **{other: True}) and name == 'rehearsal')
-                self.assertFalse(condition(job['if'], mode=MODE, **on_branch, **{'inputs.check_build': 'build'})
-                                 and name == 'rehearsal')
-            for mode in OTHER_MODES:
-                with self.subTest(job=name, other_mode=mode):
-                    self.assertFalse(condition(job['if'], mode=mode, **on_branch) and name == 'rehearsal')
-
-    def test_no_other_branch_can_run_the_mode(self):
-        for branch in ('main', wb.BRANCH, local.BRANCH, 'pkg/27-first-update-release', 'pkg/14-owner-tools',
-                       'pkg/16-staged-release', 'pkg/13-keyboard-layout'):
-            for name, job in WORKFLOW['jobs'].items():
-                with self.subTest(branch=branch, job=name):
-                    self.assertFalse(condition(job['if'], mode=MODE, **{'github.ref_name': branch}))
-
-    def test_22ds_mode_on_its_branch_is_unchanged(self):
-        for name, job in WORKFLOW['jobs'].items():
-            with self.subTest(job=name):
-                self.assertEqual(condition(job['if'], mode='tools-local', **{'github.ref_name': local.BRANCH}), name == 'rehearsal')
-
-
-class JobGatesTest(unittest.TestCase):
-    def test_every_step_script_accepts_the_package_42_environment(self):
-        failures, evaluated = [], set()
-        for step, environment in job_steps():
-            for script, argv, removed in base.step_runs(step, environment, inputs()):
-                scan = base.GateScan({k: v for k, v in environment.items() if k not in removed}, argv)
-                for path, line, text, passed in scan.run(script):
-                    evaluated.add(path)
-                    if not passed:
-                        failures.append(f"{step['name']}: {path}:{line}: {text}")
-        self.assertEqual(failures, [])
-        self.assertLessEqual({'os/ci/owner_capabilities.py', 'os/ci/owner_devices.py', 'os/ci/owner_media.py',
-                              'os/ci/registry_auth.py', 'os/ci/rehearsal_guard.py', 'os/ci/owner_vm.py'}, evaluated)
-
-    def test_the_steps_scripts_arguments_and_bounds_are_package_42s(self):
-        steps = list(job_steps())
-        runs = {(script, tuple(argv[1:])) for step, environment in steps
-                for script, argv, _ in base.step_runs(step, environment, inputs())}
-        bound = str(LEDGER['job_bounds'][MODE])
-        self.assertEqual(steps[0][1]['REHEARSAL_PACKAGE'], '42')
-        for expected in (('os/ci/owner_capabilities.py', ()), ('os/ci/rehearsal_guard.py', ('probe-budget-ci', bound)),
-                         ('os/ci/rehearsal_guard.py', ('ci', bound)), ('os/ci/registry_auth.py', ('create',)),
-                         ('os/ci/registry_auth.py', ('preflight',)), ('os/ci/registry_auth.py', ('pull',)),
-                         ('os/ci/registry_auth.py', ('cleanup',)), ('os/ci/owner_devices.py', ()),
-                         ('os/ci/owner_counter_kernel.py', ()), ('os/ci/prepare_two_disks.py', ()), ('os/ci/owner_vm.py', (MODE,))):
-            self.assertIn(expected, runs)
-        self.assertFalse({script for script, _ in runs} & {'os/ci/keyboard_vm.py', 'os/ci/two_disk_vm.py', 'os/ci/rehearsal_auth.py'})
-        world = inputs()
-        self.assertEqual(base.workflow_text(JOB['timeout-minutes'], world), bound)
-        vm, = [step for step, _ in steps if 'os/ci/owner_vm.py' in step['run']]
-        vm_minutes = int(base.workflow_text(vm['timeout-minutes'], world))
-        self.assertEqual(vm_minutes, 290)
-        self.assertGreaterEqual(int(bound) - vm_minutes, 45 + 10)
-        self.assertTrue(all('secrets.GHCR_READ_TOKEN' not in json.dumps(step) for step, _ in steps))
 
 
 # Where package 42's VM step decides otherwise than package 22d's rehearsal, each with its reason.

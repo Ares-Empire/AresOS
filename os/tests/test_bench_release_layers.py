@@ -44,7 +44,7 @@ class BenchLayerTest(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/os-image.yml').read_text()
         blocks = list(re.finditer(r"(?ms)^          sudo podman run [^\n]+ -ec '\n(.*?)^          '", workflow))
         isolation = [block for block in blocks if 'test ! -e /usr/libexec/aresos-ci' in block.group(1)]
-        self.assertGreaterEqual(len(isolation), 4)
+        self.assertEqual(len(isolation), 2)
         fixture = '''
 test() {
   case "$*" in

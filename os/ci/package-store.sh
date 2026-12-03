@@ -27,32 +27,7 @@ refuse() {
     exit 1
 }
 
-sign_out() {
-    sudo rm -f -- "$auth"
-    if [[ -d ${auth%/*} ]]; then rmdir -- "${auth%/*}"; fi
-}
-
-# sudo hands no environment on, so podman and skopeo know the token only through this file.
-sign_in() {
-    mkdir -m 0700 -- "${auth%/*}"
-    trap sign_out EXIT
-    printf '%s' "${package_token:?}" |
-        sudo podman login --authfile "$auth" --username "${GITHUB_ACTOR:?}" --password-stdin ghcr.io ||
-        refuse 'the job token cannot sign in to ghcr.io'
-}
-
-# The digest of an image is the SHA-256 of its raw manifest.
-manifest_digest() {
-    local sum
-    sum=$(sudo skopeo inspect --raw "$@" | sha256sum) || return
-    printf 'sha256:%s\n' "${sum%% *}"
-}
-
-require_private() {
-    GH_TOKEN="${package_token:?}" gh api orgs/Ares-Empire/packages/container/aresos > "$work/package.json" 2> "$work/package-error.txt" ||
-        refuse "cannot tell whether $store is private: $(<"$work/package-error.txt")"
-    [[ $(jq -r .visibility "$work/package.json") == private ]] || refuse "$store is not private"
-}
+source os/ci/store-registry.sh
 
 case ${1-} in
     pull)
@@ -97,23 +72,12 @@ case ${1-} in
         [[ ${GITHUB_EVENT_NAME-} == workflow_dispatch && ${GITHUB_REPOSITORY-} == Ares-Empire/AresOS &&
            ${GITHUB_REF-} == refs/heads/* && ${GITHUB_JOB-} == package-store ]] ||
             refuse 'only the package-store job of a dispatch on a branch of Ares-Empire/AresOS pushes'
+        python3 -B os/ci/current_release.py check-fill-ref
         require_private
         digest=$(manifest_digest "oci:$work/image:store")
         lock=$(sha256sum os/packages.lock.json)
         tag=lock-${lock:0:12}-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}
-        sign_in
-        if sudo skopeo inspect --raw --authfile "$auth" "docker://$store:$tag" > /dev/null 2> "$work/tag-error.txt"; then
-            refuse "$store:$tag exists already and is never overwritten"
-        fi
-        # Match skopeo's single fatal message for this exact manifest, including its non-terminal log quoting.
-        tag_error=$(<"$work/tag-error.txt")
-        missing="Error parsing image name \\\"docker://$store:$tag\\\": reading manifest $tag in $store: manifest unknown"
-        [[ $tag_error != *$'\n'* && $tag_error == time=*' level=fatal msg="'"$missing"'"' ]] ||
-            refuse "cannot tell whether $store:$tag exists: $tag_error"
-        sudo skopeo copy --preserve-digests --dest-authfile "$auth" "oci:$work/image:store" "docker://$store:$tag"
-        pushed=$(manifest_digest --authfile "$auth" "docker://$store:$tag")
-        [[ $pushed == "$digest" ]] || refuse "the registry has $pushed under $store:$tag, the checked image is $digest"
-        require_private
+        push_new_image "$work/image" "$tag" "$digest"
         echo "PACKAGE_STORE_PUSHED $store@$digest"
         echo "PACKAGE_STORE_TAG $tag"
         ;;

@@ -174,14 +174,30 @@ if P['entries'] and not result['terminal']:
     entries=json.loads(subprocess.check_output(['git','-C',P['checkout'],'show',P['commit']+':os/owner-tools/commands.json']))
     lines.update({step:entries[name] for step,name in P['entries'].items()})
 result['line_sha256']={step:hashlib.sha256(line.encode()).hexdigest() for step,line in lines.items()}
+private=P.get('private_log')
+if private:
+    target=pathlib.Path(private)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    os.umask(0o077)
+    with target.open('xb'): pass
+    save('caller',dict(result,pid=os.getpid()))
 for step in ([] if result['terminal'] else P['steps']):
     if step=='folder':
-        done=subprocess.run(['/usr/bin/bash','-c',lines['folder']+' '+P['commit']],stdin=subprocess.DEVNULL,capture_output=True,text=True)
-        result['folder']=dict(status=done.returncode,stdout=done.stdout,stderr=done.stderr)
+        argv=['/usr/bin/bash','-c',lines['folder']+' '+P['commit']]
+        if private:
+            with target.open('ab') as log:
+                done=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT)
+            result['folder']=dict(status=done.returncode,stdout=target.read_text(errors='replace'),stderr='')
+        else:
+            done=subprocess.run(argv,stdin=subprocess.DEVNULL,capture_output=True,text=True)
+            result['folder']=dict(status=done.returncode,stdout=done.stdout,stderr=done.stderr)
         if done.returncode: break
     elif step=='routine':
-        with open(out/'routine.out','wb') as stdout, open(out/'routine.err','wb') as stderr:
-            line=subprocess.Popen(['/usr/bin/bash','-c',lines['routine']],stdin=subprocess.DEVNULL,stdout=stdout,stderr=stderr)
+        output=target if private else out/'routine.out'
+        offset=output.stat().st_size if private else 0
+        with output.open('ab' if private else 'wb') as stdout, (out/'routine.err').open('wb') as stderr:
+            line=subprocess.Popen(['/usr/bin/bash','-c',lines['routine']],stdin=subprocess.DEVNULL,stdout=stdout,
+                                  stderr=subprocess.STDOUT if private else stderr)
             save('started',dict(pid=line.pid))
             seen,signalled,first=None,[],None
             while line.poll() is None:
@@ -192,7 +208,7 @@ for step in ([] if result['terminal'] else P['steps']):
                     elif len(helpers)==1 and helpers[0]==seen and time.monotonic()-first>=P['unanswered']:
                         os.kill(seen,signal.SIGTERM); signalled.append(seen)
                 time.sleep(.2)
-        result['routine']=dict(status=line.returncode,stdout=(out/'routine.out').read_text(errors='replace'),
+        result['routine']=dict(status=line.returncode,stdout=output.read_bytes()[offset:].decode(errors='replace'),
             stderr=(out/'routine.err').read_text(errors='replace'),signalled=signalled,helper=seen,
             helper_gone=seen is None or not pathlib.Path('/proc/'+str(seen)).exists())
         if line.returncode: break
@@ -236,9 +252,9 @@ while time.monotonic()<deadline:
     if (out/'started.json').exists():
         found=rows(); sudo=sudo_of(json.loads((out/'started.json').read_text())['pid'],found)
         helpers=helpers_of(sudo,found) if sudo else []
-        if len(helpers)==1:
+        if len(helpers)==1 and helpers[0]!=globals().get('previous'):
             helper,=helpers
-            waited=settle(helper)
+            waited=settle(helper,most=min(20,max(0,deadline-time.monotonic())))
             # Read again after the wait: still the same sudo's helper, and any keyring it started meanwhile.
             found=rows()
             try: status=dict(l.split(':',1) for l in pathlib.Path('/proc/'+str(helper)+'/status').read_text().splitlines() if ':' in l)
@@ -448,11 +464,13 @@ class Walk:
             'test "$(' + AS_ARES + 'git -C ' + self.bootstrap.CHECKOUT + ' rev-parse HEAD:os/owner-tools)" = '
             + self.standin['trees'][self.head_commit]]))
 
-    def caller(self, stage, steps, commit, entries=None, lines=None, unanswered=0):
+    def caller(self, stage, steps, commit, entries=None, lines=None, unanswered=0, private_log=None):
         """Write the caller for this stage, start it from foot in his session, and return its folder."""
         out = '/run/aresos-caller-' + stage
         params = dict(out=out, steps=list(steps), commit=commit, checkout=self.bootstrap.CHECKOUT,
                       entries=entries or {}, lines=lines or {}, unanswered=unanswered)
+        if private_log is not None:
+            params['private_log'] = private_log
         script = program(CALLER, params=json.dumps(params))
         guest = self.guest
         guest.command(stage + '-caller-prepare', '\n'.join([
@@ -489,11 +507,11 @@ class Walk:
         self.before[stage] = shot
         self.vm.type_text(self.guest, 'bash ' + out + '.sh\n', 'de')
 
-    def window(self, stage, out, fingerprint, action, answer):
+    def window(self, stage, out, fingerprint, action, answer, *, previous=None):
         """The dialog: the helper of the caller's sudo, its label, no keyring; then the answer.
 
         answer: 'password', 'escape', or None (the caller closes it, R1)."""
-        seen = self.capture(stage + '-dialog', program(DIALOG, out=out, seconds=180))
+        seen = self.capture(stage + '-dialog', f'previous={previous!r}\n' + program(DIALOG, out=out, seconds=180))
         td_save(self.vm, stage + '-dialog', seen)
         assert seen['status'] == 'window', 'STOP: no password window at ' + stage + ': ' + seen['status']
         label = self.bootstrap.label(fingerprint, action)
@@ -508,8 +526,11 @@ class Walk:
         td_save(self.vm, stage + '-window-centre', centre)
         assert centre['fraction'] >= CENTRE_CHANGED, ('STOP: no window on the screen at ' + stage + ' (the centre changed by '
                                                       + str(centre['fraction']) + ' since ' + self.before[stage] + '); nothing was typed')
-        if answer == 'password':
-            self.vm.type_text(self.guest, self.ares_password + '\n', 'de')
+        if answer in ('password', 'wrong', 'escape'):
+            self.focus_window(stage, seen)
+        if answer in ('password', 'wrong'):
+            password = self.ares_password if answer == 'password' else self.ares_password + 'x'
+            self.vm.type_text(self.guest, password + '\n', 'de')
         elif answer == 'escape':
             self.guest.keys(['esc'])
         self.dialogs.append(dict(stage=stage, label=label, label_length=len(label), helper=seen['helper'], sudo=seen['sudo'],
@@ -517,6 +538,9 @@ class Walk:
                                  settled=seen['settled'], settle_seconds=seen['settle_seconds'], before=self.before[stage],
                                  centre_changed=centre['fraction']))
         return seen
+
+    def focus_window(self, stage, seen):
+        """The current release walk checks compositor focus before sending input."""
 
     def result(self, stage, out, seconds=600):
         done = self.capture(stage + '-caller-result', program(WAIT, path=out + '/done.json', seconds=seconds))

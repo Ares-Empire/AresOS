@@ -1,10 +1,42 @@
-"""Permit a cheaper switch-only retry only for an already-qualified image."""
+"""Verify the current publish and preserve checks for historical signed releases."""
 import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
+
+import current_release
+
+
+def verify_current(run_id):
+    from build_tools import image_sources
+    from rehearsal_guard import completed_release_run, completed_step, PUBLISH_STEP
+    import release_gates as gates
+
+    record = current_release.candidate()
+    folder = pathlib.Path('.work/release-publish')
+    raw = (folder / 'release.json').read_bytes()
+    assert raw == current_release.candidate_path().read_bytes(), 'STOP: publish artifact differs from candidate record'
+    source = record['source_commit']
+    jobs = completed_release_run(run_id, source, current_release.PUBLISH_MODE)
+    completed_step(jobs, source, current_release.PUBLISH_JOB, PUBLISH_STEP)
+    head = os.environ['GITHUB_SHA']
+    assert gates.git('rev-parse', 'HEAD') == head, 'STOP: checkout is not the qualifying head'
+    subprocess.run(['git', 'merge-base', '--is-ancestor', source, head], check=True)
+    gates.check_record(record, source, published=True, run_id=run_id)
+    ledger = 'control/chrome/builds.json'
+    shipment = (folder / 'chrome-builds.json').read_bytes()
+    assert (gates.git('ls-tree', head, '--', ledger).startswith('100644 blob ')
+            and shipment == subprocess.check_output(['git', 'show', head + ':' + ledger])), \
+        'STOP: qualifying head must carry the exact Chrome shipment ledger'
+    rows = json.loads(shipment)['builds']
+    assert sum(row['commit'] == source and row['build'] == record['control']['chrome_build'] for row in rows) == 1, \
+        'STOP: Chrome shipment lacks the checked source and build'
+    changed = gates.git('diff', '--name-only', '--no-renames', source, head, '--', *image_sources()).splitlines()
+    assert set(changed) <= {ledger}, 'STOP: candidate image sources changed after publishing'
+    print(f'Qualified current private publish {source}; testing {record["reference"]}')
+
 
 # Integrator verified PR12's squash binding on 2026-10-25 (briefs 14e/14g).
 # These are reviewed historical facts, not a live API claim.
@@ -17,6 +49,9 @@ if subprocess.check_output(['git', 'rev-parse', '--is-shallow-repository']).deco
 
 run_id = sys.argv[1]
 assert run_id.isdigit(), 'A numeric workflow run ID is required'
+if current_release.matches_context():
+    verify_current(run_id)
+    sys.exit(0)
 is_r29 = os.environ.get('REHEARSAL_PACKAGE') == '331'
 artifact = pathlib.Path('.work/r29-publish/release.json' if is_r29 else 'evidence/release.json')
 release = json.loads(artifact.read_text())

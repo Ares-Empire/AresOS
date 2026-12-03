@@ -356,12 +356,12 @@ out=dict(polls=0,ready=False)
 state=None
 try:
     deadline=time.monotonic()+@SECONDS@
-    while True:
+    while (left:=deadline-time.monotonic())>0:
         out['polls']+=1
         seen=out['last']=dict()
         try:
             state=None
-            done=subprocess.run(DESKTOP+['status'],capture_output=True,text=True,timeout=20)
+            done=subprocess.run(DESKTOP+['status'],capture_output=True,text=True,timeout=min(20,left))
             if done.returncode==0 and isinstance(answer:=json.loads(done.stdout),dict):
                 state=answer
                 seen['status']={key:state.get(key) for key in ('state','reason','launch','helper')}
@@ -370,9 +370,9 @@ try:
             if isinstance(state,dict) and state.get('state')=='SETUP':
                 helpers=hub_helpers()
                 seen['helpers']=len(helpers)
-                if len(helpers)==1:
+                if len(helpers)==1 and (left:=deadline-time.monotonic())>0:
                     _,path=hub_credentials(helpers[0])
-                    ping=subprocess.run(as_ares_python(@PING@,path),cwd='/',capture_output=True,text=True,timeout=20)
+                    ping=subprocess.run(as_ares_python(@PING@,path),cwd='/',capture_output=True,text=True,timeout=min(20,left))
                     seen['connect']=dict(socket=path,status=ping.returncode,stderr=ping.stderr.strip()[-300:])
                     if ping.returncode==0:
                         out.update(ready=True,helper=identity(helpers[0]))

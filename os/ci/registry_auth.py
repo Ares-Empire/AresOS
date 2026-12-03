@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 
+import current_release
 import rehearsal_auth as legacy
 
 RELEASE = json.loads(pathlib.Path('os/manifest/release.json').read_text())
@@ -64,6 +65,9 @@ def org_release():
 
 
 def require_dispatch():
+    if current_release.matches_context():
+        current_release.require_dispatch(current_release.BUILD_MODES)
+        return
     if r29_context():
         require_r29_dispatch(R29_BUILD_MODES)
         return
@@ -96,6 +100,9 @@ def directory():
 
 
 def auth_file():
+    if current_release.matches_context():
+        current_release.require_dispatch(current_release.BUILD_MODES)
+        return job_auth_file()
     if r29_context():
         require_r29_dispatch(R29_BUILD_MODES)
         return job_auth_file()
@@ -114,6 +121,11 @@ def job_auth_file():
 
 
 def create():
+    if current_release.matches_context():
+        current_release.require_dispatch(current_release.BUILD_MODES)
+        write_auth(current_release.previous()['reference'].split('@')[0])
+        print('Previous release job-token auth prepared outside workspace')
+        return
     if r29_context():
         previous = r29_previous()
         write_auth(previous['reference'].split('@')[0])
@@ -144,6 +156,11 @@ def require_private_package():
 
 
 def preflight():
+    if current_release.matches_context():
+        current_release.require_dispatch(current_release.BUILD_MODES)
+        require_private_package()
+        inspect_digest(current_release.previous()['reference'])
+        return
     if r29_context():
         previous = r29_previous()
         require_private_package()
@@ -164,7 +181,7 @@ def preflight():
 
 
 def pull():
-    assert not r29_context(), 'STOP: R29 pulls its previous release through build_tools'
+    assert not (current_release.matches_context() or r29_context()), 'STOP: use build_tools to pull the previous release'
     if not org_release():
         return legacy.pull()
     require_dispatch()
@@ -182,7 +199,9 @@ def pull():
 
 
 def cleanup():
-    if r29_context():
+    if current_release.matches_context():
+        current_release.require_dispatch(current_release.BUILD_MODES)
+    elif r29_context():
         require_r29_dispatch(R29_BUILD_MODES)
     elif not org_release():
         return legacy.cleanup()
@@ -261,8 +280,8 @@ def historical_records():
     return records
 
 
-def historical_row(version, release):
-    return dict(version=version, record_sha256=BASELINE_RECORDS[version], reference=release['reference'],
+def historical_row(version, release, record_hash=None):
+    return dict(version=version, record_sha256=record_hash or BASELINE_RECORDS[version], reference=release['reference'],
                 source_commit=release['source_commit'], identity=release['signature']['identity'],
                 issuer=release['signature']['issuer'], registry_digest=release['reference'].split('@')[1])
 
@@ -288,30 +307,46 @@ def candidate_row(release):
 
 def baseline_preflight(cosign):
     require_baseline_dispatch()
-    BASELINE_REGISTRY.unlink(missing_ok=True)
-    CANDIDATE_REGISTRY.unlink(missing_ok=True)
+    candidate = r29_candidate() if os.environ['REHEARSAL_MODE'] == 'release-29' else None
+    walk_preflight(cosign, historical_records(), candidate, BASELINE_REGISTRY, CANDIDATE_REGISTRY)
+
+
+def current_history():
+    previous = current_release.load()
+    return historical_records() | {str(previous['number'] - 1): current_release.previous_bytes()}
+
+
+def current_preflight(cosign):
+    current_release.require_dispatch(current_release.WALK_MODES)
+    candidate = current_release.candidate() if os.environ['REHEARSAL_MODE'] == 'release-qualify' else None
+    walk_preflight(cosign, current_history(), candidate, pathlib.Path('evidence/release-baseline-registry.json'),
+                   pathlib.Path('evidence/release-candidate-registry.json'))
+
+
+def walk_preflight(cosign, records, candidate, baseline_path, candidate_path):
+    baseline_path.unlink(missing_ok=True)
+    candidate_path.unlink(missing_ok=True)
     run, tool = baseline_run(), cosign_path(cosign)
     check_baseline_run(run)
-    records = historical_records()
     assert not directory().exists(), 'STOP: the baseline requires a fresh job-token directory'
     rows = []
-    candidate = r29_candidate() if os.environ['REHEARSAL_MODE'] == 'release-29' else None
     try:
         write_auth(BASELINE_IMAGE)
         require_private_package()
         job_auth_file().with_name('config.json').symlink_to('auth.json')
         for version, raw in records.items():
             release = json.loads(raw)
-            rows.append(dict(historical_row(version, release), signature_sha256=signed_digest(tool, release)))
+            rows.append(dict(historical_row(version, release, hashlib.sha256(raw).hexdigest()),
+                             signature_sha256=signed_digest(tool, release)))
         if candidate is not None:
             candidate_proof = dict(candidate_row(candidate), signature_sha256=signed_digest(tool, candidate))
     finally:
         remove_auth()
-    BASELINE_REGISTRY.parent.mkdir(exist_ok=True)
+    baseline_path.parent.mkdir(exist_ok=True)
     common = dict(status='passed', **run, visibility='private', auth_kind='job-token', owner_token_used=False)
-    BASELINE_REGISTRY.write_text(json.dumps(dict(common, targets=rows), indent=2) + '\n')
+    baseline_path.write_text(json.dumps(dict(common, targets=rows), indent=2) + '\n')
     if candidate is not None:
-        CANDIDATE_REGISTRY.write_text(json.dumps(dict(common, **candidate_proof), indent=2) + '\n')
+        candidate_path.write_text(json.dumps(dict(common, **candidate_proof), indent=2) + '\n')
 
 
 def check_candidate_registry(proof, release, run):
@@ -331,12 +366,12 @@ def check_baseline_registry(proof, records, run):
     assert len(rows) == len(records), 'STOP: incomplete historical registry proof'
     for (version, raw), row in zip(records.items(), rows):
         signed = row['signature_sha256']
-        assert re.fullmatch('[0-9a-f]{64}', signed) and row == dict(historical_row(version, json.loads(raw)),
+        assert re.fullmatch('[0-9a-f]{64}', signed) and row == dict(historical_row(version, json.loads(raw), hashlib.sha256(raw).hexdigest()),
             signature_sha256=signed), f'STOP: historical R{version} registry proof differs'
     return proof
 
 if __name__ == '__main__':
-    if sys.argv[1] in ('signature', 'baseline'):
-        {'signature': signature, 'baseline': baseline_preflight}[sys.argv[1]](sys.argv[2])
+    if sys.argv[1] in ('signature', 'baseline', 'release-walk'):
+        {'signature': signature, 'baseline': baseline_preflight, 'release-walk': current_preflight}[sys.argv[1]](sys.argv[2])
     else:
         {'create': create, 'preflight': preflight, 'pull': pull, 'cleanup': cleanup}[sys.argv[1]]()
