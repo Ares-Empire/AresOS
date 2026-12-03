@@ -7,6 +7,7 @@ import subprocess
 import time
 from types import SimpleNamespace
 
+import current_release
 import registry_auth
 import release28_walk as r28
 import release29_walk as r29
@@ -90,7 +91,8 @@ class Times:
 
 
 def record_29():
-    raw = pathlib.Path(r29.RECORD).read_bytes()
+    raw = current_release.previous_bytes()
+    assert raw == pathlib.Path(r29.RECORD).read_bytes(), 'STOP: baseline must start from the pinned release 29 record'
     assert raw == r28.git('show', V7_COMMIT + ':os/manifest/releases/29.json')
     assert json.loads(raw)['reference'] == registry_auth.BASELINE_IMAGE + '@sha256:' + R29_DIGEST
     return raw
@@ -118,7 +120,7 @@ def signed_history():
     return records, registry
 
 
-def prepare(vm, mode):
+def prepare(vm, mode='release-baseline'):
     records, registry = signed_history()
     tools, commands = r29.historical_tools(vm, records)
     base = stock_image.base()['reference']
@@ -200,7 +202,8 @@ def input_paths():
     # The old binding also named the entire workflow and the prospective bundle. This route reads the
     # historical commands from their pinned Git objects and uses no candidate checkout or host receipt.
     return sorted(r29.baseline_paths() - {'.github/workflows/os-image.yml', 'os/owner-tools/owner.py'} | {
-        'os/ci/release_baseline.py', r29.RECORD,
+        'os/ci/release_baseline.py', r29.RECORD, 'os/ci/current_release.py',
+        'os/ci/current-release.json',
         'os/ci/installer_webui.py', 'os/ci/checkout_sources.py',
     })
 
@@ -217,7 +220,20 @@ def write_receipt(vm, prepared, state):
         stock_pinned=True, transaction_idle=True, retired=json.loads(prepared.records['27'])['reference'],
         tools_phase=state.installed['phase'], outcome_pending=False, protected_disk_audits=True,
         times=prepared.times.stages)
+    check_receipt(vm, receipt)
     vm.td.save('release-baseline', receipt)
+
+
+def final_windows_audits(vm, audit, times):
+    with times.stage('final-windows-audits'):
+        vm.td.marker(audit, 'release-final-windows')
+        vm.td.marker(audit, 'release-final-detached-windows', detached=True)
+
+
+def rehearsal(vm, audit, media, password, hashed, daily_password, version_2, prepared):
+    state = reach(vm, audit, media, password, hashed, daily_password, version_2, prepared, stop_at='29')
+    final_windows_audits(vm, audit, prepared.times)
+    write_receipt(vm, prepared, state)
 
 
 def check_receipt(vm, receipt):

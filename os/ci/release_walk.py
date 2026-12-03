@@ -4,11 +4,15 @@ import base64
 import contextlib
 from dataclasses import dataclass
 import json
+import os
 import pathlib
 import re
 import shlex
+import shutil
 import subprocess
+import tempfile
 
+from disk_audit import gpt
 import registry_auth
 import release28_walk as r28
 import release29_walk as r29
@@ -21,6 +25,11 @@ READ_PROBE = pathlib.Path('os/ci/release_walk_read.py')
 AFTER_UPDATE = 'os/config/usr/libexec/aresos-after-update'
 GUEST_CHECKOUT = (*baseline.V7_PATHS, AFTER_UPDATE)
 UNIT = 'aresos-after-update.service'
+ASKPASS_WINDOWS = {'org.kde.ksshaskpass', 'ksshaskpass'}
+ROUTES = {
+    'release-trial': ('28', '29', False, (1, 2, 3, 4, 7)),
+    'release-qualify': ('29', '30', True, (1, 2, 3, 4, 5, 6, 7, 8)),
+}
 
 
 @dataclass(frozen=True)
@@ -49,10 +58,7 @@ class Route:
 
 
 def route_for(mode, records):
-    source, target, automatic, stages = {
-        'release-trial': ('28', '29', False, (1, 2, 3, 4, 7)),
-        'release-qualify': ('29', '30', True, (1, 2, 3, 4, 5, 6, 7, 8)),
-    }[mode]
+    source, target, automatic, stages = ROUTES[mode]
     route = Route(Release(records[source]), Release(records[target]), automatic, stages)
     assert (route.before.number, route.after.number) == (source, target)
     return route
@@ -95,8 +101,6 @@ def prepare_candidate(directory, v7, head, route, source='.'):
 
 def prepare(vm, mode, head):
     prepared = baseline.prepare(vm, mode)
-    if mode == 'release-baseline':
-        return prepared, None, None
     if mode == 'release-qualify':
         record = pathlib.Path('os/manifest/releases/30.json').read_bytes()
         candidate = json.loads(record)
@@ -154,12 +158,15 @@ class WindowWalk(r28.Walk):
         self.vm.td.save(stage, value)
         return value
 
-    def focused(self, stage):
+    def windows(self, stage, probe):
         source = probes.DESKTOP_ENV + r28.program('''import json
-command=daily(supervisor())+['/usr/bin/python3', @PATH@, 'focus']
+command=daily(supervisor())+['/usr/bin/python3', @PATH@, @PROBE@]
 print(subprocess.check_output(command, cwd='/', text=True, timeout=6))
-''', path=self.probe_path)
-        return probes.capture(self.guest, stage + '-focused', self.vm, source)
+''', path=self.probe_path, probe=probe)
+        return probes.capture(self.guest, stage + '-' + probe, self.vm, source)
+
+    def focused(self, stage):
+        return self.windows(stage, 'focus')
 
     def launch(self, stage, out, shot):
         assert self.focused(shot) == ['aresos.terminal'], 'STOP: Terminal lacks focus at ' + stage
@@ -167,7 +174,7 @@ print(subprocess.check_output(command, cwd='/', text=True, timeout=6))
 
     def focus_window(self, stage, seen):
         active = self.focused(stage)
-        assert active in (['org.kde.ksshaskpass'], ['ksshaskpass']), 'STOP: password window lacks focus at ' + stage
+        assert len(active) == 1 and active[0] in ASKPASS_WINDOWS, 'STOP: password window lacks focus at ' + stage
         # The helper could have timed out while Wayland replied.
         current = self.capture(stage + '-focused-helper', tools_local.program('import pathlib,json\n' + tools_local.PROC +
             'found=rows()\nprint(json.dumps(helpers_of(@SUDO@,found)))\n', sudo=seen['sudo']))
@@ -194,7 +201,7 @@ print(subprocess.check_output(command, cwd='/', text=True, timeout=6))
     def log(self, stage):
         return str(pathlib.PurePosixPath(self.bootstrap.CHECKOUT).parent / '.local/state/aresos' / (stage + '.log'))
 
-    def checked_result(self, stage, out, lines, *, seconds=2100):
+    def finished_caller(self, stage, out, lines, seconds):
         ready = tools_local.program(tools_local.LAUNCHED, path=out + '/done.json', seconds=seconds)
         done = self.extended_capture(stage + '-caller-ended', ready, seconds)
         assert done['found'], 'STOP: published caller exceeded its deadline at ' + stage
@@ -203,6 +210,10 @@ print(subprocess.check_output(command, cwd='/', text=True, timeout=6))
         self.lines_are(done, lines)
         if 'folder' in lines:
             assert done['folder']['status'] == 0 and 'SHA256SUMS: OK' in done['folder']['stdout']
+        return done
+
+    def checked_result(self, stage, out, lines, *, seconds=2100):
+        done = self.finished_caller(stage, out, lines, seconds)
         proof = self.capture(stage + '-private-log', r28.program(PRIVATE_LOG, path=self.log(stage)))
         expected = done.get('folder', {}).get('stdout', '') + done['routine']['stdout']
         verify_log(proof, expected)
@@ -247,6 +258,13 @@ class UpdateWalk:
         self.new_order = [self.after.digest, self.before.digest, self.order[-1]]
         self.back_order = [self.before.digest, self.after.digest, self.order[-1]]
         self.bootstrap = vm.bundle_module('bootstrap')
+        self.completed = []
+
+    @contextlib.contextmanager
+    def stage(self, number, name):
+        with self.times.stage(f'stage-{number}-{name}'):
+            yield
+        self.completed.append(number)
 
     @contextlib.contextmanager
     def boot(self, stage, *, terminal=True):
@@ -352,6 +370,11 @@ class UpdateWalk:
         assert caller['uid'] == 1001 and caller['terminal'] is False
         idle = walk.capture(stage + '-owner-idle', OWNER_IDLE)
         assert idle == dict(owner_command=False, tools_stick=False), 'STOP: a command or tools stick is still present'
+        if not blocked:
+            if self.route.checks_after_start:
+                arm_guardian(walk)
+                self.guard_home = r28.home(guest, 'stage-4-guardian-world', self.vm, write_saves=True)
+            assert ASKPASS_WINDOWS.isdisjoint(walk.windows(stage, 'windows')), 'STOP: a password window is open at restart'
         guest.command(stage + '-approved', 'touch ' + ready)
         if blocked:
             done = walk.result(stage, out, seconds=30)['routine']
@@ -362,8 +385,7 @@ class UpdateWalk:
     def restart(self, walk):
         guest = walk.guest
         if self.route.checks_after_start:
-            arm_guardian(walk)
-            self.guard_home = r28.home(guest, 'stage-4-guardian-world', self.vm, write_saves=True)
+            arm_home_parking(walk)
             arm_reader(walk, self.after.digest)
         else:
             r29.save_gate(self.vm, guest, 'stage-4-r28-closed')
@@ -451,26 +473,75 @@ class UpdateWalk:
         verify_outcome(walk.public(stage), 'previous', 'confirmed', self.before.digest)
         self.reader(walk, stage, self.before.digest, 14, 'the latest change is previous, with no current update outcome')
 
+    @contextlib.contextmanager
     def interruptions(self):
-        names = ('target.raw', 'protected.raw', 'vars.fd')
-        work = self.vm.td.WORK
-        checkpoint = work / 'one-password-checkpoint'
-        checkpoint.mkdir()
+        td = self.vm.td
+        names = ('protected.raw', 'vars.fd')
         audit_fields = {key: getattr(self.audit, key) for key in ('nvram', 'all_nvram', 'devices', 'stage')}
-        try:
+
+        def restore(checkpoint, stage):
             for name in names:
-                copy_disk(work / name, checkpoint / name)
-            for cut in ('before-staging', 'after-staging'):
-                for name in names:
-                    copy_disk(checkpoint / name, work / name)
-                for key, value in audit_fields.items():
-                    setattr(self.audit, key, value)
-                with self.times.stage('stage-2-' + cut):
-                    self.cut(cut)
-        finally:
-            for name in names:
-                (checkpoint / name).unlink(missing_ok=True)
-            checkpoint.rmdir()
+                copy_disk(td, stage, checkpoint / name, td.WORK / name)
+            for key, value in audit_fields.items():
+                setattr(self.audit, key, value)
+
+        assert td.Guest.target_override is None
+        with tempfile.TemporaryDirectory(dir=td.WORK, prefix='one-password-checkpoint-') as tmp:
+            checkpoint = pathlib.Path(tmp)
+            auxiliary = checkpoint / 'case.qcow2'
+            continuing = checkpoint / 'continuing.qcow2'
+            target = td.WORK / 'target.raw'
+            try:
+                with self.stage(2, 'cuts'):
+                    for name in names:
+                        copy_disk(td, 'stage-2-checkpoint', td.WORK / name, checkpoint / name)
+                    for cut, overlay in (('before-staging', auxiliary), ('after-staging', continuing)):
+                        stage = 'stage-2-' + cut
+                        with self.times.stage(stage):
+                            if cut == 'after-staging':
+                                restore(checkpoint, stage)
+                            target_branch(td, stage, target, overlay)
+                            self.cut(cut)
+                            if overlay == auxiliary:
+                                auxiliary.unlink()
+                    # Preserve the second cut's recovered state while sudo's orphan stages on a clean branch.
+                    stage = 'stage-2-sudo-term'
+                    retained_audit = {key: getattr(self.audit, key) for key in audit_fields}
+                    try:
+                        for name in names:
+                            (td.WORK / name).rename(checkpoint / ('continuing-' + name))
+                        with self.times.stage(stage):
+                            restore(checkpoint, stage)
+                            target_branch(td, stage, target, auxiliary)
+                            self.sudo_term(stage)
+                    finally:
+                        for name in names:
+                            saved = checkpoint / ('continuing-' + name)
+                            if saved.exists():
+                                saved.replace(td.WORK / name)
+                        for key, value in retained_audit.items():
+                            setattr(self.audit, key, value)
+                    auxiliary.unlink()
+                    td.Guest.target_override = TargetOverlay(continuing, target)
+                yield
+            finally:
+                td.Guest.target_override = None
+
+    def sudo_term(self, stage):
+        with self.boot(stage) as walk:
+            self.shape(walk, stage + '-clean')
+            out, lines, _ = self.open(walk, stage, 'update-routine')
+            seen = watch_update(walk, stage, out, 'sudo-term', self.after.digest)
+            done = walk.finished_caller(stage, out, lines, 60)
+            proof = walk.extended_capture(stage + '-owner-ended',
+                r28.program(ORPHAN_LOG, log=walk.log(stage), seconds=2100), 2100)
+            verify_sudo_term(done, proof)
+            self.shape(walk, stage, [self.after.digest, *self.order], staged=True)
+            opened = verify_outcome(walk.public(stage), 'update', 'open', self.after.digest)
+            assert opened['change'] == seen['change'], 'STOP: a different update was staged after sudo ended'
+            self.reader(walk, stage, self.before.digest, 11, 'the update is still open in this boot')
+            # Discard this branch while it is staged. Guest shutdown would run the finalizer.
+            walk.guest.hard_reset(stage)
 
     def cut(self, cut):
         stage = 'stage-2-' + cut
@@ -524,13 +595,14 @@ class UpdateWalk:
 
     def repeat(self, walk):
         self.early_refusals(walk)
-        stage = 'stage-3-root-term'
+        stage = 'stage-3-owner-term'
         out, lines, _ = self.open(walk, stage, 'update-again-routine')
-        watch_update(walk, stage, out, 'sudo-term', self.after.digest)
+        seen = watch_update(walk, stage, out, 'owner-term', self.after.digest)
         result = walk.checked_result(stage, out, lines)
         verify_stop(result, ['PASS check'], 'was stopped safely')
         self.shape(walk, stage)
-        verify_outcome(walk.public(stage), 'update', 'stopped-not-applied', self.after.digest)
+        stopped = verify_outcome(walk.public(stage), 'update', 'stopped-not-applied', self.after.digest)
+        assert stopped['change'] == seen['change']
         self.reader(walk, stage, self.before.digest, 13, 'stopped and left the deployment unchanged')
 
         stage = 'stage-3-caller-lost'
@@ -554,74 +626,75 @@ class UpdateWalk:
 
     def run(self):
         stages = self.route.stages
-        assert (1, 3, 4, 7) == tuple(n for n in stages if n in (1, 3, 4, 7))
-        with self.times.stage('stage-1-refusals'), self.boot('one-password-start') as walk:
+        with self.stage(1, 'refusals'), self.boot('one-password-start') as walk:
             walk.setup('one-password-origin')
             self.home = r28.home(walk.guest, 'one-password-start', self.vm, plant=True, write_saves=True)
             self.refused(walk)
-        if 2 in stages:
-            with self.times.stage('stage-2-cuts'):
-                self.interruptions()
+        with self.interruptions():
+            self.run_after_cuts(stages)
+            baseline.final_windows_audits(self.vm, self.audit, self.times)
+        return self.completed
+
+    def run_after_cuts(self, stages):
         with self.boot('stage-3-start') as walk:
-            with self.times.stage('stage-3-stage-update'):
-                if 2 in stages:
-                    self.repeat(walk)
-                else:
-                    result = self.line(walk, 'stage-3-update', 'update-routine')
-                    self.verify_staged(walk, 'stage-3-update', result)
+            with self.stage(3, 'stage-update'):
+                self.repeat(walk)
             with self.times.stage('stage-4-session-restart'):
                 self.restart(walk)
-        with self.times.stage('stage-5-after-start' if 5 in stages else 'trial-manual-confirmation'):
-            with self.boot('candidate-first-start', terminal=False) as walk:
-                if 5 in stages:
+        with self.boot('candidate-first-start', terminal=False) as walk:
+            with self.stage(4, 'finalizer-evidence'):
+                self.finish_evidence(walk)
+            if 5 in stages:
+                with self.stage(5, 'after-start'):
+                    self.start_candidate(walk)
                     self.first_start(walk)
-                self.start_candidate(walk)
-                with self.times.stage('stage-4-finalizer-evidence'):
-                    self.finish_evidence(walk)
-                expected_home = self.guard_home if self.route.checks_after_start else self.home
-                r28.home_unchanged(expected_home, r28.home(walk.guest, 'one-password-booted', self.vm, write_saves=True),
-                                   prism_started=True)
-                if self.route.checks_after_start:
-                    # Keep the guardian fixture for evidence without asking Prism to open it again.
-                    walk.guest.command('stage-5-park-fixture-world', tools_local.AS_ARES + 'mv -T -- '
-                        '/var/home/ares/.local/share/aresos/worlds/AresHub /var/home/ares/aresos-walk-saved-home')
-                if 6 not in stages:
-                    with self.times.stage('stage-7-queue-previous'):
-                        self.return_to_old(walk)
-        if 6 in stages:
-            with self.times.stage('stage-6-next-start'), self.boot('stage-6', terminal=False) as walk:
-                self.second_start(walk)
+                    current = r28.home(walk.guest, 'one-password-booted', self.vm, write_saves=True)
+                    current['worlds'].update(parked_home(walk))
+                    r28.home_unchanged(self.guard_home, current, prism_started=True)
+            else:
+                with self.times.stage('trial-manual-confirmation'):
+                    self.start_candidate(walk)
+                    r28.home_unchanged(self.home, r28.home(walk.guest, 'one-password-booted', self.vm, write_saves=True),
+                                       prism_started=True)
+            if 6 not in stages:
                 with self.times.stage('stage-7-queue-previous'):
                     self.return_to_old(walk)
-        with self.times.stage('stage-7-return'), self.boot('stage-7', terminal=True) as walk:
-            self.confirm_return(walk)
-            r28.home_unchanged(self.home, r28.home(walk.guest, 'stage-7-home', self.vm, write_saves=True), prism_started=True)
+        if 6 in stages:
+            with self.boot('stage-6', terminal=False) as walk:
+                with self.stage(6, 'next-start'):
+                    self.second_start(walk)
+                with self.times.stage('stage-7-queue-previous'):
+                    self.return_to_old(walk)
+        with self.boot('stage-7', terminal=True) as walk:
+            with self.stage(7, 'return'):
+                self.confirm_return(walk)
+                r28.home_unchanged(self.home, r28.home(walk.guest, 'stage-7-home', self.vm, write_saves=True),
+                                   prism_started=True)
             if 8 in stages:
                 with self.times.stage('stage-8-queue-forward'):
                     self.forward_with_error(walk)
         if 8 in stages:
-            with self.times.stage('stage-8-finish-error'):
+            with self.stage(8, 'finish-error'):
                 self.finish_error()
 
 
+OWNER_RUNNING = tools_local.PROC + '''
+def owner_running():
+    return any(any(arg.startswith(b'/var/lib/ares/tools-') and arg.endswith(b'/owner.py') for arg in row['argv'])
+               for row in rows().values())
+'''
+
 OWNER_IDLE = '''import json, pathlib, subprocess
-owner=False
-for file in pathlib.Path('/proc').glob('[0-9]*/cmdline'):
-    try:
-        argv=file.read_bytes().split(b'\\0')
-    except (FileNotFoundError, ProcessLookupError, PermissionError):
-        continue
-    if any(arg.startswith(b'/var/lib/ares/tools-') and arg.endswith(b'/owner.py') for arg in argv):
-        owner=True
+''' + OWNER_RUNNING + '''
 labels=subprocess.check_output(['/usr/bin/lsblk', '-no', 'LABEL'],text=True,timeout=10).split()
-print(json.dumps(dict(owner_command=owner,tools_stick='ARESTOOLS' in labels)))
+print(json.dumps(dict(owner_command=owner_running(),tools_stick='ARESTOOLS' in labels)))
 '''
 
 INHIBITOR = '''import json, pathlib, subprocess, time
 ready=pathlib.Path('/run/aresos-stage-4-inhibitor-ready')
 assert not ready.exists()
 command=['/usr/bin/systemd-inhibit','--what=shutdown','--mode=block','--who=AresOS rehearsal',
-         '--why=Stage 4 rehearsal inhibitor','/usr/bin/bash','-c',f'echo $$ > {ready}; exec sleep 120']
+         '--why=Stage 4 rehearsal inhibitor','/usr/bin/bash','-c',f'echo $$ > {ready}; exec sleep 600']
 with open('/run/aresos-stage-4-inhibitor.log','wb') as log:
     child=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
 deadline=time.monotonic()+15
@@ -703,11 +776,70 @@ print(json.dumps(dict(lifecycle=state['lifecycle'],state=state['state'])))
     walk.capture('stage-4-guardian-armed', source)
 
 
-def copy_disk(source, target):
-    # Keep one powered-off checkpoint. Reflink when the hosted filesystem supports it.
-    if target.exists():
-        target.unlink()
-    subprocess.run(['cp', '--reflink=auto', '--sparse=always', '--', str(source), str(target)], check=True, timeout=600)
+def copy_disk(td, stage, source, target):
+    allocated = source.stat().st_blocks * 512
+    free = shutil.disk_usage(target.parent).free
+    td.save(stage + '-' + source.name + '-space', dict(allocated_bytes=allocated, free_bytes=free))
+    assert allocated <= free, f'STOP: copying {source.name} needs {allocated} allocated bytes but only {free} are free'
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix='disk-copy-') as tmp:
+        copy = pathlib.Path(tmp) / target.name
+        subprocess.run(['cp', '--reflink=auto', '--sparse=always', '--', str(source), str(copy)],
+                       check=True, timeout=1800)
+        copy.replace(target)
+
+
+@dataclass(frozen=True)
+class TargetOverlay:
+    path: pathlib.Path
+    backing: pathlib.Path
+    format = 'qcow2'
+
+    @contextlib.contextmanager
+    def view(self, *, include_esp=False):
+        """Read the overlay's GPT and EFI files through the same audit as the raw target."""
+        size = self.backing.stat().st_size
+        # The GPT audit accepts tables up to 16 MiB. Keep room for their headers too.
+        edge = 17 * 1024 ** 2
+        with tempfile.TemporaryDirectory(dir=self.path.parent, prefix='target-audit-') as tmp:
+            view = pathlib.Path(tmp) / 'view.raw'
+            segment = pathlib.Path(tmp) / 'segment.raw'
+            with view.open('x+b') as out:
+                out.truncate(size)
+
+                def read_range(offset, length):
+                    options = (f'driver=raw,offset={offset},size={length},file.driver=qcow2,file.file.driver=file,'
+                               'file.file.filename=' + str(self.path).replace(',', ',,'))
+                    subprocess.run(['qemu-img', 'convert', '-q', '--image-opts', '-O', 'raw', options, str(segment)],
+                                   check=True, timeout=1800)
+                    assert segment.stat().st_size == length, 'STOP: incomplete target audit range'
+                    out.seek(offset)
+                    with segment.open('rb') as source:
+                        while chunk := source.read(1024 ** 2):
+                            if chunk.count(0) == len(chunk):
+                                out.seek(len(chunk), os.SEEK_CUR)
+                            else:
+                                out.write(chunk)
+                    out.flush()
+                    segment.unlink()
+
+                read_range(0, edge)
+                read_range(size - edge, edge)
+                if include_esp:
+                    esp, = [p for p in gpt(view)['partitions'] if p['type_guid'] ==
+                            'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
+                    assert esp['bytes'] <= 1024 ** 3, 'STOP: unexpected size of the rehearsal target ESP'
+                    read_range(esp['start_lba'] * 512, esp['bytes'])
+            yield view
+
+
+def target_branch(td, stage, source, overlay):
+    # A new overlay starts with every sector of the powered-off checkpoint, and stores only writes.
+    # Keeping its backing raw file read-only in QEMU avoids a second full target beside the ISO.
+    td.save(stage + '-target-space', dict(allocated_bytes=source.stat().st_blocks * 512,
+            free_bytes=shutil.disk_usage(overlay.parent).free, method='qcow2 overlay'))
+    subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'raw', '-b', str(source), str(overlay)],
+                   check=True, timeout=1800)
+    td.Guest.target_override = TargetOverlay(overlay, source)
 
 
 def verify_stop(result, passes, reason):
@@ -789,6 +921,8 @@ while time.monotonic()<deadline:
                     assert intent()['change']==raw['change'], 'the update journal closed before the cut'
                 elif kind=='sudo-term':
                     os.kill(sudo,signal.SIGTERM)
+                elif kind=='owner-term':
+                    os.kill(owner,signal.SIGTERM)
                 elif kind=='caller-kill':
                     pid=json.loads((caller/'caller.json').read_text())['pid']
                     assert found[started]['parent']==pid, 'not this caller’s process'
@@ -806,6 +940,29 @@ def watch_update(walk, stage, out, kind, digest):
     seconds = 2100 if kind == 'after-staging' else 660
     source = r28.program(UPDATE_WATCH, out=out, kind=kind, digest=digest, seconds=seconds)
     return walk.extended_capture(stage + '-interruption', source, seconds)
+
+
+ORPHAN_LOG = '''import json, pathlib, stat, time
+''' + OWNER_RUNNING + '''
+deadline=time.monotonic()+@SECONDS@
+while owner_running():
+    if time.monotonic()>=deadline:
+        raise SystemExit('the owner command did not finish after sudo ended')
+    time.sleep(.5)
+log=pathlib.Path(@LOG@)
+info=log.lstat()
+assert stat.S_ISREG(info.st_mode)
+print(json.dumps(dict(uid=info.st_uid,mode=stat.S_IMODE(info.st_mode),text=log.read_bytes().decode(errors='replace'))))
+'''
+
+
+def verify_sudo_term(done, proof):
+    assert done['routine']['status'] != 0, 'STOP: the caller did not end after sudo got SIGTERM'
+    assert (proof['uid'], proof['mode']) == (1001, 0o600), 'STOP: the interrupted log is not private'
+    assert proof['text'].startswith(done['folder']['stdout'] + done['routine']['stdout'])
+    lines = proof['text'].splitlines()
+    assert [line for line in lines if line.startswith('PASS ')] == ['PASS install', 'PASS check'] \
+        and not any(line.startswith('STOP') for line in lines), 'STOP: the shell cut did not leave an unfinished log'
 
 
 LOST_CALLER_LOG = r'''import json, pathlib, time
@@ -863,6 +1020,50 @@ def arm_reader(walk, digest):
         'set -e', f'printf %s {shlex.quote(source)} > {READER_PROGRAM}',
         f'printf %s {shlex.quote(service)} > {READER_UNIT}',
         'install -d /etc/systemd/system/graphical.target.wants', f'ln -s {READER_UNIT} {READER_LINK}']))
+
+
+HOME_ROOT = '/var/home/ares'
+LIVE_HOME = HOME_ROOT + '/.local/share/aresos/worlds/AresHub'
+PARKED_HOME = HOME_ROOT + '/aresos-walk-saved-home'
+PARK_UNIT = 'aresos-walk-park-home.service'
+PARK_FILE = '/etc/systemd/system/' + PARK_UNIT
+PARK_LINK = '/etc/systemd/system/greetd.service.requires/' + PARK_UNIT
+
+
+def arm_home_parking(walk):
+    # The fixture must stay live for the guardian's save, then move before the supervisor sees it.
+    service = f'''[Unit]
+Description=Park the saved rehearsal home before login
+Before=greetd.service
+RequiresMountsFor={HOME_ROOT}
+[Service]
+User=ares
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/test ! -e {PARKED_HOME}
+ExecStartPre=/usr/bin/test ! -L {PARKED_HOME}
+ExecStart=/usr/bin/mv -T -- {LIVE_HOME} {PARKED_HOME}
+'''
+    walk.guest.command('stage-4-arm-home-parking', '\n'.join([
+        'set -e', f'printf %s {shlex.quote(service)} > {PARK_FILE}',
+        'install -d /etc/systemd/system/greetd.service.requires', f'ln -s {PARK_FILE} {PARK_LINK}']))
+
+
+def parked_home(walk):
+    stage = 'stage-5-parked-home'
+    walk.guest.command(stage + '-unit', f'set -e; systemctl --quiet is-active {PARK_UNIT}; test ! -e {LIVE_HOME}')
+    source = r28.program('''import hashlib, json, os, pathlib, stat
+''' + r28.HOME_SNAPSHOT + '''
+home=pathlib.Path(@HOME@)
+assert home.is_dir() and not home.is_symlink() and os.access(home,os.R_OK|os.W_OK|os.X_OK)
+print(json.dumps(snapshot(home,check_access=True)))
+''', home=PARKED_HOME)
+    result = daily_read(walk.guest, stage, walk.vm, ['/usr/bin/python3', '-c', source])
+    assert result['status'] == 0 and not result['stderr'], 'STOP: the parked home is inaccessible to the daily user'
+    rows = json.loads(result['stdout'])
+    assert '.' in rows, 'STOP: the parked home is missing'
+    walk.guest.command(stage + '-cleanup', f'rm -- {PARK_LINK} {PARK_FILE}')
+    return {str(pathlib.PurePosixPath('AresHub', name)): row for name, row in rows.items()}
 
 
 AFTER_START = '''import json, pathlib, subprocess, time
@@ -978,7 +1179,7 @@ def verify_denials(result):
 
 HOLD_LOCK = '''import json, pathlib, subprocess, time
 code="import fcntl,pathlib,time; lock=open('/run/ares-owner.lock','a'); fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB); " \\
-     "pathlib.Path('/run/aresos-walk-lock-ready').touch(); time.sleep(120)"
+     "pathlib.Path('/run/aresos-walk-lock-ready').touch(); time.sleep(600)"
 with open('/run/aresos-walk-lock.log','wb') as log:
     hold=subprocess.Popen(['/usr/bin/python3','-c',code],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
 deadline=time.monotonic()+10
@@ -1024,20 +1225,22 @@ def check_host_receipt(receipt):
         assert row['sha256'] == r29.sha256(pathlib.Path(row['path']).read_bytes()), 'STOP: stale host receipt: ' + row['path']
 
 
+def check_receipt(mode, receipt):
+    _, _, automatic, stages = ROUTES[mode]
+    assert receipt['status'] == 'passed' and receipt['mode'] == mode
+    assert receipt['stages'] == list(stages), 'STOP: release receipt has missing or unexpected stages'
+    assert receipt['after_start_check'] is automatic and receipt['protected_disk_audits'] is True
+    assert receipt['times'] and all(row['status'] == 'passed' and row['seconds'] >= 0 for row in receipt['times'])
+
+
 def rehearsal(vm, mode, audit, media, password, hashed, daily_password, version_2, prepared, route, candidate):
-    stop_at = route.before.number if route else '29'
-    state = baseline.reach(vm, audit, media, password, hashed, daily_password, version_2, prepared, stop_at=stop_at)
-    if route is not None:
-        UpdateWalk(vm, audit, password, hashed, daily_password, prepared, route, candidate, state).run()
-    with prepared.times.stage('final-windows-audits'):
-        vm.td.marker(audit, 'release-final-windows')
-        vm.td.marker(audit, 'release-final-detached-windows', detached=True)
-    if route is None:
-        baseline.write_receipt(vm, prepared, state)
-    else:
-        vm.td.save(mode, dict(status='passed', mode=mode, **registry_auth.baseline_run(),
-                              historical_registry=prepared.registry, registry=getattr(prepared, 'candidate_registry', None),
-                              equality=candidate['equality'], tools=candidate['fingerprint'],
-                              source=route.before.reference, target=route.after.reference, stages=list(route.stages),
-                              after_start_check=route.checks_after_start, times=prepared.times.stages,
-                              protected_disk_audits=True))
+    state = baseline.reach(vm, audit, media, password, hashed, daily_password, version_2, prepared,
+                           stop_at=route.before.number)
+    stages = UpdateWalk(vm, audit, password, hashed, daily_password, prepared, route, candidate, state).run()
+    receipt = dict(status='passed', mode=mode, **registry_auth.baseline_run(),
+                   historical_registry=prepared.registry, registry=getattr(prepared, 'candidate_registry', None),
+                   equality=candidate['equality'], tools=candidate['fingerprint'],
+                   source=route.before.reference, target=route.after.reference, stages=stages,
+                   after_start_check=route.checks_after_start, times=prepared.times.stages, protected_disk_audits=True)
+    check_receipt(mode, receipt)
+    vm.td.save(mode, receipt)

@@ -773,7 +773,8 @@ class CurrentSelectorsTest(unittest.TestCase):
             self.assertEqual(workflow_text(JOBS[WALK_JOB]['name'], context), current_release.WALK_JOBS[mode])
             subprocess.run([sys.executable, '-B', 'os/ci/current_release.py', 'walk-ready', mode], cwd=ROOT,
                            check=True, timeout=5)
-            with patch.object(current_release, 'WALK_DRIVER', 'release_walk_that_is_missing'):
+            driver = 'BASELINE_DRIVER' if mode == 'release-baseline' else 'WALK_DRIVER'
+            with patch.object(current_release, driver, 'release_walk_that_is_missing'):
                 with self.assertRaisesRegex(SystemExit, mode + ' has no driver yet'):
                     current_release.require_walk(mode)
         job = JOBS[WALK_JOB]

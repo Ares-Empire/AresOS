@@ -2353,8 +2353,11 @@ def main():
         assert model['status'] == 'passed' and model['sha'] == os.environ['GITHUB_SHA'] and \
             model['run'] == authorization['native']['run'], 'STOP: R29 same-head model receipt differs'
     if mode in RELEASE_MODES:
-        import release_walk
         import registry_auth
+        if mode == 'release-baseline':
+            import release_baseline
+        else:
+            import release_walk
         dispatch = dict(mode=mode, **registry_auth.baseline_run())
         assert os.environ['REHEARSAL_MODE'] == mode and authorization['dispatch'] == dispatch, 'STOP: stale dispatch receipt'
         if mode == 'release-qualify':
@@ -2414,7 +2417,10 @@ def main():
             candidate = release29_walk.prepare_candidate(sys.modules[__name__], baseline, os.environ['GITHUB_SHA'])
     if mode in RELEASE_MODES:
         (td.EVIDENCE / (mode + '.json')).unlink(missing_ok=True)
-        prepared, route, candidate = release_walk.prepare(sys.modules[__name__], mode, os.environ['GITHUB_SHA'])
+        if mode == 'release-baseline':
+            prepared = release_baseline.prepare(sys.modules[__name__])
+        else:
+            prepared, route, candidate = release_walk.prepare(sys.modules[__name__], mode, os.environ['GITHUB_SHA'])
     sw.WORK, sw.EVIDENCE = td.WORK, td.EVIDENCE
     td.Guest = sw.Guest = Guest
     Guest.order = 'protected-second'
@@ -2514,8 +2520,13 @@ def main():
             daily_password = ''.join(secrets.choice(ARES_LETTERS) for _ in range(24))
             print(f'::add-mask::{daily_password}', flush=True)
             try:
-                release_walk.rehearsal(sys.modules[__name__], mode, audit, media, password, hashed, daily_password,
-                    laptop_payload(td.WORK / 'tools-version-2', TOOLS_V2_COMMIT, TOOLS_V2), prepared, route, candidate)
+                version_2 = laptop_payload(td.WORK / 'tools-version-2', TOOLS_V2_COMMIT, TOOLS_V2)
+                if mode == 'release-baseline':
+                    release_baseline.rehearsal(sys.modules[__name__], audit, media, password, hashed, daily_password,
+                                              version_2, prepared)
+                else:
+                    release_walk.rehearsal(sys.modules[__name__], mode, audit, media, password, hashed, daily_password,
+                                           version_2, prepared, route, candidate)
                 kept = [mode + '.json']
                 if mode == 'release-qualify':
                     td.save(CURRENT_PACKAGE + '-bound-sources', bound_sources(walk['sources'], CURRENT_PACKAGE, '331'))

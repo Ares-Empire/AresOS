@@ -54,7 +54,8 @@
     "375: the walk and the release jobs together; both sides' notes kept.",
     "375: the comparison's fixes with the walk and the jobs; both sides' notes kept.",
     "375 walk: the offline installer takes the host's signature proof of the same run",
-    "375 comparison: the mod jar's build inputs are part of the source list, and a release needs the checked jar"
+    "375 comparison: the mod jar's build inputs are part of the source list, and a release needs the checked jar",
+    "walk: split signal cases, park the saved fixture before login, and verify both rehearsal routes"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -107,7 +108,7 @@
       "path": "os/ci/owner_media.py"
     },
     {
-      "sha256": "7fddff7faffd54f6055ad3c792d22971815a20985acd95abfc06d31907497385",
+      "sha256": "b03821c99c4c87f6f1d7eaf1cfd39d178ba9104a93b35dec70692cba32023f3a",
       "path": "os/ci/owner_vm.py"
     },
     {
@@ -155,7 +156,7 @@
       "path": "os/ci/tools_local.py"
     },
     {
-      "sha256": "21cff05bd7e16baa54386d44b3ee11f361a663c817e233b9451060a2ad936541",
+      "sha256": "939576a7daf1bc6861758114a6f2e13a3d89e5e14a0c4a3df4d22b687417989b",
       "path": "os/ci/two_disk_vm.py"
     },
     {

@@ -42,6 +42,13 @@ class Guest(sw.Guest):
     boot_purpose = 'installed'
     # The host directory with the base image, for one live boot only (stock_share below).
     stock_share = None
+    target_override = None
+
+    @classmethod
+    def target_view(cls, disk, *, include_esp=False):
+        if cls.target_override is not None:
+            return cls.target_override.view(include_esp=include_esp)
+        return contextlib.nullcontext(disk)
 
     def stock_args(self):
         return stock_image.qemu_args(self.stock_share) if self.mode == 'live' and self.stock_share else []
@@ -69,7 +76,8 @@ class Guest(sw.Guest):
         self.bootnext_authorization = dict(for_boot=self.boot_number, purpose=self.boot_purpose,
             mode=self.mode, order=self.order, destination=None, value=None, written=False)
         if self.mode == 'installed':
-            esp, = [p for p in gpt(disk)['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
+            with self.target_view(disk) as target:
+                esp, = [p for p in gpt(target)['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
             linux = [name for name, value in entries.items() if re.fullmatch(r'Boot[0-9A-F]{4}', name)
                      and linux_entry(value, esp)]
             assert len(linux) == 1, f'Ambiguous Linux firmware entry: {linux}'
@@ -123,7 +131,8 @@ class Guest(sw.Guest):
             raise
 
     def storage_specs(self):
-        specs = [('protected', WORK / 'protected.raw', 'MICRON-KEEP'), ('target', WORK / 'target.raw', 'CRUCIAL-TARGET')]
+        specs = [('protected', WORK / 'protected.raw', 'MICRON-KEEP'),
+                 ('target', self.target_override.path if self.target_override else WORK / 'target.raw', 'CRUCIAL-TARGET')]
         if self.order == 'protected-second':
             specs.reverse()
         # Assign addresses before filtering: protected stays at 3 in reverse order.
@@ -162,7 +171,8 @@ class Guest(sw.Guest):
         args = []
         for name, path, serial, slot in self.storage_specs():
             assert path.is_file() and path.resolve().is_relative_to(WORK)
-            args += ['-drive', f'file={path},format=raw,if=none,id={name}',
+            disk_format = self.target_override.format if name == 'target' and self.target_override else 'raw'
+            args += ['-drive', f'file={path},format={disk_format},if=none,id={name}',
                      '-device', f'virtio-blk-pci,drive={name},id={name}-device,serial={serial},addr=0x{slot:x}']
         if self.mode in ('live', 'marker-baseline'):
             args += ['-drive', f'file={WORK / LIVE["filename"]},format=raw,if=none,id=installer-cd,media=cdrom,readonly=on',
@@ -359,7 +369,10 @@ class Audit:
         save(stage + '-devices', guest.devices)
         esp = None
         if self.target_installed:
-            esp, = [p for p in gpt(WORK / 'target.raw')['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
+            with Guest.target_view(WORK / 'target.raw', include_esp=True) as target:
+                layout = gpt(target)
+                files = efi_files(target, layout)
+            esp, = [p for p in layout['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
         authorization = getattr(guest, 'bootnext_authorization', None)
         selected = authorization if authorization and authorization['written'] else None
         bootnext = check_boot_next(nvram, authorization=selected, windows_default=self.windows_default, target_esp=esp)
@@ -385,15 +398,13 @@ class Audit:
         if self.windows_default:
             assert bytes.fromhex(nvram['BootOrder']['hex'])[:2] == bytes(2), 'PRODUCT FAILURE: Windows is not the default'
         if self.target_installed:
-            layout = gpt(WORK / 'target.raw')
-            esp, = [p for p in layout['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
             linux = [entry_target(bytes.fromhex(value['hex'])) for name, value in nvram.items()
                      if re.fullmatch('Boot[0-9A-F]{4}', name) and name != 'Boot0000'
                      and b'f\0e\0d\0o\0r\0a\0' in bytes.fromhex(value['hex']).lower()]
             assert len(linux) == 1 and linux[0]['partition']['guid'] == esp['guid'], 'PRODUCT FAILURE: Linux EFI entry does not target the new target ESP'
             assert linux[0]['partition']['start_lba'] == esp['start_lba']
             assert linux[0]['partition']['sectors'] == esp['bytes'] // 512
-            save(stage + '-target-efi', dict(gpt=layout, efi_files=efi_files(WORK / 'target.raw', layout), entry=linux[0]))
+            save(stage + '-target-efi', dict(gpt=layout, efi_files=files, entry=linux[0]))
         print(f'OFFLINE PROTECTED DISK UNCHANGED: {stage} {observed["sha256"]}', flush=True)
 
 

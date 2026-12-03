@@ -16,6 +16,7 @@ WALK_MODES = ('release-baseline', 'release-trial', 'release-qualify')
 WALK_JOBS = dict(zip(WALK_MODES, (
     'Historical release baseline preflight', 'Release trial rehearsal', 'Release qualifying rehearsal')))
 WALK_DRIVER = 'release_walk'
+BASELINE_DRIVER = 'release_baseline'
 PUBLISH_JOB = 'release-publish'
 SIGNER = 'https://token.actions.githubusercontent.com'
 IMAGE = 'ghcr.io/ares-empire/aresos'
@@ -100,8 +101,9 @@ def require_walk(mode):
 
     if mode not in WALK_MODES:
         raise ValueError('STOP: unknown current release rehearsal mode')
-    if importlib.util.find_spec(WALK_DRIVER) is None:
-        raise SystemExit(f'STOP: {mode} has no driver yet ({WALK_DRIVER}.py is missing)')
+    driver = BASELINE_DRIVER if mode == 'release-baseline' else WALK_DRIVER
+    if importlib.util.find_spec(driver) is None:
+        raise SystemExit(f'STOP: {mode} has no driver yet ({driver}.py is missing)')
 
 
 if __name__ == '__main__':

@@ -3,7 +3,7 @@
   "kind": "synthetic one-password update walk",
   "stick_across_reboot": false,
   "inherited_from": "os/manifest/ci/331/host-walk.json",
-  "tests": 21,
+  "tests": 31,
   "sources": [
     {
       "sha256": "f26078d31ff5ecf2b031799d4d98fc6ae6c3727f024675dd86edfc30426932f3",
@@ -134,6 +134,14 @@
       "path": "os/ci/control/release_checks.py"
     },
     {
+      "sha256": "7e6dcf27c4b8e140e96d3bc2c796a1d7e1b2983db6dd8c004f3f9ced48004762",
+      "path": "os/ci/current-release.json"
+    },
+    {
+      "sha256": "6d82c1b4a9917b40851cc7500cbde640c446d76b472fb31f4c753bbb030b3283",
+      "path": "os/ci/current_release.py"
+    },
+    {
       "sha256": "4974679af712ccb8b8e610063ec62dab68bc97be8ab9bf3e2f4e7c14d6752746",
       "path": "os/ci/disk_audit.py"
     },
@@ -238,7 +246,7 @@
       "path": "os/ci/owner_read_diagnostics.py"
     },
     {
-      "sha256": "7fddff7faffd54f6055ad3c792d22971815a20985acd95abfc06d31907497385",
+      "sha256": "b03821c99c4c87f6f1d7eaf1cfd39d178ba9104a93b35dec70692cba32023f3a",
       "path": "os/ci/owner_vm.py"
     },
     {
@@ -290,15 +298,15 @@
       "path": "os/ci/release29_walk.py"
     },
     {
-      "sha256": "1f7226c40fc61bf84f627524744934b3527906c1b7d6f994c1b2c764f177e7c0",
+      "sha256": "3d20f0e633478209453ddde7e1bb326b878f9c57b053bc32b09bbaf5d820963b",
       "path": "os/ci/release_baseline.py"
     },
     {
-      "sha256": "423010ea3e53f70c9c87b7f69b2d42d8bc999a60f7401b17b106c87f0128ce92",
+      "sha256": "321928542eff1a29b6d8f53ddfca61b671a372cedcfb0043fc13e2ed549a752f",
       "path": "os/ci/release_walk.py"
     },
     {
-      "sha256": "e738c8a8aea402185f0c2b8c82f31cad95d6bcc619265ecc47f9a7e67eb835fd",
+      "sha256": "b0cf8c7f694de00498fc6829a1c4fbea7cad7f47e25ddc57cb71d5aeecf11bfc",
       "path": "os/ci/release_walk_read.py"
     },
     {
@@ -338,7 +346,7 @@
       "path": "os/ci/tools_local.py"
     },
     {
-      "sha256": "21cff05bd7e16baa54386d44b3ee11f361a663c817e233b9451060a2ad936541",
+      "sha256": "939576a7daf1bc6861758114a6f2e13a3d89e5e14a0c4a3df4d22b687417989b",
       "path": "os/ci/two_disk_vm.py"
     },
     {
@@ -1286,7 +1294,7 @@
       "path": "os/tests/test_release_squash_binding.py"
     },
     {
-      "sha256": "cf427ecddadf7244fafd828a5b7ed65a9a88ff825d652d690bc376495e4cc0e2",
+      "sha256": "1246451094f4045871b6a0f9a277c95371a11048b0a98aea619dad35ee98fbf1",
       "path": "os/tests/test_release_walk.py"
     },
     {

@@ -11,12 +11,13 @@ import sys
 PUBLIC = pathlib.Path('/var/lib/aresos-change')
 
 
-def focused():
+def windows(*, focused=False):
     shell = runpy.run_path('/usr/libexec/aresos-shell')
     windows = shell['Windows']()
     client = shell['ForeignToplevels'].connect(windows, timeout=4)
     try:
-        return sorted(window.app_id for window in windows.toplevels.values() if window.ready and window.activated)
+        return sorted(window.app_id for window in windows.toplevels.values()
+                      if window.ready and (window.activated or not focused))
     finally:
         client.sock.close()
 
@@ -38,7 +39,7 @@ def public(folder=PUBLIC):
 
 def main():
     probe, = sys.argv[1:]
-    print(json.dumps({'focus': focused, 'public': public}[probe]()))
+    print(json.dumps({'focus': lambda: windows(focused=True), 'windows': windows, 'public': public}[probe]()))
 
 
 if __name__ == '__main__':
