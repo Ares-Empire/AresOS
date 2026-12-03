@@ -790,9 +790,9 @@ class PictureTest(GuardianBase):
         sup = self.cold()
         read_style = settings['load']
 
-        def identified(file):
+        def identified(file, *, report):
             self.assertIsNotNone(sup.login)
-            return read_style(file)
+            return read_style(file, report=report)
 
         reader = mock.Mock(side_effect=identified)
         with mock.patch.object(desktop.runpy, 'run_path', return_value=dict(settings, load=reader)) as load:
@@ -802,7 +802,7 @@ class PictureTest(GuardianBase):
             sup.rest()
             self.assertEqual((sup.state, sup.reason), ('OFF', 'off'))
             load.assert_called_once_with(self.settings_program)
-            reader.assert_called_once_with(self.settings)
+            reader.assert_called_once_with(self.settings, report=True)
         fresh = self.cold()
         fresh.start()
         self.assertEqual(fresh.state, 'STARTING')
@@ -824,8 +824,9 @@ class PictureTest(GuardianBase):
         self.choose_picture()
         source = self.settings_program.read_text()
         for program, failure in ((None, 'FileNotFoundError'), ('', "KeyError('load')"),
-                                 ('def (', 'SyntaxError'), (source + '\nload = lambda file: {}\n', "KeyError('home')"),
-                                 (source + '\nload = lambda file: {"home": "video"}\n', 'unknown home style'),
+                                 ('def (', 'SyntaxError'),
+                                 (source + '\nload = lambda file, **kw: {}\n', "KeyError('home')"),
+                                 (source + '\nload = lambda file, **kw: {"home": "video"}\n', 'unknown home style'),
                                  ('raise SystemExit(2)\n', 'SystemExit')):
             with self.subTest(failure=failure):
                 if program is None:
@@ -1557,15 +1558,26 @@ class WorldOffTest(StopBase):
                 raise OSError('settings rename failed')
             return rename(source, target)
 
-        with mock.patch.object(os, 'replace', fail_settings):
+        wait = 'Your home change could not be saved yet. AresOS tries again every minute.'
+        with (mock.patch.object(os, 'replace', fail_settings), mock.patch.object(desktop.LOG, 'disabled', False),
+              self.assertLogs(desktop.LOG, 'ERROR') as log):
             self.unlock(sup)
+            for message in (answers[0]['message'], sup.status()['message'], sup.retry()[1],
+                            sup.on_jvm_start({})[1]['message'], self.off(sup, 'on', None)[0]['message']):
+                self.assertIn(wait, message)
+                self.assertNotIn('Start the Minecraft world from home.', message)
+            logout, = self.stop(sup, 'logout')
+            self.assertFalse(logout['ok'])
+            self.assertIn(wait + ' Try again when it is saved.', logout['message'])
             self.advance(59)
             sup.tick()
             self.assertEqual(len(attempts), 1)
+            self.assertEqual(len(log.output), 1)
             self.advance(1)
             sup.tick()
             self.assertEqual(len(attempts), 2)
             self.assertAlmostEqual(attempts[1] - attempts[0], 60)
+            self.assertEqual(len(log.output), 2)
             self.assertTrue(self.record()['open'])
             self.assertEqual(self.file.read_bytes(), self.original)
         self.advance(60)
@@ -1732,10 +1744,14 @@ class WorldOffTest(StopBase):
     def test_lock_overrun_keeps_both_doors_shut_and_finishes_without_a_caller(self):
         sup, pid, answers = self.begin_close()
         self.end_game(sup, pid, 143)
+        lock_wait = 'Your home changes as soon as Minecraft has let go of its files.'
+        for message in (self.off(sup)[0]['message'], self.off(sup, 'on', None)[0]['message'],
+                        sup.retry()[1], sup.on_jvm_start({})[1]['message'], sup.status()['message']):
+            self.assertIn(lock_wait, message)
         self.advance(desktop.STOP_BUDGET)
         sup.tick()
         self.assertEqual(answers[0]['close'], 'overrun')
-        self.assertIn('Your home changes as soon as Minecraft has let go of its files.', answers[0]['message'])
+        self.assertIn(lock_wait, answers[0]['message'])
         self.assertNotIn('when Minecraft has closed', answers[0]['message'])
         self.assertEqual((self.file.read_bytes(), self.record()['open']), (self.original, True))
         self.assertFalse(self.off(sup)[0]['ok'])
@@ -1793,8 +1809,8 @@ class WorldOffTest(StopBase):
         peer = FakePeer(pid)
         self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
         answers = self.stop(again, 'restart')
-        self.assertEqual((self.record()['style'], self.record()['save'], self.record()['sigterm']),
-                         ('picture', None, False))
+        self.assertEqual((self.record()['kind'], self.record()['style'], self.record()['save'], self.record()['sigterm']),
+                         ('stop', 'picture', None, False))
         self.assertEqual(len(peer.sent), 1)
         self.confirm(again, peer)
         self.end_game(again, pid, 143)
@@ -1842,6 +1858,9 @@ class WorldOffTest(StopBase):
         self.assertFalse(reply['ok'])
         self.assertIn('the home was saved first; Minecraft closed', reply['message'])
         self.assertIn('close could not be recorded' if fault == 'close' else f'reads {visible}', reply['message'])
+        if fault == 'close':
+            self.assertIn('Picture is now your home.', reply['message'])
+            self.assertNotIn('Your home change could not be saved yet.', reply['message'])
         self.assertTrue(self.record()['open'])
         self.assertEqual((sup.reason, sup.helper_state()[2]), ('quit', 'view'))
         self.assertEqual(sup.read_runtime()['jvm_pid'], pid)
@@ -2018,7 +2037,7 @@ class WorldOffTest(StopBase):
         sup = self.supervisor()
         sup.start()
         self.assertEqual((sup.chosen(), sup.reason), (None, 'quit'))
-        self.assertIn('home change', sup.on_jvm_start({})[1]['message'])
+        self.assertEqual(sup.on_jvm_start({})[1]['message'], 'Your home changes as soon as Minecraft has let go of its files.')
         with mock.patch.object(sup, 'guard_armed', side_effect=AssertionError('guard before style')):
             sup.begin()
         self.assertFalse(self.runner.prisms)
@@ -2721,6 +2740,10 @@ class WorldOnTest(SessionBase):
         self.assertFalse(reply['ok'])
         self.assertIn('reads ' + ('minecraft' if at_sync else 'picture'), reply['message'])
         self.assertIn('could not be confirmed on disk', reply['message'])
+        for message in (self.sup.status()['message'], self.sup.retry()[1],
+                        self.sup.on_jvm_start(self.jvm_request())[1]['message'],
+                        self.stop(self.sup, 'restart')[0]['message']):
+            self.assertIn('Repeat world on.', message)
         self.advance(20)
         self.sup.tick()
         self.assertEqual((self.stored()['choice']['what'], len(self.runner.prisms)), ('waits', 0))
@@ -2781,6 +2804,39 @@ class WorldOnTest(SessionBase):
                 self.assertIn('could not be confirmed on disk', message)
                 self.assertEqual((self.sup.chosen(), self.stored()['choice']['what'], len(self.runner.prisms)),
                                  ('waits', 'waits', 0))
+
+    def test_consumption_error_retries_with_a_fresh_sample_and_no_inherited_override(self):
+        self.wait()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            reply = self.world(anyway=True)
+        self.assertFalse(reply['ok'])
+        self.assertIn('Use world on --anyway to try now.', self.sup.status()['message'])
+        self.assertEqual(self.sup.on_jvm_start(self.jvm_request())[1]['message'], reply['message'])
+        with mock.patch.object(self.runner, 'memory_pressure', return_value=11) as sample:
+            self.assertFalse(self.world()['ok'])
+            self.advance(59)
+            self.sup.tick()
+            sample.assert_not_called()
+            self.advance(1)
+            self.sup.tick()
+            sample.assert_called_once()
+            self.assertEqual((self.sup.chosen(), len(self.runner.prisms)), ('waits', 0))
+            self.assertEqual(self.sup.status()['message'].strip(), desktop.MEMORY_WAIT)
+            sample.return_value = 0
+            self.advance(5)
+            self.sup.tick()
+        self.assertEqual(len(self.runner.prisms), 1)
+        self.assertNotIn('choice', self.stored())
+
+    def test_cancelled_wait_with_a_write_error_does_not_retry_it(self):
+        self.wait()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            self.assertFalse(self.world(anyway=True)['ok'])
+        self.assertTrue(self.stop(self.sup)[0]['ok'])
+        with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled a cancelled wait')):
+            self.advance(60)
+            self.sup.tick()
+        self.assertEqual((self.stored()['choice']['what'], len(self.runner.prisms)), ('closed', 0))
 
     def test_all_latches_survive_on_and_override(self):
         for reason in ('state', 'killed', 'crashes', 'unsaved', 'inputs', 'instance', 'world_missing', 'world_damaged'):
@@ -2909,6 +2965,12 @@ class WorldOnTest(SessionBase):
             self.assertEqual((again.chosen(), len(self.runner.prisms)), ('waits', 0))
             self.assertIn('could not be confirmed on disk', again.status()['message'])
             sample.assert_not_called()
+        self.advance(59)
+        again.tick()
+        self.assertEqual((again.chosen(), len(self.runner.prisms)), ('waits', 0))
+        self.advance(1)
+        again.tick()
+        self.assertEqual((again.chosen(), len(self.runner.prisms)), (None, 1))
 
     def test_state_directory_sync_failure_after_consumption_owes_start_only_on_replacement(self):
         self.wait()
@@ -2919,12 +2981,21 @@ class WorldOnTest(SessionBase):
             sync(fd)
         with mock.patch.object(os, 'fsync', fail):
             reply = self.world(anyway=True)
-        self.assertFalse(reply['ok'])
-        self.assertIn('could not be confirmed on disk', reply['message'])
-        self.assertEqual((self.sup.chosen(), len(self.runner.prisms)), ('waits', 0))
-        self.assertNotIn('choice', self.stored())
-        again = self.supervisor()
-        again.start()
+            self.assertFalse(reply['ok'])
+            self.assertIn('could not be confirmed on disk', reply['message'])
+            self.assertEqual((self.sup.chosen(), len(self.runner.prisms)), ('waits', 0))
+            self.assertNotIn('choice', self.stored())
+            again = self.supervisor()
+            again.start()
+            self.assertEqual((again.reason, len(self.runner.prisms)), ('quit', 0))
+            self.assertIn('could not be confirmed on disk', again.status()['message'])
+            self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+            self.assertFalse(again.retry()[0])
+            self.assertFalse(self.stop(again, 'restart')[0]['ok'])
+            self.assertFalse(self.world(sup=again, anyway=True)['ok'])
+            self.assertEqual(len(self.runner.prisms), 0)
+        self.advance(60)
+        again.tick()
         self.assertEqual((again.reason, len(self.runner.prisms)), (None, 1))
 
     def test_first_home_still_uses_setup(self):

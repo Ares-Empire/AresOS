@@ -712,7 +712,9 @@ class CrashSweepTest(unittest.TestCase):
             for index, pairs in end.answers:
                 reply = dict(pairs)
                 message = reply['message']
-                if 'Picture is now your home.' in message or 'Your home changes when Minecraft has closed.' in message:
+                if any(promise in message for promise in (
+                        'Picture is now your home.', 'Your home changes when Minecraft has closed.',
+                        'Your home changes as soon as Minecraft has let go of its files.')):
                     self.assertTrue(picture)
                     self.assertEqual(end.starts, 0)
                 if case.callers[index] == 'restart':
