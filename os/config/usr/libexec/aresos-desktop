@@ -1665,8 +1665,7 @@ def stop_text(stop, confirmed, asked):
         if stop.style_message:
             text += ' ' + stop.style_message
         elif stop.close == 'overrun' and confirmed:
-            pending = HOME_LOCK_WAIT if stop.ended else PICTURE_LATER
-            text += ' ' + pending
+            text += ' ' + (HOME_LOCK_WAIT if stop.ended else PICTURE_LATER)
         else:
             text += ' Your home style was not changed.'
     if stop.close == 'called_off':
@@ -4636,15 +4635,13 @@ class Supervisor:
             def done(reply):
                 if reply.get('pick') == 'pending':
                     reply['message'] += ' ' + PICK_UNCERTAIN
-                elif reply.get('pick') is None and not self.ending():
-                    self.notice(reply['message'])
-                elif reply.get('pick') == 'unchanged' and not self.ending():
+                elif reply.get('pick') != 'saved' and not self.ending():
                     why = reply['message']
-                    if reply.get('close') == 'called_off' and reply.get('save') not in (None, 'saved', 'nothing'):
-                        why = "Minecraft couldn't confirm the save."
-                    elif why == HOME_SEARCH_UNCONFIRMED:
-                        why = 'The home search could not be checked.'
-                    if 'could not be confirmed on disk' not in why:
+                    if reply.get('pick') == 'unchanged':
+                        if reply.get('close') == 'called_off':
+                            why = "Minecraft couldn't confirm the save."
+                        elif why == HOME_SEARCH_UNCONFIRMED:
+                            why = 'The home search could not be checked.'
                         why = 'Your home stayed the same. ' + why
                     self.notice(why)
                 reply_to(reply)
@@ -4902,14 +4899,9 @@ class Supervisor:
                 self.hold_lid()
                 self.go_black(stop)
             self.disarm()
-            if waiting:
-                self.close_early(kind)
-        if waiting:
-            stop.phase = 'prior'
-            return  # the exit or hand-off timer will settle it; rest() cannot start over this request
-        self.begin_stop()
+        self.begin_stop(wait_for_exit=waiting)
 
-    def begin_stop(self):
+    def begin_stop(self, *, wait_for_exit=False):
         stop = self.stop
         kind = stop.kind
         running = self.live()
@@ -4920,11 +4912,12 @@ class Supervisor:
             self.go_black(stop)
         now = self.clock()
         fresh_pick = stop.callers and stop.callers[0][0] == 'world'
-        if lock == 'held' and now < min(self.lock_by, stop.deadline):
+        if wait_for_exit or lock == 'held' and now < min(self.lock_by, stop.deadline):
             stop.phase = 'prior'
             if not fresh_pick:
                 self.close_early(kind)
-            stop.lock_at = min(now + STOP_LOCK_CHECK, self.lock_by)
+            if lock == 'held':
+                stop.lock_at = min(now + STOP_LOCK_CHECK, self.lock_by)
             return
         if fresh_pick:
             # Until the prior exit is accounted for, only a joining plain stop can choose closed.
@@ -6821,25 +6814,29 @@ def styled_stop_launch(stop):
     return None
 
 
-def record_keeper_pick(paths, style):
-    """Install the launch-bound pick. Its caller syncs the rename before writing settings."""
+def save_keeper_home(paths, style, write_settings):
+    """Under the recovery locks, bind the new pick to any open styled stop before writing settings."""
     try:
-        # The previous supervisor may have renamed a closed record and died before syncing it.
-        # Make that observation survive power loss before deciding whether there is a debt.
+        # A visible close must survive power loss before it can support a saved reply.
         sync_parent(paths.state_file)
-    except FileNotFoundError:
-        return None
-    try:
         state = read_object(paths.state_file)
     except (FileNotFoundError, ValueError, RecursionError):
         state = {}  # no replayable state, as at supervisor startup
-    stop = state.get('stop') if state.get('schema') == 1 else None
-    launch = styled_stop_launch(stop)
-    if launch is not None:
-        write_atomic(paths.keeper_pick, json.dumps(dict(launch=launch, home=style)), 0o600)
-        return stop
-    retire_keeper_pick(paths)
-    return None
+    launch = styled_stop_launch(state.get('stop')) if state.get('schema') == 1 else None
+    if launch is None:
+        retire_keeper_pick(paths)
+        write_settings()
+        return 'saved', f'Your home choice ({style}) was saved.'
+
+    write_atomic(paths.keeper_pick, json.dumps(dict(launch=launch, home=style)), 0o600)
+    try:
+        sync_parent(paths.keeper_pick)
+        write_settings()
+    except OSError:
+        detail = 'The settings write could not be confirmed.'
+    else:
+        detail = 'The settings were saved.'
+    return 'pending', f'{detail} The supervisor still has to replay the open stop. {PICK_UNCERTAIN}'
 
 
 def keeper_style(paths, launch):

@@ -206,16 +206,7 @@ def pick_home(value):
     except desktop['NoSupervisor']:
         file = path()
         with desktop['keeper_recovery'](paths, settings_lock(file, LOCK_WAIT)):
-            if desktop['record_keeper_pick'](paths, value) is not None:
-                detail = 'The settings were saved.'
-                try:
-                    desktop['sync_parent'](paths.keeper_pick)
-                    merge_value('home', value, file)
-                except OSError:
-                    detail = 'The settings write could not be confirmed.'
-                return 'pending', f"{detail} The supervisor still has to replay the open stop. {desktop['PICK_UNCERTAIN']}"
-            merge_value('home', value, file)
-        return 'saved', f'Your home choice ({value}) was saved.'
+            return desktop['save_keeper_home'](paths, value, lambda: merge_value('home', value, file))
     if (not isinstance(reply, dict) or reply.get('pick') not in ('saved', 'pending', 'unchanged')
             or not isinstance(reply.get('message'), str) or not reply['message'].strip()):
         detail = reply.get('message') if isinstance(reply, dict) else None
