@@ -423,6 +423,30 @@ class SearchViewTest(unittest.TestCase):
         dispatch()
         wait_for(lambda: dict(op='view_alive', ping=72) in server.sent(), duration=3)
 
+    @needs(find_spec('gi') is not None, 'PyGObject')
+    def test_private_main_context_echoes_only_after_the_current_catalogue(self):
+        from gi.repository import GLib
+        model = search.Search()
+        view = helper.HomeView(None, None, None, None, None, apps=model.set_catalogue)
+        old, view.peer = mock.Mock(), mock.Mock()
+        context = GLib.MainContext.new()
+
+        def dispatch(callback, *args):
+            source = GLib.idle_source_new()
+            source.set_callback(lambda *_: callback(*args))
+            source.attach(context)
+            self.assertTrue(context.iteration(False))
+
+        with mock.patch.object(view, '_hop', side_effect=lambda fn, *args: fn(*args)):
+            dispatch(view._ping_on_gtk, view.peer, 1)
+            view.peer.send.assert_not_called()
+            dispatch(view._catalogue_on_gtk, view.peer, ([], []))
+            self.assertIsNotNone(model.by_id)
+            dispatch(view._ping_on_gtk, old, 2)
+            dispatch(view._ping_on_gtk, view.peer, 3)
+            view.peer.send.assert_called_once_with('view_alive', ping=3)
+            old.send.assert_not_called()
+
     def test_drawing_callback_cannot_reply_on_a_replacement_connection(self):
         server = self.helper()
         server.start()

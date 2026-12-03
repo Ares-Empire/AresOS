@@ -1929,21 +1929,22 @@ class WorldOffTest(StopBase):
         self.assertIn('Picture is now your home.', reply['message'])
         self.assert_picture(again)
 
-    def test_replacement_syncs_the_open_confirmation_before_publishing_picture(self):
+    def test_replacement_retries_accounting_after_its_close_sync_fails(self):
         desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
         sync = os.fsync
 
         def fail(fd):
             folder = pathlib.Path(os.readlink(f'/proc/self/fd/{fd}'))
             if folder == pathlib.Path(self.paths.state_dir):
-                raise OSError('open confirmation not durable')
+                raise OSError('accounting directory sync failed')
             return sync(fd)
 
         with mock.patch.object(os, 'fsync', fail):
             sup = self.supervisor()
             sup.start()
-            self.assertEqual(self.file.read_bytes(), self.original)
-            self.assertTrue(self.record()['open'])
+            self.assertEqual(json.loads(self.file.read_bytes())['home'], 'picture')
+            self.assertIsNotNone(sup.open_stop())
+            self.assertFalse(self.record()['open'])  # rename succeeded before its directory sync failed
         self.advance(60)
         sup.tick()
         self.assert_picture(sup)
@@ -1957,7 +1958,7 @@ class WorldOffTest(StopBase):
         self.off(sup)
         self.assertIsNone(self.record()['save'])
         sup.on_jvm_failed(launch, desktop.End(None, 'Java never ran'))
-        sync, write = os.fsync, sup.write_home
+        sync, replace = os.fsync, os.replace
         synced = []
 
         def fsync(fd):
@@ -1966,11 +1967,12 @@ class WorldOffTest(StopBase):
                 synced.append((self.record()['open'], self.record()['save']))
             return result
 
-        def before_picture(*args, **kwargs):
-            self.assertIn((True, 'nothing'), synced)
-            return write(*args, **kwargs)
+        def before_picture(source, target):
+            if target == self.file:
+                self.assertIn((True, 'nothing'), synced)
+            return replace(source, target)
 
-        with mock.patch.object(os, 'fsync', fsync), mock.patch.object(sup, 'write_home', before_picture):
+        with mock.patch.object(os, 'fsync', fsync), mock.patch.object(os, 'replace', before_picture):
             self.unlock(sup)
         self.assert_picture(sup)
 
@@ -2218,7 +2220,7 @@ class WorldOffTest(StopBase):
         visible = 'minecraft' if fault == 'rename' else 'picture'
         self.assertEqual(json.loads(self.file.read_bytes())['home'], visible)
         self.assertFalse(reply['ok'])
-        self.assertEqual(reply['pick'], 'saved' if fault == 'close' else 'pending')
+        self.assert_pending(reply)
         self.assertIn('the home was saved first; Minecraft closed', reply['message'])
         self.assertIn('close could not be recorded' if fault == 'close' else f'reads {visible}', reply['message'])
         if fault == 'close':
@@ -2566,6 +2568,16 @@ class WorldOffTest(StopBase):
 
     def test_busy_picture_after_own_quit_keeps_quit(self):
         self.busy_after_exit(0)
+
+    def test_picture_arriving_before_pidfd_dispatch_still_accounts_quit(self):
+        sup, pid, peer = self.connected()
+        self.runner.processes.pop(pid)
+        replies = self.off(sup)
+        self.assertEqual((self.record(), sup.chosen(), peer.sent), (None, None, []))
+        self.hold_settings()
+        sup.on_jvm_report(pid, 0)
+        sup.tick()
+        self.assertEqual((replies[0]['pick'], sup.chosen(), sup.reason), ('unchanged', 'closed', 'quit'))
 
     def test_busy_picture_after_crash_keeps_restart(self):
         self.busy_after_exit(1)
@@ -3921,7 +3933,7 @@ class WorldOnTest(SessionBase):
         self.assertEqual(len(self.runner.prisms), 1)
 
     def test_called_off_stop_keeps_a_wait_cancelled_after_replacement(self):
-        for action in ('stop', 'off', 'logout'):
+        for action in ('stop', 'logout'):
             with self.subTest(action=action):
                 self.file.write_text('{"version":1,"home":"picture"}')
                 self.sup, _, _ = self.session(game=False)
@@ -3940,6 +3952,17 @@ class WorldOnTest(SessionBase):
                 self.advance(desktop.PRESSURE_SAMPLE)
                 again.tick()
                 self.assertEqual((again.state, again.reason, self.runner.prisms), ('OFF', 'quit', []))
+
+    def test_picture_refused_by_unseen_game_keeps_memory_wait(self):
+        self.wait()
+        self.runner.lock_held = True
+        reply = self.world('off')
+        self.assertEqual((reply['pick'], self.sup.chosen()), ('unchanged', 'waits'))
+        self.runner.lock_held = False
+        self.runner.pressure = 0
+        self.advance(desktop.PRESSURE_SAMPLE)
+        self.sup.tick()
+        self.assertEqual(len(self.runner.prisms), 1)
 
     def test_shutdown_over_a_wait_with_a_held_lock_is_not_called_off(self):
         self.wait()
@@ -4144,6 +4167,7 @@ class WorldOnTest(SessionBase):
         with mock.patch.object(os, 'replace', replace), mock.patch.object(os, 'fsync', fsync):
             reply = self.world(anyway=True)
         self.assertFalse(reply['ok'])
+        self.assertIsNone(reply.get('pick'))  # partial write, no automatic retry
         self.assertIn('reads ' + ('minecraft' if at_sync else 'picture'), reply['message'])
         self.assertIn('could not be confirmed on disk', reply['message'])
         for message in (self.sup.status()['message'], self.sup.retry()[1],
@@ -4336,7 +4360,7 @@ class WorldOnTest(SessionBase):
         self.assertEqual(len(self.runner.prisms), 1)
         self.assertNotIn('choice', self.stored())
         self.runner.processes.pop(launch.jvm_pid)
-        again.on_jvm_gone()
+        # The request can beat dispatch of the pidfd.
         self.assertEqual(self.world(sup=again),
                          dict(ok=False, pick='unchanged', message='Minecraft is closing. Try again when it has closed.'))
         self.assertEqual(len(self.runner.prisms), 1)
@@ -7291,7 +7315,7 @@ class UseHomeTest(HomeBase):
         # Step 7 added one: the shutdown guard's fallback record, removed once the start has applied it.
         self.assertEqual(re.findall(r'os\.(?:unlink|remove)\((.*?)\)', source),
                          ['temporary', 'self.paths.guard_file', 'self.paths.stop_block', 'path', 'self.paths.socket',
-                          'paths.keeper_pick', 'paths.keeper_note', 'saves'])
+                          'paths.keeper_pick', 'saves'])
         for call in ('os.rmdir(', 'os.removedirs(', 'os.renames(', '.rmtree(self', '.unlink()', '.rmdir()',
                      'os.truncate(', 'os.system('):
             self.assertNotIn(call, source)

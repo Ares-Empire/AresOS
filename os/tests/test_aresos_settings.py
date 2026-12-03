@@ -523,6 +523,32 @@ class KeeperPickTest(KeeperCase):
         self.assertEqual(json.loads(pathlib.Path(self.paths.keeper_pick).read_bytes()),
                          dict(launch='old-game', home='picture'))
 
+    def test_keeper_rename_with_failed_directory_sync_has_a_replay(self):
+        state = pathlib.Path(self.paths.state_file)
+        state.parent.mkdir(parents=True)
+        state.write_text('{"schema":1,"stop":{"open":true,"launch":"old-game","style":"picture","save":"saved"}}')
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        sync = os.fsync
+        def fail(fd):
+            if sidecar.exists() and os.readlink(f'/proc/self/fd/{fd}') == self.paths.state_dir:
+                raise OSError('keeper directory sync failed')
+            sync(fd)
+        with mock.patch.object(os, 'fsync', fail):
+            code, out, err = self.run_main('set', 'home', 'minecraft')
+        self.assertEqual((code, err), (0, ''))
+        self.assertTrue(out.startswith('pending:'))
+        self.assertIn('aresos-settings get', out)
+        self.assertFalse(self.file.exists())
+        self.assertEqual(json.loads(sidecar.read_bytes()), dict(launch='old-game', home='minecraft'))
+
+    def test_unconfirmed_write_forwards_the_reason_without_recovery(self):
+        reply = dict(ok=False, pick=None, message='The settings write could not be confirmed. Repeat world on.')
+        with mock.patch.dict(self.desktop, request=mock.Mock(return_value=reply)):
+            code, out, err = self.run_main('set', 'home', 'minecraft')
+        self.assertEqual((code, out), (1, ''))
+        self.assertIn(reply['message'], err)
+        self.assertFalse(self.file.exists())
+
     def test_failed_start_before_or_after_listen_keeps_recovery_working(self):
         supervise = self.desktop['supervise']
         for stage in ('listen', 'watch_signals'):
