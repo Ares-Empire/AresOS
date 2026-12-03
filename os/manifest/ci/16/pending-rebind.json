@@ -21,7 +21,8 @@
     "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
     "368b fix round 1: use the private release package and give store fills their own queue",
     "368b step 2 pulls the pinned Fedora store before building the image",
-    "370 step 1: the check after an update and its probe in the check build's VM pass"
+    "370 step 1: the check after an update and its probe in the check build's VM pass",
+    "373b updates the labwc mouse configuration comment for the new compositor behavior"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -70,7 +71,7 @@
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
-      "sha256": "9e3dbd8bed744c73379acedc78475eb82d29b3914e44f13b54b853550420812f",
+      "sha256": "367cbc1f2312bc4bf94e0bcd07d888431b4971b8bafa0ec3b4288e5d86021cef",
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {

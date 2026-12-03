@@ -1,6 +1,6 @@
 #!/usr/bin/python3
-"""Package 311: Fedora's labwc rebuilt with its patches, from exact inputs (labwc.lock.json). Package 321 (step 1c)
-added the second patch: the lock lists the patches in the order they are applied.
+"""Package 311: Fedora's labwc rebuilt with its patches, from exact inputs (labwc.lock.json). The lock lists
+the patches in the order they are applied.
 
   stage.py fetch <lock folder> <inputs>             labwc-inputs stage: download every input and check it
   stage.py build <lock folder> <inputs> <out>       labwc stage, on the locked fedora:44: the RPM and nothing else,
@@ -48,8 +48,8 @@ NEVRA = re.compile(r'[A-Za-z0-9._+-]+-(?:[0-9]+:)?[A-Za-z0-9._+~^]+-[A-Za-z0-9._
 RELEASE_LINE = 'Release:    %autorelease\n'
 SOURCE_LINE = 'Source:     %{forgesource}\n'
 # The braces matter: %autorelease takes the rest of its line as arguments.
-# One tag for one set of patches: aresos1 was 311's single patch, aresos2 adds 321's (no bindings for the capture layer).
-RELEASE_EDIT = 'Release:    %{autorelease}.aresos2\n'
+# One release suffix per patch set. See labwc.lock.json for the ordered list.
+RELEASE_EDIT = 'Release:    %{autorelease}.aresos3\n'
 DIST = '.fc44'
 # labwc links this library: the headers it builds against must be the build the image runs.
 WLROOTS, WLROOTS_DEVEL = 'wlroots0.19', 'wlroots0.19-devel'
@@ -159,7 +159,7 @@ def validate_lock(lock):
     need(files == sorted(set(files)), 'patches must be in the order of their file names, without repeats')
     need(isinstance(result, dict) and set(result) == {'nevra', 'replaces', *PIN_KINDS},
          'result needs exactly nevra, replaces, normalized_sha256 and loaded_sha256')
-    need(result['nevra'] == 'labwc-0.9.6-1.fc44.aresos2.x86_64', 'result.nevra is not the reviewed build')
+    need(result['nevra'] == 'labwc-0.9.6-1.fc44.aresos3.x86_64', 'result.nevra is not the reviewed build')
     need(result['replaces'] == 'labwc-0.9.6-1.fc44.x86_64', "result.replaces is not Fedora's labwc")
     for kind in PIN_KINDS:
         pins = result[kind]
