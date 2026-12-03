@@ -3,7 +3,7 @@
   "kind": "synthetic one-password update walk",
   "stick_across_reboot": false,
   "inherited_from": "os/manifest/ci/331/host-walk.json",
-  "tests": 20,
+  "tests": 21,
   "sources": [
     {
       "sha256": "f26078d31ff5ecf2b031799d4d98fc6ae6c3727f024675dd86edfc30426932f3",
@@ -290,7 +290,7 @@
       "path": "os/ci/release29_walk.py"
     },
     {
-      "sha256": "a1cd8450b9c7d2ebaf53f9224bc825d903fee180974cf2f8c5c46124a6a7440c",
+      "sha256": "1f7226c40fc61bf84f627524744934b3527906c1b7d6f994c1b2c764f177e7c0",
       "path": "os/ci/release_baseline.py"
     },
     {
@@ -338,7 +338,7 @@
       "path": "os/ci/tools_local.py"
     },
     {
-      "sha256": "9a849946cc0cf3bf640f8c0d3729ed3f5245c5a77f68a74f60a2a2451cef5bc2",
+      "sha256": "21cff05bd7e16baa54386d44b3ee11f361a663c817e233b9451060a2ad936541",
       "path": "os/ci/two_disk_vm.py"
     },
     {
@@ -1286,7 +1286,7 @@
       "path": "os/tests/test_release_squash_binding.py"
     },
     {
-      "sha256": "d361daf8a3e064ee276678822068dc5ba4bb8f2923cdc07e4d92c7a10c610617",
+      "sha256": "cf427ecddadf7244fafd828a5b7ed65a9a88ff825d652d690bc376495e4cc0e2",
       "path": "os/tests/test_release_walk.py"
     },
     {

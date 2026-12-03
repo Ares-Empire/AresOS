@@ -112,6 +112,32 @@ esac
 '''
 
 
+class LiveInstallerTest(unittest.TestCase):
+    def test_the_offline_installer_takes_the_hosts_signature_proof(self):
+        import two_disk_vm as td
+        env = dict(GITHUB_SHA='ab' * 20, GITHUB_RUN_ID='1234', GITHUB_RUN_ATTEMPT='1', REHEARSAL_PACKAGE='375')
+        records = {**registry_auth.historical_records(), '29': baseline.record_29()}
+        with mock.patch.dict(os.environ, env), tempfile.TemporaryDirectory() as tmp:
+            proof = dict(status='passed', **registry_auth.baseline_run(), visibility='private', auth_kind='job-token',
+                         owner_token_used=False, targets=[
+                dict(registry_auth.historical_row(version, json.loads(raw), baseline.r29.sha256(raw)),
+                     signature_sha256='cd' * 32) for version, raw in records.items()])
+            guest = mock.Mock()
+            with mock.patch.object(baseline.r29, 'read_json', return_value=proof), \
+                    mock.patch.object(td, 'EVIDENCE', pathlib.Path(tmp)), \
+                    mock.patch.object(td, 'substitute_stock', side_effect=RuntimeError('stock rewind reached')):
+                with self.assertRaisesRegex(RuntimeError, 'stock rewind reached'):
+                    td.live_inventory(guest, 'install')
+                guest.command.assert_not_called()
+                saved = json.loads((pathlib.Path(tmp) / 'install-release-signature-proof.json').read_text())
+                self.assertEqual(saved['reference'], json.loads(records['13'])['reference'])
+                for version in records:
+                    stale = dict(proof, targets=[row for row in proof['targets'] if row['version'] != version])
+                    with self.subTest(missing=version), mock.patch.object(baseline.r29, 'read_json', return_value=stale):
+                        with self.assertRaises((AssertionError, ValueError)):
+                            td.live_inventory(guest, 'install')
+
+
 class CallerTest(unittest.TestCase):
     def run_script(self, stage, entry):
         with tempfile.TemporaryDirectory() as tmp:

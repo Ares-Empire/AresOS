@@ -52,7 +52,8 @@
     "375b: starts from 368d with the 90 minutes of 375a; both sides' notes kept.",
     "jobs: consolidate current release authorization, builds and rehearsal dispatch",
     "375: the walk and the release jobs together; both sides' notes kept.",
-    "375: the comparison's fixes with the walk and the jobs; both sides' notes kept."
+    "375: the comparison's fixes with the walk and the jobs; both sides' notes kept.",
+    "375 walk: the offline installer takes the host's signature proof of the same run"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -153,7 +154,7 @@
       "path": "os/ci/tools_local.py"
     },
     {
-      "sha256": "9a849946cc0cf3bf640f8c0d3729ed3f5245c5a77f68a74f60a2a2451cef5bc2",
+      "sha256": "21cff05bd7e16baa54386d44b3ee11f361a663c817e233b9451060a2ad936541",
       "path": "os/ci/two_disk_vm.py"
     },
     {

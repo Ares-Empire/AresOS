@@ -110,12 +110,17 @@ def check_registry(registry, records, run):
         owner_token_used=False, **registry_auth.candidate_row(release), signature_sha256=row['signature_sha256']), release, run)
 
 
-def prepare(vm, mode):
+def signed_history():
+    """The released records, with the host's signature proof of this very run."""
     records = {**registry_auth.historical_records(), '29': record_29()}
-    tools, commands = r29.historical_tools(vm, records)
-    run = registry_auth.baseline_run()
     registry = r29.read_json(pathlib.Path('evidence/release-baseline-registry.json'))
-    check_registry(registry, records, run)
+    check_registry(registry, records, registry_auth.baseline_run())
+    return records, registry
+
+
+def prepare(vm, mode):
+    records, registry = signed_history()
+    tools, commands = r29.historical_tools(vm, records)
     base = stock_image.base()['reference']
     assert all(json.loads(raw)['base'] == base for raw in records.values())
     historical = r28.standin_origin(vm.td.WORK / 'stand-in-28', records['28'])
