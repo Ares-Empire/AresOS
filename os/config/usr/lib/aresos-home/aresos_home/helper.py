@@ -453,6 +453,14 @@ class HomeView(_HelperWorker):
         if self.peer is not None and 'view_alive' in self.granted:
             self.peer.send('view_alive')
 
+    def _ping_on_gtk(self, peer, ping):
+        # GLib removes this idle callback after one turn. Returning _hop's True would keep it dispatching ahead of redraws.
+        self._hop(self._answer_ping, peer, ping)
+
+    def _answer_ping(self, peer, ping):
+        if self.peer is peer:
+            peer.send('view_alive', ping=ping)
+
     def _open(self, app_id, callback):
         peer, granted = self.peer, self.granted
         op = 'activate_app' if 'activate_app' in granted else 'open_app' if 'open_app' in granted else None
@@ -525,8 +533,13 @@ class HomeView(_HelperWorker):
             if _plain_text(text := message.get('text')):
                 deliver('notices', self.notice, text)
 
+        def ping_home(message):
+            ping = message.get('ping')
+            if type(ping) is int and 1 <= ping < (1 << 53):
+                deliver('search_view', self._ping_on_gtk, peer, ping)
+
         peer = HelperPeer(reader, writer, protocol=HOME_PROTOCOL, events={
-            'screens': screens, 'notice': notice,
+            'screens': screens, 'notice': notice, 'view_ping': ping_home,
             'search_requested': lambda _message: deliver('search_view', self.search_requested)})
         read = asyncio.create_task(peer.read(lambda *_: None))
         hello = asyncio.create_task(peer.request(
