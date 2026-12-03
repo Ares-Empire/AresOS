@@ -1,0 +1,17 @@
+# 368c, review 1 (fresh Codex agent, gpt-6.2-sol high) on `e296562c`
+
+## Findings
+
+- **Should-fix for release 30 — `reviews/368c-java-renewal/REPORT.md:33`.** The four alternatives records should change from priority `25000508` to `25000522`. The handoff needs to cover more than `alternatives_rule`. Carrying forward R29’s checks would first reject the lock delta at `os/ci/release_diff.py:2838`, then reject the new installed Java at `:2291`. R29’s classifier also omits `alternatives_rule` at `:2297`, and its package rule at `:2564` does not cover changed or removed Java payloads. For R30, bind each side to its own reviewed lock and alternatives mapping, require both old Java NEVRAs to disappear, verify both new RPM payloads and any removed paths, and accept the four priority changes while checking all twelve link chains. `os/ci/image_diff.py:15` already captures the file changes. Its standalone entry point is the historical keyboard comparison.
+
+- **Nit — `os/README.md:67,130`.** Say the unmodified build requires read access to the pinned private store. That describes the actual access requirement. The downgrade diagnostic is right when DNF completes the downgrade and the inventory check sees the newer base RPM disappear. Qualify “remove or renew that row” for packages required by image checks. For example, removing Java headless from the lock when a new base supplies it would make the lookup at `os/ci/image-checks.sh:876` fail. Keep a pin newer than the base or update the check to validate the base-provided Java. [GitHub package permissions](https://docs.github.com/en/packages/learn-github-packages/about-permissions-for-github-packages)
+
+- **Nit — `os/tests/test_release28.py:572`.** The NEVRA mutation works for this commit. At the next renewal, a release suffix without `1.1.fc44` makes it a no-op. Change the release field structurally or assert the mutated NEVRA differs. The scriptlet tests retain independent expectations from `candidate.txt`, and the lock test still compares against separate hosted evidence. Its sort checks canonical lock order. The kept-Deskflow test separately checks resolver output order.
+
+## Verified
+
+- Exactly two of the 32 lock rows changed. Both NEVRAs and hashes match the committed resolve candidate and the hosted fill log. The fill verified all 32 signatures and pushed the digest pinned in `os/Containerfile`. I found no stale current Java pin. The desktop lock uses the runtime package name, Java major and stable path. Its Temurin pin is for the builder. Release 27, 28 and 29 records and their frozen assertions are intact. [Hosted resolve](https://github.com/Ares-Empire/AresOS/actions/runs/47005533589) · [Hosted fill](https://github.com/Ares-Empire/AresOS/actions/runs/47020720451)
+- The postinstall bodies differ only in four priority values. The manifest matches all four groups and twelve chains. Read-only probes confirmed that the kept Deskflow row sorts correctly and that a failure of only the second query propagates.
+- Ran `python3 -B -m unittest discover -s os/tests -p 'test_<name>.py'` one module at a time for `check_resolve`, `r29_image`, `release28` and `package_store`. The read-only sandbox blocked temporary fixture creation, so the module runs did not go green. `git diff --check` flagged one whitespace-only line in the captured scriptlet. The worktree stayed clean. The final-head hosted build was still in progress when checked. [Hosted build](https://github.com/Ares-Empire/AresOS/actions/runs/47021622085)
+
+SAFE for commit e296562c

@@ -45,9 +45,9 @@ LINUX = sys.platform.startswith('linux')
 TERM, KILL = int(signal.SIGTERM), 9
 
 
-def end(status=None, reason=None, sent=(), session=None):
+def end(status=None, reason=None, sent=()):
     """How Java ended, as the wrapper reports it (desktop.End)."""
-    return desktop.End(status, reason, tuple(sent), session)
+    return desktop.End(status, reason, tuple(sent))
 
 
 def fake_share(folder, lock=LOCK):
@@ -159,6 +159,7 @@ class FakeRunner:
         self.helper_kills = []
         self.helper_alive = False
         self.prisms = []
+        self.prisms_ended = []
         self.views = []
         self.closed_views = 0
         self.processes = {}
@@ -246,6 +247,9 @@ class FakeRunner:
     def guard_active(self):
         return self.guard
 
+    def system_stopping(self, timeout=desktop.SYSTEM_STATE_WAIT):
+        return None  # no clear answer
+
     def helper_running(self):
         return self.helper_alive
 
@@ -283,6 +287,9 @@ class FakeRunner:
         self.prisms.append((command, env))
         self.events.append('prism')
         return object()
+
+    def end_prism(self, process):
+        self.prisms_ended.append(process)
 
     def start_cover(self, again):
         if self.cover_error is not None:
@@ -864,10 +871,12 @@ class LaunchTest(unittest.TestCase):
     def test_prism_runs_in_its_own_scope_with_the_b5_memory_target(self):
         self.assertEqual(desktop.prism_command(LOCK, 'abc123', 'AresHub'), [
             '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=aresos.slice',
-            '--unit=aresos-desktop-abc123.scope', '--',
+            '--unit=aresos-desktop-abc123.scope', '--', '/usr/libexec/aresos-prism-start',
             '/usr/bin/prismlauncher', '--launch', 'AresDesktop', '--world', 'AresHub'])
-        self.assertEqual(desktop.prism_command(LOCK, 'abc123')[-3:], ['/usr/bin/prismlauncher', '--launch',
-                                                                      'AresDesktop'])
+        # Package 371: a setup start has no world, needs the sign-in window and is Prism alone.
+        self.assertEqual(desktop.prism_command(LOCK, 'abc123'), [
+            '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect', '--slice=aresos.slice',
+            '--unit=aresos-desktop-abc123.scope', '--', '/usr/bin/prismlauncher', '--launch', 'AresDesktop'])
         # Review 1, finding 4: the memory target sits on the JVM's own scope, which the wrapper creates.
         self.assertEqual(desktop.game_scope('abc123'), [
             '/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--slice=aresos.slice',
@@ -2579,7 +2588,8 @@ class AdoptionTest(Base):
             self.paths.state_file)
         os.makedirs(self.paths.run_dir, exist_ok=True)
         pathlib.Path(self.paths.runtime_file).write_text(json.dumps(
-            {'instance': 'desk-old', 'nonce': 'n' * 32, 'launch': 'a', 'mode': 'hub', 'jvm_pid': 99, 'jvm_ticks': 1}))
+            {'instance': 'desk-old', 'nonce': 'n' * 32, 'launch': 'a', 'mode': 'hub', 'jvm_pid': 99, 'jvm_ticks': 1,
+             'login': {'instance': 'desk-old', 'labwc': None}}))
         if record:
             self.write_record(launch='a', pid=99, ticks=1, status=status)
         sup = self.supervisor()
@@ -2690,7 +2700,7 @@ class AdoptionTest(Base):
                 self.runner.lock_held = held
                 pathlib.Path(self.paths.runtime_file).write_text(json.dumps(
                     {'instance': 'desk-old', 'nonce': 'n' * 32, 'launch': 'b', 'mode': 'hub', 'accepted': True,
-                     'jvm_pid': None, 'jvm_ticks': None}))
+                     'jvm_pid': None, 'jvm_ticks': None, 'login': {'instance': 'desk-old', 'labwc': None}}))
                 if record:
                     self.write_record(**dict(record, launch='b', pid=5))
                 sup = self.supervisor()
@@ -3276,9 +3286,10 @@ class NativeHomeTest(NativeHomeBase):
             with self.subTest(sigterm_sent=sent):
                 first = self.start(FakeRunner())
                 pid, _ = self.run_game(first)
+                first.choose(desktop.CLOSED)
+                first.record_stop(open=True, kind='logout', launch=first.launch.id, login=first.login,
+                                  started=self.wall[0], sigterm=sent, save='saved')
                 first.block_admission('logout')
-                first.record_stop(open=True, kind='logout', launch=first.launch.id, started=self.wall[0],
-                                  sigterm=sent, save='saved')
                 second = self.supervisor(environ=first.environ)
                 second.start()
                 self.assertEqual(self.steps(), ['query', 'query'])
@@ -4211,19 +4222,23 @@ class ImageBuildTest(unittest.TestCase):
         store, = re.findall(r'^FROM (ghcr\.io/ares-empire/aresos@sha256:[0-9a-f]{64}) AS locked-packages$', containerfile, re.M)
         # The workflow checks the first FROM against the pinned base; it stays first.
         self.assertEqual(stages, [['FROM', base, 'AS', 'source'],
-                                  ['FROM', self.BUILDER, 'AS', 'mod'], ['FROM', base, 'AS', 'labwc-inputs'],
+                                  ['FROM', self.BUILDER, 'AS', 'mod-throwaway'],
+                                  ['FROM', 'scratch', 'AS', 'mod-store-input'],
+                                  ['FROM', 'source', 'AS', 'mod-release'],
+                                  ['FROM', 'mod-${ARESOS_BUILD_KIND}', 'AS', 'mod'],
+                                  ['FROM', base, 'AS', 'labwc-inputs'],
                                   ['FROM', labwc_base, 'AS', 'labwc'],
                                   ['FROM', portal_builder, 'AS', 'input-portal'], ['FROM', store, 'AS', 'locked-packages'],
                                   ['FROM', base, 'AS', 'packages'],
                                   ['FROM', 'packages', 'AS', 'aresos']])
         source_stage = containerfile.split(' AS source\n', 1)[1].split('\nFROM ', 1)[0]
-        self.assertIn('RUN bash /tmp/aresos-mod/build.sh source "$ARESOS_SOURCE_REVISION" /source', source_stage)
-        mod_stage = containerfile.split(' AS mod\n', 1)[1].split('\nFROM ', 1)[0]
+        self.assertIn('RUN bash /tmp/aresos-mod/mod-build.sh source "$ARESOS_SOURCE_REVISION" /source', source_stage)
+        mod_stage = containerfile.split(' AS mod-throwaway\n', 1)[1].split('\nFROM ', 1)[0]
         # Only mod/ crosses into the JDK stage, which runs only Gradle.
         self.assertEqual([line for line in mod_stage.splitlines() if line.startswith(('COPY', 'RUN'))],
-                         ['COPY build.sh /tmp/aresos-mod/build.sh',
+                         ['COPY mod-build.sh /tmp/aresos-mod/mod-build.sh',
                           'COPY --from=source /source/mod /tmp/aresos-mod/mod',
-                          'RUN bash /tmp/aresos-mod/build.sh mod /tmp/aresos-mod/mod /out "$ARESOS_SOURCE_REVISION"'])
+                          'RUN bash /tmp/aresos-mod/mod-build.sh mod /tmp/aresos-mod/mod /out "$ARESOS_SOURCE_REVISION" throwaway'])
         portal_stage = containerfile.split(' AS input-portal\n', 1)[1].split('\nFROM ', 1)[0]
         self.assertEqual(portal_stage.splitlines(),
                          ['COPY --from=source /source/os/input-portal/ /src/', 'RUN bash /src/build.sh /src /out'])
@@ -4246,8 +4261,7 @@ class ImageBuildTest(unittest.TestCase):
         self.assertIn('^MOD_SOURCE $revision [0-9a-f]{64}', build)
         self.assertIn('MOD_JAR_BUILT [0-9a-f]{64} from $revision', build)
         renew = (ROOT / 'os/ci/build-mod.sh').read_text()
-        self.assertIn('sudo podman build --no-cache --target mod --format=oci --build-arg '
-                      '"ARESOS_SOURCE_REVISION=$revision"', renew)
+        self.assertIn('sudo podman build --no-cache --target mod --format=oci --build-arg ARESOS_BUILD_KIND=throwaway', renew)
         self.assertIn('--file os/Containerfile os', renew)
         self.assertIn('python3 os/ci/builder-tools.py --check', renew)
         self.assertNotIn('podman run', renew, 'no second way to build the jar')
@@ -4286,7 +4300,7 @@ class ImageBuildTest(unittest.TestCase):
             env = {'PATH': str(tools), 'JAVA_HOME': str(root / 'jdk'), 'HOME': str(root)}
             bash = str(tools / 'bash')
             revision = 'cd' * 20
-            result = subprocess.run([bash, str(ROOT / 'os/build.sh'), 'mod', str(src), str(root / 'out'), revision],
+            result = subprocess.run([bash, str(ROOT / 'os/mod-build.sh'), 'mod', str(src), str(root / 'out'), revision, 'throwaway'],
                                     env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f'MOD_JAR_BUILT {hashlib.sha256(b"jar-bytes").hexdigest()} from {revision}', result.stdout)
@@ -4295,7 +4309,7 @@ class ImageBuildTest(unittest.TestCase):
             self.assertEqual(args[args.index('-jar') + 1], str(src / 'gradle/wrapper/gradle-wrapper.jar'))
             self.assertEqual(args[-3:], ['--no-daemon', '--console=plain', 'jar'])
             # The same sandbox refuses what the image cannot do: fetching (run 42854477440's failure).
-            fetch = subprocess.run([bash, str(ROOT / 'os/build.sh'), 'source', revision, str(root / 'source')],
+            fetch = subprocess.run([bash, str(ROOT / 'os/mod-build.sh'), 'source', revision, str(root / 'source')],
                                    env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(fetch.returncode, 127, fetch.stderr)
             self.assertIn('curl: command not found', fetch.stderr)
@@ -4332,7 +4346,7 @@ class ImageBuildTest(unittest.TestCase):
                                         f'url=$a; done\necho "$@" > {root}/curl-args\ncp {archive} "$out"\n')
             (stubs / 'curl').chmod(0o755)
             env = dict(os.environ, PATH=f'{stubs}:/usr/bin:/bin')
-            result = subprocess.run(['bash', str(ROOT / 'os/build.sh'), 'source', revision, str(root / 'out')],
+            result = subprocess.run(['bash', str(ROOT / 'os/mod-build.sh'), 'source', revision, str(root / 'out')],
                                     env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / 'curl-args').read_text().split(),
@@ -4354,7 +4368,7 @@ class ImageBuildTest(unittest.TestCase):
                 for bad in ('unrecorded', 'main', 'ab' * 19, 'AB' * 20):
                     args = [bad, str(root / 'out2')] if mode == 'source' else [str(root / 'out/mod'), str(root / 'o'),
                                                                                 bad]
-                    refused = subprocess.run(['bash', str(ROOT / 'os/build.sh'), mode, *args], env=env,
+                    refused = subprocess.run(['bash', str(ROOT / 'os/mod-build.sh'), mode, *args], env=env,
                                              capture_output=True, text=True, timeout=60)
                     self.assertNotEqual(refused.returncode, 0, (mode, bad))
                     self.assertIn('exact commit', refused.stderr)
@@ -4376,8 +4390,7 @@ class ModJarPinTest(unittest.TestCase):
     LOCK_CHECK = 'python3 - "$out/manifest" "$kind" <<\'PY\'\n'
     PIN = next(mod['sha256'] for mod in LOCK['mods'] if mod['file'] == 'aresos.jar')
     REVISION = 'ab' * 20
-    UNPINNED = 'MOD_JAR_UNPINNED pin {pin}, built {built} from {revision}: allowed in a throwaway build; ' \
-               'a release build stops here'
+    UNPINNED = 'MOD_JAR_UNPINNED pin {pin}, built {built} from {revision}: throwaway mod jar differs from the desktop lock'
 
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
@@ -4420,7 +4433,7 @@ class ModJarPinTest(unittest.TestCase):
         for env in ({}, {'ARESOS_BUILD_KIND': 'release'}):
             result, share, _ = self.configure(b'other bytes', **env)
             self.assertNotEqual(result.returncode, 0, env)
-            self.assertIn(f'The AresOS mod jar built from this commit is {built}; desktop.lock.json pins {self.PIN}',
+            self.assertIn(f'The AresOS mod jar is {built}; desktop.lock.json pins {self.PIN}',
                           result.stderr)
             self.assertNotIn('MOD_JAR', result.stdout)
             self.assertEqual(os.listdir(share / 'minecraft/mods'), [])
@@ -4529,7 +4542,7 @@ class ModJarPinTest(unittest.TestCase):
         pinned = f'MOD_JAR_PINNED {self.PIN}'
         unpinned = self.UNPINNED.format(pin=self.PIN, built=built, revision=self.REVISION)
 
-        def run(job, line, *, omit=None, count=2, verified_kind=None):
+        def run(job, line, *, omit=None, count=2, verified_kind=None, release_receipt=True, gradle=False):
             work = pathlib.Path(tempfile.mkdtemp(dir=self.root))
             (work / 'os/ci').mkdir(parents=True)
             shutil.copy(ROOT / 'os/ci/check-build.sh', work / 'os/ci/check-build.sh')
@@ -4541,11 +4554,17 @@ class ModJarPinTest(unittest.TestCase):
             (work / 'os/ci/check-image.sh').write_text('echo "$@" > check-image-args\nexit 3\n')
             stubs = work / 'bin'
             stubs.mkdir()
+            receipt = f'MOD_JAR_PREBUILT {self.PIN} tree {"f" * 40} from {"1" * 40} run 42'
+            built_line = f'MOD_JAR_BUILT {built} from {self.REVISION}'
+            mod_lines = [built_line] if job == 'check-build' else ([receipt] if release_receipt else [])
+            if gradle:
+                mod_lines.append(built_line)
             for name, body in (('git', f'echo {self.REVISION}'),
+                               ('python3', f'if [ "$4" = log ]; then echo "{receipt}"; fi'),
                                ('sudo', 'echo "$@" >> sudo-args\nif [ "$2" = build ]; then\n'
                                         f'echo "MOD_SOURCE {self.REVISION} {"c" * 64}"\n'
-                                        f'echo "MOD_JAR_BUILT {built} from {self.REVISION}"\n'
-                                        'printf "%s\\n" "$STUB_LINE" "$STUB_PACKAGES"\nfi\n')):
+                                        + ''.join(f'echo "{marker}"\n' for marker in mod_lines)
+                                        + 'printf "%s\\n" "$STUB_LINE" "$STUB_PACKAGES"\nfi\n')):
                 (stubs / name).write_text('#!/bin/sh\n' + body)
                 (stubs / name).chmod(0o755)
             kind = verified_kind or ('throwaway' if job == 'check-build' else 'release')
@@ -4590,6 +4609,13 @@ class ModJarPinTest(unittest.TestCase):
             self.assertIn('--build-arg ARESOS_BUILD_KIND=release', build)
             self.assertIsNone(images)
             self.assertNotIn('::warning', result.stdout)
+        for options, refusal in (({'release_receipt': False}, 'missing the pinned MOD_JAR_PREBUILT'),
+                                 ({'gradle': True}, 'contains MOD_JAR_BUILT')):
+            with self.subTest(options=options):
+                result, _, images = run('release-30-dry-run', pinned, **options)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(refusal, result.stderr)
+                self.assertIsNone(images)
         for line in (pinned, unpinned):
             result, build, images = run('check-build', line)
             self.assertEqual(result.returncode, 3, result.stderr)
@@ -4607,7 +4633,9 @@ class ModJarPinTest(unittest.TestCase):
         self.assertIn('ARG ARESOS_BUILD_KIND=release\n', packages)
         self.assertIn('build.sh packages "$ARESOS_BUILD_KIND"', packages)
         self.assertIn('\nARG ARESOS_BUILD_KIND=release\n', final)
-        self.assertEqual(containerfile.count('ARESOS_BUILD_KIND='), 2, 'only the packages and final stages choose the kind')
+        self.assertIn('ARG ARESOS_BUILD_KIND=release\n', containerfile.split('FROM ', 1)[0])
+        self.assertIn('FROM mod-${ARESOS_BUILD_KIND} AS mod\n', containerfile)
+        self.assertEqual(containerfile.count('ARESOS_BUILD_KIND='), 3, 'the selector, packages and final stages default to release')
         workflow = (ROOT / '.github/workflows/os-image.yml').read_text()
         jobs = yaml.load(workflow, Loader=yaml.BaseLoader)['jobs']
         # Read-only: no write permission and no id-token, so it cannot push or sign. actions and packages read are
@@ -4880,7 +4908,7 @@ class SessionFilesTest(unittest.TestCase):
         script = (ROOT / 'os/build.sh').read_text()
         lines = script.splitlines()
         self.assertEqual(lines.count('fc-cache --system-only --really-force'), 1)
-        configure = script.index('\n# Package 23: the mod jar the `mod` stage built')
+        configure = script.index('\n' + ModJarPinTest.CONFIGURE)
         self.assertGreater(script.index('\nfc-cache --system-only --really-force\n'), configure)
         containerfile = (ROOT / 'os/Containerfile').read_text()
         self.assertLess(containerfile.index('cp -a /tmp/aresos/config/. /'), containerfile.index('build.sh configure'))
@@ -4892,7 +4920,7 @@ class SessionFilesTest(unittest.TestCase):
             self.assertNotIn('shell=True', text)
             self.assertNotIn('execvp', text)
         for command in desktop.VIEW_COMMAND + [desktop.PRISM, desktop.SYSTEMD_RUN, desktop.HELPER, desktop.SELF,
-                                               desktop.WRAPPER, desktop.COVER]:
+                                               desktop.WRAPPER, desktop.COVER, desktop.PRISM_START]:
             if command.startswith('-'):
                 continue
             self.assertTrue(command.startswith('/usr/'), command)
@@ -5988,6 +6016,89 @@ class LoopTest(Base):
         self.wait(lambda: sup.state == 'AUTH_REQUIRED')
         time.sleep(1)
         self.assertEqual(len([l for l in self.log.read_text().splitlines() if l.startswith('--launch')]), 1)
+
+    def prism_waits_for_the_internet(self, limit='10'):
+        """Package 371: the real aresos-prism-start in front of the Prism stand-in, as prism_command() puts it. Only its
+        nmcli is a stand-in, which answers with the returned file (and, for one test, its limit is shorter)."""
+        answer = self.root / 'connectivity'
+        answer.write_text('limited\n')
+        nmcli, script = self.root / 'bin/nmcli', self.root / 'bin/aresos-prism-start'
+        nmcli.write_text(f'#!/bin/sh\ncat {answer}\n')
+        source = (CONFIG / 'usr/libexec/aresos-prism-start').read_text()
+        for old, new in (('/usr/bin/nmcli', str(nmcli)), ('timeout -s KILL 10 ', f'timeout -s KILL {limit} ')):
+            self.assertEqual(source.count(old), 1)
+            source = source.replace(old, new)
+        script.write_text(source)
+        for path in (nmcli, script):
+            path.chmod(0o755)
+        stand_in = desktop.prism_command
+        patch = mock.patch.object(desktop, 'prism_command',
+                                  lambda *args: [str(script)] + stand_in(*args))
+        patch.start()
+        self.addCleanup(patch.stop)
+        with open(self.paths.prism_config, 'a') as output:
+            output.write('LastOfflinePlayerName=Some_Player_9\n')
+        return answer
+
+    def process(self, pid):
+        """(its command line, its parent's PID, its environment)"""
+        parts = [pathlib.Path(f'/proc/{pid}/{name}').read_bytes().decode() for name in ('cmdline', 'stat', 'environ')]
+        return parts[0].split('\0')[:-1], int(parts[1].rsplit(')', 1)[1].split()[1]), parts[2]
+
+    def test_the_process_that_waits_for_the_internet_becomes_prism(self):
+        answer = self.prism_waits_for_the_internet()
+        sup = self.loop.supervisor
+        self.thread.start()
+        self.wait(lambda: sup.launch is not None and sup.launch.prism is not None)
+        launch, pid = sup.launch, sup.launch.prism.pid
+        self.wait(lambda: str(self.root / 'bin/aresos-prism-start') in self.process(pid)[0])
+        time.sleep(0.5)
+        self.assertEqual((sup.state, launch.accepted, self.launches()), ('STARTING', False, []))
+        self.assertTrue(sup.cover)
+        answer.write_text('full\n')
+        self.wait(lambda: launch.jvm_pid is not None)
+        self.assertIs(sup.launch, launch)
+        self.assertEqual(self.launches(), ['--launch AresDesktop --world AresHub'])
+        # The PID the supervisor follows is Prism now, and the game's wrapper is its child.
+        self.assertEqual(launch.prism.pid, pid)
+        self.assertIn(str(self.root / 'bin/prism'), self.process(pid)[0])
+        self.assertEqual(self.process(self.process(launch.jvm_pid)[1])[1], pid)
+        self.ready_file.touch()
+        self.wait(lambda: sup.state == 'IN_WORLD')
+        self.assertEqual(json.loads(pathlib.Path(self.paths.runtime_file).read_text())['jvm_pid'], launch.jvm_pid)
+        self.end_jvm(0)
+        self.wait(lambda: launch.prism_ended is not None)
+        self.assertEqual(launch.prism_exit, 0)
+        self.assertIn(b'aresos-prism-start: the internet is there', launch.output)
+
+    def test_without_the_internet_prism_gets_the_saved_name_and_nothing_inherits_it(self):
+        self.prism_waits_for_the_internet(limit='1')
+        sup = self.loop.supervisor
+        self.thread.start()
+        self.wait(lambda: sup.launch is not None and sup.launch.jvm_pid is not None)
+        self.assertEqual(self.launches(), ['--launch AresDesktop --world AresHub --offline Some_Player_9'])
+        for pid in (sup.launch.prism.pid, sup.launch.jvm_pid):
+            environment = self.process(pid)[2]
+            self.assertIn('FAKE_LOG=', environment)
+            self.assertNotIn(desktop.OFFLINE_NAME_VARIABLE, environment)
+            self.assertNotIn('Some_Player_9', environment)
+
+    def test_sigterm_during_the_wait_for_the_internet_is_prisms_own_end(self):
+        answer = self.prism_waits_for_the_internet()
+        sup = self.loop.supervisor
+        self.thread.start()
+        self.wait(lambda: sup.launch is not None and sup.launch.prism is not None)
+        pid = sup.launch.prism.pid
+        self.wait(lambda: str(self.root / 'bin/aresos-prism-start') in self.process(pid)[0])
+        time.sleep(0.3)
+        os.kill(pid, signal.SIGTERM)
+        self.wait(lambda: sup.state == 'RECOVERY', timeout=3)
+        self.assertEqual((sup.reason, sup.detail, sup.launch.prism_exit), ('prism_failed', 'exit -15', -15))
+        self.assertEqual(self.launches(), [])
+        answer.write_text('full\n')
+        self.assertTrue(desktop.request(self.paths, {'op': 'retry'})['ok'])
+        self.wait(lambda: sup.launch.jvm_pid is not None)
+        self.assertEqual(self.launches(), ['--launch AresDesktop --world AresHub'])
 
     def test_other_users_and_malformed_requests_are_refused(self):
         self.thread.start()

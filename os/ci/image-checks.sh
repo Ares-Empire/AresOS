@@ -592,11 +592,12 @@ startup_commands=$( (grep -ohE '/usr/(local/)?(s?bin|libexec)/[A-Za-z0-9/._-]+' 
     /usr/share/aresos/labwc/autostart /usr/share/aresos/labwc/rc.xml /usr/libexec/aresos-keyboard \
     /usr/libexec/aresos-subids /usr/bin/brew /usr/libexec/aresos-shell /usr/share/aresos/apps/*.json \
     /usr/libexec/aresos-desktop /usr/libexec/aresos-desktop-java /usr/share/aresos/desktop-view.bashrc \
-    /usr/libexec/aresos-level) | sort -u)
+    /usr/libexec/aresos-level /usr/libexec/aresos-prism-start) | sort -u)
 for command in /usr/bin/dbus-run-session /usr/bin/dbus-daemon /usr/bin/labwc /usr/bin/busctl /usr/bin/foot \
     /usr/libexec/aresos-shell /usr/bin/systemd-run /usr/bin/systemctl /usr/bin/kwrite /usr/bin/google-chrome \
     /usr/libexec/aresos-desktop /usr/libexec/aresos-desktop-java /usr/libexec/aresos-cover /usr/bin/prismlauncher \
-    /usr/bin/python3 /usr/bin/cat /usr/libexec/aresos-indicator; do
+    /usr/bin/python3 /usr/bin/cat /usr/libexec/aresos-indicator /usr/libexec/aresos-prism-start /usr/bin/nmcli \
+    /usr/bin/timeout; do
     grep -qx "$command" <<< "$startup_commands"
 done
 for command in $startup_commands; do
@@ -976,6 +977,10 @@ grep -F 'Updates Enabled            : No' "$prism_log"
 grep -F 'Adjusted by                : "Persistent data path"' "$prism_log"
 grep -F 'Application root path      : "/usr/lib/prismlauncher"' "$prism_log"
 pass "Prism Launcher $prism_version from its pinned bundle: updater removed, data in his home, no setuid files"
+# Package 371: what waits for the internet in front of Prism. Its commands are among the startup commands above.
+test "$(stat -c '%F %U:%G %a' /usr/libexec/aresos-prism-start)" = 'regular file root:root 755'
+sh -n /usr/libexec/aresos-prism-start
+pass 'the script that waits for the internet before Prism is in place and parses'
 runuser -u ares -- /usr/bin/python3 - <<'PY'
 import importlib.machinery, importlib.util, json, sys
 loader = importlib.machinery.SourceFileLoader('aresos_desktop', '/usr/libexec/aresos-desktop')

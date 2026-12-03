@@ -569,7 +569,7 @@ class AlternativesAdminTest(unittest.TestCase):
     def test_the_manifest_stops_on_a_renewed_nevra_or_hash_or_an_absent_package(self):
         lock = json.loads((ROOT / 'os/packages.lock.json').read_text())
         package, = [row for row in lock['packages'] if row['nevra'].startswith('java-25-openjdk-headless-')]
-        for change in ({'sha256': '0' * 64}, {'nevra': package['nevra'].replace('1.1.fc44', '1.2.fc44')}):
+        for change in ({'sha256': '0' * 64}, {'nevra': package['nevra'].replace('.fc44.', '.1.fc44.')}):
             changed = copy.deepcopy(lock)
             next(row for row in changed['packages'] if row['nevra'] == package['nevra']).update(change)
             read_text = pathlib.Path.read_text
@@ -1840,12 +1840,17 @@ class ReleaseChecksTest(unittest.TestCase):
         stubs = work / 'bin'
         stubs.mkdir()
         revision = 'a' * 40
+        receipt = f'MOD_JAR_PREBUILT {"d" * 64} tree {"f" * 40} from {"a" * 40} run 42'
         for name, body in (('jq', 'if [ "$1" = -er ]; then echo 2; else echo stand-in; fi'),
-                           ('git', f'echo {revision}'), ('python3', 'echo "python3 $*" >> calls'),
+                           ('git', f'echo {revision}'),
+                           ('python3', 'echo "python3 $*" >> calls\n'
+                                       f'if [ "$4" = log ]; then echo "{receipt}"; fi'),
                            ('sudo', 'echo "sudo $*" >> calls\nif [ "$2" = build ]; then\n'
-                                    f'echo "MOD_SOURCE {revision} {"c" * 64}"\necho "MOD_JAR_BUILT {"d" * 64} from {revision}"\n'
-                                    f'echo "MOD_JAR_PINNED {"d" * 64}"\n'
+                                    f'echo "MOD_SOURCE {revision} {"c" * 64}"\n'
                                     'case "$*" in *ARESOS_BUILD_KIND=throwaway*) kind=throwaway;; *) kind=release;; esac\n'
+                                    f'if [ "$kind" = release ]; then echo "{receipt}"; '
+                                    f'else echo "MOD_JAR_BUILT {"d" * 64} from {revision}"; fi\n'
+                                    f'echo "MOD_JAR_PINNED {"d" * 64}"\n'
                                     f'echo "LOCKED_RPMS_CHECKED 2 files, all signed by {"e" * 40} kind=$kind"\n'
                                     'echo "LOCKED_RPM_TRANSACTION 3 additions (including Chrome), 1 older replacements"\n'
                                     'echo "DESKFLOW_STABLE_RECEIPT run=123 nevra=deskflow-0:1.0-1.fc44.x86_64"\nfi\n')):

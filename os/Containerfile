@@ -1,19 +1,31 @@
-# Package 23: every image build builds the AresOS mod jar from this exact source
-# revision. The source stage fetches that commit in the pinned base (which has
-# curl) and keeps the mod, Control and input portal build sources; the mod stage runs only Gradle on it, in the
-# digest-pinned JDK (minecraft/desktop.lock.json, "builder"; it has no curl or
-# wget). The configure step below accepts the jar only with its pinned SHA-256,
-# unless os/ci/check-build.sh says this build is thrown away (ARESOS_BUILD_KIND).
+# Release builds and throwaway checks select distinct mod stages. Only the
+# throwaway stage needs the pinned JDK or runs Gradle.
+ARG ARESOS_BUILD_KIND=release
+
 FROM ghcr.io/ublue-os/bazzite-nvidia-open@sha256:ed93d2158a1bcba16b226bfb3ab6391446d11466646188c800b982d709435151 AS source
 ARG ARESOS_SOURCE_REVISION=unrecorded
-COPY build.sh /tmp/aresos-mod/build.sh
-RUN bash /tmp/aresos-mod/build.sh source "$ARESOS_SOURCE_REVISION" /source
+COPY mod-build.sh /tmp/aresos-mod/mod-build.sh
+RUN bash /tmp/aresos-mod/mod-build.sh source "$ARESOS_SOURCE_REVISION" /source
 
-FROM docker.io/library/eclipse-temurin:25.0.5_8-jdk-noble@sha256:95e350ad1eb738f943e141640f7e3d797e483359a3b33c3864255bfd1ad71f8a AS mod
+FROM docker.io/library/eclipse-temurin:25.0.5_8-jdk-noble@sha256:95e350ad1eb738f943e141640f7e3d797e483359a3b33c3864255bfd1ad71f8a AS mod-throwaway
 ARG ARESOS_SOURCE_REVISION=unrecorded
-COPY build.sh /tmp/aresos-mod/build.sh
+COPY mod-build.sh /tmp/aresos-mod/mod-build.sh
 COPY --from=source /source/mod /tmp/aresos-mod/mod
-RUN bash /tmp/aresos-mod/build.sh mod /tmp/aresos-mod/mod /out "$ARESOS_SOURCE_REVISION"
+RUN bash /tmp/aresos-mod/mod-build.sh mod /tmp/aresos-mod/mod /out "$ARESOS_SOURCE_REVISION" throwaway
+
+# Podman uses the pulled jar's named build context in place of this empty stage.
+# Without it the release stage can report which prerequisite is missing.
+FROM scratch AS mod-store-input
+
+FROM source AS mod-release
+ARG ARESOS_SOURCE_REVISION=unrecorded
+ARG ARESOS_MOD_IDENTITY
+COPY mod-build.sh mod_store.py Containerfile /tmp/aresos-mod/
+COPY minecraft/desktop.lock.json /tmp/aresos-mod/minecraft/desktop.lock.json
+COPY --from=mod-store-input / /mod-store-input/
+RUN bash /tmp/aresos-mod/mod-build.sh mod /mod-store-input /out "$ARESOS_SOURCE_REVISION" release
+
+FROM mod-${ARESOS_BUILD_KIND} AS mod
 
 # Packages 311, 321 and 373b: layer-shell pointer locks, capture binding gates and title-bar drag handling.
 # Every input is exact (labwc/labwc.lock.json); /out holds the RPM and nothing else. The build runs on a
