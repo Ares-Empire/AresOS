@@ -76,8 +76,10 @@ LAYOUT_TRIAL_RESTARTED = ('Layout trial is unfinished and began before the last 
                           'administrator login run ' + typed('layout', 'abandon') + ', then run this command again')
 # What update/previous expect the next start to show (records/outcome-pending.json).
 OUTCOME = 'outcome-pending'
-# What ares may read about the latest change (brief B370, section 2): outcome.json here is a copy of the
-# journal for reading, written by publish alone. No command decides by it.
+# The latest change, open or how it ended (brief B370, section 2): records/last-change.json, which stays when the
+# journal is filed, and its copy that ares may read, CHANGES/outcome.json. publish alone writes both, and no command
+# decides by them.
+LATEST = 'last-change'
 CHANGES = pathlib.Path('/var/lib/aresos-change')
 CHANGES_SCHEMA = 'aresos-change1'
 # One owner command at a time, bootstrap install included; /run is root-only.
@@ -818,8 +820,8 @@ def utc_now():
 
 
 def public(raw):
-    """outcome.json for a journal with an id: open, or closed exactly as the journal says. It holds
-    no disk serials and no paths."""
+    """What last-change.json says for a journal with an id: open, or closed exactly as the journal says.
+    No disk serials and no paths, since outcome.json says the same to everyone."""
     value = journalled(raw)
     ended = raw.get('closed') or dict(status='open', boot=boot_id(), time=utc_now(), finish=None)
     return dict(schema=CHANGES_SCHEMA, change=raw['change'], word=value['word'], reference=value['reference'],
@@ -828,17 +830,18 @@ def public(raw):
 
 
 def public_folder():
-    """CHANGES for writing: root's own folder, which ares can read and nobody else can write."""
+    """CHANGES for writing: root's own folder with mode 0755. One that exists is never changed: where it is
+    anything else, its content was never meant for everyone."""
+    umask = os.umask(0o022)  # main's is 077, and with a chmod after it a cut could leave a folder that is refused
     try:
         CHANGES.mkdir(mode=0o755)
-        sync_directory(CHANGES.parent)
     except FileExistsError:
         pass
+    finally:
+        os.umask(umask)
     info = CHANGES.lstat()
-    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o022,
-        str(CHANGES) + " is not root's own folder")
-    if stat.S_IMODE(info.st_mode) != 0o755:
-        CHANGES.chmod(0o755)  # main's umask is 077
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o755,
+        str(CHANGES) + " is not root's own folder with mode 0755")
 
 
 def setup_identity(record):
@@ -1328,10 +1331,10 @@ class Tools:
         """Close the open journal: the one way a change ends (B370, section 2).
 
         K1: one atomic save writes how it ended into the journal itself. From then on a cut cannot
-        change that: the next command finds 'closed' and only does the rest (outcome). Then the
-        public copy, and only then K2: the journal becomes its archive by a rename. So a journal is
-        there for as long as the copy may be old. The tools install replaces this method with a
-        no-op before publication.
+        change that: the next command finds 'closed' and only does the rest (outcome). Then
+        last-change.json and its copy (publish), and only then K2: the journal becomes its archive by
+        a rename. So a journal is there until last-change.json says how its change ended. The tools
+        install replaces this method with a no-op before publication.
         """
         if value.get('closed') is None:
             value = dict(value, change=change_id(self.load(OUTCOME)),
@@ -1339,96 +1342,75 @@ class Tools:
             self.save(OUTCOME, value)
         self.publish()
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+        # The id keeps two changes apart whatever the clock says.
         (self.store / (OUTCOME + '.json')).replace(
-            self.store / (stamp + '-outcome-' + value['closed']['status'] + '.json'))
-        self.filed = value
+            self.store / (stamp + '-' + value['change'] + '-outcome-' + value['closed']['status'] + '.json'))
         sync_directory(self.store)
 
-    # The change this command has filed, and why outcome.json could not be written by its last publish.
-    filed = unpublished = None
-
     def publish(self):
-        """Renew outcome.json from the journal, where it says something else.
+        """Renew last-change.json from the journal, then its copy for ares, each where it says something else.
 
-        It runs in every command that reads the list, before that command's own checks can STOP it,
-        and after each save that begins or closes a change. A journal of version 7 or 2 has no id
-        before it is closed, so it is first shown then. Without a journal it is the change this
-        command has filed, or else only a copy that still shows an open change is renewed (ended).
+        It follows the saves that begin and close a change (the record in between changes nothing of
+        what it says), and it runs in every command that reads the list, before that command's own
+        checks can STOP it. So the next such command repairs what a cut or a failed write left. A
+        journal of version 7 or 2 has no id before it is closed, so it is first shown then.
 
-        Nothing in the journal depends on the copy. If it cannot be written, the command goes on
-        with its own work, tries once more and then STOPs (copied).
+        last-change.json is a record like the journal: if it cannot be written, the command STOPs. The
+        copy is only for reading: if it cannot be written, one line says so and nothing else changes.
         """
-        try:
-            shown = self.shown()
-            raw = self.load(OUTCOME) if (self.store / (OUTCOME + '.json')).exists() else self.filed
-            if raw is not None:
-                wanted = public(raw) if 'change' in raw else None
-            else:
-                wanted = self.ended(shown) if shown is not None and shown['status'] in ('open', 'unknown') else None
+        latest = self.latest()
+        raw = self.load(OUTCOME) if (self.store / (OUTCOME + '.json')).exists() else {}
+        if 'change' in raw:
+            wanted = public(raw)
             # A change reaches each status once: boot and time are those of the first writing.
-            if wanted is not None and (shown is None or any(
-                    shown.get(k) != v for k, v in wanted.items() if k not in ('boot', 'time'))):
-                self.show(wanted)
-        except (Stop, OSError, ValueError, LookupError, TypeError) as error:
-            if self.unpublished is None:
-                self.note('The readable copy of the change could not be written (' + type(error).__name__ + ': ' + str(error)
-                    + '); the tools\' own record is complete')
-            self.unpublished = type(error).__name__ + ': ' + str(error)
-        else:
-            self.unpublished = None
-
-    def copied(self):
-        """At the end of a command whose own work is done: try a failed copy once more, then STOP."""
-        if self.unpublished is not None:
-            self.publish()
-        require(self.unpublished is None, 'The command did its own work, but the readable copy of the change could not be written ('
-            + str(self.unpublished) + '); get help')
-
-    def shown(self):
-        """outcome.json as it stands, or None without one that only root can have written."""
-        path = CHANGES / 'outcome.json'
+            if latest is None or any(latest.get(k) != v for k, v in wanted.items() if k not in ('boot', 'time')):
+                self.save(LATEST, wanted)
+                latest = wanted
+        failed = 'The readable copy of the latest change could not be written'
+        self.notes = [line for line in getattr(self, 'notes', None) or [] if not line.startswith(failed)]
         try:
-            folder, info = CHANGES.lstat(), path.lstat()
-            if not (stat.S_ISDIR(folder.st_mode) and stat.S_ISREG(info.st_mode) and not folder.st_mode & 0o022
-                    and folder.st_uid == info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o644):
-                return None
-            value = json.loads(path.read_text())
-        except (OSError, ValueError):
+            if latest is not None:
+                self.show(latest)
+        except (Stop, OSError) as error:
+            self.note(failed + ' (' + type(error).__name__ + ': ' + str(error)
+                + "); this changes nothing else: the tools' own record is complete, and the next command tries again")
+
+    def latest(self):
+        """last-change.json, or None without one that can be read."""
+        try:
+            value = self.load(LATEST)
+        except (Stop, OSError, ValueError):
             return None
-        return value if (isinstance(value, dict) and value.get('schema') == CHANGES_SCHEMA and value.get('word') in WORDS
-            and all(isinstance(value.get(k), str) for k in ('change', 'reference', 'digest', 'status', 'made_in', 'boot', 'time'))
-            and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', value['time'])) else None
+        return value if isinstance(value, dict) and value.get('schema') == CHANGES_SCHEMA else None
 
     def show(self, value):
-        """Write outcome.json with the records' own atomic writer, for everyone to read."""
+        """Make outcome.json say value, for everyone to read.
+
+        0644 says that the folder syncs after it have passed. Before that the new bytes can be read
+        already and still be lost in a power cut, so a copy with another mode is written again.
+        """
         public_folder()
+        path = CHANGES / 'outcome.json'
+        try:
+            info = path.lstat()
+            if (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o644
+                    and json.loads(path.read_text()) == value):
+                return
+        except (OSError, ValueError):
+            pass  # there is none, or it is not what this wrote
+        sync_directory(CHANGES.parent)  # also when an earlier try made the folder and got no further
         recorder = object.__new__(Tools)
         recorder.store = CHANGES
-        recorder.save('outcome', value, 0o644)
-
-    def ended(self, shown):
-        """No journal is open and the copy still shows its change as open: say how that change ended.
-
-        Its archive is found by the change's id, never by a date: two systems set this laptop's
-        clock, and it can be an hour ahead in the first seconds of a start. An archive that cannot
-        be read is skipped; if none names the change, nobody knows how it ended.
-        """
-        for path in self.store.glob('*-outcome-*.json'):
-            try:
-                value = json.loads(path.read_text())
-                if value.get('change') == shown['change'] and value.get('closed') is not None:
-                    return public(value)
-            except (Stop, OSError, ValueError, LookupError, TypeError, AttributeError):
-                continue
-        return dict(shown, status='unknown', boot=boot_id(), time=utc_now(), finish=None)
+        recorder.save('outcome', value, 0o444)
+        path.chmod(0o644)
 
     def last_change(self):
         """With no journal open: how the latest change ended, so that every check, title and records can say it again."""
-        shown = None if (self.store / (OUTCOME + '.json')).exists() else self.shown()
-        if shown is None:
+        latest = None if (self.store / (OUTCOME + '.json')).exists() else self.latest()
+        if latest is None:
             return []
-        return ['Last change: ' + self.change(shown) + ': ' + shown['status'] + ', written '
-                + shown['time'][:16].replace('T', ' ') + ' UTC']
+        return ['Last change: ' + self.change(latest) + ': ' + latest['status'] + ', written '
+                + latest['time'][:16].replace('T', ' ') + ' UTC']
 
     def outcome(self, state, retry=None):
         """Rule 5: where the journalled change stands. The deployment list decides, not the command
@@ -2788,7 +2770,7 @@ def update_tools(payload, fingerprint, host, intent, source='stick'):
             checker.archive = checker.publish = lambda *args: None
             checker.save = lambda name, value: require(name == OUTCOME, 'Unexpected readiness write')
         checker.qualified(state)
-        return checker
+        return getattr(checker, 'notes', [])
 
     def exclusive():
         running = installed_commands(HOME)
@@ -2873,9 +2855,9 @@ def update_tools(payload, fingerprint, host, intent, source='stick'):
         system_ready()
         advance('retire')
     require(checked_bundle(published) == fingerprint and entry_toolset() == 'tools-' + fingerprint, 'Published tools differ; get help')
-    checker = None
+    notes = []
     if intent['phase'] == 'retire':
-        checker = system_ready(resolve=True)
+        notes = system_ready(resolve=True)
         # Only now, with the new tools published, does the old copy retire.
         leaving = held if old_name == 'tools' else current
         if leaving.exists() or leaving.is_symlink():
@@ -2901,11 +2883,9 @@ def update_tools(payload, fingerprint, host, intent, source='stick'):
                 # Where the update began, the block of the run that finished it, and who called that run.
                 source=intent.get('source', 'stick'), finished_from=source, caller=caller(), trace=host.trace))
         advance('complete')
-    if checker is not None:
-        checker.copied()
     return ['Tools updated from version ' + str(intent['previous_version']) + ' to ' + str(intent['tools_version']),
             'manifest SHA256 ' + fingerprint, 'Previous tools kept in /var/lib/ares/retired-tools (private)',
-            'Release target ' + new['releases'][-1]['reference'], *(getattr(checker, 'notes', None) or [])]
+            'Release target ' + new['releases'][-1]['reference'], *notes]
 
 
 def install(payload, host=None, source='stick'):
@@ -3097,11 +3077,7 @@ def main():
                        'update': tools.update, 'forward': tools.forward, 'previous': tools.previous}
             lines = methods[command]()
             lines = [*(getattr(tools, 'notes', None) or []), *lines]
-            result['result'] = lines
-            if tools.unpublished is not None:
-                tools.notes = lines  # its own work is done: they are printed before a STOP
-                tools.copied()
-            result['status'] = 'passed'
+            result.update(status='passed', result=lines)
             stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
             tools.save(stamp + '-' + command, result)
     except (Stop, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, AssertionError, EOFError, KeyboardInterrupt) as error:

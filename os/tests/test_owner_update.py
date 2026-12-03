@@ -737,7 +737,7 @@ class OutcomeTest(unittest.TestCase):
             self.assertFalse((store / (owner.OUTCOME + '.json')).exists())
             receipt, = store.glob('*-outcome-confirmed.json')
             self.assertEqual(json.loads(receipt.read_text())['confirmed_state'], host.state)
-            # A later check says it again from the readable copy, as a fact with its date, not as a new confirmation.
+            # A later check says it again from last-change.json, as a fact with its date, not as a new confirmation.
             again = tools.check()
             self.assertNotIn('confirmed after the restart', ' '.join(again))
             line, = [line for line in again if line.startswith('Last change: ')]

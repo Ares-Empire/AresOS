@@ -112,9 +112,8 @@ class Driver:
             return mutate(*command, **kwargs)
         host.mutate = observed_mutate
         tools.save = self.save
-        # The readable copy (B370) is no state: no word decides by it. Here it is one value in memory,
-        # empty before every step, so step() can judge what the tools publish on every executed edge.
-        tools.shown = lambda: self.copy
+        # last-change.json and its readable copy (B370) are no state: no word decides by them. Both are
+        # missing before every step, so step() can judge what the tools publish on every executed edge.
         tools.show = lambda value: setattr(self, 'copy', value)
         tools.keyboard = host.keyboard
         tools.session = self.get_session
@@ -186,7 +185,7 @@ class Driver:
         h.reset_disk(rows)
         h.settings = {tuple(self.ids[r]): dict(PROFILES[x], VConsoleKeymap=PROFILES[c]['VConsoleKeymap']) for r, c, x in s.settings}
         h.loaded, h.changes, h.trace, h.cut_keyboard, h.cut = s.loaded, [], [], False, ''
-        tools.boot[0], tools.notes, tools.filed, self.copy = 'boot-2', [], None, None
+        tools.boot[0], tools.notes, self.copy = 'boot-2', [], None
         tools.release['reference'] = REFS[s.bundle]
         tools.release['signature']['identity'] = base.IDENTITY
         tools._lineage = dict(tools_version=3, releases=base.H21 if s.bundle == '27' else base.H30)
@@ -339,7 +338,7 @@ class Driver:
             assert self.copy['status'] == ('open' if raw else archives[-1]) and (not raw or self.copy['change'] == raw['change']), \
                 ('readable copy', event, self.copy)
         assert self.copy is not None or not archives, ('closed without a readable copy', event)
-        assert tools.unpublished is None, tools.unpublished
+        assert self.copy == self.files.get('last-change'), ('the copy is not the private record', event, self.copy)
         text = '\n'.join(lines + tools.notes) + output.getvalue()
         self.observed = found, error, cut, archives, text
         assert ('confirmed after the restart' in text) == (expected.confirmation and not cut), ('premature/missing confirmation', event, text)
