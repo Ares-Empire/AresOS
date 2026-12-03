@@ -213,8 +213,10 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
     cut = request('world-logout-cut', limit=170, jvm=last['jvm'])
     assert cut['boot_id'] == boot2 and cut['before']['supervisor'] == new['session']['supervisor']
     assert cut['jvm'] == last['jvm'] and cut['jvm_gone'] is True and cut['lock'] == 'free'
-    assert cut['interrupted'] is True and cut['status']['stopping'] is True and cut['status']['state'] == 'STOPPING'
     saved_close(cut, 'logout')
+    for field in ('interrupted', 'supervisor_stopped', 'close_accounted', 'caller_waiting', 'labwc_alive',
+                  'labwc_unsignalled', 'logout_pending', 'helper_paused'):
+        assert cut[field] is True, ('missing proof of a logout cut after accounting and before signalling labwc', field)
     replaced(cut['before'], cut['after'])
     home = request('world-logout-home', limit=160)
     assert home['boot_id'] == boot2 and home['session'] == cut['after']

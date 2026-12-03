@@ -85,8 +85,9 @@ def stage_results():
                     waited=waited)
     logged_out = saved_files('minecraft', 'closed', 'logout')
     cut = dict(boot_id=BOOT2, before=NEW, after=AFTER_CUT, jvm=JVMS[2], jvm_gone=True, lock='free',
-               interrupted=True, labwc_signals=0, files=logged_out,
-               status=dict(reply('STOPPING', 'logout'), stopping=True))
+               interrupted=True, labwc_signals=0, files=logged_out, supervisor_stopped=True,
+               close_accounted=True, caller_waiting=True, labwc_alive=True, labwc_unsignalled=True,
+               logout_pending=True, helper_paused=True)
     recovered = home(AFTER_CUT, reply('OFF', 'quit'), logged_out, post_wait['starts'])
     ended = dict(boot_id=BOOT2, session=AFTER_CUT, labwc_gone=True, scope_gone=True, labwc_signals=1,
                  command=command(host.LOGOUT_REPLY))
@@ -175,6 +176,10 @@ class HostWalkTest(unittest.TestCase):
             ('world-wait', lambda r: r['waited']['files']['desktop'].update(choice=None), AssertionError),
             ('world-logout-cut', lambda r: r.update(interrupted=False), AssertionError),
             ('world-logout-cut', lambda r: r.update(jvm_gone=False), AssertionError),
+            ('world-logout-cut', lambda r: r.update(supervisor_stopped=False), AssertionError),
+            ('world-logout-cut', lambda r: r.update(close_accounted=False), AssertionError),
+            ('world-logout-cut', lambda r: r.update(labwc_unsignalled=False), AssertionError),
+            ('world-logout-cut', lambda r: r.update(logout_pending=False), AssertionError),
             ('world-logout-home', lambda r: r.update(session=dict(AFTER_CUT, labwc=[9999, 1111])), AssertionError),
             ('world-logout-again', lambda r: r.update(scope_gone=False), AssertionError),
         )
@@ -405,31 +410,74 @@ class GuestTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'labwc changed'):
                 guest.await_replacement(SESSION)
 
-    def test_t645_only_kills_the_supervisor_with_a_closed_saved_game_and_live_labwc(self):
-        jvm, helper = JVMS[0], SESSION['helper']
-        self.desktop.write_text(json.dumps(dict(schema=1, stop=saved_files(kind='logout')['desktop']['stop'])))
+    def run_logout_cut(self, *, changed=None):
+        jvm, helper, supervisor = JVMS[0], SESSION['helper'], SESSION['supervisor']
+        stop = dict(saved_files(kind='logout')['desktop']['stop'], launch='test-launch')
+        self.desktop.write_text(json.dumps(dict(schema=1, accounted='test-launch', stop=stop)))
+        block = self.root / 'desktop-stopping.json'
+        block.write_text('{"kind":"logout"}')
         calls = []
         caller = mock.Mock(returncode=1)
         caller.poll.side_effect = (None, 1)
         caller.communicate.return_value = ('', 'Not logged out: the AresOS desktop supervisor did not answer.')
+
+        def send(process, number):
+            calls.append((process, number))
+            if process == supervisor and number == guest.signal.SIGSTOP and changed:
+                changed(block)
+
+        def stat(pid):
+            process = {p[0]: p for p in (helper, supervisor)}[pid]
+            self.assertIn((process, guest.signal.SIGSTOP), calls)
+            calls.append(('observed stopped', pid))
+            return ('T', 1, process[1])
+
         with contextlib.ExitStack() as stack:
-            for name, result in dict(session=SESSION, still_in_world=dict(jvm=jvm), await_replacement=NEW,
-                                     status=dict(reply('STOPPING', 'logout'), stopping=True)).items():
+            stack.enter_context(mock.patch.object(guest, 'STOP_BLOCK', block))
+            for name, result in dict(session=SESSION, still_in_world=dict(jvm=jvm), await_replacement=NEW).items():
                 stack.enter_context(mock.patch.object(guest, name, return_value=result))
+            stack.enter_context(mock.patch.object(guest, 'status', side_effect=AssertionError('live status after cut')))
             stack.enter_context(mock.patch.object(guest.checks, 'desktop_status', return_value=dict(windows=[])))
             stack.enter_context(mock.patch.object(guest.os, 'pidfd_open', return_value=72))
             stack.enter_context(mock.patch.object(guest.os, 'close'))
             stack.enter_context(mock.patch.object(guest.select, 'select', return_value=([72], [], [])))
             stack.enter_context(mock.patch.object(guest, 'identity', side_effect=lambda pid:
                                                  next(p for p in (jvm, helper, SESSION['labwc']) if p[0] == pid)))
-            stack.enter_context(mock.patch.object(guest, 'process_stat', return_value=('T', 1, helper[1])))
+            stack.enter_context(mock.patch.object(guest, 'process_stat', side_effect=stat))
             stack.enter_context(mock.patch.object(guest.subprocess, 'Popen', return_value=caller))
-            stack.enter_context(mock.patch.object(guest, 'signal_process', side_effect=lambda *a: calls.append(a)))
-            found = guest.logout_cut(jvm)
-        self.assertEqual(calls, [(helper, guest.signal.SIGSTOP), (SESSION['supervisor'], guest.signal.SIGKILL),
-                                 (helper, guest.signal.SIGCONT)])
+            stack.enter_context(mock.patch.object(guest, 'signal_process', side_effect=send))
+            if changed:
+                with self.assertRaisesRegex(AssertionError, 'missed logout cut'):
+                    guest.logout_cut(jvm)
+                found = None
+            else:
+                found = guest.logout_cut(jvm)
+        return found, calls
+
+    def test_t645_stops_and_confirms_before_inspecting_and_killing_the_supervisor(self):
+        found, calls = self.run_logout_cut()
+        helper, supervisor = SESSION['helper'], SESSION['supervisor']
+        self.assertEqual(calls, [
+            (helper, guest.signal.SIGSTOP), ('observed stopped', helper[0]),
+            (supervisor, guest.signal.SIGSTOP), ('observed stopped', supervisor[0]),
+            ('observed stopped', helper[0]), (supervisor, guest.signal.SIGKILL), (helper, guest.signal.SIGCONT),
+        ])
         self.assertEqual(found['files']['desktop']['stop']['status'], 143)
+        self.assertTrue(found['close_accounted'])
         self.assertTrue(found['interrupted'])
+
+    def test_t645_a_missed_cut_fails_and_resumes_both_processes(self):
+        def ended(_):
+            with self.log.open('a') as log:
+                log.write('stop (logout) ended after 2.00 s: confirmed\n')
+
+        for changed in (ended, lambda block: block.unlink()):
+            with self.subTest(changed=changed):
+                found, calls = self.run_logout_cut(changed=changed)
+                self.assertIsNone(found)
+                self.assertNotIn((SESSION['supervisor'], guest.signal.SIGKILL), calls)
+                self.assertEqual(calls[-2:], [(SESSION['supervisor'], guest.signal.SIGCONT),
+                                             (SESSION['helper'], guest.signal.SIGCONT)])
 
     def test_pressure_allocator_requires_the_scope_and_records_real_allocations(self):
         with tempfile.TemporaryFile(dir=self.root) as file:

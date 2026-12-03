@@ -547,7 +547,7 @@ pass 3. The guardian's save and hang boots check that the switch is absent. No M
 3. Kill the supervisor with SIGKILL. The keeper starts a new one: still OFF (`off`), nothing started.
 4. `world on`. With free memory: IN_WORLD, one start, `waits` gone from the disk. Then `world off` again, put the VM under memory pressure with the tool `memory_pressure()` already has, `world on`: OFF (`waits`), its sentence, no start while the pressure lasts, exactly one start after it has gone. If the pressure can't be held steadily on the hosted
    runner, drop this half, say so in the report, and leave it to the tests.
-5. T645: `logout` cut after Java's exit and before labwc gets its signal (kill the supervisor there, as the loop test does). The home and the search work, and a second `logout` ends the session.
+5. T645: once Java exits, its close is accounted and the lock is free, stop the supervisor and confirm its process is stopped. Check that the first `logout` is still pending and labwc has yet to be signalled, then kill the stopped supervisor. The home and the search work, and a second `logout` ends the session.
 6. One ordinary power-off at the end. The journal shows no failed unit of ours.
 
 **Rules.** Each wait has a limit and says what it waited for. Evidence goes where the guardian's does: the journal from the disk, `status`, the two files, one screenshot of the picture home. Nothing secret is printed. The job's limits (`os-image.yml`) stay: measure the pass, and if it doesn't fit, make it a `check_build` kind of its own instead of raising a limit.

@@ -20,6 +20,7 @@ import guardian
 STATE = pathlib.Path(guardian.STATE) / 'desktop.json'
 SETTINGS = pathlib.Path(guardian.HOME) / '.config/aresos/settings.json'
 LOCK = pathlib.Path(guardian.RUNTIME) / 'aresos/desktop.lock'
+STOP_BLOCK = LOCK.with_name('desktop-stopping.json')
 LAUNCH_LOG = STATE.with_name('desktop.log')
 BOOT = pathlib.Path('/proc/sys/kernel/random/boot_id')
 PRISM = '/usr/bin/prismlauncher'
@@ -133,6 +134,16 @@ def signal_process(process, number):
         signal.pidfd_send_signal(fd, number)
     finally:
         os.close(fd)
+
+
+def is_stopped(process):
+    found = process_stat(process[0])
+    return found is not None and found[0] == 'T' and found[2] == process[1]
+
+
+def resume(process):
+    with contextlib.suppress(ProcessLookupError):
+        signal_process(process, signal.SIGCONT)
 
 
 def session():
@@ -408,7 +419,7 @@ def observe_wait(hog, before):
 
 def logout_cut(jvm):
     before = wait('session before interrupted logout', 15, session)
-    helper = before['helper']
+    helper, supervisor, labwc = (before[key] for key in ('helper', 'supervisor', 'labwc'))
     assert still_in_world()['jvm'] == jvm, 'the fixture changed before logout'
     assert checks.desktop_status()['windows'] == [], 'logout requires no open app windows'
     signals_before = labwc_signals()
@@ -419,20 +430,9 @@ def logout_cut(jvm):
         assert identity(jvm[0]) == jvm, 'the JVM changed before logout'
         # Holding the helper prevents the fresh windows reply that authorizes signalling labwc.
         # The cached window count still lets the real first logout begin.
+        cleanup.callback(resume, helper)
         signal_process(helper, signal.SIGSTOP)
-
-        def resume():
-            with contextlib.suppress(ProcessLookupError):
-                if identity(helper[0]) == helper:
-                    signal_process(helper, signal.SIGCONT)
-
-        cleanup.callback(resume)
-
-        def helper_paused():
-            found = process_stat(helper[0])
-            return found is not None and found[0] == 'T' and found[2] == helper[1]
-
-        wait('the same helper to stop', 3, helper_paused, interval=0.05)
+        wait('the same helper to stop', 3, lambda: is_stopped(helper), interval=0.05)
         caller = subprocess.Popen([*guardian.AS_ARES, guardian.DESKTOP, 'logout'],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         cleanup.callback(finish_caller, caller)
@@ -440,19 +440,36 @@ def logout_cut(jvm):
         assert readable, 'the first logout did not end its JVM within 60 s'
 
         def accounted():
-            found = disk()
-            stop = found['desktop']['stop']
-            return found if (stop and stop['kind'] == 'logout' and stop['open'] is False
-                             and stop['save'] == 'saved' and stop['close'] == 'exited' and stop['status'] == 143
-                             and lock_state() == 'free') else None
+            desktop = read_record(STATE, 'schema')
+            stop = desktop.get('stop')
+            launch = stop.get('launch') if stop else None
+            return (bool(launch) and desktop.get('accounted') == launch
+                    and stop['kind'] == 'logout' and stop['open'] is False and stop['phase'] == 'ended'
+                    and stop['save'] == 'saved' and stop['close'] == 'exited' and stop['status'] == 143
+                    and stop['sigterm'] is True and lock_state() == 'free')
 
-        files = wait('logout close accounted and wrapper lock released', 10, accounted, interval=0.025)
-        reply = status()
-        assert reply and reply['stopping'] is True and (reply['state'], reply['reason']) == ('STOPPING', 'logout'), (
-            'the first logout is not still in flight')
-        assert helper_paused(), 'the helper was replaced or resumed'
-        assert caller.poll() is None and identity(before['labwc'][0]) == before['labwc'], 'logout already ended labwc'
-        signal_process(before['supervisor'], signal.SIGKILL)
+        wait('logout close accounted and wrapper lock released', 10, accounted, interval=0.025)
+        with contextlib.ExitStack() as stopped:
+            # The keeper waits for exit, so stopping the supervisor buys time to read the evidence.
+            stopped.callback(resume, supervisor)
+            signal_process(supervisor, signal.SIGSTOP)
+            supervisor_stopped = wait('the same supervisor to stop', 3, lambda: is_stopped(supervisor), interval=0.025)
+            close_accounted = accounted()
+            files = disk()
+            caller_waiting = caller.poll() is None
+            labwc_alive = identity(labwc[0]) == labwc
+            labwc_unsignalled = labwc_signals() == signals_before
+            helper_paused = is_stopped(helper)
+            # The closed stop record describes Java. The logout itself still holds its admission block.
+            block = json.loads(STOP_BLOCK.read_text()) if STOP_BLOCK.is_file() else {}
+            logout_pending = (LAUNCH_LOG.read_text().count('stop (logout) ended after ') == ended_before
+                              and block.get('kind') == 'logout')
+            assert close_accounted, 'the accounted logout close changed before the supervisor stopped'
+            assert caller_waiting and labwc_alive and labwc_unsignalled and logout_pending, (
+                'missed logout cut: the first logout completed or signalled labwc before the supervisor stopped')
+            assert helper_paused, 'the helper was replaced or resumed'
+            signal_process(supervisor, signal.SIGKILL)
+            stopped.pop_all()
         stdout, stderr = caller.communicate(timeout=10)
         assert caller.returncode == 1 and not stdout.strip() and 'supervisor did not answer' in stderr, (
             'the interrupted logout did not lose its supervisor reply')
@@ -460,8 +477,10 @@ def logout_cut(jvm):
     assert labwc_signals() == signals_before, 'the first logout signalled labwc before the cut'
     assert LAUNCH_LOG.read_text().count('stop (logout) ended after ') == ended_before, (
         'the first logout finished before the cut')
-    return dict(boot_id=boot_id(), before=before, after=after, jvm=jvm, jvm_gone=True, lock='free',
-                status=reply, files=files, interrupted=True, labwc_signals=signals_before)
+    return dict(boot_id=boot_id(), before=before, after=after, jvm=jvm, jvm_gone=True, lock='free', files=files,
+                interrupted=True, labwc_signals=signals_before, supervisor_stopped=supervisor_stopped,
+                close_accounted=close_accounted, caller_waiting=caller_waiting, labwc_alive=labwc_alive,
+                labwc_unsignalled=labwc_unsignalled, logout_pending=logout_pending, helper_paused=helper_paused)
 
 
 def finish_caller(caller):
