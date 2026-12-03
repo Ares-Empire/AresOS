@@ -1893,21 +1893,41 @@ public final class TownGameTests {
             var right = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.ring);
             var left = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.ring);
             var east = Town.plan(hub, c, Place.parse("E0L0").orElseThrow(), fake.ring);
-            level.setBlockAndUpdate(right.at(2, 5, 1), Blocks.RED_CONCRETE.defaultBlockState());
-            level.setBlockAndUpdate(left.at(2, 5, 1), Blocks.BLUE_CONCRETE.defaultBlockState());
-            for (var pos : east.doormat()) level.setBlockAndUpdate(pos, Blocks.BLACK_CONCRETE.defaultBlockState());
+            level.setBlockAndUpdate(right.at(2, 5, 1), block("red_concrete"));
+            level.setBlockAndUpdate(left.at(2, 5, 1), block("blue_concrete"));
+            for (var pos : east.doormat()) level.setBlockAndUpdate(pos, block("black_concrete"));
             try {
                 var result = entranceCommand("front", server, fake);
                 check(result.done(), "Front refused a safe exchange: " + result.line());
                 check(place(server, a.id()).equals("N0L0") && place(server, b.id()).equals("N0R0")
                         && place(server, c.id()).equals("E0R0"), "Front chose the wrong places");
-                check(level.getBlockState(left.at(2, 5, 1)).is(Blocks.RED_CONCRETE)
-                        && level.getBlockState(right.at(2, 5, 1)).is(Blocks.BLUE_CONCRETE), "Front mixed up the two entrances");
-                check(east.doormat().stream().allMatch(pos -> level.getBlockState(pos).is(Blocks.BLACK_CONCRETE)), "Front paved over a foreign mat");
+                check(level.getBlockState(left.at(2, 5, 1)).is(block("red_concrete").getBlock())
+                        && level.getBlockState(right.at(2, 5, 1)).is(block("blue_concrete").getBlock()), "Front mixed up the two entrances");
+                check(east.doormat().stream().allMatch(pos -> level.getBlockState(pos).is(block("black_concrete").getBlock())), "Front paved over a foreign mat");
                 check(result.pass().lines().stream().anyMatch(line -> line.contains("E0L0") && line.contains("black_concrete")),
                         "Front did not name the blocked place and block: " + result.pass().lines());
-                var reopened = reopen(server, server.getWorldPath(LevelResource.ROOT));
+                var world = server.getWorldPath(LevelResource.ROOT);
+                var reopened = reopen(server, world);
                 check(!reopened.frozen() && reopened.logos().equals(hub.logos()), "Front did not flush the new town and seal");
+                var directory = TownSeal.file(world).resolveSibling("entrance-snapshots");
+                try (var files = Files.list(directory)) {
+                    var found = false;
+                    for (var file : files.toList()) {
+                        var backup = NbtIo.readCompressed(file, net.minecraft.nbt.NbtAccounter.uncompressedQuota());
+                        var entrances = backup.getListOrEmpty("entrances");
+                        for (var entry : entrances) {
+                            if (!(entry instanceof CompoundTag tag) || !tag.getStringOr("app", "").equals(a.id())) continue;
+                            check(entrances.size() == 3 && tag.getStringOr("place", "").equals("N0R0")
+                                    && tag.getStringOr("next_place", "").equals("N0L0"), "Front backup lost the original exchange");
+                            var cells = tag.getListOrEmpty("cells");
+                            check(cells.size() == right.entranceCells().size() && cells.stream().anyMatch(cell -> cell instanceof CompoundTag saved
+                                    && saved.getCompoundOrEmpty("state").getStringOr("Name", "").equals("minecraft:red_concrete")),
+                                    "Front backup did not record every full state before the exchange");
+                            found = true;
+                        }
+                    }
+                    check(found, "Front did not back up the original entrance");
+                }
             } finally {
                 for (var pos : east.doormat()) level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
                 for (var logo : hub.logos()) dismantleFixture(level, hub, logo);

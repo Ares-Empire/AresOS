@@ -38,6 +38,13 @@ The tests reconstruct a partial redraw and a release 30 save. They do not measur
 - Until preflight passes, blocks, signs, zones, town records and saved places are unchanged. Write a single NBT file containing all affected sources, their app, place, time, records and full entrance states. Sync before any block changes. Snapshot failure leaves the world and records as they were. A stop after the snapshot leaves the old world and its backup. Apply checked block changes with shape updates suppressed and stage new signs, keeping old signs and records. An unexpected write or sign failure or a failed catalogue/places commit restores the original states and discards staged signs. Keep the snapshot. A stop during writes may leave old records with partial chunks, and the snapshot has the original entrances.
 - Commit saved places against the checked catalogue, then install the already-validated town and zone records and retire owned old signs. The next ordinary pass handles unrelated apps. Flush a complete save and report save failure with the snapshot still available. A stop between record writes or during the flush can leave chunks and files from different points. The recovery file contains the original cells and the planned places for manual recovery. Keep the latest 20 snapshots.
 
+### Red before implementation
+
+- Rule 3, build 5. The stair and missing-mat exchange was refused with “You built on this entrance. Its edits must move with it.”
+- Rule 4, build 6. The test stopped at “The town cannot clear an entrance.”
+- Rule 5, build 7. Both logos were swapped while a regular file blocked the snapshot directory.
+- Front, build 4. The test stopped at “The town cannot front an entrance.”
+
 ### Done
 
 Plan recorded before editing tests or implementation.
