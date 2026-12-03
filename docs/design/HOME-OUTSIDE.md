@@ -958,10 +958,12 @@ output is covered (section 8). And a video pauses on an output while it is cover
 - When the last window of the app in front closes, the world gets the focus only if that window was on the home
   output and the world is awake. On the other output the focus stays there. A sleeping world gets a wake request
   instead.
-- A click on the world or on the picture never hides a part-screen app. The world stays below every window, and the
-  picture is below the world. A click on the home's background ends on a surface of the native home's: it never
-  reaches labwc, and never the video. In a normal style it gives the home the keyboard (section 6), and it still
-  hides no window.
+- A click on the world or Alt+Tab to it minimizes app windows of any size on the world's screen (owner, 2026-12-03,
+  package 384b). Other screens keep their windows, and windows still waiting for a screen assignment stay up.
+  Automatic returns and Super's in-world search leave part-screen apps in place. The world stays below the app
+  windows and the picture stays below the world.
+- The picture will follow the same minimization rule on its screen when its packages are built. A click on the
+  home's background ends on a native home surface. In a normal style it gives the home the keyboard (section 6).
 
 ---
 

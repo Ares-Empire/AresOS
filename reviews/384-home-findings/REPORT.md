@@ -41,3 +41,72 @@ Point 6 settles the earlier scope question. The seam fixture had assumed each te
 ## Open questions
 
 - Whether the real Terminal’s focus handoff feels right on the owner’s desktop in all three modes.
+
+# 384b world focus and window minimization
+
+## Focus paths before the change
+
+The foreign-toplevel protocol reports which windows are active. It gives the helper the same state events for a click, a keyboard switch and a compositor-driven focus change. A focus change can also arrive as separate `done` events, with both windows briefly reported active.
+
+| How the world gets focus | Whose choice it is | Existing shell behavior |
+| --- | --- | --- |
+| Click the visible world, or choose it with Alt+Tab or Shift+Alt+Tab | The owner directly chooses the world. | `follow_windows` calls `uncover` on a focus change and minimizes the known same-screen maximized or fullscreen windows. |
+| A reviewed foreground app closes its last window | The owner may have chosen to close the app. The helper chooses the world through `return_to_desktop`. | labwc may first choose the world itself or choose another surviving app. The helper requests the world either way. When the activation arrives in a later read, it looks like the same focus change as a click. A surviving part-screen window currently stays. |
+| A discovered foreground app closes its last window | The helper chooses the world after the close grace period, if return is still wanted and allowed. labwc can also pick it before the helper acts. | The delayed return uses the same activation request. If labwc goes there first, the world focus cancels the pending return. |
+| labwc falls back after a window closes, unmaps or is minimized | labwc chooses the world. This includes a close with a sibling window left, an unowned app, and removing a cover or message window. | The usual `follow_windows` transition can uncover maximized or fullscreen windows. A close with a surviving sibling does not issue a helper return. |
+| Super falls back to the in-world search | The owner chooses search. The helper chooses the world to open it. | `search_world` requests activation, and `search_landed` handles it even when the answer comes late or in two reads. Successful search uncovers only covering windows. A cancelled search uncovers nothing. Native search holds focus through a layer surface and can hand it back without a new foreign-toplevel focus edge. |
+| The world maps at startup, the helper starts with it already active, or labwc returns focus after startup cover | labwc or session startup chooses the world. | With no preceding active window, the helper minimizes nothing. With a preceding cover or other window, the normal transition can uncover covering windows. |
+| A restored world maps and takes focus, or GLFW asks for it again just after the hand-back | The game and labwc choose it. | `keep_foreground` hands focus back to the preceding window; `kept` suppresses uncovering on the immediate second activation. |
+
+The critical boundary is the response to `return_to_desktop`: `returning_until` currently delays background reporting for the compositor's interim pick, but the world-focus branch ignores it and clears it. The minimization decision must remember the helper's request until the focus reply can be classified, including if it arrives after that reporting deadline.
+
+## Done
+
+- A direct switch to the world puts away all visible app windows reporting an output in common with that world. The covers and laptop home are exempt. The supervisor's message follows the covering rule. `shell_covered` still changes only for windows that hide the world.
+- The helper remembers the world it asked labwc to activate until that world is the sole active toplevel. This outlasts the close grace used for focus reporting. Super, startup and the restored-world hand-back retain their previous behavior. When a close and the world-focus event arrive separately, a compositor round trip lets the helper check the preceding window before minimizing. Siblings and parents remain visible on a close, including when labwc supplies their relationship or shared app ID for an unregistered app.
+- The headless session uses the image's labwc window rules with inert command bindings. Real virtual pointer input clicks beside a Foot stand-in, and `activate_app` restores the same handle at the original painted bounds. The native search check now opens search over a part-screen app directly because the previous setup click puts that app away. Its recovery stand-in matches the current chained command from the image.
+- `STATE.md` records the new decision. Section 7 of `HOME-OUTSIDE.md` applies the same rule to the picture when its packages are built. On one screen a video beside the world goes away on the switch. On the other screen it stays up.
+
+## Verified
+
+The two unittest modules ran one at a time with `nice -n 15`, as did both explicit labwc checks.
+
+| Command | Final result |
+| --- | --- |
+| `nice -n 15 python3 -m unittest discover -s os/tests -p 'test_aresos_shell_home.py'` | `Ran 27 tests`, `OK`. |
+| `nice -n 15 python3 -m unittest discover -s os/tests -p 'test_aresos_shell_search.py'` | `Ran 73 tests`, `OK`. |
+| `nice -n 15 python3 os/tests/check_aresos_shell_session.py` | Seven `PASS` lines and `HEADLESS_SHELL_SESSION_PASSED`. The app stayed visible on auto-return, disappeared on the click, and returned at pixel bounds `(340, 204, 940, 556)`. |
+| `nice -n 15 python3 os/tests/check_aresos_search.py` | Eight scenarios passed, then `SEARCH_CHECK_PASSED`. The part-screen app kept its keyboard and remained visible after search closed. |
+| `python3 reviews/27-first-update-release/rebind.py pending '384b: Direct world focus minimizes same-screen app windows and retains automatic close and search behavior.'` | `pending: 37 bound files differ from the active bindings, 0 removed`. |
+
+The first headless session run with focus events enabled on all peers hit a queued event at the old peer's EOF assertion. The rig now requests focus events only on the peer checking the return. The first native search run passed seven scenarios and timed out at the recovery scenario because the existing stand-in mapped the old bare command. With the full current command matched, the original recovery assertions passed.
+
+The red runs used the commands above. All temporary source changes were restored.
+
+| Rule checked | Red result |
+| --- | --- |
+| Direct focus puts away one or several apps and still works after a search or automatic return | With the original helper, home reported 6 failures in 24 tests and search reported 1 failure in 73. The headless session timed out waiting for the click to minimize the Foot window. |
+| Automatic return, compositor close or minimize, startup and Super keep part-screen apps | Applying the wider rule unconditionally gave 7 failures in home and 2 in search. Removing the helper's return marker alone failed both the reviewed and discovered close cases in a 26-test home run. Removing the startup-state guard failed the delayed-map case in a 25-test home run. |
+| Restored-world hand-back and sibling or parent preservation | Removing the hand-back guard gave 1 home failure. Removing the covering-sibling exception gave 1. Before retaining the closed window's app ID and parent, both unregistered family subtests failed in the 27-test home run. |
+| Screen membership, covers, laptop home and message window | Removing the screen check gave 3 home failures. Including all toplevels as minimization targets gave 1. Both runs had 26 tests. |
+| Pause still uses coverage and the slot still restores minimized windows | Making visible app windows count as coverage gave 6 failures in 26 home tests. Refusing activation of minimized windows failed the headless session at the final `activate_app`. |
+
+No file over 500 MB was present in the worktree's `.work/`.
+
+## Not verified
+
+- Physical clicks and Alt+Tab in Minecraft, two real monitors, and restoring an actual video or editor with a live dialog. The headless session used one virtual output. The two-output and dialog checks used synthetic compositor messages.
+
+## JUDGMENT-CALL
+
+- Use labwc's reported membership of the world's output. A connector label is unnecessary once that membership is known. Missing membership leaves the app up. This keeps the current coverage convention and confines the broader minimization to known screens.
+- Treat focus without a surviving predecessor, focus during startup before world readiness, and an unanswered helper request as automatic. The alternatives were to guess from a short timer or add a new input signal. The timer could minimize an app still in use after a delayed close. An input signal would need a separate labwc or client integration and tests. The conservative choice can leave a part-screen window up when a deliberate switch is indistinguishable from a pending automatic focus change.
+
+## PLAN-GAP
+
+- Foreign-toplevel records activation and window state. It supplies neither the input origin nor an activation event for a click when the world already has focus. The brief's direct-click rule is applied on a focus transition. Detecting a click on an already-focused world would require a separate input path.
+- The brief links to `briefs/380-style-switch.md`, which is absent from this checkout. The explicit 384 rules and this worktree's instructions supplied the working constraints.
+
+## Open questions
+
+- Whether a click immediately after an automatic return feels right when focus is already on the world and a part-screen app remains visible.
