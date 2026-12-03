@@ -2341,7 +2341,8 @@ def main():
     assert (package=='42') == (mode=='release-28'), 'STOP: the release-28 rehearsal is package 42 only'
     assert (package=='331') == (mode=='release-29'), 'STOP: the release-29 rehearsal is package 331 only'
     assert (package == CURRENT_PACKAGE) == (mode in RELEASE_MODES), 'STOP: the release walk needs a dispatch of the current release'
-    authorization = json.loads(pathlib.Path('evidence', ('release' if mode in RELEASE_MODES else package) + '-dispatch-authorization.json').read_text())
+    path = 'evidence/release-dispatch-authorization.json' if mode in RELEASE_MODES else 'evidence/'+package+'-dispatch-authorization.json'
+    authorization = json.loads(pathlib.Path(path).read_text())
     assert authorization['allowance'] == package
     if mode not in ('release-baseline', 'release-trial'):
         assert authorization['native']['status'] == 'passed' and authorization['native']['sha'] == os.environ['GITHUB_SHA']

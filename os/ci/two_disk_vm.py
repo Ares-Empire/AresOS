@@ -18,13 +18,29 @@ import switch_vm as sw
 import stock_image
 from grub_bls import stock_bls_entry, confirm_menu_ocr, StockSelectionError
 from registry_auth import auth_file, guest_mount_command, REFERENCE
+import disk_audit
 from disk_audit import (all_variables, boot_variables, compare_disk, offline_disk,
-                        protected_writes, set_variable, gpt, efi_files, entry_target, firmware_baseline, nvram_audit,
+                        protected_writes, set_variable, entry_target, firmware_baseline, nvram_audit,
                         check_boot_next, linux_entry, ordered_options)
 
 WORK = pathlib.Path('.work/installer').resolve()
 EVIDENCE = pathlib.Path('evidence/two-disk').resolve()
 LIVE = next(i for i in json.loads(pathlib.Path('os/manifest/installer-isos.json').read_text()) if i['kind'] == 'live')
+
+
+def target_view(disk, **options):
+    return Guest.target_view(disk, **options) if pathlib.Path(disk) == WORK / 'target.raw' else contextlib.nullcontext(disk)
+
+
+def gpt(disk):
+    """The partition table. While a walk runs on an overlay, the overlay answers for the target's raw file."""
+    with target_view(disk) as view:
+        return disk_audit.gpt(view)
+
+
+def efi_files(disk, layout):
+    with target_view(disk, include_esp=True) as view:
+        return disk_audit.efi_files(view, layout)
 
 
 def save(name, value):
@@ -76,8 +92,7 @@ class Guest(sw.Guest):
         self.bootnext_authorization = dict(for_boot=self.boot_number, purpose=self.boot_purpose,
             mode=self.mode, order=self.order, destination=None, value=None, written=False)
         if self.mode == 'installed':
-            with self.target_view(disk) as target:
-                esp, = [p for p in gpt(target)['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
+            esp, = [p for p in gpt(disk)['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
             linux = [name for name, value in entries.items() if re.fullmatch(r'Boot[0-9A-F]{4}', name)
                      and linux_entry(value, esp)]
             assert len(linux) == 1, f'Ambiguous Linux firmware entry: {linux}'
@@ -369,10 +384,7 @@ class Audit:
         save(stage + '-devices', guest.devices)
         esp = None
         if self.target_installed:
-            with Guest.target_view(WORK / 'target.raw', include_esp=True) as target:
-                layout = gpt(target)
-                files = efi_files(target, layout)
-            esp, = [p for p in layout['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
+            esp, = [p for p in gpt(WORK / 'target.raw')['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
         authorization = getattr(guest, 'bootnext_authorization', None)
         selected = authorization if authorization and authorization['written'] else None
         bootnext = check_boot_next(nvram, authorization=selected, windows_default=self.windows_default, target_esp=esp)
@@ -398,13 +410,15 @@ class Audit:
         if self.windows_default:
             assert bytes.fromhex(nvram['BootOrder']['hex'])[:2] == bytes(2), 'PRODUCT FAILURE: Windows is not the default'
         if self.target_installed:
+            layout = gpt(WORK / 'target.raw')
+            esp, = [p for p in layout['partitions'] if p['type_guid'] == 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b']
             linux = [entry_target(bytes.fromhex(value['hex'])) for name, value in nvram.items()
                      if re.fullmatch('Boot[0-9A-F]{4}', name) and name != 'Boot0000'
                      and b'f\0e\0d\0o\0r\0a\0' in bytes.fromhex(value['hex']).lower()]
             assert len(linux) == 1 and linux[0]['partition']['guid'] == esp['guid'], 'PRODUCT FAILURE: Linux EFI entry does not target the new target ESP'
             assert linux[0]['partition']['start_lba'] == esp['start_lba']
             assert linux[0]['partition']['sectors'] == esp['bytes'] // 512
-            save(stage + '-target-efi', dict(gpt=layout, efi_files=files, entry=linux[0]))
+            save(stage + '-target-efi', dict(gpt=layout, efi_files=efi_files(WORK / 'target.raw', layout), entry=linux[0]))
         print(f'OFFLINE PROTECTED DISK UNCHANGED: {stage} {observed["sha256"]}', flush=True)
 
 

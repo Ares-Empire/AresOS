@@ -77,7 +77,8 @@
     "375b: one test line in a form the shell assertion rule accepts",
     "375: the jobs' last test line; both sides' notes kept.",
     "walk: verify the surviving update log and make boot fixtures safe across release returns",
-    "walk: nothing asks for the deployments while release 30 checks itself, and the guide says the same to Claude"
+    "walk: nothing asks for the deployments while release 30 checks itself, and the guide says the same to Claude",
+    "walk: the reviewed disk audit stays as it is, and the readers beside it follow the overlay"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -130,7 +131,7 @@
       "path": "os/ci/owner_media.py"
     },
     {
-      "sha256": "b03821c99c4c87f6f1d7eaf1cfd39d178ba9104a93b35dec70692cba32023f3a",
+      "sha256": "0d8d2883c2f82f0a65ec6b466c93c4fe56cb435e600c9702222665c31a8c324a",
       "path": "os/ci/owner_vm.py"
     },
     {
@@ -178,7 +179,7 @@
       "path": "os/ci/tools_local.py"
     },
     {
-      "sha256": "939576a7daf1bc6861758114a6f2e13a3d89e5e14a0c4a3df4d22b687417989b",
+      "sha256": "9619bc164280d5b642bd1071c65c6b32391e66484cf6c76bc9445aba4cd0d70e",
       "path": "os/ci/two_disk_vm.py"
     },
     {
