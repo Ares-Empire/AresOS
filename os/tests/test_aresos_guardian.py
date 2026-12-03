@@ -246,25 +246,119 @@ class PinsTest(GuardianBase):
             read.assert_called_once_with(self.paths.share)
         self.assertEqual((len(self.runner.prisms), self.runner.covers), (1, [False]))
 
-    def test_status_and_folder_commands_need_no_pins_or_world_reads(self):
+    def test_cold_status_and_save_need_no_pin_or_world_reads(self):
         sup = self.cold()
-        sup.latch('world_missing')
+        sup.set_latch('world_missing')
+        sup.enter(desktop.RECOVERY, 'world_missing')
         with mock.patch.object(desktop, 'load_lock', side_effect=AssertionError('read pins')), \
-                mock.patch.object(desktop, 'dated_homes', side_effect=AssertionError('listed worlds')), \
-                mock.patch.object(desktop, 'check_world', side_effect=AssertionError('checked world')), \
-                mock.patch.object(desktop, 'take_desktop_lock', side_effect=AssertionError('took lock')):
-            sup.start()
+                mock.patch.object(desktop, 'dated_homes', side_effect=AssertionError('listed worlds')):
             status = sup.status()
             self.assertEqual((status['state'], status['latched'], status['leftovers']), ('RECOVERY', True, []))
             self.assertIn('home folder', status['message'])
             self.assertNotIn(self.lock['world'], status['message'])
-            for operation in (sup.forget_hub, lambda: sup.use_home(DATED), sup.reset_instance):
-                ok, message = operation()
-                self.assertFalse(ok)
-                self.assertIn('retry', message)
-            self.assertEqual((sup.reason, sup.persisted.latched), ('world_missing', True))
             with mock.patch.object(sup, 'active_world', side_effect=AssertionError('resolved world name')):
                 self.assertEqual(self.ask(sup), [desktop.SaveResult('no_channel', None)])
+
+    def test_rest_keeps_pins_cold_for_quit_shutdown_stop_game_and_handoff(self):
+        for case in ('quit', 'shutdown', 'stop', 'game', 'handoff'):
+            with self.subTest(case=case):
+                sup = self.cold()
+                sup.choose(desktop.CLOSED)
+                if case != 'quit':
+                    sup.set_latch('world_missing')
+                if case == 'shutdown':
+                    sup.session_over = 'SIGTERM'
+                elif case == 'stop':
+                    sup.stop = object()
+                    sup.enter(desktop.STOPPING, 'stop')
+                elif case in ('game', 'handoff'):
+                    sup.launch = desktop.Launch(id='live', nonce='nonce', mode='hub', started=self.now[0],
+                                                accepted=True, reported=case == 'game',
+                                                jvm_pid=123 if case == 'game' else None)
+                with mock.patch.object(desktop, 'load_lock', side_effect=AssertionError('read pins')):
+                    sup.rest()
+                self.assertEqual(sup.reason, {'quit': 'quit', 'shutdown': 'session', 'stop': 'stop'}.get(case))
+
+    def test_cold_folder_commands_read_pins_before_any_folder_check(self):
+        for command in ('forget_hub', 'use_home'):
+            with self.subTest(command=command):
+                sup = self.cold()
+                sup.set_latch('world_missing', 'original detail')
+                sup.keep()
+                before = self.stored()
+                args = (DATED,) if command == 'use_home' else ()
+                with self.bad_pins('unreadable'), \
+                        mock.patch.object(desktop, 'dated_home', side_effect=AssertionError('checked name')), \
+                        mock.patch.object(desktop, 'dated_homes', side_effect=AssertionError('listed worlds')), \
+                        mock.patch.object(desktop, 'check_world', side_effect=AssertionError('checked world')), \
+                        mock.patch.object(desktop, 'take_desktop_lock', side_effect=AssertionError('took lock')):
+                    ok, message = getattr(sup, command)(*args)
+                self.assertFalse(ok)
+                self.assertIn(f'could not read {desktop.LOCK_NAME}', message)
+                self.assertEqual((sup.persisted.reason, sup.persisted.detail), ('world_missing', 'original detail'))
+                self.assertEqual(self.stored(), before)
+
+    def test_cold_folder_commands_work_without_retry_when_pins_can_be_read(self):
+        world = pathlib.Path(self.paths.worlds, self.lock['world'])
+        archive = self.dated_world(DATED + '_10-00-00-000')
+        shutil.rmtree(world)
+        sup = self.cold()
+        self.assertTrue(sup.use_home(archive.name)[0])
+        self.assertTrue(world.is_dir())
+        world.rename(archive)
+        sup = self.cold()
+        sup.persisted.hub_seen = True
+        sup.set_latch('world_missing')
+        self.assertTrue(sup.forget_hub()[0])
+        self.assertFalse(sup.persisted.latched)
+        self.assertTrue(archive.is_dir())
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_reboot_restores_missing_home_window_and_its_use_home_command(self):
+        world = pathlib.Path(self.paths.worlds, self.lock['world'])
+        archive = world.with_name(DATED + '_10-00-00-000')
+        world.rename(archive)
+        first = self.supervisor()
+        first.persisted.hub_seen = True
+        first.start()
+        self.assertEqual(first.reason, 'world_missing')
+        pathlib.Path(self.paths.runtime_file).unlink()
+
+        with self.bad_pins('unreadable'), mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+            broken = self.cold()
+            broken.start()
+            read.assert_called_once()
+            self.assertEqual((broken.reason, broken.detail), (first.reason, first.detail))
+            text = self.runner.views[-1]
+            self.assertNotIn(self.lock['world'], text)
+            self.assertIn('could not check for dated homes', text)
+
+        again = self.cold()
+        again.start()
+        self.assertEqual((again.reason, self.runner.prisms), ('world_missing', []))
+        self.assertEqual(self.runner.views[-1], first.message())
+        self.assertIn(f'aresos-desktop use-home {archive.name}', self.runner.views[-1])
+        self.assertTrue(again.use_home(archive.name)[0])
+        self.assertTrue(again.persisted.latched)
+        self.assertTrue(again.retry()[0])
+        self.assertEqual((again.launch.mode, len(self.runner.prisms)), ('hub', 1))
+
+    def test_reboot_restores_instance_window_and_reset_then_retry(self):
+        root = pathlib.Path(self.paths.instance(self.lock['instance']))
+        (root / 'instance.cfg').unlink()
+        first = self.supervisor()
+        first.start()
+        self.assertEqual(first.reason, 'instance')
+        pathlib.Path(self.paths.runtime_file).unlink()
+        again = self.cold()
+        again.start()
+        self.assertIsNotNone(again.lock)
+        self.assertEqual(self.runner.views[-1], first.message())
+        self.assertIn('aresos-desktop reset-instance', self.runner.views[-1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(desktop.reset_instance(self.paths), 0)
+        self.assertTrue(again.retry()[0])
+        self.assertEqual((again.launch.mode, len(self.runner.prisms)), ('hub', 1))
 
     def test_door_one_latches_bad_pins_and_a_repaired_file_still_needs_retry(self):
         for fault in ('missing', 'unreadable', 'malformed', 'wrong shape', 'incomplete'):
@@ -286,7 +380,7 @@ class PinsTest(GuardianBase):
                     again.start()
                     self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
                     self.assertEqual((again.reason, len(self.runner.prisms)), ('inputs', starts))
-                    read.assert_not_called()
+                    read.assert_called_once()
                     self.assertTrue(again.retry()[0])
                     read.assert_called_once()
                     self.assertEqual(len(self.runner.prisms), starts + 1)
@@ -861,9 +955,9 @@ class StopTest(StopBase):
         sup = self.supervisor()
         sup.start()
         self.assertEqual((sup.reason, self.runner.prisms), ('lock_unknown', []))
-        ok, message = sup.reset_instance()
-        self.assertFalse(ok)
-        self.assertIn('could not check the desktop lock', message)
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(desktop.reset_instance(self.paths), 1)
+        self.assertIn('could not check the desktop lock', errors.getvalue())
         self.assertTrue(pathlib.Path(self.paths.instance(self.lock['instance'])).is_dir())
 
     def test_a_stop_records_saves_closes_and_waits_for_the_exit_and_the_lock(self):
@@ -3601,6 +3695,33 @@ class FirstHomeTest(HomeBase):
         self.assertEqual((sup.state, sup.reason, sup.persisted.latched), ('SETUP', 'setup_unfinished', False))
         return sup, half
 
+    def test_cold_reboot_shows_unfinished_home_and_first_retry_moves_it(self):
+        first, half = self.unfinished()
+        original_text = first.message()
+        inode = half.stat().st_ino
+        self.runner = StopRunner()
+        pathlib.Path(self.paths.runtime_file).unlink()
+        sup = self.supervisor()
+        sup.lock = None
+        sup.start()
+        self.assertEqual((sup.state, sup.reason, self.runner.prisms), (desktop.SETUP, 'setup_unfinished', []))
+        self.assertEqual(self.runner.views[-1], original_text)
+        self.assertTrue(sup.retry()[0])
+        aside, = self.worlds.glob('AresHub-unfinished-*')
+        self.assertEqual(aside.stat().st_ino, inode)
+        self.assertFalse(half.exists())
+        self.assertEqual((sup.launch.mode, len(self.runner.prisms)), ('setup', 1))
+
+    def test_replacement_reads_pins_for_a_kept_setup_window(self):
+        first, _ = self.died_while_made()
+        sup = self.supervisor()
+        sup.lock = None
+        with mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+            sup.start()
+            read.assert_called_once()
+        self.assertEqual((sup.state, sup.reason), (desktop.SETUP, 'setup_crashed'))
+        self.assertEqual(self.runner.views[-1], first.message())
+
     def test_a_first_home_that_died_while_it_was_made_is_moved_aside_by_retry_and_setup_starts_again(self):
         sup, half = self.died_while_made()
         found = half.lstat()
@@ -3938,8 +4059,8 @@ class UseHomeTest(HomeBase):
         self.assertEqual(re.findall(r'shutil\.\w+\((.*?)\)', source), ['staging'])
         # Step 7 added one: the shutdown guard's fallback record, removed once the start has applied it.
         self.assertEqual(re.findall(r'os\.(?:unlink|remove)\((.*?)\)', source),
-                         ['temporary', 'self.paths.guard_file', 'saves', 'self.paths.stop_block', 'path',
-                          'self.paths.socket'])
+                         ['temporary', 'self.paths.guard_file', 'self.paths.stop_block', 'path', 'self.paths.socket',
+                          'saves'])
         for call in ('os.rmdir(', 'os.removedirs(', 'os.renames(', '.rmtree(self', '.unlink()', '.rmdir()',
                      'os.truncate(', 'os.system('):
             self.assertNotIn(call, source)

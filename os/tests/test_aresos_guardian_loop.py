@@ -1244,17 +1244,32 @@ class GuardianLoopTest(base.Base):
         self.wait(self.game_ready)
         self.assertEqual(self.games(), 1)
 
-    def test_reset_instance_uses_the_supervisors_pins_and_preserves_the_world(self):
-        self.start()
-        self.assertEqual(self.command('reset-instance')[0], 1)
-        self.assertEqual(self.command('stop')[0], 0)
-        pathlib.Path(self.paths.share, desktop.LOCK_NAME).unlink()
-        self.assertEqual(self.command('reset-instance')[0], 0)
+    def test_reset_instance_works_without_a_supervisor_and_preserves_the_world(self):
+        self.assertFalse(pathlib.Path(self.paths.socket).exists())
         root = pathlib.Path(self.paths.instance(self.lock['instance']))
+        self.assertTrue(root.is_dir())
+        fd = desktop.take_desktop_lock(self.paths)
+        self.assertIsNotNone(fd)
+        try:
+            code, out, err = self.command('reset-instance')
+            self.assertEqual((code, out, err.strip()), (1, '', 'The desktop is running. Close Minecraft first.'))
+            self.assertTrue(root.is_dir())
+        finally:
+            os.close(fd)
+        self.assertEqual(self.command('reset-instance')[0], 0)
         aside, = root.parent.glob(root.name + '.aside-*')
         self.assertFalse(root.exists())
         self.assertFalse((aside / 'minecraft/saves').is_symlink())
         self.assertTrue(pathlib.Path(self.paths.worlds, self.lock['world'], 'level.dat').is_file())
+
+    def test_reset_instance_with_unreadable_pins_reports_one_error_without_a_supervisor(self):
+        pins = pathlib.Path(self.paths.share, desktop.LOCK_NAME)
+        pins.unlink()
+        pins.mkdir()
+        code, out, err = self.command('reset-instance')
+        self.assertEqual((code, out, len(err.splitlines())), (1, '', 1))
+        self.assertIn(f'could not read {desktop.LOCK_NAME}', err)
+        self.assertTrue(pathlib.Path(self.paths.instance(self.lock['instance'])).is_dir())
 
     def test_the_guards_command_ends_at_once_when_nothing_runs_and_passes_a_stop_on(self):
         # No supervisor and nobody holds the desktop lock: nothing is running. No waiting at a shutdown.

@@ -1591,7 +1591,6 @@ def instance_logs(lock):
 
 
 RETRY = 'Type  retry  and press Enter to try again.'
-PINS_RETRY = 'Minecraft pins are not loaded. Type retry to run the Minecraft start checks.'
 
 
 def found_homes_text(homes):
@@ -1679,7 +1678,8 @@ def message(state, reason, detail, lock, persisted, homes=None):
                      'kept, nothing is deleted):\n  aresos-desktop reset-instance\nthen  retry'),
         'world_missing': (f'Your hub world is missing: {world}\n'
                           'AresOS opened it before and never creates a replacement by itself.\n\n'
-                          + found_homes_text(homes) +
+                          + (found_homes_text(homes) if lock is not None
+                             else 'AresOS could not check for dated homes.\n\n') +
                           f'{"Or put" if homes and any(homes) else "Put"} the folder back (from a backup), then '
                           f'{RETRY.lower()}\n'
                           'To start a new hub instead:  aresos-desktop forget-hub  then  retry'),
@@ -2067,9 +2067,12 @@ class Supervisor:
             self.enter(STOPPING, 'session')
         # Row 2, a normal style, comes here with the home styles.
         elif self.persisted.latched:
+            if self.pins_error is None or self.persisted.reason != 'inputs':
+                self.load_pins()  # a failed read at a door already supplied the inputs error
             self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
         elif (not deadline and kept.get('state') in (SETUP, AUTH_REQUIRED, RECOVERY)
               and isinstance(kept.get('reason'), str)):
+            self.load_pins()
             self.enter(kept['state'], kept['reason'], detail)
         elif self.chosen() == CLOSED or self.block_kind == UNCONFIRMED:
             self.enter(RECOVERY, 'quit')
@@ -2733,16 +2736,18 @@ class Supervisor:
                 return False, {'message': f'The AresOS desktop is in recovery (inputs): {error}. {RETRY}'}
         invalid = self.wrapper_refusal(request)
         # Door 2 already owns the exclusive lock. The old wrapper can leave no further exit facts.
-        if not invalid and self.live() and not running:
+        settles_launch = not invalid and self.live() and not running
+        if settles_launch:
             if self.in_handoff():
                 self.wrapper_ended()
             else:
                 self.finish_jvm()
         elif self.persisted.unresolved and not cold:
             self.check_unresolved()
-        refusal = self.wrapper_admission_refusal(default_start=invalid is not None)
-        if refusal is not None:
-            return False, {'message': refusal}
+        if settles_launch or not cold:
+            refusal = self.wrapper_admission_refusal(default_start=invalid is not None)
+            if refusal is not None:
+                return False, {'message': refusal}
         if invalid:
             if cold and was_stopping and self.state == STOPPING:
                 self.rest()  # a disproved shutdown still needs a resting state
@@ -3458,8 +3463,9 @@ class Supervisor:
                    'setup' if launch.mode == 'setup' else None)
 
     def forget_hub(self):
-        if self.lock is None:
-            return False, PINS_RETRY
+        error = self.load_pins()
+        if error is not None:
+            return False, error
         world, _ = check_world(self.paths, self.lock)
         if world != 'missing':
             return False, f'{self.lock["world"]} still exists; move it away first if you want a new hub.'
@@ -3689,8 +3695,9 @@ class Supervisor:
     def use_home(self, name):
         """`aresos-desktop use-home <folder>` (4.2): a dated folder that passes the home checks becomes the home,
         only while no home exists. (ok, message)."""
-        if self.lock is None:
-            return False, f'Not moved: the home folder could not be checked. {PINS_RETRY}'
+        error = self.load_pins()
+        if error is not None:
+            return False, f'Not moved: the home folder could not be checked ({error}).'
         world = self.lock['world']
         if dated_home(name, world) is None:
             return False, ('Not moved: use-home takes the name of a dated home in ~/.local/share/aresos/worlds: '
@@ -3708,29 +3715,6 @@ class Supervisor:
         if moved is None:
             return False, f'Not moved: {why}'
         return True, f'{name} is your home {world} now (the folder was renamed; nothing was deleted). Type retry.'
-
-    def reset_instance(self):
-        if self.lock is None:
-            return False, f'Instance reset refused. {PINS_RETRY}'
-        try:
-            fd = take_desktop_lock(self.paths)
-        except OSError as error:
-            return False, f'Instance reset refused: AresOS could not check the desktop lock ({error}).'
-        if fd is None:
-            return False, 'The desktop is running. Close Minecraft first.'
-        try:
-            root = self.paths.instance(self.lock['instance'])
-            if not os.path.lexists(root):
-                return True, 'There is no desktop instance; the next start creates one.'
-            aside = root + '.aside-' + time.strftime('%Y-%m-%d_%H-%M-%S')
-            os.rename(root, aside)
-            # The old instance must not keep opening the same worlds.
-            saves = os.path.join(aside, 'minecraft/saves')
-            if os.path.islink(saves):
-                os.unlink(saves)
-            return True, f'Moved the old instance to {aside} (nothing deleted). Type retry to start with a new one.'
-        finally:
-            os.close(fd)
 
     def found_homes(self):
         """4.3: where the home most likely is while it is missing: (the newest <world>-<date> that passes the home
@@ -5597,9 +5581,6 @@ class Loop:
         if op == 'use_home':
             ok, text = supervisor.use_home(request.get('folder'))
             return {'ok': ok, 'message': text}
-        if op == 'reset_instance':
-            ok, text = supervisor.reset_instance()
-            return {'ok': ok, 'message': text}
         if op == 'hide_cover':
             return {'ok': True, 'message': supervisor.owner_hides_cover()}
         if op == 'search':
@@ -6005,6 +5986,38 @@ def use_home_command(paths, folder):
     return 0 if done else 1
 
 
+def reset_instance(paths):
+    try:
+        lock = load_lock(paths.share)
+    except (OSError, ValueError, RecursionError) as error:
+        detail = ' '.join(str(error).splitlines())
+        print(f'Instance reset refused: could not read {LOCK_NAME}: {detail}', file=sys.stderr)
+        return 1
+    try:
+        fd = take_desktop_lock(paths)
+    except OSError as error:
+        print(f'Instance reset refused: AresOS could not check the desktop lock ({error}).', file=sys.stderr)
+        return 1
+    if fd is None:
+        print('The desktop is running. Close Minecraft first.', file=sys.stderr)
+        return 1
+    try:
+        root = paths.instance(lock['instance'])
+        if not os.path.lexists(root):
+            print('There is no desktop instance; the next start creates one.')
+            return 0
+        aside = root + '.aside-' + time.strftime('%Y-%m-%d_%H-%M-%S')
+        os.rename(root, aside)
+        # The old instance must not keep opening the same worlds.
+        saves = os.path.join(aside, 'minecraft/saves')
+        if os.path.islink(saves):
+            os.unlink(saves)
+        print(f'Moved the old instance to {aside} (nothing deleted). Type retry to start with a new one.')
+        return 0
+    finally:
+        os.close(fd)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='aresos-desktop', description='AresOS desktop supervisor (package 23)')
     parser.add_argument('command', choices=['session', 'supervise', 'status', 'retry', 'forget-hub',
@@ -6032,6 +6045,8 @@ def main(argv=None):
         return session(paths)
     if args.command == 'supervise':
         return supervise(paths)
+    if args.command == 'reset-instance':
+        return reset_instance(paths)
     if args.command == 'save':
         return save_command(paths, args.reason)
     if args.command == 'stop' and args.reason == 'shutdown':
@@ -6039,7 +6054,7 @@ def main(argv=None):
     if args.command in ('stop', 'restart', 'logout'):
         return stop_command(paths, args.command, args.reason)
     op = {'status': 'status', 'explain': 'status', 'retry': 'retry', 'forget-hub': 'forget_hub',
-          'hide-cover': 'hide_cover', 'reset-instance': 'reset_instance'}[args.command]
+          'hide-cover': 'hide_cover'}[args.command]
     try:
         reply = request(paths, {'op': op})
     except (OSError, ValueError) as error:
@@ -6055,8 +6070,7 @@ def main(argv=None):
     if args.command == 'explain':
         print(reply.get('message', ''), end='')
         return 0
-    print(reply.get('message', ''), file=sys.stderr if args.command == 'reset-instance' and not reply.get('ok')
-          else sys.stdout)
+    print(reply.get('message', ''))
     return 0 if reply.get('ok') else 1
 
 
