@@ -1749,16 +1749,20 @@ class WorkflowGateTest(unittest.TestCase):
         self.assertTrue(condition(reserve['if'], mode='', **{'github.ref_name': BRANCH}))
         for other in ('main', 'pkg/22d-tools-without-stick', 'pkg/27-first-update-release'):
             self.assertFalse(condition(reserve['if'], mode='', **{'github.ref_name': other}))
-        # Package 367 (brief review 1, S5): one later step holds the job token, the tool mirror's fetch step. It only
-        # lists and downloads artifacts and never fails the job. The install step after it holds no token.
+        # Resolve uses the tool mirror token for its fetch. The later store pull gets a token only for image builds.
+        # The tool install and the resolve or image-build step receive no token.
         holders = [index for index, step in enumerate(steps) if step.get('env', {}).get('GH_TOKEN')]
-        self.assertEqual(len(holders), 2)
-        fetch = steps[holders[1]]
-        self.assertEqual((holders[0], fetch['name'], fetch['run'], fetch['continue-on-error']),
+        guard_step, fetch_step, pull_step = holders
+        fetch, pull = steps[fetch_step], steps[pull_step]
+        self.assertEqual((guard_step, fetch['name'], fetch['run'], fetch['continue-on-error']),
                          (1, 'Fetch the signed tool mirror (never fails the job)',
                           'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch', 'true'))
-        self.assertIn('bash os/ci/install-tools.sh', steps[holders[1] + 1]['run'])
-        self.assertNotIn('env', steps[holders[1] + 1])
+        self.assertIn('bash os/ci/install-tools.sh', steps[fetch_step + 1]['run'])
+        self.assertNotIn('env', steps[fetch_step + 1])
+        self.assertEqual((pull['run'], pull['env']), ('bash os/ci/pull-package-store.sh', {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}'}))
+        for mode in ('resolve', 'resolve-deskflow-stable'):
+            self.assertFalse(condition(pull['if'], mode='', **{'inputs.check_build': mode, 'github.ref_name': BRANCH}))
+        self.assertEqual(steps[pull_step + 1]['env'], {'CHECK_BUILD_MODE': '${{ inputs.check_build }}'})
         # The checks-only run reads its cap on this branch before the suite.
         steps = WORKFLOW['jobs']['regressions']['steps']
         reserve, = [i for i, step in enumerate(steps) if 'rehearsal_guard.py ci' in step.get('run', '')]
@@ -1828,6 +1832,7 @@ class ReleaseChecksTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, work)
         (work / 'os/ci').mkdir(parents=True)
         shutil.copy(ROOT / 'os/ci/check-build.sh', work / 'os/ci/check-build.sh')
+        (work / 'os/ci/pull-package-store.sh').write_text('test "$1" = check\necho "package-store check" >> calls\n')
         (work / 'os/ci/check-image.sh').write_text('mkdir -p evidence/image\necho "check-image $*" >> calls\n')
         (work / 'evidence/vm-pass-1').mkdir(parents=True)
         (work / 'evidence/vm-pass-1/policy-result.json').write_text('ARESOS_ACTIVE_SESSION_POLKIT_PASSED\n')
@@ -1835,10 +1840,15 @@ class ReleaseChecksTest(unittest.TestCase):
         stubs = work / 'bin'
         stubs.mkdir()
         revision = 'a' * 40
-        for name, body in (('jq', 'echo stand-in'), ('git', f'echo {revision}'), ('python3', 'echo "python3 $*" >> calls'),
+        for name, body in (('jq', 'if [ "$1" = -er ]; then echo 2; else echo stand-in; fi'),
+                           ('git', f'echo {revision}'), ('python3', 'echo "python3 $*" >> calls'),
                            ('sudo', 'echo "sudo $*" >> calls\nif [ "$2" = build ]; then\n'
                                     f'echo "MOD_SOURCE {revision} {"c" * 64}"\necho "MOD_JAR_BUILT {"d" * 64} from {revision}"\n'
-                                    f'echo "MOD_JAR_PINNED {"d" * 64}"\nfi\n')):
+                                    f'echo "MOD_JAR_PINNED {"d" * 64}"\n'
+                                    'case "$*" in *ARESOS_BUILD_KIND=throwaway*) kind=throwaway;; *) kind=release;; esac\n'
+                                    f'echo "LOCKED_RPMS_CHECKED 2 files, all signed by {"e" * 40} kind=$kind"\n'
+                                    'echo "LOCKED_RPM_TRANSACTION 3 additions (including Chrome), 1 older replacements"\n'
+                                    'echo "DESKFLOW_STABLE_RECEIPT run=123 nevra=deskflow-0:1.0-1.fc44.x86_64"\nfi\n')):
             (stubs / name).write_text('#!/bin/sh\n' + body)
             (stubs / name).chmod(0o755)
         result = subprocess.run(['bash', 'os/ci/check-build.sh', 'build'], cwd=work, capture_output=True, text=True,
@@ -1857,6 +1867,8 @@ class ReleaseChecksTest(unittest.TestCase):
                 self.assertNotIn('env', steps[checked])
                 calls = self.run_check_build(job)
                 build, = [i for i, call in enumerate(calls) if call.startswith('sudo podman build') and 'os/Containerfile' in call]
+                self.assertLess(calls.index('package-store check'), build)
+                self.assertTrue(calls[build].startswith('sudo podman build --pull=missing '))
                 self.assertIn('--build-arg ARESOS_BUILD_KIND=release', calls[build])
                 self.assertIn('--tag localhost/aresos:check', calls[build])
                 check, = [i for i, call in enumerate(calls) if call.startswith('check-image ')]

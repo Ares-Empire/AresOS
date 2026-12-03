@@ -1,0 +1,15 @@
+- **Blocking · F1, §2 closing order.** All five archive sites are covered, including tools install after publication. But `intend()` skips saving the refreshed title before confirming, and a cut after C1 can turn a clean stop into `not-applied` or strand a reorder that was refused before changing anything. Save the title before either confirmation path. Replay the durable close by change ID, preserving its status, and assign v7 journals a stable ID before rewriting them. [Brief §2](briefs/370-one-password-update.md:90)
+
+- **Blocking · F1, B2–B3.** A cut after the private intent leaves the old public outcome and health visible. Claude can report the earlier confirmation while a new change is open. Publish `open` first and specify recovery when the private intent never lands. [Write order](briefs/370-one-password-update.md:98)
+
+- **Blocking · F2, §3.** A same-boot continuation of `update again` can archive its approval as `retried` at B1. A cut before B2 leaves that approval reusable after reboot, with no pending attempt to mark failed. Keep the same ID and approval links through continuation. An unreadable archive also blocks indefinitely as written. Specify a Help repair path while keeping ordinary updates blocked. [Repeat guard](briefs/370-one-password-update.md:114)
+
+- **Blocking · F6, §4 and rehearsal stage 8.** If the first boot consumes the marker and power is lost before the tools save the error, a later check can publish plain `confirmed`. Preserve positive failure evidence at marker consumption and use it in both close paths. Stage 8 injects the error on `forward`, which the update-only reader already excludes. Exercise an errored `update` and require the explicit error response. [Finish gate](briefs/370-one-password-update.md:130) · [Rehearsal](briefs/370-one-password-update.md:284)
+
+- **Blocking · F4, build steps 1 and 4.** Step 1 can call v7, which runs `settle_tools()` before rejecting `after-start` and can switch the installed entry. Dispatch only through a verified toolset that supports `after-start`. Also define how a passing manual `check-routine` confirms the update when the one-shot is deferred. The reader currently requires health that the manual check never writes. [Current dispatch](os/owner-tools/owner.py:2904) · [Fallback](briefs/370-one-password-update.md:308)
+
+- **Should-fix · Build steps 1, 5 and 6.** Lead answer 3’s six-command enforcing VM probe is missing from step 1. Add it there. Move the literal guide blocks into step 5 so its generated lines can pass the existing equality test before step 6. [Verdict](reviews/councils/2026-12-02-one-password-update/VERDICT.md:51) · [Equality test](os/tests/test_owner_equality.py:219)
+
+- **Should-fix · F8, §7.** The failure table keeps the phone item open after an acknowledged failure, contrary to §6. Use the same three closure conditions throughout. [Failure table](briefs/370-one-password-update.md:210)
+
+**CHANGES-NEEDED** for `b4ba5c968d7b2f5d004bd17c7d6449f2488d30ea`.

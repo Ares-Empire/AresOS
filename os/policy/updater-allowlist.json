@@ -9,6 +9,7 @@
   "auditd.service": "Security audit logging; the update matches are comments about unit overrides and ordering, not a software updater. Reviewed linux-audit/audit-userspace init.d/auditd.service.in.",
   "authselect-apply-changes.service": "authselect apply-changes --upgrade regenerates local authentication configuration from installed templates; no packages are installed. Reviewed authselect/authselect systemd/authselect-apply-changes.service.",
   "fedora-atomic-desktop-mandb-update.service": "Rebuilds the local man-page search database; no software installation.",
+  "aresos-after-update.service": "AresOS package 370: after a start it runs the installed owner tools' read-only check and writes /var/lib/aresos-change/health.json; it downloads, installs and switches nothing. Reviewed os/config/usr/libexec/aresos-after-update.",
   "unbound-anchor.timer": "Refreshes only DNSSEC root trust data, not software. Reviewed NLnet Labs unbound-anchor(8).",
   "unbound-anchor.service": "Refreshes only DNSSEC root trust data, not software. Reviewed NLnet Labs unbound-anchor(8).",
   "xdg-user-dirs.service": "Initializes localized directories in the user's home; installs no software. Reviewed freedesktop.org Software/xdg-user-dirs.",

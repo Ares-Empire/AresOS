@@ -1497,8 +1497,9 @@ class WorkflowShapeTest(unittest.TestCase):
             text = group.replace('inputs.check_build', repr(mode)).replace('github.ref', "'R'").replace('github.sha', "'S'")
             text = re.sub(r"format\('([^']*)', ([^)]*)\)", r"'\1'.format(\2)", text).replace('&&', ' and ').replace('||', ' or ')
             return eval(text, {'__builtins__': {}}, {})
-        self.assertEqual([queue(mode) for mode in ('', 'build', 'bench', 'toolchain-cache')],
-                         ['os-image-R', 'os-image-R', 'os-bench-R-S', 'os-toolchain-R'])
+        self.assertEqual([queue(mode) for mode in ('', 'resolve', 'resolve-deskflow-stable', 'build', 'control', 'deskflow',
+                                                  'bench', 'toolchain-cache', 'package-store')],
+                         ['os-image-R'] * 6 + ['os-bench-R-S', 'os-toolchain-R', 'os-package-store-R'])
         self.assertEqual(WORKFLOW['concurrency']['cancel-in-progress'], 'false')
 
     def test_whatever_else_is_set_a_toolchain_cache_dispatch_starts_no_job_but_the_fill(self):

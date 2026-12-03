@@ -1,7 +1,8 @@
-"""Package 329's labwc settings, including the rows the release diff will see."""
+"""Labwc settings, including the rows the release diff will see."""
 from pathlib import Path
 import sys
 import unittest
+from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 RC = ROOT / 'os/config/usr/share/aresos/labwc/rc.xml'
@@ -47,3 +48,49 @@ class LabwcRcTest(unittest.TestCase):
         live = [row for row in rc_xml_settings(RC.read_bytes()) if row.startswith(PACKAGE_ROWS)]
         self.assertEqual(len(expected), 6)
         self.assertEqual(sorted(live), sorted(expected))
+
+    def assert_package_373_drag_settings(self, raw):
+        # Labwc compares names without case and ignores value nodes with children, including comments.
+        parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+        root = ET.fromstring(raw, parser=parser)
+        sections = {}
+        for section in root:
+            if isinstance(section.tag, str):
+                name = section.tag.lower()
+                self.assertNotIn(name, sections, f'duplicate top-level section: {name}')
+                sections[name] = section
+
+        for section, setting in (('mouse', 'doubleclicktime'), ('snapping', 'range')):
+            values = [child for child in sections.get(section, ())
+                      if isinstance(child.tag, str) and child.tag.lower() == setting]
+            self.assertEqual(len(values), 1, f'expected one {section}/{setting}')
+            self.assertEqual(len(values[0]), 0, f'{section}/{setting} must contain only a value')
+
+        rows = [row for row in rc_xml_settings(raw)
+                if row.startswith(('snapping: ', 'resistance: ', 'placement: ', 'mouse: <doubleClickTime'))]
+        self.assertEqual(rows, ['snapping: <snapping><range outer="2"></range></snapping>',
+                                'mouse: <doubleClickTime>350</doubleClickTime>'])
+
+    def test_package_373_adds_only_the_two_drag_settings(self):
+        # Their effect on a title bar is checked by the headless harness (run.sh drag).
+        self.assert_package_373_drag_settings(RC.read_bytes())
+
+    def test_rejects_later_case_insensitive_sections(self):
+        raw = RC.read_bytes()
+        for section, override in (
+                ('mouse', b'<Mouse><doubleClickTime>500</doubleClickTime></Mouse>'),
+                ('snapping', b'<Snapping><range outer="10" /></Snapping>')):
+            with self.subTest(section=section):
+                broken = raw.replace(b'</labwc_config>', override + b'\n</labwc_config>', 1)
+                with self.assertRaisesRegex(AssertionError, f'duplicate top-level section: {section}'):
+                    self.assert_package_373_drag_settings(broken)
+
+    def test_rejects_comments_inside_values(self):
+        raw = RC.read_bytes()
+        for setting, value, replacement in (
+                ('mouse/doubleclicktime', b'>350</doubleClickTime>', b'>350<!-- ms --></doubleClickTime>'),
+                ('snapping/range', b'<range outer="2" />', b'<range outer="2"><!-- px --></range>')):
+            with self.subTest(setting=setting):
+                broken = raw.replace(value, replacement, 1)
+                with self.assertRaisesRegex(AssertionError, f'{setting} must contain only a value'):
+                    self.assert_package_373_drag_settings(broken)

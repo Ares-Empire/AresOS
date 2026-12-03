@@ -66,6 +66,65 @@ done
 test "$(grep -c '^Exec' "$guardian")" = 2
 grep -qxF 'Before=aresos-guardian.service' /usr/lib/systemd/system/session-.scope.d/50-aresos-guardian.conf
 pass 'the shutdown guard is enabled, keeps the desktop and tty3 available during its stop, and calls the supervisor within its 85 s limit'
+# Package 370: the check after an update's restart. Exactly the reviewed unit, enabled through graphical.target only;
+# no other unit names it, so nothing can wait for it. A release that never saw a change has nothing to check.
+after_update=/usr/lib/systemd/system/aresos-after-update.service
+after_update_program=/usr/libexec/aresos-after-update
+for file in "$after_update" "$after_update_program"; do
+    test -f "$file"
+    test ! -L "$file"
+done
+test "$(stat -c '%a %u %g' "$after_update")" = '644 0 0'
+test "$(stat -c '%a %u %g' "$after_update_program")" = '755 0 0'
+python3 - "$after_update" <<'AFTER_UPDATE_UNIT'
+import configparser, sys
+unit = configparser.ConfigParser(interpolation=None)
+assert unit.read(sys.argv[1]), 'after-update unit missing'
+expected = {
+    'Unit': {
+        'Description': 'Check AresOS after an update',
+        'Documentation': 'file:/usr/libexec/aresos-after-update',
+        'DefaultDependencies': 'no',
+        'RequiresMountsFor': '/var/lib/ares',
+        'After': 'graphical.target aresos-console-keymap.service greetd.service ostree-boot-complete.service',
+        'Conflicts': 'shutdown.target',
+        'Before': 'shutdown.target',
+    },
+    'Service': {
+        'Type': 'oneshot',
+        'ExecStart': '/usr/libexec/aresos-after-update',
+        'TimeoutStartSec': '15min',
+        'TimeoutStopSec': '10s',
+    },
+    'Install': {'WantedBy': 'graphical.target'},
+}
+assert not unit.defaults(), 'unexpected after-update defaults'
+assert {section: dict(unit[section]) for section in unit.sections()} == {
+    section: {key.lower(): value for key, value in entries.items()} for section, entries in expected.items()
+}, 'after-update unit differs from the reviewed one'
+AFTER_UPDATE_UNIT
+test "$(systemctl --root=/ is-enabled aresos-after-update.service)" = enabled
+python3 - / <<'AFTER_UPDATE_ALONE'
+import os, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+unit = 'usr/lib/systemd/system/aresos-after-update.service'
+naming, links = [], {}
+for folder in ('usr/lib/systemd', 'usr/local/lib/systemd', 'etc/systemd'):
+    for path in sorted((root / folder).rglob('*')):
+        rel = str(path.relative_to(root))
+        if path.is_symlink():
+            if 'aresos-after-update' in path.name + os.readlink(path):
+                links[rel] = os.readlink(path)
+        elif 'aresos-after-update' in path.name or path.is_file() and b'aresos-after-update' in path.read_bytes():
+            naming.append(rel)
+assert naming == [unit], f'other units name the after-update check: {naming}'
+assert links == {'etc/systemd/system/graphical.target.wants/aresos-after-update.service': '/' + unit}, links
+AFTER_UPDATE_ALONE
+test ! -e /var/lib/ares
+test ! -e /var/lib/aresos-change
+test "$("$after_update_program")" = 'nothing due: no change was ever recorded'
+test ! -e /var/lib/aresos-change
+pass 'the check after an update: root-owned, time-limited, enabled without anything waiting for it, quiet when no change was ever recorded'
 console_link=/etc/systemd/system/graphical.target.wants/aresos-console-keymap.service
 test "$(readlink "$console_link")" = "$console_unit"
 test "$(stat -c '%a %u %g' "$console_link")" = '777 0 0'
@@ -1441,7 +1500,9 @@ expect('windowSwitcher', '''<windowSwitcher preview="yes" outlines="yes" order="
     <osd show="yes" style="thumbnail" output="focused" thumbnailLabelFormat="%T" />
     </windowSwitcher>''')
 expect('keyboard/keybind[@key="A-S-Tab"]', '<keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>')
+expect('snapping', '<snapping><range outer="2" /></snapping>')
 expect('mouse', '''<mouse>
+    <doubleClickTime>350</doubleClickTime>
     <default />
     <context name="TitleBar">
       <mousebind direction="Up" action="Scroll"><action name="None" /></mousebind>
