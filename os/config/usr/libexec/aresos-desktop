@@ -2151,7 +2151,7 @@ class Supervisor:
         now = self.clock()
         self.launch = Launch(id=launch_id, nonce=runtime.get('nonce') or new_token(),
                              mode=runtime.get('mode') or 'hub', started=now, accepted=True, jvm_pid=pid,
-                             jvm_ticks=ticks, jvm_started=now, jvm_ended=now, reported=True, adopted=True,
+                             jvm_ticks=ticks, jvm_started=now, jvm_ended=now, reported=True,
                              login=runtime.get('login'))
         if self.record_facts(launch_id, pid, ticks) is None and self.runner.jvm_lock_state() == 'held':
             # Its wrapper is still there and about to say how Java ended: waited for as ever (EXIT_REPORT_WAIT).
@@ -2170,7 +2170,7 @@ class Supervisor:
         now = self.clock()
         mode = runtime.get('mode') if runtime.get('mode') in ('setup', 'hub') else 'hub'
         self.launch = Launch(id=runtime['launch'], nonce=runtime.get('nonce') or new_token(), mode=mode,
-                             started=now, accepted=True, authorized=now, adopted=True, login=runtime.get('login'))
+                             started=now, accepted=True, authorized=now, login=runtime.get('login'))
         if self.record_facts(self.launch.id) is None and self.runner.jvm_lock_state() != 'free':
             # Its wrapper may still run. Its connection died with the previous supervisor, so the hand-off is lost as of
             # now: it gets the whole stop-and-report window (one deadline rule) to say how the start ended.
@@ -2636,8 +2636,9 @@ class Supervisor:
 
     def on_jvm_start(self, request):
         """The wrapper asks for its launch: (ok, reply fields). Every JVM passes the same gate."""
+        stopping = 'AresOS is stopping, so Minecraft is not started now.'
         if self.stop is not None:
-            return False, {'message': 'AresOS is stopping, so Minecraft is not started now.'}
+            return False, {'message': stopping}
         invalid = self.wrapper_refusal(request)
         launch = self.launch
         running = (launch is not None and launch.jvm_pid is not None and launch.jvm_ended is None
@@ -2652,7 +2653,7 @@ class Supervisor:
             self.check_unresolved()
         refusal = self.start_refusal()
         if refusal is not None:
-            return False, {'message': refusal}
+            return False, {'message': stopping if self.ending() else refusal}
         if self.persisted.latched:
             return False, {'message': 'The AresOS desktop is in recovery. Type retry in its window first.'}
         if invalid:
@@ -4535,8 +4536,7 @@ class Supervisor:
                 save, why = 'nothing', 'Java never ran.'
             elif self.no_world_folder():
                 save, why = 'nothing', 'The worlds folder holds no folder at all.'
-            elif known and not self.launch.adopted and not self.launch.reported:
-                save, why = 'nothing', 'Minecraft ended before it was handed to AresOS, so no home was open.'
+            # A Java exit status proves the child ran. A lost PID reply supplies no observation of its world.
         overran = self.persisted.stop.get('close') == 'overrun'
         close = 'overrun' if overran else 'exited' if status == JAVA_SIGTERM_EXIT else 'failed'
         if save not in ('saved', 'nothing'):

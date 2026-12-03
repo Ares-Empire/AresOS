@@ -1720,6 +1720,16 @@ class ClosedTest(SessionBase):
                 if answered:
                     self.assertEqual(replies[0]['save'], 'error')
 
+    def test_a_missing_pid_reply_cannot_prove_that_java_never_opened_a_world(self):
+        sup, _, _ = self.session(game=False)
+        ok, answer = sup.on_jvm_start(self.jvm_request())
+        self.assertTrue(ok)
+        self.runner.system = True
+        replies = self.stop(sup, 'shutdown')
+        sup.on_jvm_failed(answer['launch'], desktop.End(143, 'hand-off reply lost', (15,)))
+        sup.tick()
+        self.assertEqual((replies[0]['result'], sup.persisted.reason), ('unsaved', 'unsaved'))
+
     def test_pidfd_requires_a_positive_tick_match_after_open(self):
         runner = desktop.Runner(self.paths, mock.Mock())
         with (mock.patch.object(desktop.os, 'pidfd_open', return_value=123) as opened,
@@ -2036,6 +2046,8 @@ class ClosedTest(SessionBase):
                 pid, _ = self.run_game(sup)
         allowed, answer = sup.on_jvm_start(self.jvm_request())
         self.assertTrue(allowed)
+        # No possible unsaved world on this last hand-off. Its crash count alone must hold the next launch.
+        shutil.rmtree(os.path.join(self.paths.worlds, self.lock['world']))
         self.stop(sup)
         sup.on_jvm_failed(answer['launch'], desktop.End(143, 'hand-off failed', (15,)))
         sup.tick()
