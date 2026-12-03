@@ -1720,15 +1720,33 @@ class ClosedTest(SessionBase):
                 if answered:
                     self.assertEqual(replies[0]['save'], 'error')
 
-    def test_a_missing_pid_reply_cannot_prove_that_java_never_opened_a_world(self):
-        sup, _, _ = self.session(game=False)
-        ok, answer = sup.on_jvm_start(self.jvm_request())
-        self.assertTrue(ok)
-        self.runner.system = True
-        replies = self.stop(sup, 'shutdown')
-        sup.on_jvm_failed(answer['launch'], desktop.End(143, 'hand-off reply lost', (15,)))
-        sup.tick()
-        self.assertEqual((replies[0]['result'], sup.persisted.reason), ('unsaved', 'unsaved'))
+    def test_a_java_its_wrapper_ended_in_the_hand_off_had_no_home_open_unless_it_was_seen(self):
+        for seen, expected in ((None, ('confirmed', None)), ('reported', ('confirmed', None)),
+                               ('hello', ('unsaved', 'unsaved')), ('hello, gone', ('unsaved', 'unsaved')),
+                               ('ready', ('unsaved', 'unsaved'))):
+            with self.subTest(seen=seen):
+                sup, _, _ = self.session(game=False)
+                ok, answer = sup.on_jvm_start(self.jvm_request())
+                self.assertTrue(ok)
+                if seen is not None:
+                    pid = 4321
+                    self.runner.processes[pid] = (4320, 4321, '')
+                    self.assertTrue(sup.on_jvm_started(4320, pid, answer['launch'])[0])
+                    if seen.startswith('hello'):
+                        peer = FakePeer(pid)
+                        self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+                        if seen == 'hello, gone':
+                            sup.on_lifecycle_gone(peer)
+                    elif seen == 'ready':
+                        self.ready(sup)
+                self.runner.system = True
+                replies = self.stop(sup, 'shutdown')
+                sup.on_jvm_failed(answer['launch'], desktop.End(143, 'hand-off reply lost', (15,)))
+                if seen is not None:
+                    self.runner.processes.pop(pid)
+                    sup.on_jvm_gone()
+                sup.tick()
+                self.assertEqual((replies[0]['result'], sup.persisted.reason), expected)
 
     def test_pidfd_requires_a_positive_tick_match_after_open(self):
         runner = desktop.Runner(self.paths, mock.Mock())

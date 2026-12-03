@@ -2,16 +2,15 @@
 
 ## Result
 
-The supervisor fixes and the guardian regressions are on this branch. The five-module acceptance remains open.
-The unchanged sweep expects a confirmed outcome in four hand-off cases where Java ran and the save is unknown.
-The two cuts below show exactly what a replacement can observe. The lead needs to settle that expectation.
+The supervisor fixes and the guardian regressions are on this branch. The builder left one disagreement with the sweep open. The lead settled it
+(below), and all five modules are green.
 
 ## Review findings
 
 | Finding | Reproduction on the reviewed supervisor | Result |
 |---|---|---|
 | A1 | A reconnecting guard joined the replacement's plain stop, the save was refused and Java received SIGTERM. | Confirmed as intended. A new guard request is judged afresh. A code comment records the distinction from adopting an old shutdown. |
-| A2 | A ready world refused its save, then a lost hand-off report produced `save=nothing` and success. | Fixed. Account the pending save answer, including a refusal or a lost channel. A wrapper reporting Java's exit cannot establish that its world was empty. |
+| A2 | A ready world refused its save, then a lost hand-off report produced `save=nothing` and success. | Fixed. Account the pending save answer, including a refusal or a lost channel. Once the game has been seen, a wrapper reporting Java's exit cannot establish that its world was empty. |
 | A3 | The real Runner with mocked kernel calls installed and signalled fd 123 after a start-tick read error. | Fixed. Read the ticks after opening the fd. Close an unverified fd, retain the launch and retry the watch. A close waits for the watch before marking or signalling. |
 | A4, B4 | A clear systemd negative followed by memory-pressure refusal left home hidden. A Prism click returned before consulting systemd. | Fixed. Both start doors consult the existing block. Lifting it restores the latch/window before the next check. A retry that owes the default start launches once. A refused wrapper leaves the resulting lock window visible and home usable. |
 | A5, C-F5 | A repeated stop replaced a called-off record or reported an unseen game while only the previous wrapper held the lock. The late report could then start a second Prism. | Fixed. Wait for the previous end and the wrapper's lock grace within the original request budget. The empty request then makes its own choice. |
@@ -61,7 +60,7 @@ behaviours and the single-start check passed the 25-case run. The latter caught 
 
 | Module | Runner | Final result |
 |---|---|---|
-| `test_aresos_crash_sweep` | `bash .work/372/sweep-runner.sh` | 9 run in 28.359 s, 1 failure in `test_sweep`. |
+| `test_aresos_crash_sweep` | `bash .work/372/sweep-runner.sh` | 9 run in 28.359 s, 1 failure in `test_sweep`. After the lead's answer: 9 run in 28.144 s, OK. |
 | `test_aresos_guardian` | `bash .work/372/run-one.sh` | 165 run in 11.552 s, OK. |
 | `test_aresos_guardian_loop` | `bash .work/372/run-one.sh` | 53 run in 135.765 s, OK. |
 | `test_aresos_prism_start` | `bash .work/372/run-one.sh` | 22 run in 12.907 s, OK. |
@@ -72,25 +71,21 @@ The closing command was
 It printed `pending: 17 bound files differ from the active bindings, 0 removed`. The round changed one bound
 file, the supervisor. The other waiting files were already on the list. The pending digest matches the tested bytes.
 
-## Where the sweep and the rule disagree
+## Where the sweep and the rule disagreed, decided by the lead
 
-The sweep exercised 80 cases, 1,526 distinct first cuts, 43,496 endings and 197 distinct endings across 12
-states/reasons. The existing 25 D3 and 35 R3 differences still match its table for known limit 6. All 24 changed rows are R3.
-Selecting each case with `ARESOS_SWEEP_CASE` gave 29 differing endings for stop, 29 for restart, 61 for logout
-and 147 for shutdown. Those 266 additional differences plus the 35 already accepted account for all 301 R3 observations.
+The builder read rule 5 so that a Java which its wrapper ended in the hand-off always leaves an unconfirmed save. The sweep expected *quit*
+with no latch. The lead's answer, built after the round:
 
-- At `wrapper reports Java PID#1` Java exists and its PID reply is still outstanding. With an open stop, no
-  save and a populated worlds folder, the wrapper reports exit 143 after losing the hand-off. A new supervisor
-  has no observation that excludes an open world. The same-login replay of each operation expects quit and no
-  latch. The supervisor records an unconfirmed save and keeps the unsaved latch.
-- At `shutdown/handoff`, `rename after desktop-runtime.json#1`, the replacement actually adopted the PID.
-  The sweep sent a ready heartbeat, its worlds folder was populated and its last save result was `no_channel`.
-  Java then exited with 143. The same-login expectation was again quit with no latch. The temporary
-  `test_zz_evidence_cut` probe read those facts from live replay, without changing its inputs.
-- Section 6 requires proof for “nothing to save” and an unsaved latch when Java dies without a confirmed save.
-  The sweep's lost-PID-reply branch counts a failed start but assumes no unsaved fault. The older progress note
-  inferred “nothing to save” from the lack of an answer. Neither the wrapper's exit status nor an unanswered save
-  establishes that fact. A diff against the branch tip at the start of the round confirms that both tracked sweep files are byte-for-byte identical.
+- **The wrapper's word is evidence.** It gives a reason only for a start that never became a game: it ends that Java itself, within seconds of
+  starting it. If that Java also never opened the save channel to this supervisor and was never reported ready, no home was open, and there was
+  nothing to save (`close_record()`). A `no_channel` from the stop's own question says the same and is no refusal.
+- **Once this supervisor has seen the game,** by its hello or by ready, the save is unconfirmed (finding A2), and so it is for a record
+  whose launch this supervisor never had.
+- **The sweep's stand-in was wrong in one place:** it reported a ready world for a Java whose wrapper was already ending it. It doesn't any more.
+
+The table is back to the eight rows of known limit 6. Three of them have new cut numbers.
+Three scratch mutations of these lines are caught: the hello ignored and the ready world ignored by the guardian test, the `no_channel` left out
+by the sweep.
 
 ## Mutations
 
@@ -127,7 +122,7 @@ that copy. All 28 were caught by their assigned test. Test names below omit the 
 | 25. Leave a refused wrapper responsible for the owed default start | `refused_prism_click_still_settles_a_disproved_shutdown` |
 | 26. Dispatch an exit from an already replaced pidfd | `old_pidfd_event_after_prism_admission_belongs_only_to_the_old_launch` |
 | 27. Mark the new hand-off ended before it has a JVM | `old_pidfd_event_after_prism_admission_belongs_only_to_the_old_launch` |
-| 28. Treat the missing PID reply as proof Java never ran | `a_missing_pid_reply_cannot_prove_that_java_never_opened_a_world` |
+| 28. Treat the missing PID reply as proof Java never ran | `a_java_its_wrapper_ended_in_the_hand_off_had_no_home_open_unless_it_was_seen` (the test's new form) |
 
 ## Least certain and left in order
 
@@ -136,10 +131,9 @@ prove that the child ran and how it exited. That interval can have no world obse
 what the supervisor reports from the available evidence. They cannot establish what an unobserved world saved.
 The 60 s measurements also use a fake clock and a bounded system-bus stand-in.
 
-1. The lead decides the hand-off expectation against section 6 and fix-round rule 5 before marking 372b safe.
-2. The independent re-review, hosted checks and VM save/timeout proofs remain with the lead. This run used the
+1. The independent re-review, hosted checks and VM save/timeout proofs remain with the lead. This run used the
    isolated runners only.
-3. The next package remains 372c. This round added no user-facing operation.
+2. The next package remains 372c. This round added no user-facing operation.
 
 The closing inventory found no files over 500 MB in `.work/`.
 

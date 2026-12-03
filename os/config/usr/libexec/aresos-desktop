@@ -4532,12 +4532,15 @@ class Supervisor:
         same write as the accounting. Returns (save, close, why, recorded). `known`: this supervisor had the launch, not only
         its record."""
         status = end.status if end is not None else None
-        if save is None and end is not None and end.reason is not None:
+        if save in (None, 'no_channel') and end is not None and end.reason is not None:
+            # Positive evidence (2.4): the wrapper's own word for a start that did not become a game. Java never ran, or
+            # the wrapper ended it within seconds and it never reached this supervisor, so no home was open.
             if status is None and not (known and self.launch.reported):
                 save, why = 'nothing', 'Java never ran.'
+            elif known and self.lifecycle_launch != self.launch.id and not self.launch.ever_ready:
+                save, why = 'nothing', 'Minecraft ended before it was handed to AresOS, so no home was open.'
             elif self.no_world_folder():
                 save, why = 'nothing', 'The worlds folder holds no folder at all.'
-            # A Java exit status proves the child ran. A lost PID reply supplies no observation of its world.
         overran = self.persisted.stop.get('close') == 'overrun'
         close = 'overrun' if overran else 'exited' if status == JAVA_SIGTERM_EXIT else 'failed'
         if save not in ('saved', 'nothing'):

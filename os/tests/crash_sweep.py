@@ -566,6 +566,8 @@ class Sweep:
             self.fixture.advance(time - self.now)
 
     def keep_ready(self):
+        if self.wrapper is not None and self.wrapper.lost_pid_reply:
+            return  # its wrapper is ending it, seconds after it was started: no world is open that early
         if (self.case.start != 'setup' and JAVA in self.runner.processes
                 and self.sup.launch is not None and self.sup.launch.jvm_pid == JAVA):
             self.fixture.heartbeat(self.sup)

@@ -22,7 +22,8 @@
     "371: that end leaves a launch alone that a game already took, and a full disk does not stop the stop",
     "371 merges main through 8c229b54 (the takeover tests and R29's record); both sides' notes kept.",
     "372b: his closed world stays closed whatever process dies in between: the login on every record, his choice, one rest() for every ending, and evidence before a shutdown's block is inherited (aresos-desktop)",
-    "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies."
+    "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies.",
+    "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -63,7 +64,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "d1f9aba06f7f6435a9ad5a8d36bdfc3d3b281437593b01458168e97f7a28c88d",
+      "sha256": "6ef979a13f724d4bcf08e9df1d25b8efbbb54f4a47f24acac0c494a254782e2e",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
