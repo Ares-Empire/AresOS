@@ -469,11 +469,12 @@ class ShellListTest {
         assertEquals("aresos-shell/1.3", hello.get("protocol").getAsString());
         assertEquals(3, hello.get("minor").getAsInt());
         var capabilities = helloExample.getAsJsonArray("capabilities");
-        // The 1.2 additions the client offers on top of the 1.1 example: the home, and Super's search (package 53d).
+        // Later capabilities offered on top of the 1.1 example.
         capabilities.add("home_state");
         capabilities.add("shell_search");
         capabilities.add("apps_state");
         capabilities.add("activate_app");
+        capabilities.add("world_picked");
         assertEquals(capabilities, hello.get("capabilities"));
         var requests = helper.received("list_apps");
         assertEquals(2, requests.size());
