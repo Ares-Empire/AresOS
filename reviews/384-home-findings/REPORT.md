@@ -110,3 +110,36 @@ No file over 500 MB was present in the worktree's `.work/`.
 ## Open questions
 
 - Whether a click immediately after an automatic return feels right when focus is already on the world and a part-screen app remains visible.
+
+# 384c open apps colour their slot
+
+## Done
+
+- The nine Live hotbar slots draw a white 16 × 16 mark for an app with windows. A foreground app has an 85% fill and a solid white rim. A background app has a 30% fill and a 75% rim. An app with every window minimized has a 6% fill, a 55% rim with two pixels on and two off, and a 40% ground-colour veil over the interior of its icon. Closed apps and regular items use Minecraft’s slot drawing. The mark colour lives in one constant.
+- The first hotbar injection is after the vanilla tray and before the vanilla selected-slot frame. The marks use the same integer GUI coordinates as the vanilla icons. The second injection is after each icon and its pickup transform and before vanilla draws the count and cooldown. It uses the minimized slots from the same immutable helper snapshot as the background, so a close during extraction takes effect on the next frame. The offhand coordinates are outside those nine positions. Vanilla draws the attack indicator afterward, and its F1 check surrounds both injections.
+- The client fixture checks foreground with two windows, an open background app, two minimized windows, and a closed app. It checks all four sides of the dashed rim, the vanilla frame, offhand and attack indicator, stack count and cooldown, F1, a Build inventory carrying app items, and an ordinary save. A fake helper closes the minimized app during its item extraction, and the fixture checks both that frame and the next one.
+
+## Verified
+
+- `nice -n 15 mod/dev/client-test.sh --console=plain`, with only the new entrypoint selected for the run, finished against the original renderer with `BUILD FAILED in 27s` and exit 1 on the private NVIDIA client. The one fixture reached scales 2, 3 and 4 and reported 202 failed assertions. The fills, rims and veil were absent, the old stripes were visible below the slots, the Build inventory still had stripes, and closing the last window did not change the icon. The full entrypoint list was restored afterward.
+- The same focused command with the patch returned 75 because the owner's game was running. The runner and its retries reported 23 refusals over the 20-minute wait. Compilation of the patch, the full build and both full client runs are pending.
+- `git diff --check` passed. Tracked reviews were restored after the runs. The worktree's `.work/` contained no files over 500 MB.
+
+## Not verified
+
+- The passing pixel comparisons and the review screenshot are pending. The client fixture writes the crop after the three scale comparisons pass.
+
+- Physical switching between live labwc apps on the owner's monitors and third-party resource-pack hotbars.
+
+## JUDGMENT-CALL
+
+- Limit the marks to Live in the desktop world with the helper connected. A stray app item in Build should look like a building inventory item. The old mark's home check alone allowed a stripe there. This is one mode predicate if Build ever needs its own indicators.
+- Use the stock hotbar's dark interior, mixed with the 6% fill, as the veil colour and keep the rim clear. The existing icon converter fits generated icons inside that 14 × 14 area. Extending the flat rectangle over all 16 pixels would fade the dashed edge. The current inset can leave the outermost pixels of a full-bleed icon at full brightness, and the fixed ground can look different on a transparent or retextured bar. Matching arbitrary icon and backdrop pixels would need a separate item compositing change.
+
+## PLAN-GAP
+
+- The brief specifies a flat veil and independent edge opacity. The stock slot is textured and translucent, so a flat ground colour can only approximate true icon opacity. The adopted fit and its limitation are recorded above.
+
+## Open questions
+
+- How the minimized treatment reads on a full-bleed icon in the owner's everyday resource pack.
