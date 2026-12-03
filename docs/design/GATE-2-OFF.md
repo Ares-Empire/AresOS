@@ -17,7 +17,7 @@ runs used the tests' fake runner. The laptop's login timing comes from the OS le
   finishes any open stop. Then one function, `rest()`, decides what he sees and whether a start is due.
 - **A stop records his choice before it acts.** If he picked Picture, the stop also carries the style until the
   save is confirmed, Java has exited and the game lock is free. The supervisor can finish that pick after a crash.
-- **G2 uses a switch on a test image.** Package 7 puts the styles in his hands. The fixes for an interrupted
+- **G2 uses a switch on the private Picture VM boots.** Package 7 puts the styles in his hands. The fixes for an interrupted
   stop or logout and a quick new login can ship on their own.
 
 ## 2. Today, from the code
@@ -77,7 +77,7 @@ with no login key at all belongs to no current login. Never give it the reader's
 | `desktop-exit.json` | The wrapper's facts for one launch. Match launch and known JVM identity, then use the login on that launch or its unresolved end. | The wrapper, durably (`aresos-desktop-java:109-131,258-271`). | No facts. | Ignore a mismatch (`:2545-2559`). A late report follows the same rule. |
 | `desktop-guard.json` | What the shutdown guard saw when it had no usable answer. | The guard, durably (`:5442-5446`). | Nothing to apply. | Unreadable counts as no answer. Check the matching stop for its save (`:3239-3259`). |
 | `desktop.lock` | Lock held by the wrapper and inherited by Java. | The wrapper (`aresos-desktop-java:231-236,291`). | Test the lock. | A failed check means unknown (`:5380-5391`). |
-| `/usr/share/aresos/desktop-world-switch` | Enables the G2 switch. | The test image build. | No style read, OFF or `world` operation. | Package 7 removes the check. |
+| `/usr/share/aresos/desktop-world-switch` | Enables the G2 switch. | The CI overlay's credential-gated service on each boot of VM pass 3. | No style read, OFF or `world` operation. | Package 7 removes the check. |
 | In memory only | Pressure reading and time, "Start anyway", armed timers. | The supervisor. | No sample to admit on. | A kept deadline has to pass through the rule again. |
 
 **Image changes.** Updates and returns take effect at reboot (`docs/EMERGENCY.md:28-31`). Runtime files and login
@@ -423,7 +423,7 @@ is admitted, a pin fault leaves him in the Minecraft style with the reason in th
 
 G2 builds login-bound records, the single rule for endings, recovery from interrupted stops, and pin reads at
 the doors. It adds the setting name `home`, the OFF state and reasons, the `world` command, a style on a stop,
-one waiting request and `admit()`. The test image enables them with `/usr/share/aresos/desktop-world-switch`.
+one waiting request and `admit()`. VM pass 3 enables them at boot with `/usr/share/aresos/desktop-world-switch`.
 A switchless image answers `world` with "Home styles are not part of this AresOS version yet." The settings
 command on that image gives the same answer for `set home` and omits it from usage. `get` still reports
 `home`, and setting another value preserves a valid `home` already in the file.
@@ -489,7 +489,8 @@ Then drive a successor on each copy until the answer can be judged, including a 
 | Settings and switch | No file, no key, unknown style, unreadable file, `set home`, normal setting write and folder fsync | Default and errors follow section 4. Without switch ignore even a valid Picture at boot, refuse `world` and show RECOVERY (`quit`) after a quit. Test two concurrent writers with the folder lock in package 7. |
 | Image round trip and health | R29's actual reader and writer, including open, closed and unsaved stops, `choice` and old windows. R29 settings with and without an intervening `set`. | Section 4 in both directions. Check post-update health as the session user for every OFF reason (including a hidden latch) and switchless RECOVERY (`quit`). Verify a root peer cannot query the socket. |
 
-**VM pass.** Use an unpublished test image differing only by the switch file. Boot a world, pick Picture, check the
+**VM pass.** Use the same unpublished test image as the guardian passes. A VM credential enables the switch before
+greetd on both boots of pass 3. The guardian passes assert the file is absent. Boot a world, pick Picture, check the
 confirmed save, free game lock, Java's exit and `home = picture`. Count any surviving Prism for package 7.
 Reboot. The helper and `aresos-home.scope` run, neither Prism nor Java runs, and `status` says OFF (`off`).
 Replace the supervisor through the keeper and check again. Run `world on` and reach IN_WORLD. Cut a logout
@@ -506,7 +507,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 1 | The sweep harness, today's four defects, a labwc identity in the fake, joined operations, replacement and reboot cuts. | M | Nothing. |
 | 2 | Login-bound choice and records, `rest()` on every ending, stop joins and answers, and the evidence rule for blocks. Run the sweep for today's operations. | M | Fixes defects 1, 2 and 4. Can ship alone. |
 | 3 | Read the pins behind the two doors. Make messages, folder commands and status safe before the read. | S | Pin failure opens a window over a working home. |
-| 4 | The style, switch and OFF (`off`), both doors, dormant latches and pin-free boot. | M | Style works only on the test image. |
+| 4 | The style, switch and OFF (`off`), both doors, dormant latches and pin-free boot. | M | Style works only on the private Picture VM boots. |
 | 5 | `world off`, a style on the stop through joins and overruns, and OFF (`quit`). Test the off pairs. | M | Switchless quit still shows its window. |
 | 6 | `world on`, one waiting request, `admit()` and consumption. Test the on pairs, R29 round trip and all health states. | M | Behind the switch. |
 | 7 | The private VM pass and its report. | S | Nothing. |

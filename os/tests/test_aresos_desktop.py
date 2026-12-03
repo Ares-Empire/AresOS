@@ -4223,11 +4223,11 @@ class ImageBuildTest(unittest.TestCase):
     42854477440 found the JDK stage calling curl, which the pinned JDK image does not have: now the source stage
     (pinned base, with curl) fetches the commit and the JDK stage runs only Gradle, with only the image's tools."""
 
-    def test_only_the_vm_overlay_enables_the_world_switch(self):
+    def test_no_image_includes_the_world_switch(self):
         switch = '/usr/share/aresos/desktop-world-switch'
         overlay = (ROOT / 'os/ci/overlay/Containerfile').read_text()
         checks = (ROOT / 'os/ci/image-checks.sh').read_text()
-        self.assertIn(f'install -m0644 /dev/null {switch}', overlay)
+        self.assertNotIn(switch, overlay)
         self.assertIn(f'world_switch={switch}', checks)
         self.assertIn('test ! -e "$world_switch"', checks)
         self.assertIn('test ! -L "$world_switch"', checks)

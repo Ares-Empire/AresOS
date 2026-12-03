@@ -10,11 +10,15 @@ COPY os/ci/overlay/aresos-ci.service os/ci/overlay/logind-debug.conf os/ci/overl
 COPY os/ci/overlay/updater-generator os/ci/overlay/static-canary.service /tmp/aresos-ci/
 COPY os/ci/overlay/shadow-path.sh os/ci/overlay/shadow-names.txt /usr/libexec/aresos-ci/
 COPY os/ci/overlay/shadow-path.service os/ci/overlay/profile-path-probe.sh /tmp/aresos-ci/
+COPY os/ci/overlay/world-switch.service /tmp/aresos-ci/
+COPY os/ci/overlay/world-switch.sh /usr/libexec/aresos-ci/
 RUN install -Dm0644 /tmp/aresos-ci/aresos-ci.service /usr/lib/systemd/system/aresos-ci.service && \
     install -Dm0644 /tmp/aresos-ci/profile-path-probe.sh /etc/profile.d/zz-aresos-ci-profile-path.sh && \
     install -Dm0644 /tmp/aresos-ci/shadow-path.service /usr/lib/systemd/system/aresos-ci-shadow-path.service && \
     mkdir -p /usr/lib/systemd/system/greetd.service.wants && \
     ln -s ../aresos-ci-shadow-path.service /usr/lib/systemd/system/greetd.service.wants/aresos-ci-shadow-path.service && \
+    install -Dm0644 /tmp/aresos-ci/world-switch.service /usr/lib/systemd/system/aresos-ci-world-switch.service && \
+    ln -s ../aresos-ci-world-switch.service /usr/lib/systemd/system/greetd.service.wants/aresos-ci-world-switch.service && \
     install -Dm0644 /tmp/aresos-ci/logind-debug.conf /etc/systemd/system/systemd-logind.service.d/90-aresos-ci.conf && \
     install -Dm0644 /tmp/aresos-ci/journal-debug.conf /etc/systemd/journald.conf.d/99-aresos-ci.conf && \
     install -Dm0755 /tmp/aresos-ci/updater-generator /usr/lib/systemd/system-generators/aresos-ci-updater-regression && \
@@ -22,7 +26,6 @@ RUN install -Dm0644 /tmp/aresos-ci/aresos-ci.service /usr/lib/systemd/system/are
     rm -rf /tmp/aresos-ci && \
     mkdir -p /usr/lib/systemd/system/multi-user.target.wants && \
     ln -s ../aresos-ci.service /usr/lib/systemd/system/multi-user.target.wants/aresos-ci.service && \
-    install -m0644 /dev/null /usr/share/aresos/desktop-world-switch && \
     printf 'KEYMAP=us\n' > /etc/vconsole.conf && \
     mkdir -p /etc/NetworkManager/conf.d && \
     printf '[main]\nhostname-mode=none\n' > /etc/NetworkManager/conf.d/90-aresos-ci-hostname.conf && \

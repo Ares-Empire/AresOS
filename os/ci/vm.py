@@ -47,10 +47,13 @@ def boot(folder, *, ready_limit=900):
         if path.is_socket():
             path.unlink()
     accel = ['-accel', 'kvm', '-cpu', 'host'] if os.access('/dev/kvm', os.R_OK | os.W_OK) else ['-accel', 'tcg,thread=multi', '-cpu', 'max']
+    picture = os.environ['ARESOS_VM_PASS'] == '3'
+    credentials = ['-smbios', 'type=11,value=io.systemd.credential:aresos.ci.world-switch=1'] if picture else []
     (evidence / 'vm-acceleration.txt').write_text(' '.join(accel) + '\n')
     with (boot_evidence / 'qemu.log').open('w') as log:
         qemu = subprocess.Popen([
             'qemu-system-x86_64', '-machine', 'q35', *accel, '-smp', str(min(4, len(os.sched_getaffinity(0)))), '-m', '6144',
+            *credentials,
             '-drive', f'if=pflash,format=raw,readonly=on,file={firmware}',
             '-drive', f'if=pflash,format=raw,file={work / "vars.fd"}',
             '-drive', f'file={overlay},format=qcow2,if=virtio',
@@ -75,6 +78,8 @@ def boot(folder, *, ready_limit=900):
         assert incoming.receive() == {'ready': True, 'protocol': 1}
     except TimeoutError:
         raise TimeoutError(f'No CI ready frame within {ready_limit} s') from None
+    result = request('world-switch', label='world-switch-' + folder.name, limit=15, present=picture)
+    assert result['present'] is picture, 'guest booted with the wrong world switch'
 
 
 def connect(path):

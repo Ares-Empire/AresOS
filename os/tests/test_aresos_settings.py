@@ -307,10 +307,12 @@ class OwnershipTest(unittest.TestCase):
         self.assertEqual(readers, [])
         self.assertNotIn('indicator-', (ROOT / 'os/config/usr/libexec/aresos-level').read_text())
 
-    def test_home_switch_is_the_marker_installed_by_the_overlay(self):
-        overlay = (ROOT / 'os/ci/overlay/Containerfile').read_text()
+    def test_home_switch_is_the_marker_installed_for_the_picture_boots(self):
+        boot = (ROOT / 'os/ci/overlay/world-switch.sh').read_text()
         switch = load_program().WORLD_SWITCH
-        self.assertIn(f'install -m0644 /dev/null {switch} &&', overlay)
+        switch_path = pathlib.PurePosixPath(switch)
+        self.assertIn(f'source_dir={switch_path.parent}', boot)
+        self.assertIn(f'switch="$copy_dir/{switch_path.name}"', boot)
         # The supervisor looks for the same marker without running this program.
         self.assertIn(f"\nWORLD_SWITCH = '{switch}'", (ROOT / 'os/config/usr/libexec/aresos-desktop').read_text())
 

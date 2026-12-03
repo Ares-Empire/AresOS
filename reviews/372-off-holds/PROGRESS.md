@@ -3,7 +3,10 @@
 ## Plan for the VM pass
 
 The throwaway `check_build=build` adds a third fresh overlay after the guardian's
-save and hang passes. Its second boot keeps the overlay and firmware variables.
+save and hang passes. Both Picture boots pass a systemd credential that enables
+the world switch before greetd. The switch is absent from the shared disk and
+both guardian boots check that it stays absent. The second Picture boot keeps
+the overlay and firmware variables.
 Run 47056774965 took about 24 minutes in the build step and 27 minutes in the job.
 The existing limits are 80 and 120 minutes. Allow about six additional minutes
 for two boots, the scoped memory-pressure attempt, session teardown and the disk
@@ -104,8 +107,8 @@ The closing check found no file over 500 MB in `.work/`.
 STARTING. It needs to send authenticated ready and heartbeat reports through
 the real helper for IN_WORLD. Real Prism can provide the first boot's memory
 census, but an account-free launch after `world on` needs the CI-only executable
-substitution. The test image already carries the CI overlay in addition to the
-switch described in section 11. The shipped after-update unit exits when
+substitution. The test image carries the CI overlay and pass 3 enables the
+switch at boot. The shipped after-update unit exits when
 there is no recorded update, so the pass also calls its own live desktop
 health check to obtain a verdict for this boot.
 

@@ -269,21 +269,58 @@ class VMWiringTest(unittest.TestCase):
             channel = mock.Mock()
             channel.receive.return_value = {'ready': True, 'protocol': 1}
             with mock.patch.object(vm, 'QMP', return_value=monitor), \
-                    mock.patch.object(vm, 'connect', side_effect=[mock.Mock() for _ in range(4)]) as connect, \
+                    mock.patch.object(vm, 'connect', side_effect=[mock.Mock() for _ in range(8)]) as connect, \
                     mock.patch.object(vm, 'Frames', return_value=channel), \
                     mock.patch.object(vm.os, 'access', return_value=False), \
                     mock.patch.object(vm.os, 'sched_getaffinity', return_value={0, 1}), \
+                    mock.patch.object(vm, 'request', side_effect=lambda *args, **kw: {'present': kw['present']}) as request, \
                     mock.patch.object(vm.subprocess, 'Popen', return_value=qemu) as launch:
-                vm.boot(root / 'boot-1', ready_limit=180)
-                vm.reboot()
-            self.assertEqual(connect.call_args_list, [mock.call(root / name) for name in ('qmp.sock', 'checks.sock') * 2])
-            self.assertEqual(channel.receive.call_count, 2)
+                for number in ('1', '2'):
+                    with mock.patch.dict(vm.os.environ, ARESOS_VM_PASS=number):
+                        vm.boot(root / ('guardian-' + number))
+                        vm.release()
+                with mock.patch.dict(vm.os.environ, ARESOS_VM_PASS='3'):
+                    vm.boot(root / 'boot-1', ready_limit=180)
+                    vm.reboot()
+            self.assertEqual(connect.call_args_list, [mock.call(root / name) for name in ('qmp.sock', 'checks.sock') * 4])
+            self.assertEqual(channel.receive.call_count, 4)
+            self.assertEqual([call.kwargs['present'] for call in request.call_args_list], [False, False, True, True])
+            self.assertEqual([call.args for call in request.call_args_list], [('world-switch',)] * 4)
             self.assertEqual(qemu.wait.call_args_list, [mock.call(timeout=120)])
-            for args in launch.call_args_list:
+            for index, args in enumerate(launch.call_args_list):
                 command_line = args.args[0]
+                if index < 2:
+                    self.assertNotIn('-smbios', command_line)
+                else:
+                    self.assertEqual(command_line[command_line.index('-smbios') + 1],
+                                     'type=11,value=io.systemd.credential:aresos.ci.world-switch=1')
                 self.assertIn(f'file={vm.overlay},format=qcow2,if=virtio', command_line)
                 self.assertIn(f'if=pflash,format=raw,file={root / "vars.fd"}', command_line)
             self.assertEqual(json.loads((root / 'boot-1/qmp-events.json').read_text()), [reset])
+
+    def test_world_switch_is_created_at_boot_before_the_session_and_checked_on_every_boot(self):
+        overlay = CI / 'overlay'
+        container = (overlay / 'Containerfile').read_text()
+        self.assertNotIn(str(guest.checks.WORLD_SWITCH), container)
+        self.assertIn('/usr/lib/systemd/system/greetd.service.wants/aresos-ci-world-switch.service', container)
+        unit = (overlay / 'world-switch.service').read_text().splitlines()
+        self.assertIn('ConditionCredential=aresos.ci.world-switch', unit)
+        self.assertIn('Before=greetd.service', unit)
+        self.assertIn('ExecStart=/usr/bin/bash /usr/libexec/aresos-ci/world-switch.sh', unit)
+        self.assertIn('aresos-ci-world-switch.service',
+                      next(line for line in (overlay / 'aresos-ci.service').read_text().splitlines()
+                           if line.startswith('After=')))
+        with tempfile.TemporaryDirectory() as folder:
+            switch = pathlib.Path(folder) / 'desktop-world-switch'
+            with mock.patch.object(guest.checks, 'WORLD_SWITCH', switch):
+                check = guest.checks.check
+                self.assertIs(check('world-switch', {'present': False})['present'], False)
+                with self.assertRaisesRegex(AssertionError, 'Picture boot is missing'):
+                    check('world-switch', {'present': True})
+                switch.touch()
+                self.assertIs(check('world-switch', {'present': True})['present'], True)
+                with self.assertRaisesRegex(AssertionError, 'guardian boot has'):
+                    check('world-switch', {'present': False})
 
 
 class GuestTest(unittest.TestCase):

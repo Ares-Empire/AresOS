@@ -393,7 +393,7 @@ switch file `/usr/share/aresos/desktop-world-switch` the supervisor doesn't read
 - **`status`:** `OFF` with its reason, the same field names and types, the dormant latch. The helper gets `world: off`, which its reader knows (`aresos-shell`). Check every reader of the state: `aresos-shell`, `aresos-home`, `aresos-session`,
   the keeper, the VM checks and `aresos-after-update`.
 - **`aresos-after-update`:** `judged()` calls `OFF` healthy with the reasons `off`, `quit` and `waits`, in the same commit as the state, with rows in `os/tests/test_after_update.py` (the OS lead's condition). An unknown reason stays unhealthy.
-- **The switch file** is made by the test image only (`os/ci/overlay/Containerfile`), never by `os/build.sh`. The image check for the published image fails if it exists.
+- **The switch file** is made at boot only for VM pass 3 by the CI overlay's credential-gated service. The image check for the published image fails if it exists.
 
 **Also in this step,** from REVIEW-C2 of 372c, all three small:
 - The repair hint for `inputs` goes into `refuse_start()`, so a file that doesn't match its pins carries it to release 29 too.
@@ -536,7 +536,9 @@ A fresh reviewer said SAFE at `d46695f2` (`reviews/372-off-holds/REVIEW-F1.md`):
 **What.** Step 7 of the note's section 12, its "VM pass" at the end of section 11. One pass in the throwaway test image (never published, never pushed) shows on a real boot, with the real session, labwc, systemd and the keeper, what the tests show with stand-ins. Nothing under `os/config` changes.
 If the pass finds a fault there, stop and report it: the fix is its own small package with its own review.
 
-**The test image** is the one of `check_build=build`: the overlay already installs the switch file and the guardian's stand-in game (`os/ci/overlay/guardian.py`, `GuardianGame.java`). Reuse them. No Microsoft account and no Mojang file is needed or allowed.
+**The test image** is the one of `check_build=build`. The overlay installs the guardian's stand-in game
+(`os/ci/overlay/guardian.py`, `GuardianGame.java`) and a service that adds the switch before greetd on both boots of
+pass 3. The guardian's save and hang boots check that the switch is absent. No Microsoft account and no Mojang file is needed or allowed.
 
 **The pass,** a third kind beside the guardian's `save` and `hang`, on a fresh overlay of the same disk:
 1. Boot, the session up, the stand-in game IN_WORLD. `aresos-desktop world off` as the session's user. Check: exit 0 and its sentence; the stand-in's own log shows one save and one SIGTERM after it; its PID is gone; the wrapper's lock is free; `settings.json` says picture; `desktop.json` has no open record;

@@ -15,6 +15,7 @@ from channel import Frames, export_bytes, frame
 import console_keymap
 
 HERE = pathlib.Path(__file__).parent
+WORLD_SWITCH = pathlib.Path('/usr/share/aresos/desktop-world-switch')
 EXPORTS = {'backend.json': '/run/aresos-backend.json',
            'runtime-updaters.json': '/run/aresos-updaters.json',
            'updater-regressions.json': '/run/aresos-updater-regressions.json',
@@ -733,6 +734,13 @@ def recovery_key_ended_the_home(home_ends):
 
 
 def check(action, request):
+    if action == 'world-switch':
+        present = request['present']
+        if present is True:
+            assert WORLD_SWITCH.is_file(), 'Picture boot is missing the world switch'
+        else:
+            assert present is False and not os.path.lexists(WORLD_SWITCH), 'guardian boot has the world switch'
+        return dict(returncode=0, present=present)
     if action == 'console-keymap':
         return console_keymap.check()
     if action == 'after-update-probe':

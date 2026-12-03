@@ -1,0 +1,12 @@
+[Unit]
+Description=CI Picture pass: enable the world switch for this boot
+ConditionCredential=aresos.ci.world-switch
+Before=greetd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /usr/libexec/aresos-ci/world-switch.sh
+
+[Install]
+WantedBy=greetd.service
