@@ -1,105 +1,107 @@
 # 372c
 
-## Pin readers before the change
+## Pin readers
 
-The inventory follows the pin values through the supervisor and its CLI. The check column names the planned
-coverage. Functions that receive a pin dictionary from a caller keep that contract.
-
-| Place | Behavior before pins are loaded | Test |
+| Place | Behavior when pins are cold | Coverage |
 |---|---|---|
-| `main` → `session` / `supervise` / `Loop` / `Supervisor.start` | Start the socket, helper and native home, watch labwc and settle records. Only a start owed by `rest` reads pins. | Real loop with bad pins, and fake boot with durable recovery |
-| `load_lock` / supervisor cache | Read at either door or for a live adopted game's readiness or save. Cache a successful read. Surface read and format errors. | Cold door 1, cold door 2, adopted game, repair and replacement |
-| `rest`, `tick`, `retry` and `start_again` → `begin` → `preflight`, `validate`, `start_launch` | Refuse a stop, ending session, latch or obstructed start before reading. Only then check inputs, provision and start Prism with the pinned instance and world. | Door 1 ordering, cover tests, stop timelines and crash sweep |
-| `on_jvm_start` → `wrapper_refusal`, `guard_armed`, `validate` | Settle an old end; refuse a stop, ending session, latch or live JVM before a cold read. Check the pinned instance, Java and directories before acceptance. | Cold door 2 with shutdown evidence, latch, occupied launch and bad pins |
-| `verify_inputs`, `pinned_files`, `library_file`, `loader_patch`, `provision`, `instance_config`, `component_pack`, `pinned_components`, `prism_settings`, `expected_links`, `check_instance`, `prism_command` | Use supplied pins from the doors, and never read the pin file there. `expected_links` uses only the paths. | Desktop input, instance and launch tests |
-| `check_world`, `dated_homes`, `dated_home`, `newest_home` | The callers either supply pins or skip the check. `check_world` can also check an explicitly named world. | World checks, dated home tests, folder commands and status without pins |
-| `on_helper_status` → `ready`, `note_ready_world` | Restore pins when the adopted launch reports ready. Without them, leave the game running and do not accept readiness. | Adopted game with good and bad pins |
-| `active_world`, `send_save`, `save_result`, `judge_save`, `save_text`, `save_reply` and stop's save | With no channel, return `no_channel` without resolving the world. On an adopted channel, try to restore pins; a flush can be attempted but cannot be confirmed without a world to compare. | No-game save, adopted saves and stop |
-| `status`, `message`, `instance_logs`, `found_homes_text`, `found_homes`, `leftovers` | No reads of the pin file or world folders. Use text without specific names and return an empty leftover list. | Cold status, log and world messages |
-| `start` / pin load → `log_leftovers`; heartbeat and `conclude` → `note_first_home` | Wait until pins are available before looking for leftover or first-home folders. | First-home and leftover tests, cold calls with no folder probes |
-| `retry` → `unfinished_home`, `move_unfinished` → `move_home` | Skip identification of an unfinished folder while cold. The folder identity is durable. Door 1 reloads the pins and rediscovers the unfinished-setup window if a start is owed. Its retry uses the cached pins and checks that identity before moving. | First-home retry and replacement tests |
-| `main` → `forget_hub`, `use_home` → `move_home` | Refuse without touching the folders or changing a latch. Give the retry command. | Cold folder commands with failed folder-probe hooks |
-| `main` → `reset_instance` | Move the former stand-alone pin reader behind the socket. Without cached pins refuse before checking the instance folder. | CLI dispatch and reset with no pins or an unknown game lock |
+| `main` → `session` / `supervise` / `Loop` / `Supervisor.start` | Start the socket, helper and native home, watch labwc and settle records. `rest` decides whether a window or an owed start needs pins. | Real keeper with bad pins and no Prism folder. Fake boot checks ordering before door 1. |
+| `load_lock` / `Supervisor.load_pins` | The supervisor opens the file here and caches a successful read for its lifetime. Reads can fail with an explanation. | Missing, unreadable and malformed files. Cache reuse, repair and replacement. |
+| `rest` | Read for a durable latch or this login's kept window. A read failure is logged and preserves its reason and detail. An `inputs` latch still needs `retry`. The session's end, quit, stops, games and hand-offs take their own paths. | Reboot into `world_missing` and `instance`, replacement into kept setup, repaired `inputs` and cold rest paths. |
+| `begin` → `preflight`, `validate`, `start_launch` | Check the stop, session, latch, guard and lock before a start may read. Check the pinned instance and world before starting Prism. | Door 1 ordering, cover tests, stop timelines and crash sweep. |
+| `on_jvm_start` → `wrapper_refusal`, `guard_armed`, `validate` | A cold read follows the session, latch and live-JVM checks. Only a wrapper that matches pins can settle a live hand-off or ended JVM. Admission is checked again after that settlement. | Door 2 with shutdown evidence, latch, occupied launch, wrong wrapper and bad pins. |
+| `verify_inputs`, `pinned_files`, `library_file`, `loader_patch`, `provision`, `instance_config`, `component_pack`, `pinned_components`, `prism_settings`, `expected_links`, `check_instance`, `prism_command` | Use supplied pins. `expected_links` uses only the paths. | Desktop input, instance and launch tests. |
+| `check_world`, `dated_homes`, `dated_home`, `newest_home` | Callers supply pins or skip the check. `check_world` can check an explicitly named world. | World checks, dated home tests and folder commands. |
+| `on_helper_status` → `ready`, `note_ready_world` | A ready report from adopted Java restores pins. Failure leaves Java running with readiness unconfirmed. | Adopted game with good and bad pins. |
+| `active_world`, `send_save`, `save_result`, `judge_save`, `save_text`, `save_reply` and stop's save | With no channel, return `no_channel` without resolving the world. On an adopted channel, try to restore pins. A flush can be attempted, with confirmation depending on a checked world. | No-game save, adopted saves and stop. |
+| `status`, `message`, `instance_logs`, `found_homes_text`, `found_homes`, `leftovers` | Never load pins. Cold status avoids world folder probes and returns an empty leftover list. Cold missing-home text says that dated homes could not be checked. | Cold status, log and world messages. |
+| `start` / successful pin load → `log_leftovers`; heartbeat and `conclude` → `note_first_home` | Folder inspection waits for pins. | First-home and leftover tests, cold calls with no folder probes. |
+| `retry` → `unfinished_home`, `move_unfinished` → `move_home` | The folder identity is durable. Door 1 rediscovers `setup_unfinished` on an owed start. Its first retry uses the cached pins and checks that identity before moving. | Cold reboot and first setup retry. |
+| `forget_hub`, `use_home` → `move_home` | Each command loads pins if needed. A read error refuses the command before any folder or latch change. With good pins the normal folder checks apply immediately. | Successful cold folder commands and failed reads with folder-probe hooks. |
+| `main` → `reset_instance` | The stand-alone CLI reads pins itself. A bad read prints one line and exits 1. A free game lock is required and held through the rename and unlink. | CLI with no supervisor, unreadable pins, held and unknown locks, and reset followed by retry. |
 
 ## Built
 
-- The keeper's supervisor binds its socket and starts the helper, native home and labwc watch before an owed
-  start reads pins. Both doors latch `inputs` on a read or format error. Repairing the file leaves the latch in
-  place until `retry`. A successful read stays cached until this supervisor exits.
-- A replacement can adopt Java even if the image's pins are unreadable. The first ready report or save on its
-  lifecycle channel restores the pins. With a failed read it can still ask Java to flush. The supervisor
-  withholds confirmation and calls off a plain stop. A live retry allows another read the next time it is needed.
-- Status and recovery text work cold. Status reports an empty leftover list and save without a game reports
-  `no_channel` with no world. The folder commands refuse before inspecting the folders when the cache is cold.
-- The unresolved record can no longer displace a live launch. With the new test on the old code, the
-  replacement first adopted the correct JVM, then lost its PID during `tick()`. A second test covers a
-  restart that overruns after Java has exited while its wrapper still holds the lock.
-- The timeline model now ends a refused Java, writes the wrapper report, closes the original connection
-  if it still exists, then frees the lock. The focused tests check those boundaries with and without batching.
+- A replacement restores the dated-home list and the `use-home` command in the missing-home window. The folder
+  commands work with cold pins and explain a failed read without changing the existing latch. A kept window can
+  render with generic text when the read fails.
+- `reset-instance` works from a terminal before the supervisor runs. It moves the managed instance aside and
+  removes only its old saves symlink. The next retry can provision a fresh instance using the same world
+  folders.
+- A ready JVM gets a fresh save when asked to stop or shut down after an overrun. Both the shutdown request and
+  the session-end callback follow this rule. The new open record replaces the expired record in the same slot
+  and names the same launch. Its exit is accounted once. A refused save in a final shutdown leaves `unsaved` for
+  the next login. Java that received SIGTERM and stopped reporting readiness keeps the existing close and its
+  save outcome.
+- The first build's lazy start doors, adopted-game and save handling, unresolved-end fix and refused-wrapper
+  report ordering remain. Door 2 skips its second admission check when a cold request has settled nothing since
+  the first check. The warm-path ordering and the window update after disproving a shutdown remain.
 
 ## Verified
 
-The five changed Python sources compiled. The modules ran serially from the worktree root at `nice -n 15`.
+The five changed Python sources compiled. The modules ran one at a time at `nice -n 15` from the worktree root.
 
 | Module | Runner | Result |
 |---|---|---|
-| `test_aresos_crash_sweep` | `bash .work/372/sweep-runner.sh` | `Ran 9 tests in 29.266s`, `OK` |
-| `test_aresos_stop_timelines` | `bash .work/372/sweep-runner.sh` | `Ran 3 tests in 3.538s`, `OK` |
-| `test_aresos_guardian` | `bash .work/372/sweep-runner.sh` | `Ran 191 tests in 3.005s`, `OK` |
-| `test_aresos_guardian_loop` | `bash .work/372/run-one.sh` | `Ran 55 tests in 140.808s`, `OK` |
-| `test_aresos_prism_start` | `bash .work/372/run-one.sh` | `Ran 22 tests in 12.921s`, `OK` |
-| `test_aresos_desktop` | `bash .work/372/run-one.sh` | `Ran 236 tests in 280.444s`, `OK (skipped=1)` |
+| `test_aresos_crash_sweep` | `bash .work/372/sweep-runner.sh` | `Ran 9 tests in 28.605s`, `OK` |
+| `test_aresos_stop_timelines` | `bash .work/372/sweep-runner.sh` | `Ran 3 tests in 3.392s`, `OK` |
+| `test_aresos_guardian` | `bash .work/372/sweep-runner.sh` | `Ran 199 tests in 3.011s`, `OK` |
+| `test_aresos_guardian_loop` | `bash .work/372/run-one.sh` | `Ran 56 tests in 143.293s`, `OK` |
+| `test_aresos_prism_start` | `bash .work/372/run-one.sh` | `Ran 22 tests in 14.094s`, `OK` |
+| `test_aresos_desktop` | `bash .work/372/run-one.sh` | `Ran 236 tests in 278.811s`, `OK (skipped=1)` |
 
-The unchanged crash sweep covered 43,469 replay endings in 80 cases. The timeline module ran the 1,207
-seeded and named timelines plus two focused hand-off tests. The regression for the displaced adopted JVM
-failed on the original code and passed after the live-launch check. The real loop used a temporary runtime,
-private stand-ins, and a keeper boot with the pin file and Prism folder removed.
+The crash sweep covered 43,469 replay endings in 80 cases. The desktop module skipped the JVM scope test because
+its isolated environment has no user systemd manager. The first loop run showed that the stand-alone CLI was
+picking up the installed share. The corrected loop CLI runs the same entry point with its fixture share.
 
-The desktop runner skipped the JVM scope test because its isolated environment has no user systemd manager.
-It also emitted one Python `ResourceWarning` for a test subprocess still running when collected.
+With the new guardian test on the first build, a stop and a shutdown reused the expired save and sent SIGTERM
+immediately. The session-end callback exited without asking Java to save. The fixed test observes a new save in
+all three cases and preserves the expired close in the genuinely signalled case.
 
-`python3 reviews/27-first-update-release/rebind.py pending "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read."`
-printed `pending: 18 bound files differ from the active bindings, 0 removed`.
+`python3 reviews/27-first-update-release/rebind.py pending "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close."` printed `pending: 18 bound files differ from the active bindings, 0 removed`.
 The closing inventory found no files over 500 MB in `.work/`.
 
 ## Mutations
 
-Each change below was mounted on its own through `ARESOS_SWEEP_DESKTOP` and run with
-`nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian`. All 14 runs exited 1.
+Each mutation ran on its own with `ARESOS_SWEEP_DESKTOP` and
+`nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian`. All 12 ran 199 tests and returned exit 1.
 
 | Mutation | Test evidence |
 |---|---|
-| Read pins in `start()` before door 1 | The boot-order test saw a read before helper, home and record setup reached the door. |
-| Show the door 1 fault without latching | The bad-file test found no durable `inputs` record. |
-| Read at door 2 before checking admission | The stop, shutdown and latch test detected a read. |
-| Show the door 2 fault without latching | The cold wrapper test found no durable `inputs` record. |
-| Let a wrong wrapper settle an older hand-off when cold | The valid pending hand-off was lost. |
-| Read pins on `status` | The cold status test detected a file read. |
-| Read pins on save before checking the channel | The no-game save test detected a file read. |
-| Check the world on cold `forget-hub` | The folder test detected the world check. |
-| Check the world on cold `use-home` | The folder test detected the world check. |
-| Read again despite a populated cache | The second start tried the changed file and did not retain the cached pins. |
-| Mark an adopted JVM ready after a pin read error | The cold adoption test saw readiness without a checked world. |
-| Confirm an adopted flush with no checked world | The save test heard `saved` instead of `invalid`. |
-| Restore an old unresolved launch over live Java | The full-disk replacement test lost the adopted PID. |
-| Remove the overrun exclusion in `finish_stop()` | The expired restart tried its start branch after Java exited. |
+| Skip the latch's pin read | Reboot checks lost the pin cache or the dated homes, and the repaired `inputs` test missed its read. |
+| Skip the kept window's pin read | The replacement into `setup_crashed` never read the file. |
+| Load pins before selecting the resting state | The boot-order and cold quit tests detected an early read. |
+| Let rest past a stop, live JVM or hand-off | The guarded cases tried to read pins. |
+| Say no dated homes were found after a read failure | The unreadable-pin reboot test expected the check to be described as unavailable. |
+| Skip the pin read in `forget-hub` | A cold command failed instead of checking the missing hub or returning the read error. |
+| Skip the pin read in `use-home` | A cold command failed instead of restoring the archive or returning the read error. |
+| Run `forget-hub` after a pin read error | The cold folder test caught a world probe. |
+| Run `use-home` after a pin read error | The command tried to use missing pins instead of refusing. |
+| Reuse the expired close of a still-ready JVM | The stop and shutdown skipped the new save. Session end returned immediately. |
+| Discard every expired close | The genuinely signalled case asked for a fresh close instead of retaining the recorded save. |
+| Skip the instance rename | The instance was still invalid on the first retry. |
+
+The first build also reported 14 killed mutations covering startup boot order, both door latches, hand-off
+ownership, cold status and no-game save, the older folder paths, cache reuse, adopted readiness and saves,
+unresolved accounting and the restart overrun check.
 
 ## Plan gaps and what remains
 
-- The design names `supervise` as the reader but omits the stand-alone `reset-instance` reader. The brief
-  requires one place that opens the file. The command now asks the supervisor and holds the game lock
-  through the rename and unlink. After replacement with a cold cache, use `retry` to run the start checks
-  before requesting a reset. The CLI needs a running supervisor.
-- Section 5 correctly classifies `setup_unfinished` as a window with no kept disposition. A replacement
-  rediscovers it on an owed start. It can only move the folder after an explicit retry and matching inode
-  evidence. While an adopted setup game runs cold, a first-home folder created and damaged before either
-  a ready report or a save may never be recorded. That is the case I am least certain about on a real login.
-- During adoption a bad pin read leaves a live game running and logs the cause. The retained failure avoids
-  reopening a broken file at every heartbeat. The durable `inputs` latch applies to reads at the doors.
-  The switchless image still enters door 1 immediately when the settled records owe a start. The native
-  home's asynchronous startup is initiated first and can finish later.
-- 372d through 372f still add style, OFF, the image switch and the waiting start. The lead's VM pass and
-  a visual check of the recovery window over the native home remain.
+- Section 5 classifies `setup_unfinished` as an unkept window. The cold-reboot test discovers the original
+  folder through door 1 and moves it on the first `retry`. The separate kept-window test uses `setup_crashed`
+  within the same login.
+- The sweep and loop fakes had continued to report readiness after delivering SIGTERM. That made a genuinely
+  signalled Java look like the recorded-but-unsent case. The fixture now stops those reports and the named retry
+  case expects STARTING while the closing Java has no ready world. The sweep's baseline and saved-close, choice
+  and accounting assertions stayed in place.
+- The stand-alone reset keeps the lock across the folder move, as the first 372c implementation did. The version
+  on main sampled the lock and released it before the rename. Holding it closes the gap in which a wrapper could
+  take it before the old saves symlink was removed.
+- Least certain on a real login is the timing of the mod's readiness reports after SIGTERM. Readiness is the
+  agreed signal for requesting a fresh save, and the fake can exercise both outcomes. The real shutdown and the
+  recovery window over native home still need a VM or visual pass. The first build's limit on identifying an
+  unfinished first-home folder before any usable adopted-game heartbeat or save remains.
+- 372d through 372f still add style, OFF, the image switch and the waiting start. The lead's VM pass follows
+  them.
 
 # 372b, second fix round
 

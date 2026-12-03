@@ -33,7 +33,8 @@
     "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save.",
     "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save.",
     "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
-    "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read."
+    "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read.",
+    "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -74,7 +75,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "748b73712474dad31b6980f9b5ea5a8fc89e1dc9be39038ef817ea118e05b23b",
+      "sha256": "8261ea4f68b660d88af6b86219df6975a745c4b54de88a76c6a3fcde5536f483",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
