@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'os/ci'))
 # Package 13's squash binding; release 13 is no longer the pinned release.
 RELEASE = json.loads((ROOT / 'os/manifest/releases/13.json').read_text())
 SOURCE = RELEASE['source_commit']
@@ -76,7 +77,7 @@ class SquashBindingTest(unittest.TestCase):
             assignment.value = ast.parse(repr(binding), mode='eval').body
             ast.fix_missing_locations(tree)
         with patch.object(sys, 'argv', ['verify_release.py', run_id]), \
-             patch.dict(os.environ, GITHUB_REPOSITORY='Ares-Empire/AresOS'), \
+             patch.dict(os.environ, GITHUB_REPOSITORY='Ares-Empire/AresOS', clear=True), \
              patch('pathlib.Path.read_text', read), \
              patch('subprocess.check_output', side_effect=output), \
              patch('subprocess.run', side_effect=git), contextlib.redirect_stdout(io.StringIO()):

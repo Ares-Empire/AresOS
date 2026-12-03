@@ -2,34 +2,11 @@
 set -euo pipefail
 umask 077
 
-test "$GITHUB_EVENT_NAME" = workflow_dispatch
-test "$GITHUB_REPOSITORY" = Ares-Empire/AresOS
-case ${GITHUB_REF-} in
-    refs/heads/*) ;;
-    *) echo 'Refusing to publish without a branch ref' >&2; exit 1 ;;
-esac
-# Each release has its own reviewed branch; no other branch may publish.
-case "$GITHUB_REF_NAME" in
-    pkg/13-keyboard-layout) release=13 ;;
-    pkg/27-first-update-release) release=27 ;;
-    pkg/42-release-28) release=28 ;;
-    pkg/331-release-29)
-        test "${GITHUB_ACTIONS-}" = true
-        test "$GITHUB_REF" = refs/heads/pkg/331-release-29
-        test "${REHEARSAL_PACKAGE-}" = 331
-        test "${REHEARSAL_MODE-}" = publish-29
-        test "${GITHUB_JOB-}" = release-29
-        release=29
-        ;;
-    *) echo "Refusing to publish from $GITHUB_REF_NAME" >&2; exit 1 ;;
-esac
+release=$(python3 -B os/ci/current_release.py publish-number)
 python3 os/ci/rehearsal_guard.py publish-ci 0
 test "$(jq -r .status evidence/image-diff/result.json)" = passed
-if [[ $release == 29 ]]; then
-    # Brief 331, item 6: repeat the source tree, Control manifest and release record checks and the prospective
-    # Chrome shipment on a temporary ledger copy right before the upload.
-    python3 -B os/ci/release29_gates.py prospective evidence
-fi
+env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+    python3 -B os/ci/release_gates.py prospective evidence
 image=ghcr.io/ares-empire/aresos
 tag="$release-$GITHUB_SHA"
 export DOCKER_CONFIG="$RUNNER_TEMP/aresos-$release-publish"
@@ -55,6 +32,11 @@ else
     # GHCR may answer a pull of an entirely absent package with access denied.
     # The authenticated Packages API 404 is the absence evidence in this case.
 fi
+live_head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}" --jq '.ref + " " + .object.sha')
+if [[ "$live_head" != "$GITHUB_REF $GITHUB_SHA" ]]; then
+    echo 'STOP: the live release branch head differs from the dispatch SHA' >&2
+    exit 1
+fi
 sudo skopeo copy --dest-authfile "$DOCKER_CONFIG/config.json" --digestfile evidence/published-digest.txt \
     containers-storage:localhost/aresos:ci "docker://$image:$tag"
 digest=$(cat evidence/published-digest.txt)
@@ -75,12 +57,4 @@ jq -n --arg reference "$reference" --arg tag "$tag" --arg commit "$GITHUB_SHA" \
     --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
     --slurpfile diff evidence/image-diff/result.json --slurpfile read evidence/org-job-token-read.json \
     '{reference:$reference,tag:$tag,source_commit:$commit,base:$base,visibility:"private",signature:{method:"cosign keyless",identity:$identity,issuer:"https://token.actions.githubusercontent.com"},run:$run,image_diff:$diff[0],job_token_read:$read[0]}' > evidence/release.json
-if [[ $release == 28 ]]; then
-    python3 os/ci/release28_record.py evidence/release.json evidence/image/manifest/control.json
-fi
-if [[ $release == 29 ]]; then
-    # Brief 331, item 7: the checked Control revision and Chrome build, source trees and daily_wheel, and the
-    # shipment's ledger row bound to this commit and build (evidence/chrome-builds.json, for the pinning PR).
-    python3 -B os/ci/release29_gates.py record evidence
-fi
 echo "Published private signed image: $reference"

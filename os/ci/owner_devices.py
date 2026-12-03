@@ -351,6 +351,7 @@ def prove_observed(directory, observations):
 
 
 def main():
+    from current_release import WALK_MODES
     observations=Observations(EVIDENCE)
     try:
         observations.note('before authorized-runner assertions')
@@ -359,7 +360,8 @@ def main():
         # owner_media.require_runner() allows update only for package 27's branch, tools-local only for package 22d's,
         # release-28 only for package 42's.
         observations.check(os.environ.get('REHEARSAL_MODE') in ('probe', 'owner-tools', 'update', 'reorder-probe',
-            'ways-back', 'tools-local', 'release-28', 'release-29-baseline', 'release-29'), 'STOP: unauthorized fixture mode')
+            'ways-back', 'tools-local', 'release-28', 'release-29-baseline', 'release-29') + WALK_MODES,
+            'STOP: unauthorized fixture mode')
         prove(WORK/'14-native-owner-devices',observations)
     except BaseException as error:
         observations.failed(error)

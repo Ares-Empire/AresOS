@@ -197,16 +197,14 @@ class ReleaseRecordTest(unittest.TestCase):
         def output(argv, **kwargs):
             calls.append(argv)
             return 'b' * 40 + '\n'
-        with patch.dict(os.environ, GITHUB_SHA='a' * 40), patch.object(subprocess, 'check_output', side_effect=output):
+        with patch.dict(os.environ, GITHUB_SHA='a' * 40, clear=True), patch.object(subprocess, 'check_output', side_effect=output):
             result = release28_record.complete(release, control)
         self.assertEqual(result['control'], {'source_revision': control['source_revision']})
         self.assertEqual({r['path'] for r in result['source_trees']}, set(rd.IMAGE_SOURCES))
         self.assertIn(['git', 'rev-parse', 'HEAD:control'], calls)
         for changed in (dict(source_revision='b' * 40), dict(source_revision='bad'), dict(format=2), dict(format=True), dict(wheels=[]), dict(chrome_build='unreviewed')):
-            with self.subTest(changed=changed), patch.dict(os.environ, GITHUB_SHA='a' * 40), self.assertRaises(AssertionError):
+            with self.subTest(changed=changed), patch.dict(os.environ, GITHUB_SHA='a' * 40, clear=True), self.assertRaises(AssertionError):
                 release28_record.complete(release, dict(control, **changed))
-        publish = (ROOT / 'os/ci/publish.sh').read_text()
-        self.assertIn('if [[ $release == 28 ]]; then\n    python3 os/ci/release28_record.py evidence/release.json evidence/image/manifest/control.json', publish)
 
 
 class VerifyControlBindingTest(unittest.TestCase):
@@ -236,7 +234,7 @@ class VerifyControlBindingTest(unittest.TestCase):
         def read(path, *args, **kwargs):
             return json.dumps(release) if path.as_posix() == 'evidence/release.json' else original(path, *args, **kwargs)
         code = (ROOT / 'os/ci/verify_release.py').read_text()
-        with patch.object(sys, 'argv', ['verify_release.py', '101']), patch.dict(os.environ, GITHUB_REPOSITORY='Ares-Empire/AresOS'), \
+        with patch.object(sys, 'argv', ['verify_release.py', '101']), patch.dict(os.environ, GITHUB_REPOSITORY='Ares-Empire/AresOS', clear=True), \
                 patch.object(pathlib.Path, 'read_text', read), patch.object(subprocess, 'check_output', side_effect=output), \
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as done:
             exec(compile(code, 'verify_release.py', 'exec'), {'__name__': '__main__'})
@@ -267,13 +265,16 @@ class BranchRefTest(unittest.TestCase):
                 fixture.run_main('ci', 'dry-run-28', ref=ref)
 
     def test_publish_rejects_tag_or_missing_ref_before_any_command(self):
-        for ref in ('refs/tags/pkg/42-release-28', '', 'pkg/42-release-28'):
-            env = dict(PATH=os.environ['PATH'], GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY='Ares-Empire/AresOS',
-                       GITHUB_REF_NAME='pkg/42-release-28', GITHUB_REF=ref)
+        release = r28.guard.CURRENT
+        branch = release['branch']
+        for ref in ('refs/tags/' + branch, '', branch):
+            env = dict(PATH=os.environ['PATH'], GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch',
+                       GITHUB_REPOSITORY=r28.guard.REPOSITORY, GITHUB_REF_NAME=branch, GITHUB_REF=ref,
+                       REHEARSAL_PACKAGE=str(release['package']), REHEARSAL_MODE='publish', GITHUB_JOB='release-publish')
             done = subprocess.run(['bash', 'os/ci/publish.sh'], cwd=ROOT, env=env, capture_output=True, text=True)
             with self.subTest(ref=ref):
                 self.assertEqual(done.returncode, 1)
-                self.assertIn('Refusing to publish without a branch ref', done.stderr)
+                self.assertIn('STOP: unauthorized current release dispatch', done.stderr)
 
 
 

@@ -29,8 +29,6 @@ import registry_auth
 import rehearsal_guard as guard
 import release_diff as rd
 import test_release27 as base
-from test_ci_api_permissions import reachable
-from test_owner_staged_release import condition
 
 BRANCH = 'pkg/42-release-28'
 # Main at the November 19 cut, and the source commit used to publish release 28.
@@ -76,11 +74,7 @@ def inputs(**changes):
 
 
 def run_name(world):
-    expression = re.fullmatch(r'\$\{\{(.*)\}\}', WORKFLOW['run-name'].strip()).group(1)
-    for name, value in world.items():
-        expression = expression.replace(name, repr(value))
-    expression = re.sub(r'!(?!=)', ' not ', expression.replace('&&', ' and ').replace('||', ' or '))
-    return eval(expression, {'__builtins__': {}}, {'format': lambda text, *values: text.format(*values)})
+    return base.workflow_expression(WORKFLOW['run-name'].removeprefix('${{').removesuffix('}}'), world)
 
 
 def job_steps(job, world):
@@ -1657,161 +1651,6 @@ class Classifier28Test(unittest.TestCase):
         self.assertIn('equal to its pin', jar[2])
 
 
-class WorkflowGateTest(unittest.TestCase):
-    """Only release_28 reaches the publishing job; the dry run cannot publish by its structure."""
-
-    def test_each_input_runs_only_its_job_and_only_on_the_package_42_branch(self):
-        on_branch = {'github.ref_name': BRANCH}
-        for name, job in WORKFLOW['jobs'].items():
-            with self.subTest(job=name):
-                self.assertEqual(condition(job['if'], mode='', **on_branch, **{'inputs.release_28': True}), name == 'release-28')
-                self.assertEqual(condition(job['if'], mode='', **on_branch, **{'inputs.dry_run_28': True}),
-                                 name == 'release-28-dry-run')
-                self.assertFalse(condition(job['if'], mode='', **on_branch,
-                                           **{'inputs.release_28': True, 'inputs.dry_run_28': True}))
-                self.assertEqual(condition(job['if'], mode='', **on_branch, **{'inputs.check_build': 'resolve'}),
-                                 name == 'check-build')
-                # Package 367: the tool mirror's mode runs its own job and no check build.
-                self.assertEqual(condition(job['if'], mode='', **on_branch, **{'inputs.check_build': 'toolchain-cache'}),
-                                 name == 'toolchain-cache')
-                self.assertFalse(condition(job['if'], mode='', **on_branch))
-                for other in ('main', 'pkg/27-first-update-release', 'pkg/22d-tools-without-stick'):
-                    for flag in ('inputs.release_28', 'inputs.dry_run_28'):
-                        self.assertFalse(condition(job['if'], mode='', **{'github.ref_name': other, flag: True})
-                                         and name.startswith('release-28'))
-                # The publishing job needs release_28 whatever else is dispatched.
-                if name == 'release-28':
-                    for other in ('inputs.dry_run_28', 'inputs.release_27', 'inputs.release_13', 'inputs.checks_only'):
-                        self.assertFalse(condition(job['if'], mode='', **on_branch, **{other: True}))
-
-    def test_the_dry_run_has_no_write_permission_no_signing_and_no_publish_step(self):
-        job = WORKFLOW['jobs']['release-28-dry-run']
-        self.assertEqual(job['permissions'], {'contents': 'read', 'packages': 'read', 'actions': 'read'})
-        runs = '\n'.join(step.get('run', '') for step in job['steps'])
-        sources = {p.name: p.read_text() for p in (ROOT / 'os/ci').rglob('*') if p.suffix in ('.py', '.sh')}
-        self.assertNotIn('publish.sh', reachable(runs, sources))
-        self.assertNotIn('publish.sh', runs)
-        for word in ('cosign sign', 'skopeo copy', 'podman push', 'docker push', 'id-token'):
-            self.assertNotIn(word, yaml.dump(job))
-        # Only the job's own token, whose permissions are the ones above: no owner token that could push anyway.
-        self.assertEqual(set(re.findall(r'secrets\.(\w+)', yaml.dump(job))), {'GITHUB_TOKEN'})
-        self.assertFalse([step for step in job['steps'] if rd_publish_step(step)])
-        publisher = WORKFLOW['jobs']['release-28']
-        self.assertEqual(publisher['permissions'], {'contents': 'read', 'packages': 'write', 'id-token': 'write', 'actions': 'read'})
-        self.assertEqual(len([step for step in publisher['steps'] if rd_publish_step(step)]), 1)
-
-    def test_the_dry_run_is_the_release_job_without_its_publish_step(self):
-        def normal(job, mode):
-            steps = []
-            for step in WORKFLOW['jobs'][job]['steps']:
-                if rd_publish_step(step):
-                    continue
-                text = yaml.dump(step).replace('REHEARSAL_MODE: ' + mode, 'REHEARSAL_MODE: <mode>')
-                steps.append(text.replace('release-28-dry-run-evidence', 'os-image-evidence'))
-            return steps
-        self.assertEqual(normal('release-28-dry-run', 'dry-run-28'), normal('release-28', 'publish-28'))
-        for key in ('runs-on', 'timeout-minutes'):
-            self.assertEqual(WORKFLOW['jobs']['release-28-dry-run'][key], WORKFLOW['jobs']['release-28'][key])
-
-    def test_the_release_job_has_release_27s_reviewed_shape(self):
-        def normal(job, mode, previous):
-            return [yaml.dump(step).replace('REHEARSAL_MODE: ' + mode, 'REHEARSAL_MODE: <mode>')
-                    .replace('release ' + previous, 'release <previous>').replace('package 27 release', 'package <n> release')
-                    .replace('package 42 release', 'package <n> release') for step in WORKFLOW['jobs'][job]['steps']]
-        self.assertEqual(normal('release-28', 'publish-28', '27'), normal('release-27', 'release-27', '13'))
-        for key in ('runs-on', 'timeout-minutes', 'permissions'):
-            self.assertEqual(WORKFLOW['jobs']['release-28'][key], WORKFLOW['jobs']['release-27'][key])
-
-    def test_titles_and_package_follow_the_inputs(self):
-        ledger = guard.PACKAGES['42']
-        for world, kind in ((inputs(**{'inputs.release_28': True}), 'publish-28'),
-                            (inputs(**{'inputs.dry_run_28': True}), 'dry-run-28'),
-                            # Review 1, N1: both inputs run no job; the slip is counted as a dry run, not as the publish.
-                            (inputs(**{'inputs.release_28': True, 'inputs.dry_run_28': True}), 'dry-run-28'),
-                            (inputs(**{'inputs.check_build': 'resolve'}), 'resolve'),
-                            (inputs(**{'inputs.checks_only': True}), 'checks')):
-            with self.subTest(kind=kind):
-                self.assertEqual(run_name(world), ledger['titles'][kind])
-        expression = re.fullmatch(r'\$\{\{(.*)\}\}', WORKFLOW['env']['REHEARSAL_PACKAGE'].strip()).group(1)
-        self.assertEqual(base.workflow_expression(expression, inputs()), '42')
-        for job, mode in (('release-28', 'publish-28'), ('release-28-dry-run', 'dry-run-28')):
-            modes = {step['env']['REHEARSAL_MODE'] for step in WORKFLOW['jobs'][job]['steps'] if 'REHEARSAL_MODE' in step.get('env', {})}
-            self.assertEqual(modes, {mode})
-
-    def test_resolve_and_checks_runs_read_their_caps_before_their_work(self):
-        # Review 1, S3: on this branch the check build's guard step comes right after the checkout, before the tools.
-        steps = WORKFLOW['jobs']['check-build']['steps']
-        self.assertTrue(steps[0]['uses'].startswith('actions/checkout@'))
-        self.assertEqual(steps[0]['with'], {'persist-credentials': 'false'})
-        reserve = steps[1]
-        self.assertEqual((reserve['run'], reserve['env']['REHEARSAL_MODE']), ('python3 os/ci/rehearsal_guard.py ci 120', 'resolve'))
-        self.assertEqual(reserve['env']['GH_TOKEN'], '${{ secrets.GITHUB_TOKEN }}')
-        self.assertTrue(condition(reserve['if'], mode='', **{'github.ref_name': BRANCH}))
-        for other in ('main', 'pkg/22d-tools-without-stick', 'pkg/27-first-update-release'):
-            self.assertFalse(condition(reserve['if'], mode='', **{'github.ref_name': other}))
-        # Resolve uses the tool mirror token for its fetch. The later store pull gets a token only for image builds.
-        # The tool install and the resolve or image-build step receive no token.
-        holders = [index for index, step in enumerate(steps) if step.get('env', {}).get('GH_TOKEN')]
-        guard_step, fetch_step, pull_step = holders
-        fetch, pull = steps[fetch_step], steps[pull_step]
-        self.assertEqual((guard_step, fetch['name'], fetch['run'], fetch['continue-on-error']),
-                         (1, 'Fetch the signed tool mirror (never fails the job)',
-                          'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch', 'true'))
-        self.assertIn('bash os/ci/install-tools.sh', steps[fetch_step + 1]['run'])
-        self.assertNotIn('env', steps[fetch_step + 1])
-        self.assertEqual((pull['run'], pull['env']), ('bash os/ci/pull-package-store.sh', {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}'}))
-        for mode in ('resolve', 'resolve-deskflow-stable'):
-            self.assertFalse(condition(pull['if'], mode='', **{'inputs.check_build': mode, 'github.ref_name': BRANCH}))
-        self.assertEqual(steps[pull_step + 1]['env'], {'CHECK_BUILD_MODE': '${{ inputs.check_build }}'})
-        # The checks-only run reads its cap on this branch before the suite.
-        steps = WORKFLOW['jobs']['regressions']['steps']
-        reserve, = [i for i, step in enumerate(steps) if 'rehearsal_guard.py ci' in step.get('run', '')]
-        suite, = [i for i, step in enumerate(steps) if 'unittest discover' in step.get('run', '')]
-        self.assertLess(reserve, suite)
-        self.assertEqual(steps[reserve]['env']['REHEARSAL_MODE'], 'checks')
-        self.assertTrue(condition(steps[reserve]['if'], mode='', **{'github.ref_name': BRANCH}))
-        self.assertFalse(condition(steps[reserve]['if'], mode='', **{'github.ref_name': 'main'}))
-        # Both jobs read the run history with the job token.
-        for job in ('check-build', 'regressions'):
-            self.assertEqual(WORKFLOW['jobs'][job]['permissions'].get('actions'), 'read')
-
-    def test_every_step_script_accepts_the_environment_its_job_gives_it(self):
-        """GateScan (test_release27): each environment and argument gate the job's scripts surely reach.
-
-        GateScan cannot follow registry_auth's command table or build_tools' release table, so each step's
-        environment also goes through those gates directly: the job-token read, the release build, the guard.
-        """
-        for job, flag in (('release-28', 'inputs.release_28'), ('release-28-dry-run', 'inputs.dry_run_28')):
-            world = inputs(**{flag: True})
-            self.assertTrue(base.workflow_expression(WORKFLOW['jobs'][job]['if'], world))
-            failures, evaluated, scripts = [], set(), set()
-            for step, environment in job_steps(job, world):
-                self.assertEqual(environment['REHEARSAL_PACKAGE'], '42')
-                runs = list(base.step_runs(step, environment, world))
-                if any(argv[1:2] == ['launch'] for script, argv, _ in runs if script == 'os/ci/build_tools.py'):
-                    # launch runs `build_tools.py privileged` through sudo -E: the same environment.
-                    runs.append(('os/ci/build_tools.py', ['os/ci/build_tools.py', 'privileged', '/tmp/build-tools.json'], []))
-                for script, argv, removed in runs:
-                    scripts.add((script, tuple(argv[1:2])))
-                    if script == 'os/ci/registry_auth.py' and argv[1] != 'cleanup':
-                        with patch.dict(os.environ, environment, clear=True):
-                            registry_auth.require_dispatch()
-                    if script == 'os/ci/build_tools.py' and argv[1] == 'privileged':
-                        release = build_tools.RELEASE_MODES[environment['REHEARSAL_MODE']]
-                        self.assertEqual((release, build_tools.RELEASE_BUILDS[release]['branch']), ('28', BRANCH))
-                    if script == 'os/ci/rehearsal_guard.py':
-                        ledger = guard.PACKAGES[environment['REHEARSAL_PACKAGE']]
-                        self.assertEqual(ledger['titles'][environment['REHEARSAL_MODE']], run_name(world))
-                    for path, line, text, passed in base.GateScan(
-                            {k: v for k, v in environment.items() if k not in removed}, argv).run(script):
-                        evaluated.add(path)
-                        if not passed:
-                            failures.append(f"{job}: {step['name']}: {path}:{line}: {text}")
-            with self.subTest(job=job):
-                self.assertEqual(failures, [])
-                self.assertIn('os/ci/rehearsal_guard.py', evaluated)
-                self.assertLessEqual({('os/ci/rehearsal_guard.py', ('ci',)), ('os/ci/registry_auth.py', ('create',)),
-                                      ('os/ci/build_tools.py', ('privileged',)), ('os/ci/registry_auth.py', ('cleanup',))}, scripts)
 
 
 @unittest.skipIf(os.name == 'nt' or shutil.which('bash') is None, 'runs check-build.sh with stand-ins for podman')
@@ -1824,7 +1663,7 @@ class ReleaseChecksTest(unittest.TestCase):
     localhost/aresos:ci, that nothing later in the job builds, pulls or tags that name, and that publish.sh
     copies and signs localhost/aresos:ci.
     """
-    CHECK_BUILD = 'bash os/ci/check-build.sh build'
+    CHECK_BUILD = 'env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bash os/ci/check-build.sh build'
 
     def run_check_build(self, job):
         """The real check-build.sh build under GITHUB_JOB=<job>, every privileged command a stand-in; its calls in order."""
@@ -1863,7 +1702,7 @@ class ReleaseChecksTest(unittest.TestCase):
         return (work / 'calls').read_text().splitlines()
 
     def test_the_release_jobs_check_the_image_they_publish_as_a_release(self):
-        for job in ('release-28', 'release-28-dry-run'):
+        for job in ('release-publish', 'release-dry-run'):
             with self.subTest(job=job):
                 steps = WORKFLOW['jobs'][job]['steps']
                 runs = [step.get('run', '') for step in steps]
@@ -1901,7 +1740,7 @@ class ReleaseChecksTest(unittest.TestCase):
         self.assertIn('--digestfile evidence/published-digest.txt \\\n    containers-storage:localhost/aresos:ci', publish)
         self.assertIn('digest=$(cat evidence/published-digest.txt)', publish)
         self.assertIn('cosign sign --yes "$reference"', publish)
-        publishing = WORKFLOW['jobs']['release-28']['steps']
+        publishing = WORKFLOW['jobs']['release-publish']['steps']
         self.assertLess([step.get('run', '').strip() for step in publishing].index(self.CHECK_BUILD),
                         [i for i, step in enumerate(publishing) if rd_publish_step(step)][0])
 
@@ -1947,15 +1786,8 @@ class Guard42Test(unittest.TestCase):
         self.assertIn("the owner's standing rule (board #388, 2026-11-19", ledger['publish_gate'])
         self.assertIn('nothing is pinned for the laptop until it passes', ledger['publish_gate'])
         self.assertIn('Step 5 (2026-11-19): publish-28 and publish_cap from 0 to 1', ledger['budget'])
-        self.assertEqual(ledger['job_bounds']['publish-28'], int(WORKFLOW['jobs']['release-28']['timeout-minutes']))
-        self.assertEqual(ledger['job_bounds']['dry-run-28'], int(WORKFLOW['jobs']['release-28-dry-run']['timeout-minutes']))
-        self.assertEqual(ledger['job_bounds']['checks'], int(WORKFLOW['jobs']['regressions']['timeout-minutes']))
-        # The check-build job's limit depends on its mode since 18c (131 for control, 120 otherwise); the ledger
-        # bounds the resolve mode, the only check build package 42 dispatches.
-        resolve = dict(base.UPDATE_INPUTS, **{'github.ref_name': 'pkg/42-release-28', 'inputs.rehearsal': '',
-                                              'inputs.check_build': 'resolve'})
-        self.assertEqual(str(ledger['job_bounds']['resolve']),
-                         base.workflow_text(str(WORKFLOW['jobs']['check-build']['timeout-minutes']), resolve))
+        self.assertEqual({name: ledger['job_bounds'][name] for name in ('publish-28', 'dry-run-28', 'checks', 'resolve')},
+                         {'publish-28': 180, 'dry-run-28': 180, 'checks': 90, 'resolve': 120})
         titles = ledger['titles']
         # The dry-run cap (7 since 2026-11-19, the cut's bytecode fix) is read from the ledger, then exceeded by one.
         dry_runs = ledger['dispatch_caps']['dry-run-28']
@@ -2034,7 +1866,7 @@ class Guard42Test(unittest.TestCase):
         with patch.dict(guard.PACKAGES['42']['dispatch_caps'], {'publish-28': 1}), \
                 self.assertRaisesRegex(AssertionError, 'STOP: the ledger allows no publish'):
             self.run_main('publish-ci', 'publish-28', today)
-        self.assertEqual(guard.PUBLISH_KINDS, ('release-13', 'release-27', 'publish-28', 'publish-29'))
+        self.assertIn('publish-28', guard.PUBLISH_KINDS)
 
     def test_the_opened_gate_passes_one_publish_and_only_the_publishing_kind(self):
         # Step 5 raised both caps to 1 (board #388): the release_28 dispatch passes its job's guard and publish.sh's.
@@ -2069,16 +1901,6 @@ class Guard42Test(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"STOP: run 50 is titled 'OS image check build \(build, never published\)'"):
             self.run_main('ci', 'resolve', [], title='OS image check build (build, never published)')
 
-    @unittest.skipIf(os.name == 'nt' or shutil.which('bash') is None, 'needs a Linux bash')
-    def test_publish_sh_accepts_only_the_release_branches_before_its_guard(self):
-        text = (ROOT / 'os/ci/publish.sh').read_text()
-        self.assertIn('    pkg/42-release-28) release=28 ;;\n', text)
-        self.assertLess(text.index('esac'), text.index('rehearsal_guard.py publish-ci'))
-        environment = dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY='Ares-Empire/AresOS',
-                           GITHUB_REF_NAME='pkg/42-release-28-other', GITHUB_REF='refs/heads/pkg/42-release-28-other', PATH=os.environ.get('PATH', ''))
-        result = subprocess.run(['bash', 'os/ci/publish.sh'], cwd=ROOT, env=environment, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Refusing to publish from pkg/42-release-28-other', result.stderr)
 
 
 class ReleaseBuildGateTest(unittest.TestCase):

@@ -21,10 +21,8 @@ WORKFLOW = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Load
 JOBS = WORKFLOW['jobs']
 BRANCH = 'pkg/334a-bench-hosted'
 BENCH_SCRIPT = 'reviews/334a-bench-hosted/bench/session-health.json'
-WORLD = dict(UPDATE_INPUTS, **{'github.ref_name': BRANCH, 'inputs.rehearsal': '', 'inputs.full_model': False,
-                             'inputs.check_build': 'bench', 'needs.image.result': 'skipped',
-                             'needs.checks-29-authorize.result': 'skipped', 'needs.release-29-authorize.result': 'skipped'})
-R29_BRANCH = 'pkg/331-release-29'
+WORLD = UPDATE_INPUTS | {'github.ref_name': BRANCH, 'inputs.rehearsal': '', 'inputs.check_build': 'bench'}
+CURRENT_BRANCH = json.loads((ROOT / 'os/ci/current-release.json').read_text())['branch']
 
 
 def enabled(step, world, *, status='success'):
@@ -43,12 +41,10 @@ def enabled(step, world, *, status='success'):
 
 class BenchDispatchTest(unittest.TestCase):
     def test_bench_refuses_every_competing_input(self):
-        inputs = {'check_build': 'bench', 'release_13': 'false', 'switch_from_run': ''}
+        inputs = {'check_build': 'bench', 'release': 'false'}
         validate_dispatch({'inputs': inputs}, 'bench')
-        for key, value in [('release_13', 'true'), ('release_27', True), ('release_28', True), ('dry_run_28', True),
-                           ('release_29', True), ('dry_run_29', True),
-                           ('checks_only', True), ('full_model', 'true'), ('rehearsal', 'probe'),
-                           ('probe_run', '123'), ('switch_from_run', 'false')]:
+        for key, value in [('release', 'true'), ('dry_run', True), ('checks_only', True), ('full_model', 'true'),
+                           ('rehearsal', 'probe'), ('probe_run', '123')]:
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'exclusive'):
                 validate_dispatch({'inputs': dict(inputs, **{key: value})}, 'bench')
 
@@ -71,28 +67,18 @@ class BenchDispatchTest(unittest.TestCase):
         def jobs(**overrides):
             return {name for name, job in JOBS.items() if enabled(job, dict(WORLD, **overrides))}
 
-        branches = {BRANCH: ['probe']}
-        for package in json.loads(LEDGER.read_bytes()).values():
-            modes = [mode for mode, title in package.get('titles', {}).items()
-                     if title == f'Two-disk rehearsal ({mode})']
-            branches[package['branch']] = modes or ['probe']
-        conflicts = {name: True for name in BOOLEAN_CONFLICTS}
-        conflicts.update(probe_run='123', switch_from_run='123')
+        branches = {BRANCH} | {package['branch'] for package in json.loads(LEDGER.read_bytes()).values()}
+        conflicts = {name: True for name in BOOLEAN_CONFLICTS} | {'probe_run': '123'}
         self.assertEqual(conflicts.keys() | {'rehearsal'}, set(BOOLEAN_CONFLICTS) | set(STRING_CONFLICTS))
-        for branch, rehearsals in branches.items():
+        for branch in branches:
             with self.subTest(branch=branch):
-                self.assertEqual(jobs(**{'github.ref_name': branch}), {'check-build'})
+                self.assertEqual(jobs(**{'github.ref_name': branch}), set() if branch == CURRENT_BRANCH else {'check-build'})
             for name, value in conflicts.items():
                 with self.subTest(branch=branch, conflict=name):
                     self.assertEqual(jobs(**{'github.ref_name': branch, f'inputs.{name}': value}), set())
-            for rehearsal in rehearsals:
-                with self.subTest(branch=branch, rehearsal=rehearsal):
-                    dispatch = {'github.ref_name': branch, 'inputs.rehearsal': rehearsal}
-                    job = 'release-29-rehearsal' if branch == R29_BRANCH else 'rehearsal'
-                    self.assertIn(job, jobs(**dispatch, **{'inputs.check_build': ''}))
-                    self.assertEqual(jobs(**dispatch), set())
-        # A prior successful image is another path into the switch job.
-        self.assertEqual(jobs(**{'needs.image.result': 'success'}), {'check-build'})
+            for mode in WORKFLOW['on']['workflow_dispatch']['inputs']['rehearsal']['options'][1:]:
+                with self.subTest(branch=branch, rehearsal=mode):
+                    self.assertEqual(jobs(**{'github.ref_name': branch, 'inputs.rehearsal': mode}), set())
         self.assertEqual(jobs(**{'github.event_name': 'push'}), set())
 
     def test_workflow_guard_runs_on_managed_refs_before_tools_or_budget(self):
@@ -103,7 +89,7 @@ class BenchDispatchTest(unittest.TestCase):
         self.assertEqual(steps.index(guard), 2)
         self.assertFalse(guard.get('continue-on-error'))
         self.assertFalse(enabled(guard, dict(WORLD, **{'inputs.check_build': 'resolve'})))
-        managed = ['pkg/42-release-28', R29_BRANCH]
+        managed = ['pkg/42-release-28', CURRENT_BRANCH]
         with tempfile.TemporaryDirectory(dir=ROOT) as folder:
             checkout = pathlib.Path(folder)
             script = checkout / 'os/ci/bench/script.py'
@@ -114,7 +100,9 @@ class BenchDispatchTest(unittest.TestCase):
                 with self.subTest(ref=ref):
                     world = dict(WORLD, **{'github.ref_name': ref})
                     self.assertTrue(enabled(guard, world))
-                    self.assertFalse(enabled(reserve, world))
+                    self.assertEqual(enabled(reserve, world), ref == CURRENT_BRANCH)
+                    if ref == CURRENT_BRANCH:
+                        self.assertFalse(enabled(JOBS['check-build'], world))
                     result = subprocess.run(re.split(r'\s+', guard['run'].splitlines()[0]), cwd=checkout,
                                             capture_output=True, text=True, env={
                                                 'GITHUB_ACTIONS': 'true', 'RUNNER_ENVIRONMENT': 'github-hosted',
@@ -129,7 +117,7 @@ class BenchDispatchTest(unittest.TestCase):
         ledger = json.dumps({'331': {'branch': ref}}).encode()
         with patch.object(client.subprocess, 'run') as run, patch.object(client, 'urlopen') as read:
             with self.assertRaisesRegex(LedgerRef, 'ledger-managed'):
-                client.submit(R29_BRANCH, BENCH_SCRIPT)
+                client.submit(CURRENT_BRANCH, BENCH_SCRIPT)
             read.assert_not_called()
             read.return_value.__enter__.return_value.read.return_value = ledger
             with self.assertRaisesRegex(LedgerRef, 'ledger-managed'):

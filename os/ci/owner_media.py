@@ -30,6 +30,10 @@ def digest(path):
 
 
 def require_runner():
+    import current_release
+    if current_release.matches_context():
+        current_release.require_dispatch(current_release.WALK_MODES)
+        return
     if (os.environ.get('REHEARSAL_PACKAGE') == '331'
             or os.environ.get('REHEARSAL_MODE') in ('release-29-baseline', 'release-29')):
         from registry_auth import require_baseline_dispatch

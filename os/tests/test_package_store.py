@@ -696,7 +696,7 @@ class ScriptTest(unittest.TestCase):
         self.runner_temp.mkdir()
         tools.mkdir()
         for name in ('os/ci/package-store.sh', 'os/ci/pull-package-store.sh', 'os/ci/package_store.py', 'os/ci/store-registry.sh',
-                     'os/locked_rpms.py', 'os/labwc/stage.py',
+                     'os/ci/current_release.py', 'os/ci/current-release.json', 'os/locked_rpms.py', 'os/labwc/stage.py',
                      'os/packages.lock.json', 'os/manifest/base.json'):
             (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.checkout / name)
@@ -942,6 +942,8 @@ class ScriptTest(unittest.TestCase):
             with self.subTest(change):
                 self.refused('push', 'only the package-store job', **change)
                 self.assertEqual(self.commands, [])
+        self.refused('push', 'current release branch', GITHUB_REF='refs/heads/pkg/375-release-30')
+        self.assertEqual(self.commands, [])
 
     def test_the_sign_out_step_removes_what_a_killed_step_left(self):
         self.auth.parent.mkdir()
@@ -961,19 +963,18 @@ class WorkflowTest(unittest.TestCase):
     CHOICE = {'inputs.check_build': 'package-store'}
     BRANCHES = ('main', 'pkg/368b-package-store', 'pkg/some-java-renewal')
     RELEASE_BRANCHES = ('pkg/13-keyboard-layout', 'pkg/16-staged-release', 'pkg/27-first-update-release', 'pkg/42-release-28',
-                        'pkg/331-release-29')
+                        'pkg/331-release-29', 'pkg/375-release-30')
     PERMISSIONS = {
-        'checks-29-authorize': READ, 'regressions': READ, 'model': {'contents': 'read'}, 'check-build': READ,
+        'checks-authorize': READ, 'regressions': READ, 'model': {'contents': 'read'}, 'check-build': READ,
         'toolchain-cache': {'contents': 'read', 'actions': 'read'},
         'package-store': {'contents': 'read', 'packages': 'write'},
         'mod-store': {'contents': 'read', 'packages': 'write'},
-        'image': PUBLISH, 'release-27': PUBLISH, 'release-28': PUBLISH, 'release-29': PUBLISH,
-        'release-28-dry-run': READ, 'release-29-authorize': READ, 'release-29-dry-run': READ, 'release-29-rehearsal': READ,
-        'switch': READ, 'rehearsal': READ,
+        'release-publish': PUBLISH, 'release-authorize': READ, 'release-dry-run': READ, 'release-rehearsal': READ,
+        'rehearsal': READ,
     }
 
     def started(self, mode='', **world):
-        world = {'needs.checks-29-authorize.result': 'skipped', 'needs.release-29-authorize.result': 'skipped'} | world
+        world = {'needs.checks-authorize.result': 'skipped', 'needs.release-authorize.result': 'skipped'} | world
         return {name for name, job in WORKFLOW['jobs'].items() if condition(job['if'], mode=mode, **world)}
 
     def test_every_job_keeps_its_permissions_and_the_store_job_is_the_only_new_writer(self):
@@ -1056,7 +1057,7 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(condition(pull['if'], **{'inputs.check_build': mode}),
                                  mode in {'build', 'bench', 'control', 'deskflow'})
         for name, other in WORKFLOW['jobs'].items():
-            if name != 'check-build':
+            if name not in ('check-build', 'release-publish', 'release-dry-run'):
                 self.assertNotIn('pull-package-store.sh', json.dumps(other))
 
 

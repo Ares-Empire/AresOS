@@ -1,4 +1,4 @@
-"""Package 331 dispatch boundaries and ledger accounting with fake Actions history."""
+"""Current release gates and historical package 331 accounting and verification."""
 
 import contextlib
 import hashlib
@@ -10,7 +10,6 @@ import os
 import pathlib
 import re
 import runpy
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,418 +18,36 @@ from unittest.mock import patch
 
 import yaml
 
-from test_owner_staged_release import condition
 from test_release27 import workflow_expression, workflow_text
 from test_release28 import WORKFLOW, inputs, run_name
 import build_tools
 import rehearsal_guard as guard
 import registry_auth
-import release29_gates as gates
+import release_gates as gates
+import current_release
 from release_diff import IMAGE_SOURCES_29
 
 
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 BRANCH = 'pkg/331-release-29'
 REF = 'refs/heads/' + BRANCH
 PATH = '.github/workflows/os-image.yml'
 SHA = 'a' * 40
 LEDGER = guard.PACKAGES['331']
-CHECKS_AUTH = 'checks-29-authorize'
-PUBLISH_AUTH = 'release-29-authorize'
-SELECTORS = {
-    'publish-29': (PUBLISH_AUTH, '', {'inputs.release_29': True}),
-    'dry-run-29': ('release-29-dry-run', '', {'inputs.dry_run_29': True}),
-    'release-29-baseline': ('release-29-rehearsal', 'release-29-baseline', {}),
-    'release-29': ('release-29-rehearsal', 'release-29', {}),
-}
-
-
-def selected(mode='', **changes):
-    world = {'github.ref_name': BRANCH, f'needs.{CHECKS_AUTH}.result': 'skipped',
-             f'needs.{PUBLISH_AUTH}.result': 'skipped'} | changes
-    return {name for name, job in WORKFLOW['jobs'].items() if condition(job['if'], mode=mode, **world)}
-
-
-class WorkflowTest(unittest.TestCase):
-    def test_r29_modes_and_titles_only_select_their_exact_branch_jobs(self):
-        dispatch = WORKFLOW['on']['workflow_dispatch']['inputs']
-        for flag in ('release_29', 'dry_run_29'):
-            self.assertEqual((dispatch[flag]['type'], dispatch[flag]['default']), ('boolean', 'false'))
-        self.assertTrue(set(guard.R29_WALKS) <= set(dispatch['rehearsal']['options']))
-        for kind, (job, mode, flags) in SELECTORS.items():
-            with self.subTest(kind=kind):
-                self.assertEqual(selected(mode, **flags), {job})
-                for branch in ('main', 'pkg/42-release-28', 'pkg/331-release-29-other'):
-                    self.assertEqual(selected(mode, **(flags | {'github.ref_name': branch})), set())
-                for context in ({'github.ref': 'refs/tags/' + BRANCH}, {'github.event_name': 'push'},
-                                {'github.repository': 'example/AresOS'}):
-                    self.assertEqual(selected(mode, **(flags | context)), set())
-                world = inputs() | {'github.ref_name': BRANCH, 'inputs.rehearsal': mode} | flags
-                self.assertEqual(run_name(world), LEDGER['titles'][kind])
-        package = WORKFLOW['env']['REHEARSAL_PACKAGE'].removeprefix('${{').removesuffix('}}')
-        world = inputs() | {'github.ref_name': BRANCH, 'github.ref': REF}
-        self.assertEqual(workflow_expression(package, world), '331')
-        self.assertNotEqual(workflow_expression(package, world | {'github.ref': 'refs/tags/' + BRANCH}), '331')
-
-    def test_r29_collisions_select_no_jobs_and_publish_attempts_keep_their_title(self):
-        collisions = {'inputs.release_29': True, 'inputs.dry_run_29': True, 'inputs.release_13': True,
-                      'inputs.release_27': True, 'inputs.release_28': True, 'inputs.dry_run_28': True,
-                      'inputs.checks_only': True, 'inputs.check_build': 'resolve', 'inputs.switch_from_run': '42',
-                      'inputs.probe_run': '42', 'inputs.full_model': True}
-        for kind, (_, mode, flags) in SELECTORS.items():
-            for key, value in collisions.items():
-                if key not in flags:
-                    with self.subTest(kind=kind, collision=key):
-                        self.assertEqual(selected(mode, **(flags | {key: value})), set())
-            if not mode:
-                for other in ('probe', 'release-28', *guard.R29_WALKS):
-                    self.assertEqual(selected(other, **flags), set())
-        checks = {'inputs.checks_only': True, 'inputs.full_model': True}
-        resolve = {'inputs.check_build': 'resolve'}
-        self.assertEqual(selected(**resolve), {'check-build'})
-        self.assertEqual(selected(**(checks | resolve)), set())
-        self.assertEqual(selected(**{'inputs.check_build': 'build'}), set())
-        self.assertEqual(selected('probe'), set())
-        self.assertEqual(selected(**{'inputs.switch_from_run': '1'}), set())
-        self.assertEqual(run_name(inputs() | collisions | {'inputs.rehearsal': 'release-29'}), LEDGER['titles']['publish-29'])
-        world = inputs() | {'github.ref_name': BRANCH}
-        self.assertEqual(run_name(world | checks), LEDGER['titles']['checks'])
-        self.assertEqual(run_name(world | resolve), LEDGER['titles']['resolve'])
-        for flags in ({}, checks | resolve, {'inputs.rehearsal': 'probe'},
-                      {'inputs.dry_run_29': True, 'inputs.full_model': True}, {'inputs.check_build': 'build'}):
-            with self.subTest(rejected=flags):
-                self.assertEqual(selected(**flags), set())
-                self.assertEqual(run_name(world | flags), 'OS image')
-                self.assertEqual(run_name(world | flags | {'inputs.release_29': True}), LEDGER['titles']['publish-29'])
-        for mode in ('release_29', 'dry_run_29'):
-            for legacy in ('release_28', 'dry_run_28'):
-                world = {'github.ref_name': 'pkg/42-release-28', 'inputs.' + mode: True, 'inputs.' + legacy: True}
-                self.assertEqual(selected(**world), set())
-
-    def test_r29_publish_job_needs_its_authorization_and_alone_holds_write_permissions(self):
-        job = WORKFLOW['jobs']['release-29']
-        self.assertEqual(job['needs'], PUBLISH_AUTH)
-        self.assertEqual(job['permissions'], {'contents': 'read', 'packages': 'write', 'id-token': 'write', 'actions': 'read'})
-        self.assertEqual(set(re.findall(r'secrets\.(\w+)', json.dumps(job))), {'GITHUB_TOKEN'})
-        writers = {name for name, other in WORKFLOW['jobs'].items()
-                   if 'write' in (other.get('permissions') or {}).values()}
-        # The historical release jobs keep their own write permissions; no other R29 job has any. The two store jobs
-        # job is the one other writer. It never runs on this branch (test_package_store).
-        self.assertEqual(writers, {'image', 'release-27', 'release-28', 'release-29', 'package-store', 'mod-store'})
-        for status in ('success', 'failure', 'cancelled', 'skipped'):
-            with self.subTest(status=status):
-                flags = {'inputs.release_29': True, f'needs.{PUBLISH_AUTH}.result': status}
-                expected = {PUBLISH_AUTH, 'release-29'} if status == 'success' else {PUBLISH_AUTH}
-                self.assertEqual(selected(**flags), expected)
-
-    def test_r29_guards_use_read_only_permissions_and_scoped_tokens(self):
-        for kind, (job_name, _, _) in SELECTORS.items():
-            with self.subTest(kind=kind):
-                job = WORKFLOW['jobs'][job_name]
-                permissions = {'contents': 'read', 'actions': 'read', 'packages': 'read'}
-                self.assertEqual(job['permissions'], permissions)
-                checkout, authorize, *remaining = job['steps']
-                self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
-                walk = kind in guard.R29_WALKS
-                # The dry run's image diff reads main's merge base and R28's source commit: full history.
-                history = {'fetch-depth': '0'} if kind != 'publish-29' else {}
-                self.assertEqual(checkout['with'], {'persist-credentials': 'false'} | history)
-                self.assertEqual(authorize['env'], {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}',
-                                 'REHEARSAL_MODE': '${{ inputs.rehearsal }}' if walk else kind})
-                self.assertEqual(authorize['run'], f"python3 os/ci/rehearsal_guard.py ci {LEDGER['reservations'][kind]}")
-                if kind == 'publish-29':
-                    self.assertEqual(remaining, [])
-                elif kind == 'dry-run-29':
-                    self.assertFalse([step for step in remaining if 'rehearsal_guard.py ci' in step.get('run', '')])
-        job = WORKFLOW['jobs']['check-build']
-        guard_step = job['steps'][1]
-        self.assertTrue(condition(guard_step['if'], **{'github.ref_name': BRANCH}))
-        self.assertEqual(guard_step['env']['REHEARSAL_MODE'], 'resolve')
-        self.assertEqual(job['permissions'], {'contents': 'read', 'actions': 'read', 'packages': 'read'})
-
-    def test_both_checks_jobs_need_the_combined_authorization_only_on_package_331(self):
-        jobs = WORKFLOW['jobs']
-        workers = {'regressions', 'model'}
-        self.assertEqual(jobs[CHECKS_AUTH]['permissions'], {'contents': 'read', 'actions': 'read', 'packages': 'read'})
-        checkout, reserve, receipt = jobs[CHECKS_AUTH]['steps']
-        self.assertEqual(checkout['with'], {'persist-credentials': 'false'})
-        self.assertEqual(reserve['env'], {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}', 'REHEARSAL_MODE': 'checks'})
-        minutes = sum(int(jobs[name]['timeout-minutes']) for name in workers | {CHECKS_AUTH})
-        self.assertEqual(minutes, 130)
-        self.assertEqual(reserve['run'], f'python3 os/ci/rehearsal_guard.py ci {minutes}')
-        self.assertEqual(receipt['with']['path'], 'evidence/331-dispatch-authorization.json')
-        for name in workers:
-            self.assertEqual(jobs[name]['needs'], CHECKS_AUTH)
-            for step in jobs[name]['steps']:
-                if 'rehearsal_guard.py ci' in step.get('run', ''):
-                    self.assertFalse(condition(step['if'], **{'github.ref_name': BRANCH}))
-        for status in ('success', 'failure', 'cancelled', 'skipped'):
-            with self.subTest(status=status):
-                flags = {'inputs.checks_only': True, 'inputs.full_model': True, f'needs.{CHECKS_AUTH}.result': status}
-                expected = workers | {CHECKS_AUTH} if status == 'success' else {CHECKS_AUTH}
-                self.assertEqual(selected(**flags), expected)
-        self.assertEqual(selected(**{'github.ref_name': 'pkg/42-release-28', 'inputs.checks_only': True}), workers)
-        r28_guard = jobs['regressions']['steps'][1]
-        self.assertTrue(condition(r28_guard['if'], **{'github.ref_name': 'pkg/42-release-28'}))
-        reservation = r28_guard['run'].split('${{', 1)[1].removesuffix('}}')
-        self.assertEqual(workflow_expression(reservation, inputs()), 90)
-
-    def test_r29_vm_steps_and_artifacts_keep_baseline_and_qualification_distinct(self):
-        job = WORKFLOW['jobs']['release-29-rehearsal']
-        self.assertEqual(job['timeout-minutes'], '345')
-        steps = job['steps']
-        authorize, = [i for i, step in enumerate(steps) if 'rehearsal_guard.py ci' in step.get('run', '')]
-        publish_id, = [i for i, step in enumerate(steps) if step.get('id') == 'r29-publish']
-        download, = [i for i, step in enumerate(steps) if step.get('uses', '').startswith('actions/download-artifact@')]
-        verify, = [i for i, step in enumerate(steps) if 'verify_release.py' in step.get('run', '')]
-        native, = [i for i, step in enumerate(steps) if 'owner_capabilities.py' in step.get('run', '')]
-        registry, = [i for i, step in enumerate(steps) if 'registry_auth.py baseline' in step.get('run', '')]
-        iso, = [i for i, step in enumerate(steps) if 'installer_inspect.py' in step.get('run', '')]
-        vm, = [i for i, step in enumerate(steps) if 'owner_vm.py release-29' in step.get('run', '')]
-        order = [authorize, publish_id, download, verify, native, registry, iso, vm]
-        self.assertEqual(order, sorted(order))
-        run_id = '${{ steps.r29-publish.outputs.run-id }}'
-        self.assertIn('jq -er .run os/manifest/releases/29.json', steps[publish_id]['run'])
-        self.assertEqual(steps[download]['with'], {'name': 'os-image-evidence', 'path': '.work/r29-publish',
-                         'run-id': run_id, 'github-token': '${{ secrets.GITHUB_TOKEN }}'})
-        self.assertEqual(steps[verify]['env'], {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}',
-                         'REHEARSAL_MODE': 'release-29', 'RELEASE_RUN': run_id})
-        self.assertEqual(steps[verify]['run'], 'python3 os/ci/verify_release.py "$RELEASE_RUN"')
-        self.assertNotIn('timeout-minutes', steps[vm])
-        self.assertNotIn('GHCR_READ_TOKEN', json.dumps(job))
-        self.assertNotIn('publish.sh', json.dumps(job))
-        for mode in guard.R29_WALKS:
-            with self.subTest(mode=mode):
-                name = workflow_expression(job['name'].removeprefix('${{').removesuffix('}}'),
-                                           inputs() | {'inputs.rehearsal': mode})
-                self.assertEqual(LEDGER['job_bounds'][name], 345)
-                eligible = [s for s in steps if not s.get('if') or condition(s['if'], mode=mode,
-                            **{'steps.evidence.outputs.safe': 'true'})]
-                for step in (publish_id, download, verify):
-                    self.assertEqual(steps[step] in eligible, mode == 'release-29')
-                receipts = [s['with']['name'] for s in eligible if 'receipt' in s.get('with', {}).get('name', '')]
-                self.assertEqual(receipts, ['release-29-baseline-receipt' if mode.endswith('baseline')
-                                            else 'release-29-qualifying-receipt'])
-
-
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-RELEASE_JOBS = {'release-29-dry-run': 'dry-run-29', 'release-29': 'publish-29'}
-PLACEHOLDER = 'Require completed R29 workflow wiring'
-# Brief 331, item 6: the gates both jobs run, in this order. The dry run authorizes inside its own job; the
-# publishing job's authorization is its read-only dependency, and only it publishes.
-GATES = {
-    'checkout': lambda step: step.get('uses', '').startswith('actions/checkout@'),
-    'authorize': lambda step: step.get('run') == 'python3 os/ci/rehearsal_guard.py ci 180',
-    'space': lambda step: step.get('uses', '').startswith('ublue-os/remove-unwanted-software@'),
-    'fetch': lambda step: step.get('run') == 'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch',
-    'tools': lambda step: 'bash os/ci/install-tools.sh' in step.get('run', ''),
-    'cosign': lambda step: step.get('uses', '').startswith('sigstore/cosign-installer@'),
-    'base': lambda step: 'cosign verify --key os/keys/bazzite.pub' in step.get('run', ''),
-    'resolve': lambda step: step.get('run') == 'python3 os/ci/build_tools.py resolve evidence/build-tools.json',
-    'build': lambda step: step.get('run', '').strip() == 'bash os/ci/check-build.sh build',
-    'guardian': lambda step: step.get('run') == 'python3 -B os/ci/release29_gates.py guardian evidence',
-    'isolation': lambda step: 'localhost/aresos:ci' in step.get('run', '') and 'Unlocked image account' in step.get('run', ''),
-    'credentials': lambda step: step.get('run') == 'sudo -E python3 os/ci/registry_auth.py create',
-    'diff': lambda step: step.get('run') == 'python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"',
-    'cleanup': lambda step: step.get('run') == 'sudo -E python3 os/ci/registry_auth.py cleanup',
-    'prospective': lambda step: step.get('run') == 'python3 -B os/ci/release29_gates.py prospective evidence',
-    'publish': lambda step: step.get('name') == guard.PUBLISH_STEP or 'publish.sh' in step.get('run', ''),
-    'bound': lambda step: step.get('id') == 'evidence',
-    'upload': lambda step: step.get('uses', '').startswith('actions/upload-artifact@'),
-}
-
-
-def publish_step(step):
-    return GATES['publish'](step)
-
-
-class ReleaseJobsTest(unittest.TestCase):
-    """Both R29 release jobs: the same build and gates; only release-29 can publish, once."""
-
-    def test_no_wiring_placeholder_remains_in_either_job_or_the_publish_script(self):
-        for job in RELEASE_JOBS:
-            with self.subTest(job=job):
-                text = yaml.dump(WORKFLOW['jobs'][job])
-                self.assertNotIn(PLACEHOLDER, text)
-                self.assertNotIn('wiring is incomplete', text)
-                self.assertFalse([step for step in WORKFLOW['jobs'][job]['steps']
-                                  if re.fullmatch(r"(?s)\s*(echo '[^']*'\s*)?exit 1\s*", step.get('run', ''))])
-        publish = (ROOT / 'os/ci/publish.sh').read_text()
-        self.assertNotIn('prospective shipment checks before publishing', publish)
-
-    def test_both_jobs_run_the_gates_in_order_and_a_failed_gate_stops_the_rest(self):
-        for job, mode in RELEASE_JOBS.items():
-            with self.subTest(job=job):
-                steps = WORKFLOW['jobs'][job]['steps']
-                found = {gate: [i for i, step in enumerate(steps) if match(step)] for gate, match in GATES.items()}
-                absent = 'publish' if mode == 'dry-run-29' else 'authorize'
-                self.assertEqual(found.pop(absent), [])
-                self.assertTrue(all(len(indexes) == 1 for indexes in found.values()), found)
-                order = [indexes[0] for indexes in found.values()]
-                self.assertEqual(order, sorted(order))
-                self.assertEqual(len(steps), len(order))
-                for gate, (index,) in found.items():
-                    step = steps[index]
-                    if gate == 'fetch':
-                        self.assertEqual(step['continue-on-error'], 'true')
-                    else:
-                        self.assertNotIn('continue-on-error', step)
-                    if gate == 'cleanup':
-                        self.assertEqual(step['if'], 'always()')
-                    elif gate not in ('bound', 'upload'):
-                        # Every gate runs only while every earlier one has passed.
-                        self.assertNotIn('if', step)
-                    if gate in ('resolve', 'guardian', 'credentials', 'diff', 'cleanup', 'prospective', 'publish', 'authorize'):
-                        self.assertEqual(step['env']['REHEARSAL_MODE'], mode)
-                    if 'GH_TOKEN' in step.get('env', {}):
-                        self.assertIn(gate, ('authorize', 'fetch', 'credentials', 'publish'))
-
-    def test_the_dry_run_is_the_release_job_without_its_publish_step(self):
-        def normal(job, mode):
-            steps = []
-            for step in WORKFLOW['jobs'][job]['steps']:
-                if publish_step(step) or GATES['authorize'](step):
-                    continue
-                step = json.loads(json.dumps(step))
-                if GATES['upload'](step):
-                    step['with'].pop('name')
-                    step['with'].pop('retention-days')
-                steps.append(yaml.dump(step).replace('REHEARSAL_MODE: ' + mode, 'REHEARSAL_MODE: <mode>'))
-            return steps
-        self.assertEqual(normal('release-29-dry-run', 'dry-run-29'), normal('release-29', 'publish-29'))
-        for key in ('runs-on', 'timeout-minutes'):
-            self.assertEqual(WORKFLOW['jobs']['release-29-dry-run'][key], WORKFLOW['jobs']['release-29'][key])
-        uploads = {job: [step['with'] for step in WORKFLOW['jobs'][job]['steps'] if GATES['upload'](step)]
-                   for job in RELEASE_JOBS}
-        self.assertEqual(uploads['release-29-dry-run'][0]['name'], 'release-29-dry-run-evidence')
-        # The qualifying rehearsal downloads this exact artifact from the publish run, after the record steps.
-        self.assertEqual(uploads['release-29'][0]['name'], 'os-image-evidence')
-        self.assertGreaterEqual(int(uploads['release-29'][0]['retention-days']), 30)
-
-    def test_the_dry_run_cannot_publish_or_write(self):
-        from test_ci_api_permissions import reachable
-        job = WORKFLOW['jobs']['release-29-dry-run']
-        self.assertEqual(job['permissions'], {'contents': 'read', 'packages': 'read', 'actions': 'read'})
-        runs = '\n'.join(step.get('run', '') for step in job['steps'])
-        sources = {p.name: p.read_text() for p in (ROOT / 'os/ci').rglob('*') if p.suffix in ('.py', '.sh')}
-        self.assertNotIn('publish.sh', reachable(runs, sources))
-        self.assertIn('release29_gates.py', reachable(runs, sources))
-        for word in ('publish.sh', 'cosign sign', 'skopeo copy', 'podman push', 'docker push', 'id-token',
-                     'release29_gates.py record', 'packages: write'):
-            self.assertNotIn(word, yaml.dump(job))
-        self.assertEqual(set(re.findall(r'secrets\.(\w+)', yaml.dump(job))), {'GITHUB_TOKEN'})
-        self.assertFalse([step for step in job['steps'] if publish_step(step)])
-
-    def test_only_release_29_publishes_and_both_caps_and_the_gates_come_first(self):
-        publishers = {name for name, job in WORKFLOW['jobs'].items() if any(publish_step(s) for s in job['steps'])}
-        self.assertEqual(publishers, {'image', 'release-27', 'release-28', 'release-29'})
-        step, = [step for step in WORKFLOW['jobs']['release-29']['steps'] if publish_step(step)]
-        self.assertEqual((step['name'], step['run']), (guard.PUBLISH_STEP, 'bash os/ci/publish.sh'))
-        self.assertEqual(step['env'], {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}', 'REHEARSAL_MODE': 'publish-29'})
-        # Its authorization reads both caps before the job; publish.sh reads them again before the upload.
-        authorize = WORKFLOW['jobs'][PUBLISH_AUTH]['steps'][1]
-        self.assertEqual(authorize['env']['REHEARSAL_MODE'], 'publish-29')
-        publish = (ROOT / 'os/ci/publish.sh').read_text()
-        block = publish.split('    pkg/331-release-29)\n', 1)[1].split(';;', 1)[0]
-        for line in ('test "${GITHUB_JOB-}" = release-29', 'test "${REHEARSAL_MODE-}" = publish-29',
-                     'test "$GITHUB_REF" = refs/heads/pkg/331-release-29', 'release=29'):
-            self.assertIn(line, block)
-        order = [publish.index(text) for text in (
-            'esac', 'python3 os/ci/rehearsal_guard.py publish-ci 0', 'jq -r .status evidence/image-diff/result.json',
-            'python3 -B os/ci/release29_gates.py prospective evidence', 'podman login', 'skopeo copy',
-            'cosign sign --yes', 'python3 -B os/ci/release29_gates.py record evidence')]
-        self.assertEqual(order, sorted(order))
-        self.assertEqual(publish.count('release29_gates.py'), 2)
-
-    def test_job_bounds_fit_the_reservations(self):
-        jobs, bounds, reservations = WORKFLOW['jobs'], LEDGER['job_bounds'], LEDGER['reservations']
-        dry, publish, authorize = (int(jobs[name]['timeout-minutes']) for name in ('release-29-dry-run', 'release-29', PUBLISH_AUTH))
-        self.assertEqual(dry, reservations['dry-run-29'])
-        self.assertEqual(publish + authorize, reservations['publish-29'])
-        self.assertEqual((bounds['release-29-dry-run'], bounds['release-29'], bounds[PUBLISH_AUTH]), (dry, publish, authorize))
-        for job in RELEASE_JOBS:
-            for step in jobs[job]['steps']:
-                self.assertLessEqual(int(step.get('timeout-minutes', 0)), int(jobs[job]['timeout-minutes']))
-
-    def test_the_selectors_never_run_both_release_jobs_and_reject_tags(self):
-        for release, dry, status, ref in itertools.product((True, False), (True, False),
-                                                             ('success', 'failure', 'cancelled', 'skipped'),
-                                                             (REF, 'refs/tags/' + BRANCH)):
-            flags = {'inputs.release_29': release, 'inputs.dry_run_29': dry, 'github.ref': ref,
-                     f'needs.{PUBLISH_AUTH}.result': status}
-            with self.subTest(flags=flags):
-                jobs = selected(**flags) & {*RELEASE_JOBS, PUBLISH_AUTH}
-                self.assertFalse({'release-29', 'release-29-dry-run'} <= jobs)
-                if ref != REF:
-                    self.assertEqual(jobs, set())
-                self.assertEqual('release-29' in jobs, release and not dry and status == 'success' and ref == REF)
-                self.assertEqual('release-29-dry-run' in jobs, dry and not release and ref == REF)
-        publisher, authorization = WORKFLOW['jobs']['release-29']['if'], WORKFLOW['jobs'][PUBLISH_AUTH]['if']
-        self.assertEqual(publisher, authorization + f" && needs.{PUBLISH_AUTH}.result == 'success'")
-
-    def test_every_step_script_accepts_the_environment_its_job_gives_it(self):
-        for job, mode in RELEASE_JOBS.items():
-            flag = 'inputs.release_29' if mode == 'publish-29' else 'inputs.dry_run_29'
-            world = inputs() | {'github.ref_name': BRANCH, 'github.ref': REF, flag: True}
-            github = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY=guard.REPOSITORY,
-                          GITHUB_REPOSITORY_ID='1',
-                          GITHUB_REF_NAME=BRANCH, GITHUB_REF=REF, GITHUB_SHA=SHA, GITHUB_RUN_ID='29',
-                          GITHUB_RUN_ATTEMPT='1', GITHUB_SERVER_URL='https://github.com', GITHUB_JOB=job)
-            merged = WORKFLOW['env'] | WORKFLOW['jobs'][job].get('env', {})
-            environment = github | {key: workflow_text(value, world) for key, value in merged.items()}
-            seen = set()
-            for step in WORKFLOW['jobs'][job]['steps']:
-                if 'run' not in step:
-                    continue
-                env = environment | {key: workflow_text(value, world) for key, value in step.get('env', {}).items()}
-                for script in re.findall(r'\bos/ci/[\w/-]+\.(?:py|sh)\b', step['run']):
-                    seen.add(script)
-                    with self.subTest(job=job, step=step['name'], script=script), patch.dict(os.environ, env, clear=True):
-                        self.assertEqual(env['REHEARSAL_PACKAGE'], '331')
-                        if script == 'os/ci/rehearsal_guard.py':
-                            self.assertEqual(LEDGER['titles'][env['REHEARSAL_MODE']], run_name(world))
-                        elif script == 'os/ci/registry_auth.py':
-                            registry_auth.require_r29_dispatch(registry_auth.R29_BUILD_MODES)
-                        elif script == 'os/ci/build_tools.py':
-                            release = build_tools.RELEASE_MODES[env['REHEARSAL_MODE']]
-                            self.assertEqual((release, build_tools.RELEASE_BUILDS[release]['branch']), ('29', BRANCH))
-                        elif script == 'os/ci/release29_gates.py':
-                            self.assertEqual(gates.require_job(), (mode, SHA))
-                        elif script == 'os/ci/publish.sh':
-                            self.assertEqual((env['GITHUB_JOB'], env['REHEARSAL_MODE']), ('release-29', 'publish-29'))
-                        elif script == 'os/ci/toolchain_mirror.py':
-                            self.assertEqual((env['GH_TOKEN'], env['GITHUB_REPOSITORY']), ('secret', guard.REPOSITORY))
-                            self.assertTrue(env['GITHUB_REPOSITORY_ID'].isdigit())
-                            self.assertNotIn('REHEARSAL_MODE', env)
-            expected = {'os/ci/install-tools.sh', 'os/ci/toolchain_mirror.py', 'os/ci/build_tools.py', 'os/ci/check-build.sh',
-                        'os/ci/release29_gates.py', 'os/ci/registry_auth.py'}
-            expected.add('os/ci/rehearsal_guard.py' if mode == 'dry-run-29' else 'os/ci/publish.sh')
-            self.assertEqual(seen, expected)
-            # The gates refuse the other job's mode.
-            other = 'dry-run-29' if mode == 'publish-29' else 'publish-29'
-            with patch.dict(os.environ, environment | {'REHEARSAL_MODE': other}, clear=True), \
-                    self.assertRaisesRegex(AssertionError, 'release job of their mode'):
-                gates.require_job()
-
-    @unittest.skipIf(shutil.which('bash') is None, 'runs check-build.sh with stand-ins for podman')
-    def test_both_jobs_check_and_tag_the_image_they_would_publish_as_a_release(self):
-        import test_release28
-        fixture = test_release28.ReleaseChecksTest('test_only_the_check_build_job_checks_a_throwaway')
-        self.addCleanup(fixture.doCleanups)
-        for job in RELEASE_JOBS:
-            with self.subTest(job=job):
-                calls = fixture.run_check_build(job)
-                build, = [call for call in calls if call.startswith('sudo podman build') and 'os/Containerfile' in call]
-                self.assertIn('--build-arg ARESOS_BUILD_KIND=release', build)
-                self.assertIn('check-image localhost/aresos:check release', calls)
-                self.assertLess(calls.index('check-image localhost/aresos:check release'),
-                                calls.index('sudo podman tag localhost/aresos:check localhost/aresos:ci'))
-                self.assertEqual([call for call in calls if call.startswith('python3 os/ci/vm.py')], [])
-                passes = [call for call in calls if 'os/ci/vm.py' in call]
-                self.assertEqual(len(passes), 2)
-                steps = WORKFLOW['jobs'][job]['steps']
-                built = [i for i, step in enumerate(steps) if GATES['build'](step)][0]
-                for step in steps[built + 1:]:
-                    self.assertNotRegex(step.get('run', ''), r'podman (build|tag|pull|load|import|commit)\b[^\n]*localhost/aresos:ci')
+CURRENT = current_release.load()
+CURRENT_BRANCH = CURRENT['branch']
+CURRENT_REF = 'refs/heads/' + CURRENT_BRANCH
+PACKAGE = str(CURRENT['package'])
+CAPS = guard.PACKAGES[PACKAGE]
+JOBS = WORKFLOW['jobs']
+READ = {'contents': 'read', 'packages': 'read', 'actions': 'read'}
+WRITE = READ | {'packages': 'write', 'id-token': 'write'}
+AUTH = 'release-authorize'
+PUBLISH_JOB = 'release-publish'
+DRY_JOB = 'release-dry-run'
+WALK_JOB = 'release-rehearsal'
+STEP_ENV = 'REHEARSAL_MODE'
 
 
 class LedgerTest(unittest.TestCase):
@@ -592,13 +209,11 @@ class LedgerTest(unittest.TestCase):
                 self.assertEqual(ledger['dispatch_counts']['checks'], 1)
 
     def test_rejected_titles_count_and_keep_any_timed_cost(self):
-        world = inputs() | {'github.ref_name': BRANCH}
-        rejected_title = run_name(world)
-        collision = {'inputs.release_29': True, 'inputs.checks_only': True}
+        rejected_title = 'OS image'
         self.runs.extend([
             dict(self.run_row('checks', 1, 'cancelled'), display_title=rejected_title),
             dict(self.run_row('checks', 2, 'failure'), display_title='Unrecognized dispatch title'),
-            dict(self.run_row('publish-29', 3, 'failure'), display_title=run_name(world | collision)),
+            dict(self.run_row('publish-29', 3, 'failure'), display_title=LEDGER['titles']['publish-29']),
             dict(self.run_row('checks', 4, 'failure'), display_title='Two-disk rehearsal (part-b)'),
         ])
         start, end = '2026-11-22T00:00:05Z', '2026-11-22T00:01:05Z'
@@ -754,24 +369,25 @@ def record_build_module():
 
 
 class GatesTest(unittest.TestCase):
-    """release29_gates.py with the real HEAD, its real Chrome build hash and the real record_build.py."""
+    """release_gates.py with the real HEAD, its real Chrome build hash and the real record_build.py."""
 
     @classmethod
     def setUpClass(cls):
         cls.head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
         cls.build = record_build_module().commit_hash(ROOT, cls.head)
-        previous = json.loads(registry_auth.historical_records()['28'])
+        previous = current_release.previous()
         cls.base = json.loads((ROOT / 'os/manifest/base.json').read_text())['reference']
         cls.diff = dict(status='passed', previous=previous['reference'], pinned_base=cls.base,
                         previous_source=previous['source_commit'], method='fixture', unexplained=[],
                         unexplained_count=0, problems=[], base_ancestry_verified=True)
 
     def setUp(self):
+        self.enterContext(patch.object(build_tools, 'image_sources', return_value=IMAGE_SOURCES_29))
         checkout_ledger = gates.LEDGER
         checkout_bytes = checkout_ledger.read_bytes()
         self.addCleanup(lambda: self.assertEqual(checkout_ledger.read_bytes(), checkout_bytes, 'the checkout ledger changed'))
         # These fixtures publish a new shipment. A checkout can already hold the same build from an earlier commit.
-        folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory(prefix='r29-gate-ledger-')))
+        folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory(prefix='release-gate-ledger-')))
         ledger = folder / 'builds.json'
         initial = b'{"format":1,"builds":[]}\n'
         ledger.write_bytes(initial)
@@ -780,15 +396,15 @@ class GatesTest(unittest.TestCase):
         # A local worktree with unrelated edits still exercises the real trees; the checkout check has its own case.
         self.enterContext(patch.object(gates, 'checkout_changes', return_value=[]))
 
-    def environment(self, mode='dry-run-29', **changes):
+    def environment(self, mode='dry-run', **changes):
         kept = {key: os.environ[key] for key in ('PATH', 'HOME', 'TMPDIR', 'LANG') if key in os.environ}
-        return kept | dict(GITHUB_ACTIONS='true', REHEARSAL_PACKAGE='331', REHEARSAL_MODE=mode, GITHUB_JOB=gates.JOBS[mode],
+        return kept | dict(GITHUB_ACTIONS='true', REHEARSAL_PACKAGE=PACKAGE, REHEARSAL_MODE=mode, GITHUB_JOB=gates.JOBS[mode],
                            GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY=guard.REPOSITORY,
-                           GITHUB_REF_NAME=BRANCH, GITHUB_REF=REF, GITHUB_SERVER_URL='https://github.com',
+                           GITHUB_REF_NAME=CURRENT_BRANCH, GITHUB_REF=CURRENT_REF, GITHUB_SERVER_URL='https://github.com',
                            GITHUB_RUN_ID='29', GITHUB_SHA=self.head) | changes
 
     def evidence(self, control=None, diff=None):
-        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory(prefix='r29-gates-')))
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory(prefix='release-gates-')))
         manifest = dict(format=1, source_revision=self.head, chrome_build=self.build,
                         files={'/usr/libexec/aresos-control/cli': {}}, vendor={'/usr/lib/aresos-control': {}},
                         wheels=[dict(name='fixture')]) | (control or {})
@@ -810,8 +426,8 @@ class GatesTest(unittest.TestCase):
         digest = 'sha256:' + '29' * 32
         reference = registry_auth.BASELINE_IMAGE + '@' + digest
         (root / 'published-digest.txt').write_text(digest)
-        record = dict(reference=reference, tag='29-' + self.head, source_commit=self.head, base=self.base,
-                      visibility='private', signature=dict(method='cosign keyless', identity=registry_auth.R29_IDENTITY,
+        record = dict(reference=reference, tag='30-' + self.head, source_commit=self.head, base=self.base,
+                      visibility='private', signature=dict(method='cosign keyless', identity=current_release.identity(),
                                                            issuer=gates.ISSUER),
                       run='https://github.com/Ares-Empire/AresOS/actions/runs/29',
                       image_diff=json.loads((root / 'image-diff/result.json').read_text()),
@@ -820,9 +436,9 @@ class GatesTest(unittest.TestCase):
         (root / 'release.json').write_text(json.dumps(record))
         return record
 
-    def run_gate(self, command, root, mode='dry-run-29', **changes):
+    def run_gate(self, command, root, mode='dry-run', **changes):
         with patch.dict(os.environ, self.environment(mode, **changes), clear=True), \
-                patch.object(sys, 'argv', ['release29_gates.py', command, str(root)]), \
+                patch.object(sys, 'argv', ['release_gates.py', command, str(root)]), \
                 contextlib.redirect_stdout(io.StringIO()) as printed:
             gates.main()
         return printed.getvalue()
@@ -830,8 +446,8 @@ class GatesTest(unittest.TestCase):
     def test_guardian_requires_both_passing_boot_receipts(self):
         root = self.evidence()
         printed = self.run_gate('guardian', root)
-        self.assertRegex(printed, r'R29_GUARDIAN_RECEIPTS_PASS save=[0-9a-f]{64} hang=[0-9a-f]{64}')
-        receipt = json.loads((root / 'release-29-guardian-receipts.json').read_text())
+        self.assertRegex(printed, r'RELEASE_GUARDIAN_RECEIPTS_PASS save=[0-9a-f]{64} hang=[0-9a-f]{64}')
+        receipt = json.loads((root / 'release-guardian-receipts.json').read_text())
         self.assertEqual([boot['scenario'] for boot in receipt['boots']], ['save', 'hang'])
         near_misses = {
             'left no receipt': lambda r: (r / 'vm-pass-2/guardian.json').unlink(),
@@ -850,7 +466,7 @@ class GatesTest(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, message):
                     self.run_gate('guardian', root)
         with self.assertRaisesRegex(AssertionError, 'release job of their mode'):
-            self.run_gate('guardian', self.evidence(), GITHUB_JOB='release-29')
+            self.run_gate('guardian', self.evidence(), GITHUB_JOB='release-publish')
 
     @staticmethod
     def rewrite(path, **changes):
@@ -861,16 +477,16 @@ class GatesTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 root = self.evidence()
                 printed = self.run_gate('prospective', root, mode)
-                self.assertIn(f'R29_PROSPECTIVE_RECORD_PASS {self.head} chrome_build={self.build}', printed)
-                self.assertIn('R29_CHROME_SHIPMENT_TRIAL_PASS {"commit":"' + self.head, printed)
-                receipt = json.loads((root / 'release-29-prospective.json').read_text())
+                self.assertIn(f'RELEASE_PROSPECTIVE_RECORD_PASS {self.head} chrome_build={self.build}', printed)
+                self.assertIn('RELEASE_CHROME_SHIPMENT_TRIAL_PASS {"commit":"' + self.head, printed)
+                receipt = json.loads((root / 'release-prospective.json').read_text())
                 self.assertEqual((receipt['status'], receipt['mode'], receipt['ledger_outcome']), ('passed', mode, 'record_build: recorded'))
                 self.assertEqual({key: receipt['shipment'][key] for key in ('commit', 'build')},
                                  dict(commit=self.head, build=self.build))
                 record = receipt['record']
                 self.assertEqual(record['control'], dict(source_revision=self.head, chrome_build=self.build))
                 self.assertEqual([row['path'] for row in record['source_trees']], list(IMAGE_SOURCES_29))
-                self.assertEqual((record['tag'], record['daily_wheel']), ('29-' + self.head, True))
+                self.assertEqual((record['tag'], record['daily_wheel']), ('30-' + self.head, True))
                 self.assertEqual(record['image_diff_sha256'],
                                  hashlib.sha256((root / 'image-diff/result.json').read_bytes()).hexdigest())
                 self.assertIn(f'info: os/manifest/release.json: {self.head} {self.build} matches builds.json',
@@ -882,17 +498,17 @@ class GatesTest(unittest.TestCase):
         other = 'b' * 40
         future = json.dumps(dict(format=1, builds=[dict(commit=other, build=self.build, shipped_at='2099-01-01T00:00:00Z')]))
         cases = {
-            'release job of their mode': (dict(), dict(), dict(GITHUB_JOB='release-29')),
-            'unauthorized R29 dispatch': (dict(), dict(), dict(GITHUB_REF='refs/tags/' + BRANCH)),
+            'release job of their mode': (dict(), dict(), dict(GITHUB_JOB='release-publish')),
+            'unauthorized current release dispatch': (dict(), dict(), dict(GITHUB_REF='refs/tags/' + CURRENT_BRANCH)),
             'records name github.com': (dict(), dict(), dict(GITHUB_SERVER_URL='https://example.invalid')),
             'not the run source revision': (dict(), dict(), dict(GITHUB_SHA=other)),
             'not from the run source revision': (dict(source_revision=other), dict(), dict()),
             'no checked Chrome build': (dict(chrome_build='unreviewed'), dict(), dict()),
             'incomplete Control manifest': (dict(wheels=[]), dict(), dict()),
-            'refused the R29 Chrome shipment': (dict(chrome_build='c' * 64), dict(), dict()),
+            'refused the release Chrome shipment': (dict(chrome_build='c' * 64), dict(), dict()),
             'image diff did not pass': (dict(), dict(status='stopped'), dict()),
             'left differences': (dict(), dict(unexplained_count=1), dict()),
-            'another release than R28': (dict(), dict(previous_source=other), dict()),
+            'another release than the pinned predecessor': (dict(), dict(previous_source=other), dict()),
             'names another base': (dict(), dict(pinned_base='ghcr.io/example/base@sha256:' + '0' * 64), dict()),
         }
         for message, (control, diff, environment) in cases.items():
@@ -900,7 +516,7 @@ class GatesTest(unittest.TestCase):
                 root = self.evidence(control, diff)
                 with self.assertRaisesRegex(AssertionError, message):
                     self.run_gate('prospective', root, **environment)
-                self.assertFalse((root / 'release-29-prospective.json').exists())
+                self.assertFalse((root / 'release-prospective.json').exists())
         root = self.evidence()
         (root / 'control.json').write_text('{}')
         with self.assertRaisesRegex(AssertionError, 'another Control manifest'):
@@ -926,33 +542,31 @@ class GatesTest(unittest.TestCase):
 
     def test_record_completes_the_published_record_and_records_the_shipment(self):
         root = self.evidence()
-        self.run_gate('prospective', root, 'publish-29')
+        self.run_gate('prospective', root, 'publish')
         self.published(root)
-        printed = self.run_gate('record', root, 'publish-29')
+        printed = self.run_gate('record', root, 'publish')
         release = json.loads((root / 'release.json').read_text())
         self.assertEqual(list(release), list(gates.ORDER))
         self.assertEqual(release['control'], dict(source_revision=self.head, chrome_build=self.build))
         self.assertEqual(release['source_trees'], [dict(tree=subprocess.check_output(
             ['git', 'rev-parse', f'{self.head}:{path}'], text=True).strip(), path=path) for path in IMAGE_SOURCES_29])
         self.assertIs(release['daily_wheel'], True)
-        self.assertIn('R29_RELEASE_RECORD ' + release['reference'], printed)
+        self.assertIn('RELEASE_RECORD ' + release['reference'], printed)
         shipment = json.loads((root / 'chrome-shipment.json').read_text())
         self.assertEqual({key: shipment['row'][key] for key in ('commit', 'build')}, dict(commit=self.head, build=self.build))
         self.assertEqual(shipment['outcome'], 'record_build: recorded')
         ledger = json.loads((root / 'chrome-builds.json').read_text())
         self.assertIn(shipment['row'], ledger['builds'])
         record_build_module().validate(ledger)
-        # The qualifying rehearsal accepts exactly this record once it is pinned as os/manifest/releases/29.json.
-        self.assertIn(f'Qualified R29 private publish {self.head}', self.verify_release(release))
 
     def test_record_near_misses_stop_after_the_upload_without_a_shipment_row(self):
         other = 'ghcr.io/ares-empire/aresos@sha256:' + '39' * 32
         cases = {
-            'unauthorized R29 dispatch': (dict(), dict(mode='dry-run-29')),
+            'unauthorized current release dispatch': (dict(), dict(mode='dry-run')),
             'signature identity differs': (dict(signature=dict(method='cosign keyless', issuer=gates.ISSUER,
-                                                               identity=registry_auth.R29_IDENTITY.replace('331', '332'))), dict()),
+                                                               identity=current_release.identity().replace('375', '376'))), dict()),
             'another digest than the upload': (dict(reference=other), dict()),
-            'record tag differs': (dict(tag='29-unrelated'), dict()),
+            'record tag differs': (dict(tag='30-unrelated'), dict()),
             'record image_diff differs': (dict(image_diff=self.diff | dict(method='another diff')), dict()),
             'other record fields': (dict(daily_wheel=True), dict()),
             'job-token read differs': (dict(job_token_read=dict(status='passed', reference=other, secret='GITHUB_TOKEN',
@@ -964,49 +578,638 @@ class GatesTest(unittest.TestCase):
                 root = self.evidence()
                 self.published(root, **changes)
                 with self.assertRaisesRegex(AssertionError, message):
-                    self.run_gate('record', root, options.get('mode', 'publish-29'))
+                    self.run_gate('record', root, options.get('mode', 'publish'))
                 self.assertFalse((root / 'chrome-builds.json').exists())
         root = self.evidence()
         self.published(root)
         (root / 'chrome-builds.json').write_text('{"format":1,"builds":[]}\n')
         with self.assertRaisesRegex(AssertionError, 'shipment ledger exists already'):
-            self.run_gate('record', root, 'publish-29')
-
-    def verify_release(self, record):
-        """os/ci/verify_release.py's R29 route on this record as artifact and pinned file; GitHub's answers faked."""
-        source, text = record['source_commit'], json.dumps(record)
+            self.run_gate('record', root, 'publish')
+    def test_the_candidate_keeps_the_published_record_and_image_sources(self):
+        root = self.evidence()
+        self.published(root)
+        self.run_gate('record', root, 'publish')
+        artifact = root / 'release.json'
+        record = json.loads(artifact.read_bytes())
+        head = 'f' * 40
+        run = dict(id=29, head_branch=CURRENT_BRANCH, head_sha=self.head, path=PATH, event='workflow_dispatch',
+                   display_title=CAPS['titles']['publish'], status='completed', conclusion='success', run_attempt=1)
+        job = CurrentLedgerTest.job(PUBLISH_JOB, guard.PUBLISH_STEP, self.head)
         trees = {row['path']: row['tree'] for row in record['source_trees']}
-        run = dict(head_branch=BRANCH, head_sha=source, path=PATH, event='workflow_dispatch', run_attempt=1,
-                   display_title=LEDGER['titles']['publish-29'], status='completed', conclusion='success')
-        job = dict(name='release-29', head_sha=source, conclusion='success',
-                   steps=[dict(name=guard.PUBLISH_STEP, status='completed', conclusion='success')])
+        env = self.environment('publish', GITHUB_SHA=head, REHEARSAL_MODE='release-qualify')
+        ledger = (root / 'chrome-builds.json').read_bytes()
+        original_bytes = pathlib.Path.read_bytes
 
-        def output(argv):
-            if argv[:2] == ['gh', 'api']:
-                return json.dumps(dict(total_count=1, jobs=[job]) if argv[-1].endswith('/jobs?per_page=100') else run).encode()
-            if argv == ['git', 'rev-parse', '--is-shallow-repository']:
-                return b'false\n'
-            self.assertEqual(argv[:2], ['git', 'rev-parse'])
-            return (trees[argv[2].removeprefix(source + ':')] + '\n').encode()
+        for case in ('exact', 'other artifact', 'rerun', 'skipped publish', 'different source',
+                     'different tree', 'different ledger', 'different ledger mode', 'image change'):
+            def read_bytes(path):
+                if path == pathlib.Path('.work/release-publish/release.json'):
+                    return original_bytes(artifact) + (b' ' if case == 'other artifact' else b'')
+                if path == pathlib.Path('.work/release-publish/chrome-builds.json'):
+                    return ledger
+                return original_bytes(path)
 
-        original_text, original_bytes = pathlib.Path.read_text, pathlib.Path.read_bytes
+            def output(argv, **kwargs):
+                if argv == ['git', 'rev-parse', '--is-shallow-repository']:
+                    return b'false\n'
+                if argv == ['git', 'show', head + ':control/chrome/builds.json']:
+                    return ledger + (b' ' if case == 'different ledger' else b'')
+                if argv == ['git', 'ls-tree', head, '--', 'control/chrome/builds.json']:
+                    mode = '100755' if case == 'different ledger mode' else '100644'
+                    return f'{mode} blob {"a" * 40}\tcontrol/chrome/builds.json\n'
+                if argv[:2] == ['git', 'diff']:
+                    return ('os/build.sh' if case == 'image change' else 'control/chrome/builds.json') + '\n'
+                if argv == ['git', 'rev-parse', 'HEAD']:
+                    return head + '\n'
+                self.assertEqual(argv[:2], ['git', 'rev-parse'])
+                tree = trees[argv[2].removeprefix(self.head + ':')]
+                return ('0' * 40 if case == 'different tree' else tree) + '\n'
 
-        def read_text(path, *args, **kwargs):
-            return text if path == pathlib.Path('.work/r29-publish/release.json') else original_text(path, *args, **kwargs)
+            run_row = run | ({'run_attempt': 2} if case == 'rerun' else
+                             {'head_sha': head} if case == 'different source' else {})
+            job_row = job | ({'steps': [job['steps'][0] | {'conclusion': 'skipped'}]} if case == 'skipped publish' else {})
+            api = {'actions/runs/29': run_row, 'actions/runs/29/attempts/1/jobs?per_page=100': dict(total_count=1, jobs=[job_row])}
+            stopped = SystemExit if case == 'exact' else AssertionError
+            with self.subTest(case=case), patch.dict(os.environ, env, clear=True), \
+                    patch.object(current_release, 'candidate_path', return_value=artifact), \
+                    patch.object(pathlib.Path, 'read_bytes', read_bytes), patch.object(guard, 'api', side_effect=api.__getitem__), \
+                    patch.object(subprocess, 'check_output', side_effect=output), patch.object(subprocess, 'run'), \
+                    patch.object(sys, 'argv', ['verify_release.py', '29']), contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaises(stopped) as result:
+                runpy.run_path('os/ci/verify_release.py', run_name='__main__')
+            if case == 'exact':
+                self.assertEqual(result.exception.code, 0)
 
-        def read_bytes(path):
-            return text.encode() if path == pathlib.Path('os/manifest/releases/29.json') else original_bytes(path)
 
-        env = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY=guard.REPOSITORY,
-                   GITHUB_REF=REF, GITHUB_REF_NAME=BRANCH, REHEARSAL_PACKAGE='331', REHEARSAL_MODE='release-29')
-        with patch.dict(os.environ, env, clear=True), patch.object(sys, 'argv', ['verify_release.py', '29']), \
-                patch.object(pathlib.Path, 'read_text', read_text), patch.object(pathlib.Path, 'read_bytes', read_bytes), \
-                patch.object(subprocess, 'check_output', side_effect=output), \
-                patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)), \
-                contextlib.redirect_stdout(io.StringIO()) as printed, self.assertRaises(SystemExit) as stopped:
-            runpy.run_path('os/ci/verify_release.py', run_name='__main__')
-        self.assertEqual(stopped.exception.code, 0)
-        return printed.getvalue()
+def world(branch=CURRENT_BRANCH, **changes):
+    return inputs() | {'github.ref_name': branch, 'github.sha': SHA} | changes
+
+
+def selected(context):
+    return {name: job['permissions'] for name, job in JOBS.items() if workflow_expression(job['if'], context)}
+
+
+class CurrentSelectorsTest(unittest.TestCase):
+    def test_dispatch_table_and_permissions(self):
+        checks = {'regressions': READ, 'model': {'contents': 'read'}}
+        builds = {'check-build': READ}
+        rehearsal = {'rehearsal': READ}
+        lanes = [
+            ({}, {}, {}),
+            ({'inputs.release': True}, {AUTH: READ}, {}),
+            ({'inputs.dry_run': True}, {DRY_JOB: READ}, {}),
+            ({'inputs.checks_only': True}, {'checks-authorize': READ}, checks),
+            ({'inputs.checks_only': True, 'inputs.full_model': True}, {'checks-authorize': READ}, checks),
+            ({'inputs.full_model': True}, {}, {}),
+            ({'inputs.probe_run': '1'}, {}, {}),
+            ({'inputs.bench_script': 'reviews/example/bench/test.json'}, {}, {}),
+        ]
+        for mode in ('resolve', 'build', 'deskflow'):
+            lanes.append(({'inputs.check_build': mode}, builds, builds))
+        for mode in ('resolve-deskflow-stable', 'control', 'bench'):
+            lanes.append(({'inputs.check_build': mode}, {}, builds))
+        for mode in ('package-store', 'mod-store'):
+            lanes.append(({'inputs.check_build': mode}, {}, {mode: {'contents': 'read', 'packages': 'write'}}))
+        lanes.append(({'inputs.check_build': 'toolchain-cache'}, {}, {'toolchain-cache': {'contents': 'read', 'actions': 'read'}}))
+        for mode in current_release.WALK_MODES:
+            lanes.append(({'inputs.rehearsal': mode}, {WALK_JOB: READ}, {}))
+        for mode in ('inspect', 'fixture', 'probe', 'part-b'):
+            lanes.append(({'inputs.rehearsal': mode}, {}, rehearsal))
+        dispatch = WORKFLOW['on']['workflow_dispatch']['inputs']
+        for field in ('check_build', 'rehearsal'):
+            self.assertEqual(set(dispatch[field]['options']) - {''},
+                             {flags['inputs.' + field] for flags, _, _ in lanes if 'inputs.' + field in flags})
+        self.assertEqual(set(dispatch), {key[7:] for flags, _, _ in lanes for key in flags})
+        for flags, current, other in lanes:
+            for branch, expected in ((CURRENT_BRANCH, current), ('main', other), (CURRENT_BRANCH + '-other', other)):
+                with self.subTest(branch=branch, flags=flags):
+                    self.assertEqual(selected(world(branch, **flags)), expected)
+            self.assertEqual(selected(world(**(flags | {'github.ref': 'refs/tags/' + CURRENT_BRANCH}))), {})
+            self.assertEqual(selected(world(**(flags | {'github.event_name': 'push'}))), {})
+            self.assertEqual(selected(world(**(flags | {'github.repository': 'fixture/AresOS'}))), {})
+        for job, permission in ((PUBLISH_JOB, WRITE), ('package-store', {'contents': 'read', 'packages': 'write'}),
+                                ('mod-store', {'contents': 'read', 'packages': 'write'})):
+            self.assertEqual(JOBS[job]['permissions'], permission)
+        self.assertEqual({name for name, job in JOBS.items() if 'write' in job['permissions'].values()},
+                         {PUBLISH_JOB, 'package-store', 'mod-store'})
+
+    def test_retired_inputs_jobs_and_modes_are_absent(self):
+        dispatch = WORKFLOW['on']['workflow_dispatch']['inputs']
+        self.assertFalse(set(dispatch) & {'release_13', 'release_27', 'release_28', 'dry_run_28', 'release_29',
+                                         'dry_run_29', 'switch_from_run'})
+        retired = {'keyboard', 'owner-tools', 'update', 'reorder-probe', 'ways-back', 'tools-local',
+                   'release-28', 'release-29', 'release-29-baseline'}
+        self.assertFalse(retired.intersection(dispatch['rehearsal']['options']))
+        self.assertFalse(set(JOBS) & {'image', 'release-27', 'release-28', 'release-28-dry-run', 'switch'})
+        for branch in ('pkg/13-keyboard-layout', 'pkg/27-first-update-release', 'pkg/42-release-28', BRANCH):
+            with self.subTest(branch=branch):
+                self.assertEqual(selected(world(branch, **{'inputs.release': True})), {})
+                self.assertEqual(selected(world(branch, **{'inputs.dry_run': True})), {})
+                for mode in retired:
+                    self.assertEqual(selected(world(branch, **{'inputs.rehearsal': mode})), {})
+
+    def test_publish_requires_exact_selector_and_successful_read_only_authorization(self):
+        self.assertEqual(JOBS[PUBLISH_JOB]['needs'], AUTH)
+        self.assertEqual(JOBS[PUBLISH_JOB]['if'], JOBS[AUTH]['if'] + f" && needs.{AUTH}.result == 'success'")
+        legit = {'inputs.release': True}
+        for status in ('success', 'failure', 'cancelled', 'skipped'):
+            context = world(**legit, **{f'needs.{AUTH}.result': status})
+            self.assertEqual(selected(context), {AUTH: READ} | ({PUBLISH_JOB: WRITE} if status == 'success' else {}))
+            self.assertEqual(selected(context | {'github.run_attempt': '2'}), {})
+        dispatch = WORKFLOW['on']['workflow_dispatch']['inputs']
+        for field, definition in dispatch.items():
+            if field == 'release':
+                continue
+            values = {'boolean': [True], 'string': ['1'], 'choice': definition.get('options', [])[1:]}[definition['type']]
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    context = world(**(legit | {'inputs.' + field: value, f'needs.{AUTH}.result': 'success'}))
+                    self.assertEqual(selected(context), {})
+                    self.assertEqual(run_name(context), CAPS['titles']['publish'])
+        self.assertEqual(JOBS[AUTH]['steps'][0]['with'], {'fetch-depth': '0', 'persist-credentials': 'false'})
+        self.assertEqual(JOBS[AUTH]['steps'][1]['run'], 'python3 os/ci/rehearsal_guard.py ci 185')
+
+    def test_every_current_branch_literal_agrees_with_the_definition_and_has_one_queue(self):
+        paths = (PATH, '.github/workflows/tool-mirror.yml')
+        historical = {ledger['branch'] for package, ledger in guard.PACKAGES.items() if package != PACKAGE}
+        literals = [name for path in paths for name in re.findall(
+            r"'(?:refs/heads/)?(pkg/\d+-release-\d+)'", (ROOT / path).read_text()) if name not in historical]
+        self.assertEqual(len(literals), 20)
+        self.assertEqual(set(literals), {CURRENT_BRANCH})
+        self.assertEqual(workflow_text(WORKFLOW['env']['REHEARSAL_PACKAGE'], world()), PACKAGE)
+        self.assertNotEqual(workflow_text(WORKFLOW['env']['REHEARSAL_PACKAGE'],
+                                         world(**{'github.ref': 'refs/tags/' + CURRENT_BRANCH})), PACKAGE)
+        for option in WORKFLOW['on']['workflow_dispatch']['inputs']['check_build']['options']:
+            context = world(**{'inputs.check_build': option})
+            self.assertEqual(workflow_text(WORKFLOW['concurrency']['group'], context), 'os-image-' + CURRENT_REF)
+        self.assertEqual(WORKFLOW['concurrency']['cancel-in-progress'], 'false')
+        renewal = yaml.load((ROOT / paths[1]).read_text(), Loader=yaml.BaseLoader)['jobs']['renew']
+        self.assertFalse(workflow_expression(renewal['if'], world()))
+
+    def test_read_only_builds_and_checks_have_their_own_title_reservation_and_job_bound(self):
+        build = JOBS['check-build']
+        for mode, bound in (('resolve', 120), ('build', 120), ('deskflow', 150)):
+            context = world(**{'inputs.check_build': mode})
+            self.assertEqual(run_name(context), CAPS['titles'][mode])
+            self.assertEqual(workflow_text(build['timeout-minutes'], context), str(bound))
+            self.assertEqual(workflow_text(build['steps'][1]['run'], context), 'python3 os/ci/rehearsal_guard.py ci ' + str(bound))
+            self.assertEqual(workflow_text(build['steps'][1]['env'][STEP_ENV], context), mode)
+            self.assertEqual(CAPS['job_bounds'][build['name']][mode], bound)
+            self.assertEqual(CAPS['reservations'][mode], bound)
+        self.assertEqual(CAPS['reservations']['checks'], 130)
+        self.assertEqual([int(JOBS[name]['timeout-minutes']) for name in ('checks-authorize', 'regressions', 'model')], [5, 90, 35])
+        for name in ('regressions', 'model'):
+            self.assertEqual(JOBS[name]['needs'], 'checks-authorize')
+        allowed = world(**{'inputs.checks_only': True, 'needs.checks-authorize.result': 'success'})
+        self.assertEqual(set(selected(allowed)), {'regressions', 'model', 'checks-authorize'})
+        self.assertEqual(run_name(allowed), CAPS['titles']['checks'])
+        self.assertEqual(int(JOBS[DRY_JOB]['timeout-minutes']), CAPS['reservations']['dry-run'])
+        self.assertEqual(sum(int(JOBS[j]['timeout-minutes']) for j in (AUTH, PUBLISH_JOB)), CAPS['reservations']['publish'])
+
+    def test_walk_driver_failure_is_early_and_qualification_fetches_the_exact_artifact(self):
+        for mode in current_release.WALK_MODES:
+            context = world(**{'inputs.rehearsal': mode})
+            self.assertEqual(run_name(context), CAPS['titles'][mode])
+            self.assertEqual(workflow_text(JOBS[WALK_JOB]['name'], context), current_release.WALK_JOBS[mode])
+            if not (ROOT / f"os/ci/release{CURRENT['number']}_walk.py").is_file():
+                result = subprocess.run([sys.executable, '-B', 'os/ci/owner_vm.py', mode], cwd=ROOT,
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(mode + ' has no driver yet', result.stderr)
+        job = JOBS[WALK_JOB]
+        steps = job['steps']
+        self.assertIn('walk-ready', steps[1]['run'])
+        self.assertIn('rehearsal_guard.py ci 345', steps[2]['run'])
+        download, = [step for step in steps if step.get('uses', '').startswith('actions/download-artifact@')]
+        verify, = [step for step in steps if 'verify_release.py' in step.get('run', '')]
+        walk, = [step for step in steps if step.get('name') == guard.WALK_STEP]
+        self.assertEqual(download['if'], verify['if'])
+        self.assertEqual(download['if'], "inputs.rehearsal == 'release-qualify'")
+        self.assertEqual(download['with']['name'], 'os-image-evidence')
+        self.assertEqual(download['with']['run-id'], verify['env']['RELEASE_RUN'])
+        self.assertLess(steps.index(download), steps.index(verify))
+        self.assertLess(steps.index(verify), steps.index(walk))
+        self.assertIn('python3 os/ci/owner_vm.py "$REHEARSAL_MODE"', walk['run'])
+
+
+class CurrentJobsTest(unittest.TestCase):
+    def test_checks_checkout_does_not_persist_credentials(self):
+        for name in ('regressions', 'model'):
+            with self.subTest(job=name):
+                checkout, = [step for step in JOBS[name]['steps']
+                             if step.get('uses', '').startswith('actions/checkout@')]
+                self.assertEqual(checkout['with'], {'fetch-depth': '0', 'persist-credentials': 'false'})
+
+    def test_shared_steps_keep_gates_in_order_and_tokens_scoped(self):
+        publish, dry = JOBS[PUBLISH_JOB]['steps'], JOBS[DRY_JOB]['steps']
+        def common(steps):
+            return [json.dumps(step, sort_keys=True).replace('"publish"', '"mode"').replace('"dry-run"', '"mode"')
+                    for step in steps if 'rehearsal_guard.py ci' not in step.get('run', '')
+                    and 'publish.sh' not in step.get('run', '') and 'release_gates.py record' not in step.get('run', '')
+                    and 'upload-artifact@' not in step.get('uses', '')]
+        self.assertEqual(common(publish), common(dry))
+        order = ('build_tools.py ready', 'cosign verify --key', 'build_tools.py resolve',
+                 'pull-package-store.sh', 'pull-mod-store.sh', 'check-build.sh build', 'release_gates.py guardian',
+                 'Unlocked image account', 'registry_auth.py create', 'build_tools.py launch', 'registry_auth.py cleanup',
+                 'release_gates.py prospective')
+        for name, steps in ((PUBLISH_JOB, publish), (DRY_JOB, dry)):
+            with self.subTest(job=name):
+                indices = []
+                for needle in order:
+                    index, = [i for i, step in enumerate(steps) if needle in step.get('run', '')]
+                    indices.append(index)
+                    self.assertNotIn('continue-on-error', steps[index])
+                    if 'cleanup' in needle:
+                        self.assertEqual(steps[index]['if'], 'always()')
+                    else:
+                        self.assertNotIn('if', steps[index])
+                self.assertEqual(indices, sorted(indices))
+                for step in steps:
+                    run, env = step.get('run', ''), step.get('env', {})
+                    if 'GH_TOKEN' in env:
+                        self.assertEqual(env['GH_TOKEN'], '${{ secrets.GITHUB_TOKEN }}')
+                        self.assertTrue(any(token_step in run for token_step in ('rehearsal_guard.py', 'toolchain_mirror.py',
+                            'pull-package-store.sh', 'pull-mod-store.sh', 'registry_auth.py create', 'publish.sh')), run)
+                    if 'check-build.sh build' in run or 'build_tools.py launch' in run:
+                        self.assertNotIn('GH_TOKEN', env)
+                        self.assertIn('env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN', run)
+                    if 'release_gates.py prospective' in run or 'release_gates.py record' in run:
+                        self.assertEqual(set(env), {STEP_ENV})
+                        self.assertTrue(run.startswith('env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN '))
+                self.assertNotIn('GHCR_READ_TOKEN', json.dumps(steps))
+                self.assertEqual(steps[0]['with'], {'fetch-depth': '0', 'persist-credentials': 'false'})
+        self.assertEqual({name for name, job in JOBS.items()
+                          if any('publish.sh' in step.get('run', '') for step in job['steps'])}, {PUBLISH_JOB})
+        text = (ROOT / 'os/ci/publish.sh').read_text()
+        positions = [text.index(part) for part in ('publish-number', 'rehearsal_guard.py publish-ci 0',
+            'jq -r .status evidence/image-diff/result.json', 'env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+            'release_gates.py prospective evidence', 'podman login', 'skopeo inspect', '/git/ref/', 'skopeo copy', 'cosign sign --yes')]
+        self.assertEqual(positions, sorted(positions))
+        self.assertNotIn('release_gates.py record', text)
+        self.assertIn('Refusing to overwrite an immutable release tag', text)
+        self.assertIn('manifest unknown|name unknown', text)
+
+    def test_publish_evidence_is_retained_for_qualification(self):
+        steps = JOBS[PUBLISH_JOB]['steps']
+        prospective, upload, record, bounds, artifact = (
+            next(step for step in steps if needle in step.get(field, ''))
+            for field, needle in (('run', 'release_gates.py prospective'), ('run', 'publish.sh'),
+                                  ('run', 'release_gates.py record'), ('id', 'evidence'), ('uses', 'upload-artifact@')))
+        order = [steps.index(step) for step in (prospective, upload, record, bounds, artifact)]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(upload['name'], guard.PUBLISH_STEP)
+        for step in (upload, record):
+            self.assertNotIn('if', step)
+            self.assertNotIn('continue-on-error', step)
+        self.assertEqual(artifact['if'], "always() && steps.evidence.outputs.safe == 'true'")
+        self.assertEqual(artifact['with'], {'name': 'os-image-evidence', 'path': 'evidence/',
+                                          'retention-days': '30', 'if-no-files-found': 'error'})
+
+    def test_walk_retains_only_after_its_own_passing_receipt(self):
+        steps = JOBS[WALK_JOB]['steps']
+        walk, = [s for s in steps if s.get('name') == guard.WALK_STEP]
+        check, = [s for s in steps if '/release-receipt/' in s.get('run', '')]
+        upload, = [s for s in steps if s.get('with', {}).get('path') == 'evidence/release-receipt/']
+        self.assertLess(steps.index(walk), steps.index(check))
+        self.assertLess(steps.index(check), steps.index(upload))
+        for step in (check, upload):
+            self.assertNotIn('if', step)
+            self.assertNotIn('continue-on-error', step)
+        self.assertEqual(check['env'], {STEP_ENV: '${{ inputs.rehearsal }}'})
+        self.assertEqual(upload['with'], {'name': '${{ inputs.rehearsal }}-receipt', 'path': 'evidence/release-receipt/',
+                                         'retention-days': '30', 'if-no-files-found': 'error'})
+        diagnostics, = [s for s in steps if s.get('with', {}).get('name') == '${{ inputs.rehearsal }}-evidence']
+        self.assertEqual(diagnostics['with']['path'].splitlines(), ['evidence/', '!evidence/release-receipt/**'])
+        with tempfile.TemporaryDirectory() as work:
+            receipt = pathlib.Path(work) / 'evidence/release-receipt'
+            receipt.mkdir(parents=True)
+            identity = dict(status='passed', commit=SHA, run_id='17', attempt='1')
+            (receipt / 'unrelated.json').write_text(json.dumps(identity))
+            for mode in current_release.WALK_MODES:
+                with self.subTest(mode=mode):
+                    env = dict(PATH=os.environ['PATH'], REHEARSAL_PACKAGE=PACKAGE, REHEARSAL_MODE=mode,
+                               GITHUB_SHA=SHA, GITHUB_RUN_ID='17', GITHUB_RUN_ATTEMPT='1')
+
+                    def passes():
+                        result = subprocess.run(['bash', '-c', check['run']], cwd=work, capture_output=True,
+                                                timeout=5, env=env)
+                        return result.returncode == 0
+
+                    self.assertFalse(passes())
+                    named = receipt / (mode + '.json')
+                    valid = identity if mode == 'release-baseline' else dict(identity, mode=mode)
+                    for bad in (dict(status='failed'), dict(mode='other'), dict(commit='b' * 40),
+                                dict(run_id='18'), dict(attempt='2')):
+                        named.write_text(json.dumps(valid | bad))
+                        self.assertFalse(passes(), bad)
+                    named.write_text(json.dumps(valid))
+                    if mode == 'release-qualify':
+                        self.assertFalse(passes())
+                        (receipt / (PACKAGE + '-bound-sources.json')).write_text('{}')
+                    self.assertTrue(passes())
+
+    def test_store_pulls_and_walk_preflight_are_the_only_steps_given_registry_tokens_for_their_work(self):
+        for job in (PUBLISH_JOB, DRY_JOB):
+            steps = JOBS[job]['steps']
+            for name in ('pull-package-store.sh', 'pull-mod-store.sh'):
+                step, = [step for step in steps if name in step.get('run', '')]
+                self.assertEqual(step['env'], {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}'})
+                self.assertEqual(step['run'], 'bash os/ci/' + name)
+        steps = JOBS[WALK_JOB]['steps']
+        tokens = [step['name'] for step in steps if 'GH_TOKEN' in step.get('env', {})]
+        self.assertEqual(tokens, ['Authorize the walk (qualification also requires same-head checks and full model)',
+                                  'Verify the recorded publish before the qualifying walk',
+                                  'Fetch the signed tool mirror (never fails the job)',
+                                  'Verify job-token reads and exact private signatures', guard.WALK_STEP])
+        self.assertEqual(JOBS[WALK_JOB]['permissions'], READ)
+
+    def test_mode_environment_matches_the_current_gate(self):
+        for name, mode in ((PUBLISH_JOB, 'publish'), (DRY_JOB, 'dry-run')):
+            for step in JOBS[name]['steps']:
+                env = step.get('env', {})
+                if STEP_ENV not in env:
+                    continue
+                actual = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch',
+                              GITHUB_REPOSITORY=guard.REPOSITORY, GITHUB_REF_NAME=CURRENT_BRANCH,
+                              GITHUB_REF=CURRENT_REF, GITHUB_SHA=SHA, GITHUB_RUN_ID='29',
+                              GITHUB_SERVER_URL='https://github.com', GITHUB_JOB=name, REHEARSAL_PACKAGE=PACKAGE)
+                with self.subTest(step=step['name']), patch.dict(os.environ, actual | env, clear=True):
+                    self.assertEqual(gates.require_job(), (mode, SHA))
+
+
+
+
+def fixture_caps():
+    return dict(minute_cap=12000, full_cap=0, part_b_cap=0,
+                dispatch_caps=dict.fromkeys(CAPS['reservations'], 3) | {'publish': 0},
+                publish_cap=0, reviewed_cut=None)
+
+
+class CurrentLedgerTest(unittest.TestCase):
+    def setUp(self):
+        self.runs = []
+        self.jobs = {}
+        self.addCleanup(guard.configure, '11c')
+        self.enterContext(patch.dict(CAPS, fixture_caps()))
+
+    def row(self, run_id, kind, sha=SHA, **changes):
+        return dict(id=run_id, head_branch=CURRENT_BRANCH, head_sha=sha, path=PATH, event='workflow_dispatch',
+                    display_title=CAPS['titles'][kind], created_at='2026-12-03T00:00:00Z',
+                    status='completed', conclusion='success', run_attempt=1) | changes
+
+    @staticmethod
+    def job(name, step, sha=SHA):
+        return dict(name=name, head_sha=sha, status='completed', conclusion='success', run_attempt=1,
+                    started_at='2026-12-03T00:01:00Z', completed_at='2026-12-03T00:02:00Z',
+                    steps=[dict(name=step, status='completed', conclusion='success')])
+
+    def checks(self, sha=SHA):
+        self.runs.append(self.row(1, 'checks', sha))
+        self.jobs[1] = [self.job(guard.REGRESSIONS_JOB, guard.REGRESSIONS_STEP, sha),
+                        self.job(guard.MODEL_JOB, guard.MODEL_STEP, sha)]
+
+    def api(self, path):
+        if path == guard.RUN_HISTORY_PATH:
+            return dict(workflow_runs=self.runs, history=dict(complete=True, total_count=len(self.runs),
+                        ids_count=len(self.runs), run_ids=[run['id'] for run in self.runs]))
+        _, _, run_id, *jobs = path.split('/')
+        if jobs:
+            self.assertIn('/'.join(jobs), ('jobs?per_page=100', 'attempts/1/jobs?per_page=100'))
+            rows = self.jobs.get(int(run_id), [])
+            return dict(total_count=len(rows), jobs=rows)
+        return next(run for run in self.runs if run['id'] == int(run_id))
+
+    def authorize(self, kind, command='ci', event=None, reserve=None, **changes):
+        with tempfile.TemporaryDirectory() as work, contextlib.chdir(work):
+            event_path = pathlib.Path('event.json')
+            event_path.write_text(json.dumps({'inputs': {'release': 'true'} if event is None else event}))
+            env = dict(REHEARSAL_PACKAGE=PACKAGE, GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch',
+                GITHUB_REPOSITORY=guard.REPOSITORY, GITHUB_REF=CURRENT_REF, GITHUB_REF_NAME=CURRENT_BRANCH,
+                GITHUB_JOB=AUTH if command == 'ci' else PUBLISH_JOB, GITHUB_EVENT_PATH=str(event_path),
+                GITHUB_SHA=SHA, GITHUB_RUN_ID='50', GITHUB_RUN_ATTEMPT='1', REHEARSAL_MODE=kind) | changes
+            reservation = CAPS['reservations'][kind] if command == 'ci' else 0
+            self.runs.append(self.row(50, kind, status='in_progress', conclusion=None))
+            try:
+                with patch.dict(os.environ, env, clear=True), patch.object(guard, 'api', side_effect=self.api), \
+                        patch.object(sys, 'argv', ['rehearsal_guard.py', command, str(reservation if reserve is None else reserve)]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    guard.main()
+                return json.loads(pathlib.Path('evidence/release-dispatch-authorization.json').read_text())
+            finally:
+                self.runs.pop()
+
+    def test_decision_two_caps_and_no_second_dispatch_ceiling(self):
+        self.checks()
+        for kind, cap in CAPS['dispatch_caps'].items():
+            if kind == 'publish':
+                continue
+            with self.subTest(kind=kind):
+                count = cap - (1 if kind == 'checks' else 0)
+                additional = [self.row(i + 100, kind, conclusion='failure') for i in range(count)]
+                self.runs.extend(additional[:-1])
+                self.assertEqual(self.authorize(kind)['dispatch_counts'][kind], cap)
+                self.runs.extend(additional[-1:])
+                with self.assertRaisesRegex(AssertionError, kind + ' dispatch allowance exhausted'):
+                    self.authorize(kind)
+                del self.runs[1:]
+
+    def test_publish_checks_both_caps_at_authorization_and_again_before_upload(self):
+        for command, (dispatch_cap, publish_cap) in itertools.product(('ci', 'publish-ci'),
+                ((0, 0), (0, 1), (1, 0), (1, 1))):
+            with self.subTest(command=command, caps=(dispatch_cap, publish_cap)), \
+                    patch.dict(CAPS, publish_cap=publish_cap), patch.dict(CAPS['dispatch_caps'], publish=dispatch_cap), \
+                    patch.object(guard, 'verify_cut', return_value={'status': 'passed'}) as cut:
+                if dispatch_cap and publish_cap:
+                    self.assertEqual(self.authorize('publish', command)['cut_checks'], {'status': 'passed'})
+                    cut.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(AssertionError, 'dispatch allowance exhausted|allows no publish'):
+                        self.authorize('publish', command)
+                    cut.assert_not_called()
+
+    def test_publish_refuses_wrong_context_collision_second_dispatch_active_run_and_rerun(self):
+        with patch.dict(CAPS, publish_cap=1), patch.dict(CAPS['dispatch_caps'], publish=1), \
+                patch.object(guard, 'verify_cut') as cut:
+            cases = (
+                dict(GITHUB_REF='refs/heads/main'), dict(GITHUB_REF='refs/tags/' + CURRENT_BRANCH),
+                dict(GITHUB_REF=CURRENT_REF.upper()), dict(GITHUB_REPOSITORY='fixture/AresOS'),
+                dict(GITHUB_EVENT_NAME='push'), dict(GITHUB_JOB=DRY_JOB), dict(GITHUB_RUN_ATTEMPT='2'),
+                dict(event={'release': 'true', 'bench_script': 'some-script'}),
+                dict(event={'release': 'true', 'dry_run': 'true'}),
+                dict(event={'release': 'true', 'new_input': '1'}),
+            )
+            for changed in cases:
+                with self.subTest(changed=changed), self.assertRaises(AssertionError):
+                    self.authorize('publish', **changed)
+            for prior, reason in ((self.row(1, 'checks', status='queued'), 'Another branch workflow'),
+                                  (self.row(1, 'checks', run_attempt=2), 'rerun'),
+                                  (self.row(1, 'publish', conclusion='failure'), 'dispatch allowance exhausted')):
+                self.runs[:] = [prior]
+                with self.assertRaisesRegex(AssertionError, reason):
+                    self.authorize('publish')
+            self.jobs[1] = [self.job(PUBLISH_JOB, guard.PUBLISH_STEP)]
+            with patch.dict(CAPS['dispatch_caps'], publish=2), self.assertRaisesRegex(AssertionError, 'prior attempt reached'):
+                self.authorize('publish')
+            cut.assert_not_called()
+
+    def test_only_qualify_requires_green_same_head_regressions_and_model(self):
+        for mode in ('release-baseline', 'release-trial'):
+            self.assertNotIn('model', self.authorize(mode))
+        with self.assertRaisesRegex(AssertionError, 'same-head'):
+            self.authorize('release-qualify')
+        self.checks()
+        self.assertEqual(self.authorize('release-qualify')['model']['run'], 1)
+        for job in self.jobs[1]:
+            with patch.dict(job['steps'][0], conclusion='skipped'), self.assertRaisesRegex(AssertionError, 'same-head'):
+                self.authorize('release-qualify')
+            with patch.dict(job, head_sha='b' * 40), self.assertRaisesRegex(AssertionError, 'same-head'):
+                self.authorize('release-qualify')
+
+    def test_acceptance_rechecks_both_runs_and_writes_only_complete_proof(self):
+        self.checks()
+        kind = 'release-qualify'
+        self.runs.append(self.row(2, kind))
+        self.jobs[2] = [self.job(current_release.WALK_JOBS[kind], guard.WALK_STEP)]
+        with tempfile.TemporaryDirectory() as work, patch.object(guard, 'api', side_effect=self.api) as api:
+            output = pathlib.Path(work) / 'acceptance.json'
+            for row in (self.runs[0], self.runs[1], *self.jobs[1], *self.jobs[2],
+                        *(job['steps'][0] for job in self.jobs[1] + self.jobs[2])):
+                for field, value in (('head_sha', 'b' * 40), ('status', 'in_progress'), ('conclusion', 'skipped'),
+                                     ('conclusion', 'failure'), ('run_attempt', 2)):
+                    if field not in row:
+                        continue
+                    with self.subTest(row=row.get('name', row.get('id')), field=field, value=value), \
+                            patch.dict(row, {field: value}), self.assertRaises(AssertionError):
+                        guard.record_acceptance(SHA, 2, 1, output)
+                    self.assertFalse(output.exists())
+            with patch.dict(self.jobs, {1: self.jobs[1][:1]}), self.assertRaisesRegex(AssertionError, 'missing'):
+                guard.record_acceptance(SHA, 2, 1, output)
+            self.assertFalse(output.exists())
+            for run in self.runs:
+                endpoint = f"actions/runs/{run['id']}"
+                with self.subTest(rerun=run['id']):
+                    def rerun(path):
+                        response = self.api(path)
+                        if path == endpoint and api.call_args_list.count(api.call_args) == 2:
+                            return dict(response, run_attempt=2)
+                        return response
+
+                    api.reset_mock()
+                    api.side_effect = rerun
+                    with self.assertRaisesRegex(AssertionError, 'successful first attempt'):
+                        guard.record_acceptance(SHA, 2, 1, output)
+                    self.assertFalse(output.exists())
+            api.reset_mock()
+            api.side_effect = self.api
+            proof = guard.record_acceptance(SHA, 2, 1, output)
+            self.assertEqual([call.args[0] for call in api.call_args_list], [
+                'actions/runs/2', 'actions/runs/2/attempts/1/jobs?per_page=100',
+                'actions/runs/1', 'actions/runs/1/attempts/1/jobs?per_page=100',
+                'actions/runs/2', 'actions/runs/1'])
+            self.assertEqual(proof, json.loads(output.read_text()))
+            self.assertEqual((proof['commit'], proof['qualification']['run'], proof['checks']['run']), (SHA, 2, 1))
+            self.assertEqual(proof['checks']['model']['step'], guard.MODEL_STEP)
+            with self.assertRaises(FileExistsError):
+                guard.record_acceptance(SHA, 2, 1, output)
+
+    def test_cut_compares_real_git_trees_and_only_accepts_its_checks(self):
+        caps_path = pathlib.Path(CURRENT['caps_file'])
+        closed = json.dumps(fixture_caps(), indent=2) + '\n'
+        with tempfile.TemporaryDirectory() as work, contextlib.chdir(work), \
+                patch.object(guard, 'api', side_effect=self.api):
+            def git(*args):
+                return subprocess.check_output(['git', *args], text=True, stderr=subprocess.PIPE).strip()
+
+            git('init', '-q')
+            git('config', 'user.name', 'Fixture')
+            git('config', 'user.email', 'fixture@example.invalid')
+            git('config', 'commit.gpgsign', 'false')
+            git('config', 'core.filemode', 'true')
+            caps_path.parent.mkdir(parents=True)
+            caps_path.write_text(closed)
+
+            def commit():
+                git('add', '.')
+                git('commit', '--no-verify', '--allow-empty', '-qm', 'Fixture')
+                return git('rev-parse', 'HEAD')
+
+            cut = commit()
+            self.checks(cut)
+            result = {'runs': [dict(kind='checks', run=1, sha=cut, conclusion='success')]}
+            data = json.loads(closed)
+            data['publish_cap'] = data['dispatch_caps']['publish'] = 1
+            data['reviewed_cut'] = cut
+            caps_path.write_text(json.dumps(data, indent=2) + '\n')
+            published = commit()
+            guard.configure(PACKAGE)
+            with patch.dict(CAPS, reviewed_cut=cut):
+                self.assertEqual(guard.verify_cut(result, published)['run'], 1)
+                unrelated = git('commit-tree', 'HEAD^{tree}', '-m', 'Unrelated fixture')
+                git('checkout', '--detach', unrelated)
+                with self.assertRaisesRegex(AssertionError, 'not an ancestor'):
+                    guard.verify_cut(result, unrelated)
+                git('checkout', '--detach', published)
+                caps_path.chmod(0o755)
+                with self.assertRaisesRegex(AssertionError, 'caps file mode differs'):
+                    guard.verify_cut(result, commit())
+                git('checkout', '--detach', published)
+                with patch.dict(self.jobs[1][1]['steps'][0], conclusion='skipped'), self.assertRaisesRegex(AssertionError, 'same-head'):
+                    guard.verify_cut(result, published)
+                caps_path.write_text(json.dumps(data, indent=4) + '\n')
+                with self.assertRaisesRegex(AssertionError, 'checkout caps differ'):
+                    guard.verify_cut(result, published)
+                with self.assertRaisesRegex(AssertionError, 'only the two publish caps'):
+                    guard.verify_cut(result, commit())
+                data['dispatch_caps']['checks'] += 1
+                caps_path.write_text(json.dumps(data, indent=2) + '\n')
+                with self.assertRaisesRegex(AssertionError, 'only the two publish caps'):
+                    guard.verify_cut(result, commit())
+                pathlib.Path('another-file').write_text('drift')
+                with self.assertRaisesRegex(AssertionError, 'outside its caps file'):
+                    guard.verify_cut(result, commit())
+            with patch.dict(CAPS, reviewed_cut=None), self.assertRaisesRegex(AssertionError, 'reviewed cut SHA'):
+                guard.verify_cut(result, published)
+            for field in ('publish_cap', 'dispatch_caps'):
+                with self.subTest(cut_cap=field):
+                    git('checkout', '--detach', cut)
+                    caps = json.loads(closed)
+                    if field == 'publish_cap':
+                        caps[field] = 1
+                    else:
+                        caps[field]['publish'] = 1
+                    caps_path.write_text(json.dumps(caps, indent=2) + '\n')
+                    open_cut = commit()
+                    self.runs.clear()
+                    self.checks(open_cut)
+                    result['runs'][0]['sha'] = open_cut
+                    caps.update(publish_cap=1, reviewed_cut=open_cut)
+                    caps['dispatch_caps']['publish'] = 1
+                    caps_path.write_text(json.dumps(caps, indent=2) + '\n')
+                    with patch.dict(CAPS, reviewed_cut=open_cut), self.assertRaisesRegex(AssertionError, 'caps closed'):
+                        guard.verify_cut(result, commit())
+
+
+class DefinitionTest(unittest.TestCase):
+    def test_checked_in_caps_have_the_current_ledger_shape(self):
+        caps = guard.current_caps((ROOT / CURRENT['caps_file']).read_bytes())
+        self.assertEqual(caps.keys(), fixture_caps().keys())
+        self.assertEqual(caps['dispatch_caps'].keys(), CAPS['reservations'].keys())
+
+    def test_definition_fails_closed_on_missing_duplicate_extra_and_malformed_fields(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = pathlib.Path(work) / 'release.json'
+            for change in (None, {'package': True}, {'number': '30'}, {'branch': 'main'}, {'extra': 1},
+                           {'previous_record': '../29.json'}, {'caps_file': 'wrong'}, {'previous_sha256': 'x' * 64}):
+                with self.subTest(change=change):
+                    path.write_text(json.dumps(CURRENT | change) if change else '{"number":30,"number":30}')
+                    with self.assertRaises(ValueError):
+                        current_release.load(path)
+            path.write_text(json.dumps(CURRENT))
+            self.assertEqual(current_release.load(path), CURRENT)
+        self.assertEqual(current_release.previous()['tag'].split('-')[0], '29')
+        with patch.object(current_release, 'load', return_value=CURRENT | {'previous_sha256': '0' * 64}), \
+                self.assertRaisesRegex(ValueError, 'previous release record hash'):
+            current_release.previous()
 
 
 if __name__ == '__main__':

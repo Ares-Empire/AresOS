@@ -2316,6 +2316,10 @@ def bound_sources(walk_sources, package='27', before='16'):
 def main():
     global PROBE_MEDIA
     mode, = sys.argv[1:]
+    from current_release import WALK_MODES, require_walk
+    if mode in WALK_MODES:
+        require_walk(mode)(sys.modules[__name__], mode)
+        return
     assert mode in ('probe', 'owner-tools', 'update', 'reorder-probe', 'ways-back', 'tools-local', 'release-28', 'release-29')
     from owner_media import require_runner
     require_runner()
