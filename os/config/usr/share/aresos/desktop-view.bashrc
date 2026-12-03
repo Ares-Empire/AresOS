@@ -11,3 +11,8 @@ fi
 unset ARESOS_DESKTOP_VIEW
 retry() { /usr/libexec/aresos-desktop retry; }
 restart() { /usr/libexec/aresos-desktop restart; }
+if [ "${ARESOS_DESKTOP_HOME_RECOVERY:-}" = 1 ]; then
+    retry() { /usr/libexec/aresos-desktop retry --home; }
+    world() { /usr/libexec/aresos-desktop world "$@"; }
+fi
+unset ARESOS_DESKTOP_HOME_RECOVERY
