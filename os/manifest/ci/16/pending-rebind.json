@@ -14,12 +14,19 @@
     "366 step 2b: the beat's end and notices",
     "366 step 5: the VM's Super check and the recovery key's wait",
     "B321 merges main after 366 (search outside): the recovery key keeps 366's scope kill first, then 321's portal release and recovery terminal, then the cover; both sides' notes kept.",
-    "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30."
+    "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30.",
+    "T713: record R29 booted on the laptop, R28 retained as rollback and owner tools version 7; update the status expectations in test_owner_path and test_owner_equality.",
+    "T713 review 1: test_owner_path pins R29's laptop label, sentence and status row",
+    "373: title-bar drags: doubleClickTime and the outer snapping range in rc.xml, and their image checks; the checkout bytes wait here for the next rehearsal (R30).",
+    "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
+    "368b fix round 1: use the private release package and give store fills their own queue",
+    "368b step 2 pulls the pinned Fedora store before building the image",
+    "370 step 1: the check after an update and its probe in the check build's VM pass"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "7f5e10b067d2bd52906d5e6535d9cb0a40093005d9a042dff4e758c0bc879304",
+      "sha256": "4859115f1e79e0d712f536476cf1c51ece7a87e40cb4ef36e0a426d6f706e5f2",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -51,7 +58,7 @@
       "path": "os/ci/toolchain_mirror.py"
     },
     {
-      "sha256": "01cf9b528c1bfecc2ad8380b9b09ce721af4e55a904d22582ce0fb3718a50e67",
+      "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
       "path": "os/ci/vm.py"
     },
     {
@@ -63,7 +70,7 @@
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
-      "sha256": "30b71a81ecccebb5fed996437cf9d614bb4498a94790616b53e52137b5bf35b1",
+      "sha256": "9e3dbd8bed744c73379acedc78475eb82d29b3914e44f13b54b853550420812f",
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {
@@ -71,12 +78,20 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "3f84c3d2ad23fc6c311143cff12d961f35e373e93d16f03c714de7702c9556f2",
+      "sha256": "174dfd9cd2a6ceaebb15829b8b41ea632da16d98738321136e733b568759ed84",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
-      "sha256": "3a35e59252538c78875a55c4b9d9b1cbb25f2a4639d02605bebe6706773d7824",
+      "sha256": "96a92e20e68a4a033f05574585d11884cb3db2bd4dbdbc8b92d7e6e067969d4a",
+      "path": "os/tests/test_owner_equality.py"
+    },
+    {
+      "sha256": "4261f99d6a7030beef45723c9441c8e848e2e8037c1b89775929e4b3c98828d7",
       "path": "os/tests/test_owner_path.py"
+    },
+    {
+      "sha256": "624bc9184a6184fc9171239af975c59f67a5b530bf907e0007caa71b26b0bb60",
+      "path": "os/tests/test_owner_staged_release.py"
     },
     {
       "sha256": "a21164fccf3ab47d22eea4c5fbae2e0d5a062e0670f9fca68a625cabc9c5516d",

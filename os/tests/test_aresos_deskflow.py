@@ -4,7 +4,11 @@ A stand-in plays deskflow-core: it opens the core's IPC socket in the TMPDIR it 
 Deskflow 1.27 does (its own version on a mismatch, then the messages it queued), reports peers' fingerprints as
 the real core does for every TLS peer, and writes down what the running server trusts. Qt Test answers the real
 offscreen pairing prompt. The real openssl makes the certificate.
+
+The takeover tests (brief 321b) show no dialog, so they also run without PySide6, on deskflow_guard.py's stand-in.
 """
+from configparser import ConfigParser
+import errno
 import json
 import fcntl
 import io
@@ -22,15 +26,27 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+import deskflow_guard
+from deskflow_guard import load_guard
+
+# What the guard itself imports. Without it the takeover tests use the stand-in.
 QT_MISSING = None
 try:
     from PySide6.QtCore import Qt, QTimer
-    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QMessageBox
 except ModuleNotFoundError as error:
     if error.name != 'PySide6' and not (error.name or '').startswith('PySide6.'):
         raise
     QT_MISSING = error.name
+# The pairing tests also press the dialog's buttons.
+PAIRING_MISSING = QT_MISSING
+if PAIRING_MISSING is None:
+    try:
+        from PySide6.QtTest import QTest
+    except ModuleNotFoundError as error:
+        if error.name != 'PySide6.QtTest':
+            raise
+        PAIRING_MISSING = error.name
 
 CONFIG = Path(__file__).resolve().parents[1] / 'config'
 LAUNCHER = CONFIG / 'usr/libexec/aresos-deskflow'
@@ -117,7 +133,7 @@ class GuardTestCase(unittest.TestCase):
         self.core.write_text(CORE)
         self.core.chmod(0o755)
         self.plan, self.report = self.root / 'plan.json', self.root / 'report.json'
-        self.launcher = runpy.run_path(str(LAUNCHER))
+        self.launcher = load_guard(LAUNCHER, qt_missing=QT_MISSING is not None)
         self.enterContext(patch.dict(os.environ, {
             'HOME': str(self.root), 'XDG_STATE_HOME': '',
             'XDG_CONFIG_HOME': str(self.root / 'config'), 'XDG_RUNTIME_DIR': str(self.runtime),
@@ -128,7 +144,7 @@ class GuardTestCase(unittest.TestCase):
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
 
 
-@unittest.skipUnless(QT_MISSING is None, f'Deskflow tests need {QT_MISSING}')
+@unittest.skipUnless(PAIRING_MISSING is None, f'Deskflow pairing tests need {PAIRING_MISSING}')
 class PairingTest(GuardTestCase):
     def setUp(self):
         super().setUp()
@@ -290,14 +306,6 @@ class PairingTest(GuardTestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(int(ready.read_text()), 0)
 
-    def test_a_second_guarded_launch_does_not_replace_the_running_profile(self):
-        with (self.runtime / 'aresos-deskflow.lock').open('w') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.assertEqual(self.launcher['main']([], core=str(self.core), sharing_on=lambda: True), 0)
-            with self.assertRaisesRegex(ValueError, 'already running'):
-                self.launcher['main'](['--enroll'], core=str(self.core), sharing_on=lambda: True)
-        self.assertFalse(self.report.exists())
-
     def test_crossing_coordinates_do_not_leave_the_guard(self):
         source = io.BytesIO(b'[2026-11-22T12:00:00] INFO: switch from "laptop" to "mac" at -18,479\n'
                             b'INFO: accepted secure socket\nINFO: jump from "mac" to "laptop" at 221,444\n')
@@ -307,7 +315,6 @@ class PairingTest(GuardTestCase):
                                            b'INFO: accepted secure socket\nINFO: jump from "mac" to "laptop"\n')
 
 
-@unittest.skipUnless(QT_MISSING is None, f'Deskflow tests need {QT_MISSING}')
 class TakeoverTest(GuardTestCase):
     def setUp(self):
         super().setUp()
@@ -345,6 +352,14 @@ class TakeoverTest(GuardTestCase):
                 pass
         self.assertTrue(select.select([pidfd], [], [], 5)[0], 'the test core did not exit')
 
+    def pidfd_open_error(self, pid):
+        try:
+            pidfd = os.pidfd_open(pid)
+        except OSError as error:
+            return error.errno
+        os.close(pidfd)
+        return None
+
     def show_process(self, pid):
         (self.proc / str(pid)).symlink_to(Path('/proc') / str(pid), target_is_directory=True)
 
@@ -362,8 +377,13 @@ class TakeoverTest(GuardTestCase):
         self.plan.write_text(json.dumps(dict(peers=[], wait_for_trust=False, accept_within=60,
                                              ignore_term=ignore_term)))
         guard = subprocess.Popen(
-            [sys.executable, '-I', '-c', 'import runpy, sys; sys.exit(runpy.run_path(sys.argv[1])'
-             '["main"]([], core=sys.argv[2], sharing_on=lambda: True))', str(LAUNCHER), str(self.core)],
+            [sys.executable, '-I', '-c', 'import sys\n'
+             'sys.path.append(sys.argv[1])\n'
+             'from deskflow_guard import load_guard\n'
+             'guard = load_guard(sys.argv[2], qt_missing=sys.argv[4] == "stand-in")\n'
+             'sys.exit(guard["main"]([], core=sys.argv[3], sharing_on=lambda: True))',
+             str(Path(deskflow_guard.__file__).parent), str(LAUNCHER), str(self.core),
+             'installed' if QT_MISSING is None else 'stand-in'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(self.stop_child, guard)
         deadline = time.monotonic() + 5
@@ -522,6 +542,11 @@ class TakeoverTest(GuardTestCase):
             tid = int(other.stdout.readline())
         self.assertNotEqual(tid, other.pid)
         thread = self.identity(tid)
+        answer = self.pidfd_open_error(tid)
+        if answer == errno.EINVAL:
+            self.skipTest('pidfd_open answers EINVAL on this kernel for a thread that is not a group leader; '
+                          "the guard expects ENOENT, as the image's kernel answers")
+        self.assertEqual(answer, errno.ENOENT, "pidfd_open's answer for a thread that is not a group leader")
         self.write_record(self.identity(os.getpid()) + thread)
 
         with patch.object(signal, 'pidfd_send_signal') as send:
@@ -591,6 +616,19 @@ class TakeoverTest(GuardTestCase):
                 finally:
                     self.record.unlink(missing_ok=True)
 
+    def test_a_second_guarded_launch_does_not_touch_the_running_core(self):
+        with (self.runtime / 'aresos-deskflow.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with patch.dict(self.launcher['main'].__globals__, take_over=Mock()) as guard:
+                self.assertEqual(self.launch(), 0)
+                guard['take_over'].assert_not_called()
+                with self.assertRaisesRegex(ValueError, 'already running'):
+                    self.launcher['main'](['--enroll'], core=str(self.core), sharing_on=lambda: True,
+                                          backend=self.backend)
+                guard['take_over'].assert_not_called()
+        self.assertFalse(self.started.exists())
+        self.assertFalse(self.report.exists())
+
     def test_live_core_after_both_signals_refuses_launch(self):
         self.orphan_core()
         before = self.record.read_bytes()
@@ -600,6 +638,21 @@ class TakeoverTest(GuardTestCase):
         self.assertEqual([call.args[1] for call in send.call_args_list], [signal.SIGTERM, signal.SIGKILL])
         self.assertFalse(self.started.exists())
         self.assertEqual(self.record.read_bytes(), before)
+
+    def test_takeover_protects_the_settings_of_the_new_core(self):
+        with (self.source / 'Deskflow.conf').open('a') as settings:
+            settings.write('[core]\ncomputerName=desk\n')
+        self.orphan_core()
+        self.assertEqual(self.launch(), 0)
+        report = json.loads(self.report.read_text())
+        settings = ConfigParser(delimiters=('=',), interpolation=None)
+        settings.optionxform = str
+        settings.read_string(report['settings'])
+        # The same from the real QSettings and from the stand-in.
+        self.assertEqual({section: dict(settings[section]) for section in settings.sections()}, {
+            'core': {'computerName': 'desk'}, 'log': {'toFile': 'false'},
+            'security': {'checkPeerFingerprints': 'true', 'tlsEnabled': 'true'}})
+        self.assertEqual(report['trust_at_start'], OLD + '\n', 'the new core trusts the Mac the owner paired')
 
     def test_exit_leaves_a_replacement_record(self):
         replacement = '1 1\n2 2\n'
@@ -637,6 +690,30 @@ class TakeoverTest(GuardTestCase):
         self.assertTrue(regular.is_file())
         self.assertEqual(link.readlink(), unrelated)
         self.assertTrue(keep.exists())
+
+
+class QtStandInTest(unittest.TestCase):
+    def qt_modules(self):
+        return {name: module for name, module in sys.modules.items() if name.split('.')[0] == 'PySide6'}
+
+    def test_stand_in_is_gone_once_the_guard_is_loaded(self):
+        before = self.qt_modules()
+        guard = load_guard(LAUNCHER, qt_missing=True)
+        self.assertIs(guard['QSettings'], deskflow_guard.QSettings)
+        self.assertEqual(self.qt_modules(), before)
+        with tempfile.TemporaryDirectory() as root:
+            broken = Path(root) / 'guard'
+            broken.write_text('from PySide6.QtCore import QSettings, QProcess\n')
+            with self.assertRaisesRegex(ImportError, 'QProcess'):
+                load_guard(broken, qt_missing=True)
+        self.assertEqual(self.qt_modules(), before)
+
+    def test_a_dialog_on_the_stand_in_fails(self):
+        guard = load_guard(LAUNCHER, qt_missing=True)
+        with self.assertRaisesRegex(AssertionError, 'QApplication.instance, which a takeover launch must never reach'):
+            guard['ask'](MAC, None)
+        with self.assertRaisesRegex(AssertionError, r'QMessageBox\(\), which a takeover launch must never reach'):
+            guard['QMessageBox']()
 
 
 class LoginTest(unittest.TestCase):

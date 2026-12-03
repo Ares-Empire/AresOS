@@ -1,0 +1,527 @@
+#!/usr/bin/python3 -I
+"""Check the system by itself after an update (package 370, the design's section 5).
+
+aresos-after-update.service starts this as root at every boot, after the desktop's target. It decides from the owner
+tools' records whether a check is due. If one is, it runs the installed tools' `check after-start`, asks the desktop
+whether it works and writes the answer to /var/lib/aresos-change/health.json, which the ordinary user can read and
+not change. It repairs and switches nothing, and every decision is one line in the system log.
+
+Two sides are told apart:
+- /var/lib/ares and /var/lib/aresos-change are root's. A file there counts only if root owns it and nobody else can
+  write it, and no link is followed to it.
+- The desktop is the ordinary user's. Its answer is asked for as that user, is compared with fixed lists, and nothing
+  of it reaches a file or the log.
+
+Nothing here ever says `pass` for what was not seen. A shutdown or the unit's time limit ends this program wherever it
+is: then there is no new health.json, and the next start is due again.
+"""
+import contextlib
+import datetime
+import json
+import os
+import re
+import select
+import signal
+import stat
+import struct
+import subprocess
+import sys
+import time
+
+ROOT = 0
+HOME = '/var/lib/ares'                                   # the owner tools' private folder (0700)
+RECORDS, LATEST = 'records', 'last-change.json'          # in it: the latest change, open or closed
+JOURNAL = HOME + '/records/outcome-pending.json'         # a change that is not closed yet
+CHANGES = '/var/lib/aresos-change'                       # what the ordinary user may read (0755)
+HEALTH = 'health.json'
+CHANGE_SCHEMA, HEALTH_SCHEMA = 'aresos-change1', 'aresos-health1'
+BOOTED = '/run/ostree-booted'                            # what ostree wrote down once, when this system started
+DEPLOYMENTS = '/sysroot/ostree/deploy/default/deploy'    # the installed systems' folders
+BOOT_ID = '/proc/sys/kernel/random/boot_id'
+DESKTOP = '/usr/libexec/aresos-desktop'
+GUARDIAN = 'aresos-guardian.service'
+
+# The first tools that know `check after-start`. Version 7 would repair an unfinished tools installation before it
+# refuses the unknown word, so older tools are never called.
+TOOLS_VERSION = 8
+BUSY = 75                 # `check after-start`: another owner command holds the lock
+# Every wait counts from the program's start. By LIMIT the last check is over; ending one that hangs, one more question
+# to the desktop and one to systemd then take a minute at most. That leaves another minute of the unit's
+# TimeoutStartSec of 15 to write the result.
+LIMIT = 13 * 60
+SETTLE = 5 * 60           # how long the desktop may take
+PAUSE = 5                 # between two questions
+CHECK_LIMIT = 4 * 60
+BUSY_CALLS, BUSY_PAUSE = 5, 60
+ASK_LIMIT = 15
+KILL_GRACE = 5
+FILE_LIMIT = 64 * 1024
+REPLY_LIMIT = 256 * 1024
+MAX_LINES, MAX_LINE = 100, 500
+
+PATH = '/usr/sbin:/usr/bin:/sbin:/bin'
+AS_ROOT = dict(env=dict(PATH=PATH, HOME='/root', LANG='C.UTF-8'))
+# The supervisor answers only its own user. PYTHONNOUSERSITE: the user's own Python modules stay out of it.
+AS_ARES = dict(user=1001, group=1001, extra_groups=[],
+               env=dict(PATH=PATH, HOME='/var/home/ares', XDG_RUNTIME_DIR='/run/user/1001', LANG='C.UTF-8',
+                        PYTHONNOUSERSITE='1'))
+
+CHANGE_ID = re.compile(r'(?:old-)?[0-9a-f]{32}')
+STATUS = re.compile(r'[a-z]+(?:-[a-z]+)*')
+BOOT = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+TOOLS_ENTRY = re.compile(r'(tools-[0-9a-f]{64})/at')
+DEPLOYMENT = re.compile(r'[0-9a-f]{64}\.[0-9]+')
+
+NO_ANSWER, HEALTHY = 'no-answer', 'healthy'
+
+
+class Unusable(Exception):
+    """A file or folder that is not what root would have left there. The text is ours, never the file's."""
+
+
+def log(text):
+    print(text, flush=True)
+
+
+# --- root's own files
+
+@contextlib.contextmanager
+def own_folder(path, others=0o022, dir_fd=None):
+    """A descriptor of root's own folder. FileNotFoundError when there is none, Unusable when it is anything else."""
+    try:
+        folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise Unusable('its folder is not an ordinary folder: ' + os.strerror(error.errno)) from None
+    try:
+        info = os.fstat(folder)
+        if info.st_uid != ROOT or info.st_mode & others:
+            raise Unusable('its folder is not only root\'s')
+        yield folder
+    finally:
+        os.close(folder)
+
+
+def own_file(folder, name, others=0o022):
+    """The bytes of root's own small file. FileNotFoundError when there is none, Unusable when it is anything else."""
+    try:
+        # O_NONBLOCK: a pipe of this name must not hold the program up.
+        descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise Unusable('it cannot be opened: ' + os.strerror(error.errno)) from None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise Unusable('it is not an ordinary file')
+        if info.st_uid != ROOT or info.st_mode & others:
+            raise Unusable('it is not only root\'s')
+        with open(descriptor, 'rb', closefd=False) as stream:
+            raw = stream.read(FILE_LIMIT + 1)
+    except OSError as error:
+        raise Unusable('it cannot be read: ' + os.strerror(error.errno)) from None
+    finally:
+        os.close(descriptor)
+    if len(raw) > FILE_LIMIT:
+        raise Unusable('it is too large')
+    return raw
+
+
+def parsed(raw):
+    """The JSON object in these bytes."""
+    try:
+        value = json.loads(raw.decode('utf-8'))
+    except (ValueError, RecursionError):
+        raise Unusable('it is not JSON') from None
+    if not isinstance(value, dict):
+        raise Unusable('it is not a record')
+    return value
+
+
+def record(raw, schema, **forms):
+    """One of the records about a change. `forms`: the fields that decide something, beside the change itself."""
+    value = parsed(raw)
+    if value.get('schema') != schema:
+        raise Unusable('it has another schema')
+    for field, form in dict(forms, change=CHANGE_ID).items():
+        if not isinstance(value.get(field), str) or not form.fullmatch(value[field]):
+            raise Unusable(f'its field {field} is missing or malformed')
+    return value
+
+
+def read_latest():
+    """The latest change, or None when none was ever recorded.
+
+    From the tools' private record. They copy it for the ordinary user as outcome.json, and a copy that could not be
+    written is out of date: it must not silence the check, so it is never read here, and never written either.
+    """
+    try:
+        with own_folder(HOME, 0o077) as home, own_folder(RECORDS, 0o077, home) as records:
+            raw = own_file(records, LATEST, 0o077)
+    except FileNotFoundError:
+        return None
+    return record(raw, CHANGE_SCHEMA, status=STATUS, made_in=BOOT)
+
+
+def read_health():
+    """What this program wrote last, or None."""
+    try:
+        with own_folder(CHANGES) as folder:
+            raw = own_file(folder, HEALTH)
+    except FileNotFoundError:
+        return None
+    return record(raw, HEALTH_SCHEMA, boot=BOOT)
+
+
+def write_health(value):
+    """Replace health.json whole. Whatever ends this in the middle leaves the old file as it was."""
+    raw = (json.dumps(value, indent=2) + '\n').encode('ascii')
+    try:
+        os.mkdir(CHANGES, 0o755)
+    except FileExistsError:
+        pass
+    else:
+        sync_folder(os.path.dirname(CHANGES))
+    temporary = '.' + HEALTH + '.new'
+    with own_folder(CHANGES) as folder:
+        # One that an interrupted run left behind.
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=folder)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                             dir_fd=folder)
+        try:
+            with open(descriptor, 'wb') as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fchmod(descriptor, 0o644)
+                os.fsync(descriptor)
+            os.rename(temporary, HEALTH, src_dir_fd=folder, dst_dir_fd=folder)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary, dir_fd=folder)
+            raise
+        os.fsync(folder)
+
+
+def sync_folder(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+# --- whether a check is due
+
+def started_folder(raw):
+    """(device, inode) of the folder that ostree started, from its record: one GVariant a{sv} in normal form.
+
+    Every entry begins at a multiple of eight: the key and its zero, zeros up to the next such multiple, the value, a
+    zero, the value's type, then where the key ends. After the last entry stands where each one ends. These numbers
+    have one byte each, or two when the entry or the file they belong to is too long for that. The other entries'
+    values are stepped over: what looks like an entry inside one is none.
+    """
+    def need(fine):
+        if not fine:
+            raise Unusable(f'{BOOTED} is not a record as ostree writes it')
+
+    def width(size):
+        return 1 if size < 256 else 2
+
+    def number(part):
+        return int.from_bytes(part, 'little')
+
+    def aligned(part, at):
+        start = at + -at % 8
+        need(not any(part[at:start]))
+        return start
+
+    size = width(len(raw))
+    table = number(raw[-size:])
+    ends = [number(raw[at:at + size]) for at in range(table, len(raw), size)]
+    # The second half, also for an entry below: narrower numbers would not have been enough.
+    need(ends[-1:] == [table] and width(table + len(ends) * (size // 2)) == size)
+    before, found = 0, []
+    for end in ends:
+        start = aligned(raw, before)
+        need(start < end)  # in order; the last is the table's own place, so none lies after it
+        entry, before = raw[start:end], end
+        size = width(len(entry))
+        data, key_end = entry[:-size], number(entry[-size:])
+        need(width(len(data) + size // 2) == size)
+        key = re.fullmatch(rb'([ -~]+)\0', data[:key_end])
+        value = re.fullmatch(rb'(.*)\0([abdghimnoqstuvxy(){}]+)', data[aligned(data, key_end):], re.DOTALL)
+        need(key and value)
+        if key[1] == b'backing-root-device-inode':
+            need(value[2] == b'(tt)' and len(value[1]) == 16)
+            found.append(struct.unpack('<QQ', value[1]))
+    need(len(found) == 1)
+    return found[0]
+
+
+def running_digest():
+    """The running release's digest from its .origin file. Unusable or OSError when it cannot be read for certain.
+
+    ostree wrote down which folder it started, by device and inode. The kernel command line's `ostree=` link is not
+    enough: installed systems with the same kernel share it, and after a change of their order in this same boot it
+    leads to another of them.
+    """
+    with own_folder(os.path.dirname(BOOTED)) as folder:
+        started = started_folder(own_file(folder, os.path.basename(BOOTED)))
+    with own_folder(DEPLOYMENTS) as folder:
+        running = [name for name in os.listdir(folder) if DEPLOYMENT.fullmatch(name)
+                   and stat.S_ISDIR((info := os.stat(name, dir_fd=folder, follow_symlinks=False)).st_mode)
+                   and (info.st_dev, info.st_ino) == started]
+        if len(running) != 1:
+            raise Unusable(f'{BOOTED} leads to no single deployment')
+        text = own_file(folder, running[0] + '.origin').decode('utf-8', 'replace')
+    references = re.findall(r'^container-image-reference=(.*)$', text, re.MULTILINE)
+    match = re.fullmatch(r'\S+@(sha256:[0-9a-f]{64})', references[0]) if len(references) == 1 else None
+    if match is None:
+        raise Unusable('the running deployment\'s .origin file names no digest')
+    return match[1]
+
+
+def journal_exists():
+    """Whether the tools' journal is there. Anything but a clear no counts as yes: the check then says what is wrong."""
+    try:
+        os.lstat(JOURNAL)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def due(digest):
+    """(whether the check is due, why). The journal comes first: a change is open as long as it is there."""
+    if journal_exists():
+        return True, 'the tools have an open change'
+    try:
+        latest = read_latest()
+    except Unusable as error:
+        return True, f'{LATEST} cannot be used: {error}'
+    if latest is None:
+        return False, 'no change was ever recorded'
+    change = latest['change']
+    if latest['status'] in ('open', 'unknown'):
+        return True, f'change {change} is {latest["status"]}'
+    try:
+        health = read_health()
+    except Unusable as error:
+        return True, f'change {change} has no usable {HEALTH}: {error}'
+    if health is None:
+        return True, f'change {change} was never checked after a start'
+    if health.get('result') == 'pass' and health['change'] == change and digest is not None \
+            and health.get('digest') == digest:
+        return False, f'change {change} was checked in boot {health["boot"]}'
+    return True, f'change {change} has no good result for the running release'
+
+
+# --- the two questions
+
+def run(argv, seconds, limit, **options):
+    """Run a program without input: (exit status, its output), with None as the status when the time ran out.
+
+    Only the last limit + 1 bytes are kept, so a huge output costs no memory and can be told from one that fits. The
+    program's own end counts, also when something it started still holds the output open.
+    """
+    try:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, cwd='/',
+                                   start_new_session=True, **options)
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f'{argv[0]} could not be started: {error}')
+        return 127, b''  # what a shell answers
+    deadline = time.monotonic() + seconds
+    output, reading = b'', True
+    with process.stdout as pipe:
+        # A process of the same user can open the pipe too and take what select announced: never wait in the read.
+        os.set_blocking(pipe.fileno(), False)
+        while (left := deadline - time.monotonic()) > 0:
+            ended = process.poll() is not None
+            if reading and select.select([pipe], [], [], 0 if ended else min(left, 0.2))[0]:
+                with contextlib.suppress(BlockingIOError):
+                    chunk = os.read(pipe.fileno(), 65536)
+                    output = (output + chunk)[-(limit + 1):]
+                    reading = bool(chunk)
+            elif ended:
+                break
+            elif not reading:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(left)
+    status = process.poll()
+    if status is None:
+        # Its whole session, the program is its leader. systemd ends whatever escapes with the unit.
+        for number in (signal.SIGTERM, signal.SIGKILL):
+            os.killpg(process.pid, number)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(KILL_GRACE)
+                break
+    return status, output
+
+
+def installed_tools():
+    """(version, its own `at`) of the toolset /var/lib/ares/at leads to.
+
+    The link is followed once, here: what was judged is what gets started. Unusable when it is not the form that an
+    update of the tools leaves.
+    """
+    try:
+        with own_folder(HOME, 0o077) as home:
+            info = os.stat('at', dir_fd=home, follow_symlinks=False)
+            match = TOOLS_ENTRY.fullmatch(os.readlink('at', dir_fd=home)) if stat.S_ISLNK(info.st_mode) else None
+            if match is None or info.st_uid != ROOT:
+                raise Unusable('the entry is not root\'s link to a toolset')
+            with own_folder(match[1], 0o077, home) as toolset:
+                own_file(toolset, 'at', 0o077)
+                version = parsed(own_file(toolset, 'history.json', 0o077)).get('tools_version')
+    except OSError:
+        raise Unusable('they are not installed completely') from None
+    if type(version) is not int:
+        raise Unusable('they name no version')
+    return version, f'{HOME}/{match[1]}/at'
+
+
+def run_check(begun):
+    """(one fixed word for how the tools' check ended, what it printed)."""
+    try:
+        version, entry = installed_tools()
+    except Unusable as error:
+        log(f'check: the installed tools were not called: {error}')
+        return 'not-supported', []
+    if version < TOOLS_VERSION:
+        log(f'check: the installed tools were not called: version {version} cannot check after a start')
+        return 'not-supported', []
+
+    def fits(pause):
+        return time.monotonic() + pause + CHECK_LIMIT <= begun + LIMIT
+
+    for call in range(1, BUSY_CALLS + 1):
+        status, output = run(['/usr/bin/bash', entry, 'check', 'after-start'], CHECK_LIMIT, FILE_LIMIT,
+                             stderr=subprocess.STDOUT, **AS_ROOT)
+        if status != BUSY:
+            break
+        log(f'check: another owner command is running (call {call} of {BUSY_CALLS})')
+        # Once more only when a whole check still fits: none is ever cut short for the time that others took.
+        if call == BUSY_CALLS or not fits(BUSY_PAUSE):
+            break
+        time.sleep(BUSY_PAUSE)
+        if not fits(0):  # the pause can last longer than asked
+            break
+    lines = [''.join(c if c.isprintable() else '?' for c in line)[:MAX_LINE]
+             for line in output.decode('utf-8', 'replace').splitlines()[-MAX_LINES:]]
+    if status is None:
+        word = 'time-limit'
+    elif status == BUSY:
+        word = 'busy'
+    # The tools' own last word too: an entry that a power cut emptied also ends with 0.
+    elif status == 0 and 'PASS check after-start' in lines:
+        word = 'pass'
+    else:
+        word = 'stop'
+    log(f'check: {word} (exit status {status})')
+    return word, lines
+
+
+def judged(reply):
+    """One fixed word for what the supervisor said. The reply is the ordinary user's: compare it, never pass it on."""
+    if not isinstance(reply, dict):
+        return NO_ANSWER
+    if reply.get('ok') is not True:
+        return 'refused'
+    state = reply.get('state')
+    if state in ('IN_WORLD', 'AUTH_REQUIRED'):
+        return HEALTHY
+    if state == 'SETUP':  # his first start: it runs, or he closed Prism or Minecraft before his home was made
+        return HEALTHY if reply.get('reason') in ('setup', 'setup_cancelled', 'setup_closed') else 'setup-failed'
+    if state == 'RECOVERY':
+        return HEALTHY if reply.get('reason') == 'quit' else 'recovery'  # quit: he closed Minecraft
+    for known in ('STARTING', 'STOPPING'):
+        if state == known:
+            return known.lower()
+    return 'unknown-state'
+
+
+def ask_desktop():
+    status, output = run([DESKTOP, 'status'], ASK_LIMIT, REPLY_LIMIT, stderr=subprocess.DEVNULL, **AS_ARES)
+    if status != 0 or len(output) > REPLY_LIMIT:
+        return NO_ANSWER
+    try:
+        return judged(json.loads(output.decode('utf-8')))
+    except (ValueError, RecursionError):
+        return NO_ANSWER
+
+
+def ask_guardian():
+    status, output = run(['/usr/bin/systemctl', 'show', '--property=ActiveState', '--value', GUARDIAN], ASK_LIMIT, 100,
+                         stderr=subprocess.DEVNULL, **AS_ROOT)
+    return 'active' if status == 0 and output.strip() == b'active' else 'not-active'
+
+
+# --- one start
+
+def wait_for_desktop(begun, enough):
+    """Ask at least once, then every 5 seconds until `enough` accepts the word or the desktop's time is over."""
+    while not enough(word := ask_desktop()) and time.monotonic() - begun < SETTLE:
+        time.sleep(PAUSE)
+    return word
+
+
+def result_of(check, desktop, guardian, latest, digest, boot):
+    if check == 'stop':
+        return 'stop'
+    # A change of this same boot began after the check or beside it, so this start says nothing about it.
+    if check == 'pass' and desktop == HEALTHY and guardian == 'active' and digest is not None \
+            and latest is not None and latest['made_in'] != boot:
+        return 'pass'
+    return 'not-yet'
+
+
+def main():
+    if os.geteuid() != ROOT:
+        log('This program belongs to aresos-after-update.service')
+        return 1
+    begun = time.monotonic()
+    os.umask(0o022)
+    with open(BOOT_ID, encoding='ascii') as stream:
+        boot = stream.read().strip()
+    try:
+        digest, unknown = running_digest(), None
+    except (Unusable, OSError) as error:
+        digest, unknown = None, error
+    needed, why = due(digest)
+    if not needed:
+        log('nothing due: ' + why)
+        return 0
+    log('check due: ' + why)
+    if unknown is not None:
+        log(f'the running release is not known: {unknown}')
+
+    log('desktop before the check: ' + wait_for_desktop(begun, lambda word: word != NO_ANSWER))
+    check, lines = run_check(begun)
+    desktop = wait_for_desktop(begun, lambda word: word == HEALTHY)
+    guardian = ask_guardian()
+    log(f'desktop after the check: {desktop}; guardian: {guardian}')
+    # Read again: the check may have closed the change.
+    try:
+        latest = read_latest()
+    except Unusable as error:
+        latest = None
+        log(f'{LATEST} cannot be used: {error}')
+    result = result_of(check, desktop, guardian, latest, digest, boot)
+    change = latest['change'] if latest is not None else None
+    try:
+        write_health(dict(schema=HEALTH_SCHEMA, change=change, digest=digest, boot=boot,
+                          time=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                          result=result, check=check, desktop=desktop, guardian=guardian, lines=lines))
+    except (Unusable, OSError) as error:
+        log(f'{HEALTH} was not written: {error}')
+        return 1
+    log(f'{HEALTH}: {result} for change {change}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

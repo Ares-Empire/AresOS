@@ -4208,11 +4208,13 @@ class ImageBuildTest(unittest.TestCase):
         labwc_base = json.loads((ROOT / 'os/labwc/labwc.lock.json').read_text())['base']['reference']
         portal_toolchain = (ROOT / 'os/input-portal/toolchain.env').read_text()
         portal_builder, = re.findall(r'^BUILDER_IMAGE=(\S+)$', portal_toolchain, re.M)
+        store, = re.findall(r'^FROM (ghcr\.io/ares-empire/aresos@sha256:[0-9a-f]{64}) AS locked-packages$', containerfile, re.M)
         # The workflow checks the first FROM against the pinned base; it stays first.
         self.assertEqual(stages, [['FROM', base, 'AS', 'source'],
                                   ['FROM', self.BUILDER, 'AS', 'mod'], ['FROM', base, 'AS', 'labwc-inputs'],
                                   ['FROM', labwc_base, 'AS', 'labwc'],
-                                  ['FROM', portal_builder, 'AS', 'input-portal'], ['FROM', base, 'AS', 'packages'],
+                                  ['FROM', portal_builder, 'AS', 'input-portal'], ['FROM', store, 'AS', 'locked-packages'],
+                                  ['FROM', base, 'AS', 'packages'],
                                   ['FROM', 'packages', 'AS', 'aresos']])
         source_stage = containerfile.split(' AS source\n', 1)[1].split('\nFROM ', 1)[0]
         self.assertIn('RUN bash /tmp/aresos-mod/build.sh source "$ARESOS_SOURCE_REVISION" /source', source_stage)
@@ -4527,26 +4529,54 @@ class ModJarPinTest(unittest.TestCase):
         pinned = f'MOD_JAR_PINNED {self.PIN}'
         unpinned = self.UNPINNED.format(pin=self.PIN, built=built, revision=self.REVISION)
 
-        def run(job, line):
+        def run(job, line, *, omit=None, count=2, verified_kind=None):
             work = pathlib.Path(tempfile.mkdtemp(dir=self.root))
             (work / 'os/ci').mkdir(parents=True)
             shutil.copy(ROOT / 'os/ci/check-build.sh', work / 'os/ci/check-build.sh')
+            (work / 'os/manifest').mkdir()
+            shutil.copy(ROOT / 'os/manifest/base.json', work / 'os/manifest/base.json')
+            (work / 'os/packages.lock.json').write_text('{"packages": [{}, {}]}\n')
+            (work / 'os/ci/pull-package-store.sh').write_text('test "$1" = check\necho "package-store check" >> sudo-args\n')
             # The image checks are where these stand-ins stop the script.
             (work / 'os/ci/check-image.sh').write_text('echo "$@" > check-image-args\nexit 3\n')
             stubs = work / 'bin'
             stubs.mkdir()
-            for name, body in (('jq', 'echo base'), ('git', f'echo {self.REVISION}'),
+            for name, body in (('git', f'echo {self.REVISION}'),
                                ('sudo', 'echo "$@" >> sudo-args\nif [ "$2" = build ]; then\n'
                                         f'echo "MOD_SOURCE {self.REVISION} {"c" * 64}"\n'
-                                        f'echo "MOD_JAR_BUILT {built} from {self.REVISION}"\necho "$STUB_LINE"\nfi\n')):
+                                        f'echo "MOD_JAR_BUILT {built} from {self.REVISION}"\n'
+                                        'printf "%s\\n" "$STUB_LINE" "$STUB_PACKAGES"\nfi\n')):
                 (stubs / name).write_text('#!/bin/sh\n' + body)
                 (stubs / name).chmod(0o755)
-            env = {'PATH': f'{stubs}:/usr/bin:/bin', 'STUB_LINE': line, **({'GITHUB_JOB': job} if job else {})}
+            kind = verified_kind or ('throwaway' if job == 'check-build' else 'release')
+            markers = {
+                'LOCKED_RPMS_CHECKED': f'{count} files, all signed by {"e" * 40} kind={kind}',
+                'LOCKED_RPM_TRANSACTION': '3 additions (including Chrome), 1 older replacements',
+                'DESKFLOW_STABLE_RECEIPT': 'run=123 nevra=deskflow-0:1.0-1.fc44.x86_64',
+            }
+            if job == 'check-build':
+                del markers['DESKFLOW_STABLE_RECEIPT']
+            packages = '\n'.join(f'{marker} {value}' for marker, value in markers.items() if marker != omit)
+            env = {'PATH': f'{stubs}:/usr/bin:/bin', 'STUB_LINE': line, 'STUB_PACKAGES': packages,
+                   **({'GITHUB_JOB': job} if job else {})}
             result = subprocess.run(['bash', 'os/ci/check-build.sh', 'build'], cwd=work, env=env, capture_output=True,
                                     text=True, timeout=60)
-            build = (work / 'sudo-args').read_text().splitlines()[0]
+            preflight, build, *_ = (work / 'sudo-args').read_text().splitlines()
+            self.assertEqual(preflight, 'package-store check')
+            self.assertTrue(build.startswith('podman build --pull=missing '))
             images = work / 'check-image-args'
             return result, build, images.read_text().split() if images.exists() else None
+
+        for options, missing in (({'omit': 'LOCKED_RPMS_CHECKED'}, 'LOCKED_RPMS_CHECKED'),
+                                 ({'count': 32}, 'LOCKED_RPMS_CHECKED'),
+                                 ({'verified_kind': 'throwaway'}, 'LOCKED_RPMS_CHECKED'),
+                                 ({'omit': 'LOCKED_RPM_TRANSACTION'}, 'LOCKED_RPM_TRANSACTION'),
+                                 ({'omit': 'DESKFLOW_STABLE_RECEIPT'}, 'DESKFLOW_STABLE_RECEIPT')):
+            with self.subTest(options=options):
+                result, _, images = run('release-27', pinned, **options)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f'missing {missing}', result.stderr)
+                self.assertIsNone(images)
 
         for job in (None, 'release-27', 'regressions'):
             # Every caller but the check-build job builds a release: with the pin it goes on to the image checks...

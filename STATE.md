@@ -2,8 +2,8 @@
 
 ## Now
 
-- The laptop runs R28 with R27 as rollback, corrected stock Bazzite pinned and owner tools v5. The real home has had its first try-out. [Install status](docs/INSTALL-STATUS.md) · [Hub findings](docs/HUB-HANDOFF.md)
-- R29 is in preparation. See [the OS lead's handoff](HANDOFF.md) for the cut and release gates. Check live Git and PR state at session start. Update this page when a decision or the queue changes. Git and `reviews/` hold completed work.
+- The laptop runs R29 since 2026-12-02 with R28 as rollback, corrected stock Bazzite pinned and owner tools v7. The real home has had its first try-out. [Install status](docs/INSTALL-STATUS.md) · [Hub findings](docs/HUB-HANDOFF.md)
+- The next release is R30. See [the OS lead's handoff](HANDOFF.md) for the cut and release gates. Check live Git and PR state at session start. Update this page when a decision or the queue changes. Git and `reviews/` hold completed work.
 - Notify the other leads before changing shared `rc.xml` bindings, helper app listings or cut inputs. The OS lead reads every other session's `os/` diff before merge. The hub sends the merged mod SHA and reproducible jar hash from main's Mod run, and the OS lead renews the pin at the cut.
 - Stay in your own worktree. Use a noreply Git identity and keep the privacy check enabled. Never force-push, push `pre-rewrite/*`, or bypass hooks with `--no-verify`. Builders never merge or push to `main`.
 - On the laptop, keep heavy work to one run at a time. Use the locked headless dev scripts for Minecraft. Keep windows, input and test clients out of the owner's session and leave the real Minecraft folder and Lunar Client alone. Run only named affected `os/tests` modules, one at a time. Never run `test_owner_update.py` on the laptop, since it reaches the real updater. Use hosted checks for the full suite. [Agent rules](AGENTS.md)
@@ -88,13 +88,13 @@
 
 ## Next in order
 
-1. Deskflow and R29. Finish B321's qualification and B331's cut, rehearsal and pin. Finish B334a's hosted bench in parallel with review and merge order agreed with the OS lead. [Deskflow brief](briefs/321-deskflow-image.md) · [Bench brief](briefs/334-test-bench.md) · [OS handoff](HANDOFF.md)
+1. R30, with Deskflow. Plan one password per update (B370) and the R30 items in [R29's report](reviews/331-release-29/REPORT.md). The hosted test bench (B334a) is merged; its later tiers follow. [Deskflow brief](briefs/321-deskflow-image.md) · [Bench brief](briefs/334-test-bench.md) · [OS handoff](HANDOFF.md)
 2. Hub try-out follow-ups and memory (T364). Try B328's controls and time boot-to-home (T362). Study swap and SSD wear, prefetch on wake and Prism's memory. Follow B332's world-off and sleep gates. Brief 23c for monitor placement, native laptop home and Super search, then trial it on the laptop. [B332 brief](briefs/332-outside-game-design.md) · [53/23c agreements](briefs/53-laptop-home-build.md#agreements-carried-from-state)
    - Keep terminal `lunar` as the owner's launcher until the owner tries launching Lunar from the hub on a release with hub support.
 3. Tools. Finish Chrome 28/28a/28b, then the owner sitting (Mail onboarding first and Chrome's excluded hosts before use), adapters, Aresium and the first Minecraft tool alongside. [Chrome sequencing](briefs/28b-chrome-his-tabs.md#agreements-carried-from-state)
 4. Normal OS pieces in the Minecraft look. Build the remaining frame looks, layouts, per-output covering, app switching and overview. Use a separate review on the password window's checked path. Desktop shortcuts and the app wheel open hub and locally installed apps by full path. [Component build order](docs/design/COMPONENTS.md#6-what-each-look-costs-and-the-build-order)
    - Build frame looks B and C after the shared look B texture work. Keep the reviewed Ares-Crown pin through R29. Explain each open design choice to the owner through `board ask`.
-5. Run the quick Claude-runs-the-laptop trial on R28 and the full one after tools. Recheck the boot menu and each way back with the owner, and give the owner the post-update hardware checks.
+5. Run the quick Claude-runs-the-laptop trial on R29 and the full one after tools. Recheck the boot menu and each way back with the owner, and give the owner the post-update hardware checks.
    - Keep the owner's replacement of the temporary recovery passphrase pending until the owner confirms it.
 6. Companions in order, AresOS host, hub companion (package 12 awaits the owner's go), then app-logo entry into the real app. Use data-driven original placeholder art in public and keep the owner's crab in a private add-on.
 7. Package 43 step 6. The OS-owned dispatcher routes the reserved maintenance words to the owner tools and hands every other word unchanged to the Control CLI at `/usr/libexec/aresos-control/cli`. It dispatches only the supported desktop maintenance commands, refuses reserved words such as `layout` and `login`, and sends those to the recovery console, where `sudo /var/lib/ares/at` stays the fallback. Take 43's reviewed handoff if it lands before the cut.
