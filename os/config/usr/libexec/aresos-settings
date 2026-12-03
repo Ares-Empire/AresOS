@@ -104,7 +104,7 @@ def write(values, file=None):
         # A previous writer may have died just after mkdir. Make a first settings file
         # reachable through every directory entry we could have created, also on retry.
         parent = file.parent
-        while not parent.is_mount() and os.access(parent.parent, os.W_OK):
+        while not parent.is_mount() and os.access(parent.parent, os.W_OK | os.R_OK):
             parent = parent.parent
             sync_folder(parent)
     fd, temporary = tempfile.mkstemp(prefix='.settings.', suffix='.tmp', dir=file.parent)
@@ -142,10 +142,12 @@ def set_value(name, value, file=None, *, replay=False):
             log('leaving unreadable settings alone: ' + '; '.join(problems))
             return False
         values = {}
-    if problems:
+    if problems and not replay:
         log('replacing what is not a setting: ' + '; '.join(problems))
     values[name] = value
     write(values, file)
+    if problems and replay:
+        log('replacing what is not a setting: ' + '; '.join(problems))
     if name in SHOWN:
         show_plate()
     return True

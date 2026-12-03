@@ -217,6 +217,24 @@ class SetTest(SettingsCase):
         self.assertIn(self.config, synced[:-1])
         self.assertEqual(synced[-1], self.file.parent)
 
+    def test_first_write_skips_sync_of_a_write_only_ancestor(self):
+        self.file.parent.mkdir(parents=True)
+        real_sync = self.program.sync_folder
+        real_access = os.access
+
+        def sync(folder):
+            if folder == self.config:
+                raise PermissionError('ancestor cannot be opened for reading')
+            real_sync(folder)
+
+        def access(path, mode):
+            return not mode & os.R_OK if path == self.config else real_access(path, mode)
+
+        with mock.patch.object(os, 'access', access), mock.patch.object(self.program, 'sync_folder', sync):
+            code, _, error = self.run_main('set', 'look', 'C')
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(self.file.read_bytes())['look'], 'C')
+
     def test_only_an_explicit_pick_can_replace_a_dangling_settings_link(self):
         self.file.parent.mkdir(parents=True)
         self.file.symlink_to('absent')
