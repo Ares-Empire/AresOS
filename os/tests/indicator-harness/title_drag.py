@@ -22,7 +22,7 @@ from driver import EV, LEFT, RIGHT, WLH, check_bus, run, until
 from frame import (ALT, COLOURS, ESC, HEIGHT, LEFT_BUTTON, MIDDLE_BUTTON, RIGHT_BUTTON, ROLES, WIDTH,
                    Client, FrameSession, assert_box, max_button, menu, rgb)
 
-SPACE, SIDE_BUTTON = 57, 275
+SPACE, F5, F6, SIDE_BUTTON, EXTRA_BUTTON = 57, 63, 64, 275, 276
 TERMINAL = 'aresos.terminal'
 TERMINAL_APP = json.loads(Path('/harness/terminal.json').read_text())
 MAXIMIZED_BOX = (0, 40, WIDTH, HEIGHT)
@@ -650,6 +650,7 @@ def check_custom_bindings(results):
     # Middle on the title has no Drag. Client, Frame and All also cover real
     # client surfaces, where Frame and All consume a matching second press.
     # A press on the border takes the frame away: first the title bar, then the border itself.
+    # A double-click with Extra on the minimize button takes it away too, and every release there opens the window menu.
     config = EV / '09-custom-rc.xml'
     tree = ET.parse('/harness/rc.xml')
     for context, button, event, action in (
@@ -659,8 +660,16 @@ def check_custom_bindings(results):
         element = ET.SubElement(tree.find('mouse'), 'context', name=context)
         bind = ET.SubElement(element, 'mousebind', button=button, action=event)
         ET.SubElement(bind, 'action', name=action)
-    bind = ET.SubElement(tree.find('keyboard'), 'keybind', key='A-Space')
-    ET.SubElement(bind, 'action', name='ShowMenu', menu='client-menu', atCursor='no')
+    context = ET.SubElement(tree.find('mouse'), 'context', name='Iconify')
+    for event, action in (('DoubleClick', dict(name='SetDecorations', decorations='none')),
+                          ('Release', dict(name='ShowMenu', menu='client-menu', atCursor='no'))):
+        ET.SubElement(ET.SubElement(context, 'mousebind', button='Extra', action=event), 'action', action)
+    for key, action in (('A-Space', dict(name='ShowMenu', menu='client-menu', atCursor='no')),
+                        ('F5', dict(name='GoToDesktop', to='1')), ('F6', dict(name='GoToDesktop', to='2'))):
+        ET.SubElement(ET.SubElement(tree.find('keyboard'), 'keybind', key=key), 'action', action)
+    desktops = ET.SubElement(tree.getroot(), 'desktops')
+    ET.SubElement(desktops, 'number').text = '2'
+    ET.SubElement(desktops, 'popupTime').text = '2000'
     tree.write(config, encoding='utf-8')
     print(f'INPUT custom rc.xml SHA-256 {hashlib.sha256(config.read_bytes()).hexdigest()}', flush=True)
 
@@ -785,6 +794,51 @@ def check_custom_bindings(results):
             app.close(fresh)
             return story
 
+        def frame_gone_before_menu():
+            client = app.window()
+            old = app.place(client, 300, 400)
+            bare = app.grab(LEFT).getpixel((5, HEIGHT - 5))
+            point = app.button_at(old, 'iconify')
+            app.click(point, EXTRA_BUTTON)
+            app.tap(ESC)  # The first release opened the menu.
+            app.click(point, EXTRA_BUTTON, double=True)
+            time.sleep(0.2)
+            assert app.children[0].poll() is None, f'labwc exit {app.children[0].returncode}'
+            after = app.grab(LEFT)
+            app.tap(ESC)
+            time.sleep(0.1)
+            menu_open = app.grab(LEFT).tobytes() != after.tobytes()
+            above = after.getpixel((old[0] + ON_BAR, old[1] - BAR // 2))
+            app.close(client)
+            story = f'pixel where the title bar was {above}, desktop {bare}; menu open after the double-click {menu_open}'
+            assert above == bare and not menu_open, story
+            return story
+
+        def behind_popup():
+            """Labwc has no type for the desktop popup, and none for a window that is gone."""
+            other = app.open('other', colour=COLOURS[1])
+            old = app.place(other, 300, 200)
+            first = app.grab(LEFT).tobytes()
+            app.tap(F6)
+            until(lambda: not app.client_box(other), 'second desktop')
+            client = app.window()
+            # The popup is in the middle of the screen, and so is this title bar.
+            point = grip(app.place(client, WIDTH // 2 - ON_TEXT, HEIGHT // 2 + BAR // 2))
+            second_press(app, client, point, SIDE_BUTTON)
+            app.tap(F5)  # The pressed window comes along.
+            app.close(client)
+            app.expect_focus(other)
+            popup = app.grab(LEFT).tobytes() != first
+            app.button(SIDE_BUTTON, False)
+            time.sleep(0.1)
+            maximized = app.maximized(other)
+            until(lambda: app.grab(LEFT).tobytes() == first or app.maximized(other), 'popup gone')
+            box = app.client_box(other)
+            app.close(other)
+            story = f'popup up at the release {popup}; other window {old} -> {box}, maximized {maximized}'
+            assert popup and not maximized and box == old, story
+            return story
+
         results.check(9, 'no Drag binding: a 4 px slip still maximizes on release', no_drag, 4)
         results.check(9, 'no Drag binding: 6 px cancels the double-click', no_drag, 6)
         results.check(9, 'no Drag binding: 6 px down and back still cancels it', no_drag, 6, True)
@@ -801,6 +855,11 @@ def check_custom_bindings(results):
         results.check(9, 'config reload while a double-click on a client is waiting', reload)
         results.check(9, "a middle button held since before doesn't run its own double-click on release", held_before)
         results.check(9, 'a Press binding removes the frame that its double-click was on', undecorated)
+        results.check(9, 'the pressed window closes behind the desktop popup: the window that gets the focus stays',
+                      behind_popup)
+        # Last, because a labwc that uses the freed frame can crash here.
+        results.check(9, 'a double-click removes the frame: the same release opens no menu for its button',
+                      frame_gone_before_menu)
 
 
 def main():

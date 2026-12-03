@@ -6,7 +6,7 @@ already run. Until then the press may still become a drag: motion past five
 layout pixels ends the double-click and lets the normal Drag binding start.
 ---
 diff --git a/src/input/cursor.c b/src/input/cursor.c
-index 891beea..9890d99 100644
+index 891beea..cbde9f9 100644
 --- a/src/input/cursor.c
 +++ b/src/input/cursor.c
 @@ -39,6 +39,17 @@
@@ -72,17 +72,18 @@ index 891beea..9890d99 100644
  	/* Prevent recursion via view_move_to_front() */
  	static bool updating_focus = false;
  	if (!updating_focus) {
-@@ -1035,6 +1065,9 @@ process_release_mousebinding(struct server *server,
+@@ -1035,6 +1065,10 @@ process_release_mousebinding(struct server *server,
  
  	struct mousebind *mousebind;
  	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
 +	bool double_click = button == pending_click.button
++		&& ctx->type != LAB_NODE_NONE
 +		&& ctx->type == pending_click.target.ctx.type
 +		&& ctx->view == pending_click.target.ctx.view;
  
  	wl_list_for_each(mousebind, &rc.mousebinds, link) {
  		if (ctx->type == LAB_NODE_CLIENT
-@@ -1047,6 +1080,11 @@ process_release_mousebinding(struct server *server,
+@@ -1047,6 +1081,11 @@ process_release_mousebinding(struct server *server,
  			switch (mousebind->mouse_event) {
  			case MOUSE_ACTION_RELEASE:
  				break;
@@ -94,7 +95,18 @@ index 891beea..9890d99 100644
  			case MOUSE_ACTION_CLICK:
  				if (mousebind->pressed_in_context) {
  					break;
-@@ -1110,6 +1148,13 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+@@ -1056,6 +1095,10 @@ process_release_mousebinding(struct server *server,
+ 				continue;
+ 			}
+ 			actions_run(ctx->view, server, &mousebind->actions, ctx);
++			if (double_click && pending_click.target.ctx.type == LAB_NODE_NONE) {
++				/* The action destroyed the node that ctx points to */
++				return;
++			}
+ 		}
+ 	}
+ }
+@@ -1110,6 +1153,13 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
  	bool consumed_by_frame_context = false;
  	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
  
@@ -108,7 +120,7 @@ index 891beea..9890d99 100644
  	wl_list_for_each(mousebind, &rc.mousebinds, link) {
  		if (ctx->type == LAB_NODE_CLIENT
  				&& view_inhibits_actions(ctx->view, &mousebind->actions)) {
-@@ -1124,7 +1169,8 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+@@ -1124,7 +1174,8 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
  				/*
  				 * DRAG and CLICK actions will be processed on
  				 * the release event, unless the press event is
@@ -118,7 +130,7 @@ index 891beea..9890d99 100644
  				 */
  				if (!double_click) {
  					/* Swallow the press event */
-@@ -1133,12 +1179,15 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+@@ -1133,12 +1184,15 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
  					consumed_by_frame_context |=
  						mousebind->context == LAB_NODE_ALL;
  					mousebind->pressed_in_context = true;
@@ -134,7 +146,7 @@ index 891beea..9890d99 100644
  				break;
  			case MOUSE_ACTION_PRESS:
  				break;
-@@ -1147,7 +1196,9 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+@@ -1147,7 +1201,9 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
  			}
  			consumed_by_frame_context |= mousebind->context == LAB_NODE_FRAME;
  			consumed_by_frame_context |= mousebind->context == LAB_NODE_ALL;
@@ -145,7 +157,7 @@ index 891beea..9890d99 100644
  		}
  	}
  	return consumed_by_frame_context;
-@@ -1180,6 +1231,8 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
+@@ -1180,6 +1236,8 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
  	struct server *server = seat->server;
  	struct cursor_context ctx = get_cursor_context(server);
  
@@ -154,7 +166,7 @@ index 891beea..9890d99 100644
  	/* Used on next button release to check if it can close menu or select menu item */
  	press_msec = time_msec;
  
-@@ -1299,6 +1352,8 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
+@@ -1299,6 +1357,8 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
  {
  	struct server *server = seat->server;
  
@@ -163,7 +175,7 @@ index 891beea..9890d99 100644
  	/* Clear "pressed" status for all bindings of this mouse button */
  	struct mousebind *mousebind;
  	wl_list_for_each(mousebind, &rc.mousebinds, link) {
-@@ -1653,6 +1708,7 @@ cursor_load(struct seat *seat)
+@@ -1653,6 +1713,7 @@ cursor_load(struct seat *seat)
  void
  cursor_reload(struct seat *seat)
  {
