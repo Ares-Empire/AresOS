@@ -9,6 +9,7 @@ from unittest.mock import patch
 import json
 import os
 import random
+import signal
 import stat
 
 import test_aresos_desktop as base
@@ -65,12 +66,13 @@ class Facts:
     save_marked: bool = False
     exit_accounted: bool = False
     unexplained: bool = False
-    shutdown: bool = False
     newer_closed: bool = False
     joined: bool = False
     overrun: bool = False
     restart_accepted: bool = False
     dropped: bool = False
+    stop_kind: str | None = None
+    launch_accepted: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,7 @@ class Wrapper:
     reported: bool = False
     exit_published: bool = False
     exit_durable: bool = False
+    lost_pid_reply: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,8 @@ class Cut:
     durable_facts: Facts
     asking_wrapper: bool
     unsafe_starts: int
+    replacement_save_marked: bool
+    guard_answer: tuple | None
 
 
 @dataclass(frozen=True)
@@ -126,6 +131,20 @@ class Ending:
     unsafe_starts: int
     before_labwc_exit: tuple | None
     deferred_start: bool
+    before_guard: tuple | None
+    save_requests: int
+    stop_called_off: bool
+    has_closed_choice: bool
+    waited_for_restart: bool
+    guard_answer: tuple | None
+
+
+@dataclass(frozen=True)
+class Replay:
+    """Inputs the surviving session supplies after a cut."""
+
+    guard: bool = False
+    save: str | None = None
 
 
 class Runner(guardian.StopRunner):
@@ -206,6 +225,13 @@ class Sweep:
         self.unsafe_starts = 0
         self.before_labwc_exit = None
         self.deferred_start = False
+        self.replacement_save_marked = False
+        self.before_guard = None
+        self.guard_at = None
+        self.replay_save = None
+        self.save_requests = 0
+        self.waited_for_restart = False
+        self.guard_answer = None
 
     @property
     def now(self):
@@ -224,20 +250,27 @@ class Sweep:
                     (self.now, self.fixture.wall[0]), tuple(sorted(self.runner.processes.items())),
                     self.runner.lock_held, self.wrapper, self.labwc_exit_at, tuple(self.prisms),
                     tuple(self.admissions), self.signals, tuple(self.answers), self.facts, self.durable_facts,
-                    self.asking_wrapper, self.unsafe_starts)
+                    self.asking_wrapper, self.unsafe_starts, self.replacement_save_marked, self.guard_answer)
         # Read-only calls often leave exactly the same world. Replay it once, recording all the aliases.
         first = self.cuts.setdefault(image, name)
         self.aliases[first].append(name)
 
     def record_milestone(self, path):
+        if path == self.paths.state_file and self.stage == 'replacement save answer':
+            self.replacement_save_marked = True
         if not self.live:
             return
         facts = self.facts
-        if path == self.paths.state_file:
+        if path == self.paths.runtime_file and self.asking_wrapper:
+            self.facts = replace(facts, launch_accepted=True)
+        elif path == self.paths.state_file:
             if self.stage == 'request' and self.case.variant == 'after-stop':
                 self.facts = replace(facts, newer_closed=True)
             elif self.stage == 'request' and self.case.operation in ('stop', 'restart', 'logout', 'shutdown'):
-                self.facts = replace(facts, accepted=True, stop_opened=self.wrapper is not None)
+                self.facts = replace(facts, accepted=True, stop_opened=self.wrapper is not None,
+                                     stop_kind=self.case.operation if self.wrapper is not None else None)
+            elif self.stage == 'join' and self.case.join == 'shutdown' and facts.stop_opened:
+                self.facts = replace(facts, stop_kind='shutdown')
             elif self.stage == 'save answer':
                 self.facts = replace(facts, save_marked=True)
             elif (self.case.operation in ('quit', 'crash') and self.wrapper and self.wrapper.status is not None
@@ -324,7 +357,8 @@ class Sweep:
     def signal_java(self):
         self.signals += 1
         if self.wrapper is not None and self.wrapper.exit_at is None:
-            delay = 64 if self.case.when == 'overrun' or self.case.variant == 'late-exit' else 2
+            late = self.case.when == 'overrun' or self.case.variant == 'late-exit'
+            delay = 64 if late and self.replay_save is None else 2
             self.wrapper = replace(self.wrapper, status=143, exit_at=self.now + delay)
 
     def signal_labwc(self):
@@ -341,8 +375,6 @@ class Sweep:
 
     def request(self, operation, index):
         self.stage = 'request' if index == 0 else 'join'
-        if operation == 'shutdown':
-            self.facts = replace(self.facts, shutdown=True)
         if index:
             self.facts = replace(self.facts, joined=True, dropped=(
                 self.case.operation == 'restart' and operation in ('stop', 'logout', 'shutdown')))
@@ -354,6 +386,7 @@ class Sweep:
         assert not self.runner.lock_held, 'a fake wrapper cannot take a held lock'
         self.runner.lock_held = True
         self.asking_wrapper = True
+        self.facts = replace(self.facts, launch_accepted=False)
         ok, reply = self.sup.on_jvm_start(self.fixture.jvm_request())
         self.asking_wrapper = False
         if not ok:
@@ -368,6 +401,8 @@ class Sweep:
     def report_java(self):
         self.runner.processes[JAVA] = (WRAPPER, JAVA * 7, '')
         self.wrapper = replace(self.wrapper, pid=JAVA)
+        if self.live:
+            self.cut('wrapper reports Java PID')
         assert self.sup.on_jvm_started(WRAPPER, JAVA, self.wrapper.launch) == (True, '')
         self.wrapper = replace(self.wrapper, reported=True)
         self.connect()
@@ -396,14 +431,16 @@ class Sweep:
 
     def record_exit(self):
         facts = self.wrapper
-        reason = 'Java could not be started' if facts.pid is None else None
+        reason = ('lost the supervisor during the hand-off' if facts.lost_pid_reply else
+                  'Java could not be started' if facts.pid is None else None)
+        signals = [signal.SIGTERM] if facts.lost_pid_reply else []
         record, _ = wrapper.end_report(facts.launch, facts.instance, reason, facts.status,
-                                       facts.pid, facts.pid * 7 if facts.pid is not None else None, [])
+                                       facts.pid, facts.pid * 7 if facts.pid is not None else None, signals)
         wrapper.write_exit(self.paths.exit_file, record)
         self.wrapper = replace(self.wrapper, record_at=None)
         self.cut('wrapper exit record')
-        if facts.pid is None:
-            self.sup.on_jvm_failed(facts.launch, desktop.End(None, reason))
+        if reason is not None:
+            self.sup.on_jvm_failed(facts.launch, desktop.End(facts.status, reason))
         elif self.case.variant != 'after-stop':
             self.sup.on_jvm_report(facts.pid, facts.status, facts.launch)
 
@@ -424,13 +461,41 @@ class Sweep:
         self.finished_session = True
         self.cut('session ended')
 
+    def guard_stop(self):
+        self.guard_at = None
+        self.before_guard = (self.sup.state, self.sup.reason, self.runner.view_visible,
+                             self.sup.home_wanted(), self.sup.helper_state()[2], self.sup.open_stop() is not None)
+        self.cut('guard shutdown received')
+        self.sup.request_stop('shutdown', self.answer_guard)
+        self.cut('guard shutdown returned')
+
+    def answer_guard(self, reply):
+        self.guard_answer = (reply.get('ok'), reply.get('save'), reply.get('close'))
+        self.cut('guard shutdown answered')
+
+    def answer_replacement_save(self):
+        if self.peer is None or len(self.peer.sent) <= self.save_requests:
+            return
+        packet = self.peer.sent[self.save_requests]
+        self.save_requests += 1
+        if self.replay_save == 'silent':
+            return
+        if self.replay_save == 'refused':
+            self.cut('replacement save refused')
+            self.sup.on_lifecycle_message(self.peer, self.fixture.refused(packet['id'], 'error'))
+        else:
+            self.stage = 'replacement save answer'
+            self.cut('replacement save answered')
+            self.fixture.confirm(self.sup, self.peer, packet['id'])
+            self.stage = 'startup'
+
     def run_until(self, until, *, live=False):
         """Deliver process events and the supervisor's timers in clock order."""
         for _ in range(250):
             if self.finished_session:
                 break
             facts = self.wrapper
-            events = [(self.labwc_exit_at, self.labwc_exit)]
+            events = [(self.labwc_exit_at, self.labwc_exit), (self.guard_at, self.guard_stop)]
             if facts:
                 events.extend(((facts.exit_at, self.java_exit), (facts.record_at, self.record_exit),
                                (facts.unlock_at, self.release_lock)))
@@ -464,8 +529,11 @@ class Sweep:
             if action == self.sup.tick:
                 self.keep_ready()
             action()
+            if self.replay_save is not None:
+                self.answer_replacement_save()
             self.keep_ready()
             self.sup.tick()
+            self.waited_for_restart |= self.sup.retry_at is not None
         else:
             raise AssertionError(f'{self.case.name}: did not settle at {self.now}: '
                                  f'{self.sup.state}/{self.sup.reason}; {self.sup.pending()}')
@@ -502,6 +570,10 @@ class Sweep:
                 self.fixture.end_game(self.sup, JAVA, status)
                 self.wrapper = None
         elif start in ('loading', 'handoff'):
+            if self.case.variant == 'third-handoff':
+                self.sup.persisted.consecutive = 2
+                self.sup.persisted.failures = [self.fixture.wall[0] - 2, self.fixture.wall[0] - 1]
+                self.sup.save()
             self.sup.on_prism_output(b'aresos-prism-start: starting Prism\n')
             if start == 'handoff':
                 assert self.admit(report_pid=False)
@@ -526,7 +598,7 @@ class Sweep:
             self.cut('entry')
             op, start = self.case.operation, self.case.start
             if op in ('quit', 'crash'):
-                if start in ('due', 'loading', 'handoff'):
+                if start in ('due', 'loading', 'handoff', 'quit'):
                     if start == 'due':
                         self.run_until(self.now + desktop.MAX_BACKOFF, live=True)
                     if start != 'handoff':
@@ -582,6 +654,11 @@ class Sweep:
         self.facts, self.durable_facts = image.facts, image.durable_facts
         self.before_labwc_exit = None
         self.deferred_start = False
+        self.replacement_save_marked = image.replacement_save_marked
+        self.before_guard = self.guard_at = self.replay_save = self.peer = None
+        self.save_requests = 0
+        self.waited_for_restart = False
+        self.guard_answer = image.guard_answer
         self.answers = list(image.answers)
         self.prisms, self.admissions, self.signals = list(image.prisms), list(image.admissions), image.signals
         self.unsafe_starts = image.unsafe_starts
@@ -599,10 +676,15 @@ class Sweep:
             # The old socket died before the JVM hand-off. The surviving wrapper reports that start failed.
             self.wrapper = replace(self.wrapper, record_at=self.now + 3, unlock_at=self.now + 4)
         elif self.wrapper and not self.wrapper.reported and self.wrapper.pid is not None:
-            self.wrapper = replace(self.wrapper, status=143, exit_at=self.now + 2, reported=True)
+            self.wrapper = replace(self.wrapper, status=143, exit_at=self.now + 2, reported=True,
+                                   lost_pid_reply=True)
 
-    def replay(self, image, login, *, durable=False, observe=False, same_context=False, horizon=None):
+    def replay(self, image, login, *, durable=False, observe=False, same_context=False, horizon=None,
+               inputs=Replay()):
         self.restore(image, login, durable=durable, same_context=same_context)
+        self.replay_save = inputs.save
+        if inputs.guard:
+            self.guard_at = self.now + 1
         self.labels, self.cuts, self.aliases = defaultdict(int), {}, defaultdict(list)
         self.recording = observe
         # Independent replays can use the same generated identities. The two generations use different seeds
@@ -612,6 +694,9 @@ class Sweep:
                 self.observe(), self.unchanged_inputs():
             self.sup.start()
             self.deferred_start = self.sup.retry_at is not None
+            self.waited_for_restart = self.deferred_start
+            if inputs.save and JAVA in self.runner.processes and self.sup.launch is not None:
+                self.connect()
             self.keep_ready()
             self.cut('started')
             if self.labwc_exit_at is not None and login.system is not True:
@@ -623,6 +708,16 @@ class Sweep:
             if observe:
                 self.cut('at rest')
         return self.ending(len(image.prisms), len(image.admissions))
+
+    def continue_with_retry(self):
+        self.recording = False
+        starts, admissions = len(self.prisms), len(self.admissions)
+        with self.observe(), self.unchanged_inputs():
+            reply = self.sup.retry()
+            ending = self.ending(starts, admissions)
+            record = self.sup.open_stop()
+            self.run_until(self.now + desktop.HEALTHY_RESET + 1)
+        return reply, ending, self.ending(starts, admissions), record
 
     @contextmanager
     def unchanged_inputs(self):
@@ -646,8 +741,14 @@ class Sweep:
 
     def ending(self, prisms, admissions):
         sup = self.sup
+        data = self.files.get(Path(self.paths.state_file))
+        choice = json.loads(data).get('choice') if data is not None else None
         return Ending(sup.state, sup.reason, self.runner.view_visible, sup.home_wanted(), sup.helper_state()[2],
                       len(self.prisms) - prisms, len(self.admissions) - admissions, JAVA in self.runner.processes,
                       self.runner.lock_held, sup.persisted.reason if sup.persisted.latched else None,
                       sup.persisted.consecutive, len(sup.persisted.failures), tuple(self.answers), self.signals,
-                      sup.blocked(), self.unsafe_starts, self.before_labwc_exit, self.deferred_start)
+                      sup.blocked(), self.unsafe_starts, self.before_labwc_exit, self.deferred_start,
+                      self.before_guard, self.save_requests,
+                      (sup.persisted.stop or {}).get('close') == 'called_off',
+                      isinstance(choice, dict) and choice.get('what') == 'closed',
+                      self.waited_for_restart, self.guard_answer)
