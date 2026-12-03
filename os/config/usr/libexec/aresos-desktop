@@ -387,6 +387,7 @@ SAVE_PASSING = ('no_world', 'server_stopping')
 # of them). Anything else, an error or no answer within SYSTEM_STATE_WAIT is no clear answer.
 SYSTEM_NOT_STOPPING = ('initializing', 'starting', 'running', 'degraded', 'maintenance')
 SYSTEM_STATE_WAIT = 2.0
+OFF_SHUTDOWN_RECHECK = 2.0
 # The shutdown guard (package 25, 3.1; OS-BASE B3): the system unit whose stop runs `stop --reason shutdown` before
 # the session, the user manager or the home's mount begin to stop. No game is authorized unless it is active.
 GUARD_UNIT = 'aresos-guardian.service'
@@ -447,7 +448,7 @@ LEFTOVER_FILES = 20000  # and how many files in each
 RENAME_NOREPLACE = 1  # renameat2(2): EEXIST instead of replacing the target
 
 SETUP, STARTING, IN_WORLD, AUTH_REQUIRED, RECOVERY = 'SETUP', 'STARTING', 'IN_WORLD', 'AUTH_REQUIRED', 'RECOVERY'
-STOPPING = 'STOPPING'  # a stop runs, or the session is ending: no message window, and nothing starts (section 2)
+STOPPING = 'STOPPING'  # a stop runs, or the session is ending: nothing starts Minecraft (section 2)
 OFF = 'OFF'
 PICTURE_HOME = 'Picture is your home.'
 WORLD_UNAVAILABLE = 'Home styles are not part of this AresOS version yet.'
@@ -461,6 +462,7 @@ PICTURE_CHANGED = 'Picture is now your home.'
 START_FROM_HOME = 'Start the Minecraft world from home.'
 PICK_MINECRAFT = PICTURE_HOME + ' Pick the Minecraft world to start it.'
 WORLD_CLOSED_NOTICE = 'Minecraft is closed and will stay closed until you start it again.'
+WORLD_QUIT_NOTICE = 'Minecraft is closed and will stay closed for this sign-in unless you start it again.'
 HOME_SEARCH_UNCONFIRMED = 'Could not confirm the home search is ready. Try Picture again.'
 HOME_RECOVERY_VIEW = ('The home search is unavailable.\n\n'
                       'Type  retry  and press Enter to try opening the home again.\n'
@@ -1574,6 +1576,15 @@ class OffHomeProbe:
     ping: int
     deadline: float
     target: tuple
+    restart: str | None = None
+
+
+@dataclasses.dataclass
+class OffShutdown:
+    reason: str
+    detail: str
+    waiting: bool
+    reply: dict | None = None
 
 
 @dataclasses.dataclass
@@ -1895,6 +1906,9 @@ class Supervisor:
         self.off_home_recovery = self.off_closed_notice = False
         self.view = None
         self.off_view_dismissed = False
+        self.view_running = False
+        self.view_retry_at = None
+        self.view_failures = 0
         # The startup cover (package 23b): whether one is up, and when stopped covers get SIGKILL.
         self.cover = False
         self.cover_kill_at = None
@@ -1919,7 +1933,8 @@ class Supervisor:
         # the logout does not go on, a shutdown's on systemd's clear no, and UNCONFIRMED holds nothing back.
         self.stop = None
         self.block_kind = None
-        self.empty_off_shutdown = False
+        self.off_shutdown = None
+        self.shutdown_check_at = self.shutdown_check_by = None
         # The app windows the helper last reported (3.4's `windows` event): a list of names, or None while it is
         # not known (no report from the helper that runs now). Unknown counts as open (the lead's fix 4).
         self.windows = None
@@ -1984,6 +1999,9 @@ class Supervisor:
                     self.off_home_recovery = True
                 self.refresh_off_home()
                 return
+            if state == STOPPING and self.off_shutdown is not None:
+                # The last OFF display stays and can still recover if one of its programs exits.
+                return
             self.off_home_probe = self.off_home_check_at = self.off_home_alive = None
             self.off_closed_notice = False
             if state == STOPPING and previous in (OFF, STOPPING):
@@ -1994,12 +2012,35 @@ class Supervisor:
     def show_message(self, text):
         if self.view == text:
             return
-        self.off_view_dismissed = False
-        if text is not None:
-            self.off_view_dismissed = self.runner.show_view(text) is False
-        else:
-            self.runner.close_view()
         self.view = text
+        self.off_view_dismissed = False
+        self.view_failures = 0
+        self.view_retry_at = None
+        if text is None:
+            self.view_running = False
+            self.runner.close_view()
+        else:
+            self.open_message()
+
+    def open_message(self):
+        self.view_retry_at = None
+        self.view_running = self.runner.show_view(self.view) is not False
+        if not self.view_running:
+            self.on_view_exit(1)
+
+    def on_view_exit(self, code):
+        self.view_running = False
+        if code == 0:
+            self.off_view_dismissed = True
+        elif self.world_switch:
+            delay = HOME_RESTART[min(self.view_failures, len(HOME_RESTART) - 1)]
+            self.view_failures += 1
+            self.view_retry_at = self.clock() + delay
+
+    def retrying_message(self):
+        return (self.view_retry_at is not None and not self.live()
+                and (self.off_shutdown_pending()
+                     or not self.ending() and self.state in (OFF, SETUP, AUTH_REQUIRED, RECOVERY)))
 
     def notice(self, text):
         # A transition has one audience. A later connection must not replay it over a different state.
@@ -2628,6 +2669,7 @@ class Supervisor:
         self.helper_acked = self.helper_silent = self.helper_search_missed = 0
         self.helper_sent.clear()
         self.sync_helper(first=True)
+        self.refresh_off_home()
 
     def sync_helper(self, first=False, beat=False):
         style = self.home_style if self.world_switch else None
@@ -2705,8 +2747,11 @@ class Supervisor:
         if value <= self.helper_silent:
             return
         self.helper_silent = value
-        if self.empty_off_shutdown or (self.stop is not None and self.stop.empty_off and self.stop.kind == 'logout'):
+        if self.off_shutdown is not None or (self.stop is not None and self.stop.empty_off and self.stop.kind == 'logout'):
             return  # the session is ending, so its home stays on the screen
+        if self.showing_off_home():
+            self.check_off_home(restart='watchdog')
+            return
         self.end_silent_home()
 
     def end_silent_home(self):
@@ -2812,7 +2857,9 @@ class Supervisor:
             if question is not None and type(ping) is int and ping == question.ping:
                 self.finish_home_question(alive=status.get('alive') is True)
             elif self.off_home_probe is not None and type(ping) is int and ping == self.off_home_probe.ping:
-                self.finish_off_home_probe(alive=status.get('alive') is True)
+                alive = status.get('alive')
+                if type(alive) is bool:
+                    self.finish_off_home_probe(alive=alive)
             return
         if event == 'ack':
             self.helper_ack(status.get('seq'))
@@ -3312,7 +3359,8 @@ class Supervisor:
     # -- the native home
 
     def home_wanted(self):
-        return not self.labwc_gone and self.session_over is None and self.state != STOPPING
+        return (not self.labwc_gone and self.session_over is None
+                and (self.state != STOPPING or self.off_shutdown is not None))
 
     def home_environment(self):
         env = session_environment(self.environ)
@@ -3329,27 +3377,37 @@ class Supervisor:
     def showing_off_home(self):
         return self.in_off_without_game() and not self.ending()
 
+    def off_shutdown_pending(self):
+        return self.off_shutdown is not None and self.session_over is None and not self.labwc_gone
+
+    def presenting_off_home(self):
+        return self.showing_off_home() or self.off_shutdown_pending()
+
     def in_off_without_game(self):
         return self.world_switch and self.state == OFF and self.stop is None and not self.live()
 
     def refresh_off_home(self):
-        if not self.showing_off_home():
+        if not self.presenting_off_home():
             return
-        watched = self.home_can_answer(self.home_ping_target)
+        helper = self.runner.helper_running()
+        watched = helper and self.home_can_answer(self.home_ping_target)
+        if not helper:
+            self.off_home_recovery = True
         if not watched:
             self.off_home_probe = self.off_home_check_at = None
-            if self.home_step not in ('query', 'kill'):
+            if self.off_home_recovery or self.home_step not in ('query', 'kill'):
                 self.off_home_alive = False
         if not watched or self.off_home_alive is False:
             self.off_closed_notice = False
-        needs_check = self.reason == 'quit' or self.off_home_recovery or self.off_closed_notice
+        reason = self.off_shutdown.reason if self.off_shutdown is not None else self.reason
+        needs_check = reason == 'quit' or self.off_home_recovery or self.off_closed_notice
         if (watched and needs_check and self.off_home_alive is not True and self.off_home_probe is None
                 and self.off_home_check_at is None):
             self.off_home_check_at = self.clock()
-        quit_view = message(RECOVERY, 'quit', '', self.lock, self.persisted) if self.reason == 'quit' else None
+        quit_view = message(RECOVERY, 'quit', '', self.lock, self.persisted) if reason == 'quit' else None
         if self.off_home_alive is True:
             if self.off_closed_notice:
-                self.notice(WORLD_CLOSED_NOTICE)
+                self.notice(WORLD_QUIT_NOTICE if reason == 'quit' else WORLD_CLOSED_NOTICE)
             self.off_closed_notice = False
             self.show_message(None)
         elif self.off_home_recovery and (self.off_home_alive is False or self.view == HOME_RECOVERY_VIEW):
@@ -3359,30 +3417,44 @@ class Supervisor:
         else:
             self.show_message(None)
 
-    def check_off_home(self):
+    def check_off_home(self, *, restart=None):
         self.off_home_check_at = None
         if self.home_question is not None:
             self.off_home_check_at = self.home_question.deadline
             return
+        active = self.off_home_probe
+        if active is not None and active.restart is not None and (restart != 'retry' or active.restart == 'retry'):
+            return
         target = self.home_ping_target
-        if not self.home_can_answer(target):
+        if not self.runner.helper_running() or not self.home_can_answer(target):
             self.refresh_off_home()
             return
         self.home_ping_number += 1
-        self.off_home_probe = OffHomeProbe(self.home_ping_number, self.clock() + HOME_PING_WAIT, target)
+        self.off_home_probe = OffHomeProbe(self.home_ping_number, self.clock() + HOME_PING_WAIT, target, restart)
         if not self.runner.send_helper(json.dumps(dict(op='view_ping', ping=self.home_ping_number)).encode()):
             self.finish_off_home_probe()
 
-    def finish_off_home_probe(self, alive=False):
+    def finish_off_home_probe(self, alive=None):
         probe, self.off_home_probe = self.off_home_probe, None
-        if not self.showing_off_home():
+        if not self.presenting_off_home():
             return
-        self.off_home_alive = (alive and self.clock() < probe.deadline and self.runner.helper_running()
-                               and self.home_can_answer(probe.target))
+        fresh = (self.clock() < probe.deadline and self.runner.helper_running()
+                 and self.home_can_answer(probe.target))
+        self.off_home_alive = alive is True and fresh
         if self.off_home_alive:
             self.off_home_recovery = False
-        elif self.reason == 'quit' or self.off_home_recovery:
-            self.off_home_check_at = self.clock() + OFF_HOME_RECHECK
+        else:
+            if probe.restart == 'watchdog':
+                self.off_home_recovery = True
+            # Only the helper can say that the home itself missed the question.
+            if probe.restart and alive is False and fresh and self.showing_off_home():
+                if probe.restart == 'retry':
+                    if self.end_watched_home('the owner retried the home'):
+                        self.home_retry_now = True  # restart after the watched process has exited
+                else:
+                    self.end_silent_home()
+            if self.reason == 'quit' or self.off_shutdown is not None or self.off_home_recovery:
+                self.off_home_check_at = self.clock() + OFF_HOME_RECHECK
         self.refresh_off_home()
 
     def helper_missed_search(self, seq, count):
@@ -3394,8 +3466,10 @@ class Supervisor:
             if self.off_view_dismissed:
                 self.view = None  # a new press can reopen a window the owner closed
             self.off_home_recovery = True
-            self.off_home_alive = False
-            self.off_home_probe = None  # seek a new answer after the missed search
+            self.off_home_alive = None
+            self.off_home_check_at = None
+            if self.off_home_probe is None or self.off_home_probe.restart is None:
+                self.off_home_probe = None  # seek a new answer after the missed search
             self.refresh_off_home()
 
     def notice_closed_world(self):
@@ -3496,7 +3570,7 @@ class Supervisor:
         else:
             # pending() holds the retry until the gate opens again (review 1, NIT 1).
             LOG.info('the native home %s; no retry while the session stops or ends', reason)
-        if self.showing_off_home() and self.home_ends >= 3:
+        if self.presenting_off_home() and self.home_ends >= 3:
             self.off_home_recovery = True
         self.set_home_ping_target(None)
 
@@ -3682,11 +3756,18 @@ class Supervisor:
         items = []
         if self.home_question is not None:
             items.append((self.home_question.deadline, self.finish_home_question))
-        if self.showing_off_home():
+        if self.presenting_off_home():
             if self.off_home_probe is not None:
                 items.append((self.off_home_probe.deadline, self.finish_off_home_probe))
             if self.off_home_check_at is not None:
                 items.append((self.off_home_check_at, self.check_off_home))
+        if self.retrying_message():
+            items.append((self.view_retry_at, self.open_message))
+        if self.off_shutdown_pending():
+            if self.shutdown_check_at is not None:
+                items.append((self.shutdown_check_at, self.check_off_shutdown))
+            if self.shutdown_check_by is not None:
+                items.append((self.shutdown_check_by, self.off_shutdown_timeout))
         if self.helper_kill_at is not None:
             items.append((self.helper_kill_at, self.kill_helper))
         if self.helper_restart_at is not None:
@@ -3860,7 +3941,7 @@ class Supervisor:
     # -- the owner
 
     def retry_home(self):
-        if self.view == HOME_RECOVERY_VIEW and self.empty_off_shutdown and self.session_over is None:
+        if self.view == HOME_RECOVERY_VIEW and self.off_shutdown_pending():
             refusal = self.start_refusal()
             if refusal is not None:
                 return False, refusal
@@ -3869,11 +3950,9 @@ class Supervisor:
         if self.home_due is not None:
             self.home_due = self.clock()
             self.home_attempt()
-        elif (self.off_home_alive is False and self.runner.helper_running()
-              and self.home_can_answer(self.home_ping_target)):
-            if not self.end_watched_home('the owner retried the home'):
-                return False, 'AresOS could not reopen the home. Try again in a moment.'
-            self.home_retry_now = True  # restart once the watched process is confirmed gone
+        elif self.runner.helper_running() and self.home_can_answer(self.home_ping_target):
+            self.check_off_home(restart='retry')
+            return True, 'AresOS is checking the home search.'
         else:
             return True, 'AresOS is already trying to open the home.'
         return True, 'AresOS is trying to open the home again.'
@@ -3889,7 +3968,7 @@ class Supervisor:
                    and self.runner.alive(launch.jvm_pid, launch.jvm_ticks))
         if self.styled_stop() and not running:
             return False, self.pending_style_message()
-        if self.empty_off_shutdown:
+        if self.off_shutdown is not None:
             refusal = self.start_refusal()
             if refusal is not None:
                 return False, refusal
@@ -4540,7 +4619,7 @@ class Supervisor:
         self.wait_style_synced = True
         return True
 
-    def world_on(self, anyway):
+    def world_on(self, anyway, *, resumed=False):
         waiting = self.chosen() == WAITS and not self.wait_repick
         launch = self.launch
         running = launch is not None and launch.jvm_pid is not None
@@ -4564,7 +4643,7 @@ class Supervisor:
                         return False, None, 'Could not confirm the previous home change was finished. Repeat world on.'
                     write('minecraft', explicit=True)
                     return True, 'saved', 'Minecraft is already running.' if running else 'Minecraft is already starting.'
-                sample = self.stage_world_on(write, recheck)
+                sample = self.stage_world_on(write, recheck or resumed)
         except PickRefused as error:
             return False, 'unchanged', f'{error} Nothing changed. Repeat world on.'
         except (Exception, SystemExit) as error:
@@ -4635,7 +4714,9 @@ class Supervisor:
             def done(reply):
                 if reply.get('pick') == 'pending':
                     reply['message'] += ' ' + PICK_UNCERTAIN
-                elif reply.get('pick') != 'saved' and not self.ending():
+                elif (reply.get('pick') != 'saved' and not self.ending()
+                      and not (reply.get('close') == 'called_off' and self.view_running
+                               and self.state == RECOVERY and self.reason == SAVE_FAILED['stop'])):
                     why = reply['message']
                     if reply.get('pick') == 'unchanged':
                         if reply.get('close') == 'called_off':
@@ -4646,7 +4727,8 @@ class Supervisor:
                     self.notice(why)
                 reply_to(reply)
 
-        if self.empty_off_shutdown and action == 'on' and not self.session_over and not self.labwc_gone:
+        recheck_shutdown = self.off_shutdown_pending() and action == 'on'
+        if recheck_shutdown:
             self.start_refusal()
         refusal = None
         if not self.world_switch:
@@ -4670,7 +4752,7 @@ class Supervisor:
             refusal = self.pending_style_message() if self.styled_stop() else 'Minecraft is still stopping.'
         elif action == 'on':
             if style is None:
-                ok, pick, message = self.world_on(anyway)
+                ok, pick, message = self.world_on(anyway, resumed=recheck_shutdown)
                 call_back(done, dict(ok=ok, pick=pick, message=' '.join(message.split())))
                 return
             refusal = '--style belongs to world off.'
@@ -4740,11 +4822,44 @@ class Supervisor:
         if word is True:
             self.block_admission('shutdown')
         elif word is False and self.block_kind is not None:
-            LOG.info('systemd says the system is not stopping: the shutdown does not go on')
-            self.lift_block()
-            self.release_lid()  # what its stop held until the teardown (3.4)
-            self.black_after_stop()
+            self.shutdown_called_off()
         return word
+
+    def remember_off_shutdown(self):
+        self.off_shutdown = OffShutdown(self.reason, self.detail, self.chosen() == WAITS)
+        if self.off_shutdown_pending():
+            self.shutdown_check_at = self.clock() + OFF_SHUTDOWN_RECHECK
+
+    def check_off_shutdown(self):
+        self.shutdown_check_at = None
+        self.shutdown_check_by = self.clock() + SYSTEM_STATE_WAIT
+        if not self.runner.start_shutdown_check():
+            self.on_off_shutdown_checked(None)
+
+    def off_shutdown_timeout(self):
+        self.runner.cancel_shutdown_check()
+        self.on_off_shutdown_checked(None)
+
+    def on_off_shutdown_checked(self, word):
+        self.shutdown_check_by = None
+        if not self.off_shutdown_pending():
+            return
+        if word is False:
+            self.shutdown_called_off()
+        else:
+            self.shutdown_check_at = self.clock() + OFF_SHUTDOWN_RECHECK
+
+    def shutdown_called_off(self):
+        LOG.info('systemd says the system is not stopping: the shutdown does not go on')
+        previous = self.off_shutdown
+        self.lift_block()
+        self.release_lid()  # what its stop held until the teardown (3.4)
+        self.black_after_stop()
+        if previous is not None and not self.ending() and self.stop is None and not self.live():
+            if previous.waiting:
+                self.choose(WAITS)
+                self.keep(durable=True)
+            self.enter(OFF, previous.reason, previous.detail)
 
     def blocked(self):
         """Whether a shutdown or logout is ending this session: no launch, retry or hand-off is admitted."""
@@ -4752,7 +4867,7 @@ class Supervisor:
 
     def start_refusal(self, *, default_start=False):
         """Why a start he asks for is not accepted because of the session's end, or None. This is where a shutdown
-        that nobody could confirm is looked at again; no timer asks."""
+        that nobody could confirm is looked at again on request."""
         if self.block_kind in (UNCONFIRMED, 'shutdown'):
             lifted = self.weigh_shutdown() is False
             if lifted and self.state == STOPPING and not self.ending():
@@ -4795,7 +4910,7 @@ class Supervisor:
             self.lift_block()
 
     def lift_block(self):
-        self.empty_off_shutdown = False
+        self.forget_off_shutdown()
         self.block_kind = None
         try:
             os.unlink(self.paths.stop_block)
@@ -4803,6 +4918,13 @@ class Supervisor:
             pass
         except OSError as error:
             LOG.error('the admission block could not be removed: %s', error)
+
+    def forget_off_shutdown(self):
+        self.off_shutdown = None
+        self.shutdown_check_at = None
+        if self.shutdown_check_by is not None:
+            self.shutdown_check_by = None
+            self.runner.cancel_shutdown_check()
 
     # Requests.
 
@@ -4828,6 +4950,11 @@ class Supervisor:
             call_back(done, dict(ok=False, message=refusal))
             return
         now = self.clock()
+        if kind == 'shutdown' and self.off_shutdown is not None:
+            if not self.live() and self.runner.jvm_lock_state() == 'free':
+                call_back(done, dict(self.off_shutdown.reply))
+                return
+            self.forget_off_shutdown()  # the previous answer no longer applies
         empty_off = kind in BLACK_KINDS and (
             self.stop.empty_off if self.stop is not None else
             self.in_off_without_game() and self.runner.jvm_lock_state() == 'free')
@@ -4888,6 +5015,11 @@ class Supervisor:
                 LOG.info('logout refused, nothing is stopped: %s', refusal['message'])
                 call_back(done, refusal)
                 return
+        if self.off_shutdown is not None and kind in ('stop', 'logout'):
+            # A separate, accepted close owns the choice even if the shutdown is called off.
+            self.off_shutdown.reason = 'off' if self.home_style == 'picture' else 'quit'
+            self.off_shutdown.detail = ''
+            self.off_shutdown.waiting = False
         self.finish_home_question()  # a stop that proceeds takes precedence over the pending pick
         stop = self.stop = Stop(kind, now, now + STOP_BUDGET, now + STOP_SAVE_WAIT, callers=[(asked, done)], style=style)
         stop.empty_off = empty_off
@@ -5000,6 +5132,8 @@ class Supervisor:
     def close_without_game(self, stop, write_home):
         stop.save, stop.close = 'nothing', 'none'
         self.log_phase(stop, 'nothing is running')
+        if stop.empty_off and stop.kind == 'shutdown':
+            self.remember_off_shutdown()
         if stop.kind != 'restart':  # the start that is on its way is what a restart wants (start_again)
             self.disarm()
             self.lock_by = float('-inf')  # the previous wrapper has let go
@@ -5008,7 +5142,6 @@ class Supervisor:
             stop.recorded = self.keep(durable=True)
         if stop.kind in SESSION_ENDING_KINDS:
             self.block_admission(stop.kind)
-            self.empty_off_shutdown |= stop.empty_off and stop.kind == 'shutdown'
         if stop.style and stop.recorded:
             try:
                 write_home('picture', explicit=True)
@@ -5093,7 +5226,8 @@ class Supervisor:
         if self.open_stop() is not None or self.chosen() != CLOSED:
             self.note_request(stop, kind='shutdown')
         self.block_admission('shutdown')
-        self.empty_off_shutdown |= stop.empty_off
+        if stop.empty_off:
+            self.remember_off_shutdown()
         self.enter(STOPPING, 'shutdown')
         if stop.phase == 'logout':
             # A logout that waits for labwc: the session is ending, which is what it asked for.
@@ -5496,6 +5630,8 @@ class Supervisor:
             reply['restart'] = stop.restart
         if stop.logout is not None:
             reply['logout'] = stop.logout
+        if stop.empty_off and stop.kind == 'shutdown' and self.off_shutdown is not None:
+            self.off_shutdown.reply = dict(reply, message=stop_text(stop, confirmed, 'shutdown'))
         if (stop.style and stop.style_pick is None and confirmed and stop.close == 'overrun'
                 and (stop.sigterm or self.style_end is not None)):
             stop.style_pick = 'pending'
@@ -5789,6 +5925,7 @@ class Runner:
         self.helper_pipe = None
         self.helper_ending = None
         self.view_process = None
+        self.shutdown_check = None
         self.jvm_fd = None
         self.cover = None
         # (process, when it gets SIGKILL): covers, black screens and lid blocks sent SIGTERM that have not ended yet
@@ -6085,10 +6222,37 @@ class Runner:
                                   timeout=timeout)
         except (OSError, subprocess.SubprocessError):
             return None
-        state = done.stdout.strip()
+        return self.shutdown_word(done.stdout)
+
+    @staticmethod
+    def shutdown_word(output):
+        state = output.strip()
         if state == 'stopping':
             return True
         return False if state in SYSTEM_NOT_STOPPING else None
+
+    def start_shutdown_check(self):
+        """Ask outside the guard reply and watch for the answer in the main loop."""
+        try:
+            child = subprocess.Popen([SYSTEMCTL, 'is-system-running'], stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, env=session_environment(os.environ),
+                                     stdin=subprocess.DEVNULL, preexec_fn=die_with_parent(os.getpid()))
+        except (OSError, subprocess.SubprocessError):
+            return False
+        try:
+            self.loop.watch_child('shutdown-check', child)
+        except (OSError, ValueError):
+            child.stdout.close()
+            child.kill()
+            return False
+        self.shutdown_check = child
+        return True
+
+    def cancel_shutdown_check(self):
+        child, self.shutdown_check = self.shutdown_check, None
+        if child is not None:
+            child.stdout.close()
+            child.kill()  # the loop still reaps it, but it no longer has an answer
 
     def guard_active(self):
         """(whether the shutdown guard is active, systemd's word for its state), inside GUARD_STATE_WAIT (3.1).
@@ -6220,6 +6384,11 @@ class Runner:
             self.helper_ending = None
             self.loop.forget(ending)
             children.append((ending, 'the app helper that was ending'))
+        if self.shutdown_check is not None:
+            child, self.shutdown_check = self.shutdown_check, None
+            child.stdout.close()
+            self.loop.forget(child)
+            children.append((child, 'the shutdown check'))
         view, self.view_process = self.view_process, None
         if view is not None:
             children.append((view, 'the message window'))
@@ -6262,7 +6431,8 @@ class Runner:
                 VIEW_COMMAND, env=env, cwd=self.paths.home, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, preexec_fn=lambda: set_parent_death_signal(signal.SIGTERM))
             self.loop.watch_view(self.view_process)
-        except OSError as error:
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            self.close_view()
             LOG.error('could not open the message window: %s', error)
             return False
         return True
@@ -6601,6 +6771,20 @@ class Loop:
         elif self.runner.helper_ending is not None and process is self.runner.helper_ending[0]:
             self.runner.helper_ending = None
 
+    def on_shutdown_check(self, key, process):
+        self.reap(key, process)
+        if process is self.runner.shutdown_check:
+            self.runner.shutdown_check = None
+            with process.stdout as stdout:
+                # The command has exited. Use a bounded read even if another process inherited the pipe.
+                try:
+                    os.set_blocking(stdout.fileno(), False)
+                    output = os.read(stdout.fileno(), 64).decode('ascii', errors='replace')
+                except OSError:
+                    output = ''
+                word = self.runner.shutdown_word(output)
+            self.supervisor.on_off_shutdown_checked(word)
+
     def on_home_child(self, key, process):
         code = process.poll()
         if code is None:
@@ -6675,10 +6859,10 @@ class Loop:
         self.read_prism(process)
 
     def on_view(self, key, process):
-        self.reap(key, process)
+        code = self.reap(key, process)
         if process is self.runner.view_process:
             self.runner.view_process = None
-            self.supervisor.off_view_dismissed = True
+            self.supervisor.on_view_exit(code)
 
     def on_cover(self, key, process):
         code = self.reap(key, process)
@@ -6712,9 +6896,9 @@ class Loop:
         # only this process's ends of its pipes close.
         for key in list(self.selector.get_map().values()):
             kind, data = key.data
-            if kind in ('helper', 'home-child', 'home-pidfd'):
+            if kind in ('helper', 'home-child', 'home-pidfd', 'shutdown-check'):
                 self.forget_fd(key.fd)
-                if kind == 'home-child' and data.stdout is not None:
+                if kind in ('home-child', 'shutdown-check') and data.stdout is not None:
                     data.stdout.close()
             elif kind == 'peer':
                 data.sock.close()

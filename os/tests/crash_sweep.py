@@ -203,7 +203,7 @@ class Runner(guardian.StopRunner):
 
 def methods(obj):
     return [name for name in dir(obj) if not name.startswith('_') and callable(getattr(obj, name))
-            and name not in ('on_status', 'on_signal', 'on_logout')]
+            and name not in ('on_status', 'on_signal', 'on_logout', 'shutdown_checked')]
 
 
 class Sweep:
@@ -388,6 +388,7 @@ class Sweep:
         self.runner.on_logout = self.signal_labwc
         self.sup = base.Base.supervisor(self.fixture, environ={
             'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime, 'LABWC_PID': str(login.labwc)})
+        self.runner.shutdown_checked = getattr(self.sup, 'on_off_shutdown_checked', None)
         if self.case.start in ('picture', 'picture-adopted'):
             self.sup.lock = None
 
@@ -565,10 +566,12 @@ class Sweep:
                 self.fixture.adopt_running_home(self.sup)
             deadlines = [(time, action) for time, action in events if time is not None]
             # Acknowledged helper pings and periodic pressure samples don't change the endpoint in this fake.
-            # Keep their first/full checks in tick(), but they never drive the clock on their own.
+            # A system answer that stays positive or unknown also leaves the shutdown block in force.
+            # Let tick() run these checks, but don't drive the clock solely to repeat an unchanged result.
             deadlines.extend((time, self.sup.tick) for time, action in self.sup.pending()
                              if action.__name__ not in ('beat_helper', 'sample_pressure', 'check_unresolved',
-                                                        'heartbeats_stopped'))
+                                                        'heartbeats_stopped')
+                             and (action.__name__ != 'check_off_shutdown' or self.runner.system is False))
             if isinstance(self.sup.persisted.unresolved, dict) and Path(self.paths.exit_file) in self.files \
                     and facts and facts.record_at is None:
                 checked = self.sup.unresolved_checked

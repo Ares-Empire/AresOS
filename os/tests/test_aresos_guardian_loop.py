@@ -360,7 +360,12 @@ SYSTEMCTL = textwrap.dedent('''\
     if [ "${ARESOS_VIEW_TOKEN+x}" ]; then touch "$control/token-in-systemctl"; fi
     case "$1" in
         is-active) cat "$control/guard" 2>/dev/null || echo active ;;
-        is-system-running) cat "$control/system" 2>/dev/null || echo running ;;
+        is-system-running)
+            if [ -f "$control/hold-system" ]; then
+                touch "$control/checking-system"
+                while [ -f "$control/hold-system" ]; do sleep 0.05; done
+            fi
+            cat "$control/system" 2>/dev/null || echo running ;;
         --user) exec "$(dirname "$0")/home-scope" "$@" ;;
     esac
 ''')
@@ -1437,6 +1442,31 @@ class GuardianLoopTest(base.Base):
         stop = self.status()['stop']
         self.assertEqual((stop['kind'], stop['save'], stop['close'], self.mine(pid)), ('shutdown', 'saved', 'exited', False))
         self.assertFalse(os.path.exists(self.paths.guard_file))
+
+    def test_empty_shutdown_replies_while_its_system_check_is_held(self):
+        settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"version": 1, "home": "picture"}')
+        (self.root / 'world-switch').touch()
+        (self.control / 'home-enabled').touch()
+        hold = self.control / 'hold-system'
+        hold.touch()
+        self.addCleanup(hold.unlink, missing_ok=True)
+        self.start(wait=False, OFF_SHUTDOWN_RECHECK=0.1, SYSTEM_STATE_WAIT=5)
+        self.wait(lambda: self.status()['state'] == 'OFF')
+        self.wait(self.native_homes)
+        home_pids = self.native_homes()
+        shutdown = dict(op='stop', reason='shutdown')
+        first = desktop.request(self.paths, shutdown, timeout=2)
+        self.assertEqual((first['ok'], first['save']), (True, 'nothing'))
+        self.wait((self.control / 'checking-system').exists)
+        self.assertEqual(desktop.request(self.paths, shutdown, timeout=2), first)
+        self.assertEqual(self.status()['state'], 'STOPPING')
+        hold.unlink()
+        self.wait(lambda: self.status()['state'] == 'OFF')
+        self.assertEqual(self.native_homes(), home_pids)
+        self.assertEqual(self.noted('covers'), [])
+        self.assertEqual(self.games(), 0)
 
     def test_no_supervisor_while_the_game_runs_leaves_the_fallback_record_and_the_next_start_says_unsaved(self):
         self.start()

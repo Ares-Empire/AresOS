@@ -5,7 +5,7 @@ one waiting, and each caller's own deadline. Step 2 covers section 2, the one st
 `stop` drives it. Step 3 covers 3.2 and 3.3: the session ending under the supervisor (a signal, labwc), `restart`
 and `logout`. Step 4 covers 3.4: when the screens go black and when the black screen ends, and the lid block.
 Step 5 covers section 4, package 48's leftovers: world folders that are moved aside or named. Every folder a test
-makes, moves or reads is in its own temporary home; nothing here starts a process.
+makes, moves or reads is in its own temporary home. The window-close test starts only an isolated Bash.
 """
 import ast
 import configparser
@@ -20,6 +20,7 @@ import re
 import runpy
 import shutil
 import signal
+import subprocess
 import time
 import unittest
 from unittest import mock
@@ -72,6 +73,7 @@ class StopRunner(base.FakeRunner):
     def __init__(self):
         super().__init__()
         self.system = None  # True: the system is stopping; False: clearly not; None: no clear answer
+        self.shutdown_checked = None
         self.signals = []
         # The session's labwc (3.2): what watching it comes to, each (pid, runtime folder) asked for, and every
         # SIGTERM sent through its pidfd.
@@ -83,10 +85,16 @@ class StopRunner(base.FakeRunner):
         self.blacks, self.black_up, self.black_stops, self.black_error = [], False, [], None
         self.lid_blocks, self.lid_up, self.lid_stops, self.lid_error = [], False, [], None
         self.behind_black = []  # for each message window: whether the black screen was up when it opened
+        self.visible_view = None
 
     def show_view(self, text):
         self.behind_black.append(self.black_up)
         super().show_view(text)
+        self.visible_view = text
+
+    def close_view(self, wait=False):
+        super().close_view(wait)
+        self.visible_view = None
 
     def start_black(self, limit):
         if self.black_error is not None:
@@ -114,6 +122,15 @@ class StopRunner(base.FakeRunner):
 
     def system_stopping(self, timeout=desktop.SYSTEM_STATE_WAIT):
         return self.system
+
+    def start_shutdown_check(self):
+        if self.shutdown_checked is None:
+            return False
+        self.shutdown_checked(self.system)
+        return True
+
+    def cancel_shutdown_check(self):
+        pass
 
     def watch_labwc(self, pid, runtime):
         self.labwc_watches.append((pid, runtime))
@@ -3405,8 +3422,10 @@ class SessionBase(StopBase):
     """A session with a labwc of its own, and what the helper said about the app windows."""
 
     def supervisor(self, nvidia=False):
-        return super().supervisor(nvidia=nvidia, environ={
+        sup = super().supervisor(nvidia=nvidia, environ={
             'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime, 'LABWC_PID': '77'})
+        self.runner.shutdown_checked = getattr(sup, 'on_off_shutdown_checked', None)
+        return sup
 
     def session(self, labwc='watched', game=True, windows=0, names=()):
         """A session whose supervisor got LABWC_PID 77: (supervisor, the game's PID, its lifecycle peer). The
@@ -3486,6 +3505,304 @@ class OffPresentationTest(SessionBase):
         self.assertIn('Type  retry ', sup.view)
         self.assertIn('Type  world on ', sup.view)
 
+    def exit_window(self, sup, code):
+        child = object()
+        loop = mock.Mock(supervisor=sup, runner=mock.Mock(view_process=child))
+        loop.reap.return_value = code
+        self.runner.visible_view = None
+        desktop.Loop.on_view(loop, None, child)
+
+    def test_failed_window_spawn_retries_with_growing_delays(self):
+        sup = self.closed('off')
+        show = self.runner.show_view
+        with mock.patch.object(self.runner, 'show_view',
+                               side_effect=[False, False, mock.DEFAULT], wraps=show) as launch:
+            self.missed_super(sup)
+            attempt = self.now[0]
+            times = []
+            while len(times) < 2 and self.now[0] - attempt < 120:
+                previous = launch.call_count
+                self.advance(1)
+                sup.tick()
+                if launch.call_count > previous:
+                    times.append(self.now[0])
+            self.assertEqual(launch.call_count, 3)
+            self.assertGreater(times[0], attempt)
+            self.assertGreater(times[1] - times[0], times[0] - attempt)
+            self.assertFalse(sup.off_view_dismissed)
+        self.assertEqual(self.runner.visible_view, desktop.HOME_RECOVERY_VIEW)
+
+    def test_message_window_reports_a_subprocess_start_failure(self):
+        self.closed('off')
+        runner = desktop.Runner(self.paths, mock.Mock(environ={}))
+        with mock.patch.object(subprocess, 'Popen',
+                               side_effect=subprocess.SubprocessError('child setup failed')) as launch:
+            self.assertFalse(runner.show_view(desktop.HOME_RECOVERY_VIEW))
+        launch.assert_called_once()
+        self.assertIsNone(runner.view_process)
+
+    def test_abnormal_window_exit_reopens_and_normal_close_waits_for_a_new_press(self):
+        sup = self.closed('off')
+        self.runner.ping_reply = False
+        self.missed_super(sup)
+        self.exit_window(sup, 1)
+        self.assertFalse(sup.off_view_dismissed)
+        sup.tick()
+        self.assertIsNone(self.runner.visible_view)
+        self.advance(10)
+        sup.tick()
+        self.assertEqual(self.runner.visible_view, desktop.HOME_RECOVERY_VIEW)
+        self.exit_window(sup, 0)
+        self.advance(60)
+        self.missed_super(sup)
+        sup.tick()
+        self.assertIsNone(self.runner.visible_view)
+        self.missed_super(sup, count=2)
+        sup.tick()
+        self.assertEqual(self.runner.visible_view, desktop.HOME_RECOVERY_VIEW)
+
+    def test_message_shell_reports_a_deliberate_close_after_a_failed_command(self):
+        rc = (ROOT / 'os/config/usr/share/aresos/desktop-view.bashrc').read_text()
+        common_rc = '. /usr/share/aresos/bashrc\n'
+        self.assertIn(common_rc, rc)
+        rc = rc.replace(common_rc, '', 1)
+        for close in ('exit', 'kill -HUP "$$"'):
+            with self.subTest(close=close):
+                shell = subprocess.run(['/usr/bin/bash', '--noprofile', '--norc', '-i', '-c', rc + '\nfalse\n' + close],
+                                       env={}, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+                self.assertEqual(shell.returncode, 0)
+
+    def test_missed_super_checks_a_live_home_before_opening_a_window(self):
+        sup = self.closed('quit')
+        self.adopt_running_home(sup)
+        sup.tick()
+        self.assertIsNone(self.runner.visible_view)
+        prior = list(self.runner.views)
+        self.runner.ping_reply = None
+        self.missed_super(sup)
+        sup.tick()
+        self.assertEqual(self.runner.views, prior)
+        sup.on_helper_status(dict(event='view_alive', alive=True, ping=self.runner.home_pings[-1]))
+        self.assertIsNone(self.runner.visible_view)
+        self.assertEqual(self.runner.home_signals, [])
+
+    def test_home_that_recovered_after_a_failed_probe_survives_retry(self):
+        sup = self.closed('quit')
+        self.adopt_running_home(sup)
+        sup.tick()
+        self.runner.ping_reply = None
+        self.missed_super(sup)
+        sup.tick()
+        self.advance(desktop.HOME_PING_WAIT)
+        sup.tick()
+        self.assertEqual(self.runner.visible_view, desktop.HOME_RECOVERY_VIEW)
+        prior = list(self.runner.home_pings)
+        self.runner.ping_reply = True
+        self.assertTrue(sup.retry_home()[0])
+        self.assertEqual(len(self.runner.home_pings), len(prior) + 1)
+        self.assertEqual(self.runner.home_signals, [])
+        self.assertIsNone(self.runner.visible_view)
+
+    def test_a_delayed_keyboard_watchdog_report_also_checks_the_home(self):
+        sup = self.closed('off')
+        self.adopt_running_home(sup)
+        sup.on_helper_status(dict(event='ack', seq=sup.helper_seq, home_silent=1))
+        sup.tick()
+        self.assertEqual(self.runner.home_signals, [])
+        self.assertIsNone(self.runner.visible_view)
+
+    def test_retry_ignores_silence_and_invalid_or_late_negative_answers(self):
+        for result in ('silent', 'malformed', 'late'):
+            with self.subTest(result=result):
+                sup = self.closed('off')
+                self.adopt_running_home(sup)
+                self.runner.ping_reply = None
+                self.missed_super(sup)
+                sup.tick()
+                self.advance(desktop.HOME_PING_WAIT)
+                sup.tick()
+                self.assertEqual(self.runner.visible_view, desktop.HOME_RECOVERY_VIEW)
+                self.assertTrue(sup.retry_home()[0])
+                ping = self.runner.home_pings[-1]
+                if result == 'malformed':
+                    sup.on_helper_status(dict(event='view_alive', alive=None, ping=ping))
+                self.advance(desktop.HOME_PING_WAIT)
+                if result == 'late':
+                    sup.on_helper_status(dict(event='view_alive', alive=False, ping=ping))
+                sup.tick()
+                self.assertEqual(self.runner.home_signals, [])
+                self.assertEqual(self.runner.visible_view, desktop.HOME_RECOVERY_VIEW)
+
+    def test_repeated_empty_shutdown_and_session_signal_keep_the_same_answer(self):
+        for reason, second in itertools.product(('off', 'quit', 'waits'), ('guard', 'signal')):
+            with self.subTest(reason=reason, second=second):
+                sup = self.closed(reason)
+                self.adopt_running_home(sup)
+                sup.tick()
+                self.runner.system = True
+                with mock.patch.object(self.runner, 'jvm_lock_state', wraps=self.runner.jvm_lock_state) as lock:
+                    first = self.stop(sup, 'shutdown')
+                    checks = lock.call_count
+                    repeat = self.stop(sup, 'shutdown') if second == 'guard' else self.end(sup)
+                    self.assertGreater(lock.call_count, checks)
+                self.assertEqual(repeat, first)
+                self.assertEqual((self.runner.blacks, self.runner.signals), ([], []))
+                self.assertIsNone(self.runner.visible_view)
+
+    def test_a_repeat_shutdown_rechecks_the_lock_and_a_live_launch(self):
+        for blocker in ('lock', 'launch'):
+            with self.subTest(blocker=blocker):
+                sup = self.closed('quit')
+                self.runner.system = True
+                self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+                if blocker == 'lock':
+                    self.runner.lock_held = True
+                else:
+                    # The gate refuses new handoffs during shutdown. Model a live launch found by a later check.
+                    sup.launch = desktop.Launch('observed', 'nonce', 'hub', self.now[0], accepted=True)
+                reply = self.stop(sup, 'shutdown')
+                self.assertEqual(len(self.runner.blacks), 1)
+                self.assertFalse(reply and reply[0]['save'] == 'nothing')
+
+    def test_refused_shutdown_resumes_home_and_the_previous_off_state_by_itself(self):
+        for reason in ('off', 'quit', 'waits'):
+            with self.subTest(reason=reason):
+                sup = self.closed(reason)
+                self.runner.ping_reply = False
+                self.missed_super(sup)
+                visible = self.runner.visible_view
+                self.runner.system = False
+                with mock.patch.object(self.runner, 'system_stopping', wraps=self.runner.system_stopping) as check:
+                    self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+                    check.assert_not_called()
+                self.assertEqual(self.runner.visible_view, visible)
+                self.advance(60)
+                sup.tick()
+                self.assertEqual((sup.state, sup.reason, self.runner.visible_view), ('OFF', reason, visible))
+                self.assertTrue(sup.home_wanted())
+                self.assertEqual(sup.helper_state()[-1], 'view')
+                self.assertEqual(self.runner.blacks, [])
+
+    def test_empty_shutdown_rechecks_after_positive_and_unknown_system_answers(self):
+        sup = self.closed('off')
+        self.adopt_running_home(sup)
+        self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+        for answer in (True, None, False):
+            self.runner.system = answer
+            self.advance(desktop.OFF_SHUTDOWN_RECHECK)
+            sup.tick()
+            self.assertEqual(sup.state, desktop.OFF if answer is False else desktop.STOPPING)
+            self.assertIsNone(self.runner.visible_view)
+            self.assertEqual(self.runner.blacks, [])
+
+    def test_refused_shutdown_with_no_window_resumes_a_home_that_exited(self):
+        sup = self.closed('off')
+        self.adopt_running_home(sup)
+        self.runner.system = False
+        self.assertIsNone(self.runner.visible_view)
+        self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+        sup.on_home_pidfd(sup.home_pidfd)
+        self.advance(60)
+        sup.tick()
+        self.assertEqual((sup.state, sup.reason, sup.home_step), ('OFF', 'off', 'query'))
+        self.adopt_running_home(sup)
+        self.missed_super(sup)
+        sup.tick()
+        self.assertTrue(sup.off_home_alive)
+        self.assertIsNone(self.runner.visible_view)
+
+    def test_empty_shutdown_keeps_the_pending_screen_check(self):
+        sup = self.closed('off')
+        self.adopt_running_home(sup)
+        self.runner.ping_reply = None
+        self.missed_super(sup)
+        sup.tick()
+        ping = self.runner.home_pings[-1]
+        self.assertIsNone(self.runner.visible_view)
+        self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+        sup.on_helper_status(dict(event='view_alive', alive=False, ping=ping))
+        self.assertEqual(self.runner.visible_view, desktop.HOME_RECOVERY_VIEW)
+        self.assertEqual(self.runner.home_signals, [])
+
+    def test_a_plain_stop_during_a_refused_shutdown_keeps_the_wait_cancelled(self):
+        sup = self.closed('waits')
+        self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+        self.runner.system = False
+        self.runner.pressure = 0
+        self.assertTrue(self.stop(sup)[0]['ok'])
+        self.advance(60)
+        sup.tick()
+        self.assertEqual((sup.state, sup.reason, sup.chosen()), ('OFF', 'quit', 'closed'))
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_no_world_keeps_a_display_or_a_recovery_attempt_through_one_failure(self):
+        failures = ('window', 'home', 'helper', 'shutdown')
+        for reason, failure in itertools.product(('off', 'quit', 'waits', 'setup', 'auth', 'fault'), failures):
+            ordinary_off = reason in ('off', 'quit', 'waits')
+            if not ordinary_off and failure == 'shutdown':
+                continue  # These windows keep the legacy stop rules.
+            with self.subTest(reason=reason, failure=failure):
+                sup = self.closed(reason if ordinary_off else 'off')
+                self.runner.ping_reply = False
+                if not ordinary_off:
+                    state, why = {'setup': (desktop.SETUP, 'setup_cancelled'),
+                                  'auth': (desktop.AUTH_REQUIRED, 'auth'),
+                                  'fault': (desktop.RECOVERY, 'inputs')}[reason]
+                    sup.enter(state, why, 'A required file could not be checked.')
+                elif failure != 'helper':
+                    self.missed_super(sup)
+                expected = self.runner.visible_view
+                starts = len(self.runner.prisms)
+                if failure == 'window':
+                    self.exit_window(sup, 1)
+                elif failure == 'home':
+                    sup.on_home_child(sup.home_child, 0)
+                    sup.on_home_child(sup.home_child, 1)
+                elif failure == 'helper':
+                    self.runner.helper_alive = False
+                    sup.on_helper_exit(1)
+                else:
+                    self.runner.system = False
+                    self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+                if failure != 'helper':
+                    self.advance(10)
+                    sup.tick()
+                self.assertFalse(sup.black)
+                if not ordinary_off:
+                    self.assertIsNotNone(expected)
+                    self.assertEqual(self.runner.visible_view, expected)
+                else:
+                    self.assertIn(self.runner.visible_view, (
+                        desktop.HOME_RECOVERY_VIEW, desktop.message(desktop.RECOVERY, 'quit', '', self.lock,
+                                                                  sup.persisted)))
+                    if failure == 'helper':
+                        self.advance(desktop.HELPER_RESTART)
+                        sup.tick()
+                    if sup.home_step == 'query':
+                        self.adopt_running_home(sup)
+                    self.runner.ping_reply = True
+                    if self.runner.visible_view == desktop.HOME_RECOVERY_VIEW:
+                        self.assertTrue(sup.retry_home()[0])
+                    sup.tick()
+                    self.assertTrue(sup.off_home_alive)
+                    self.assertIsNone(self.runner.visible_view)
+                self.assertEqual((len(self.runner.prisms), self.runner.home_signals), (starts, []))
+
+    def test_closure_notice_distinguishes_quit_and_plain_stop_from_picture(self):
+        for action in ('quit', 'stop', 'off'):
+            with self.subTest(action=action):
+                self.style('minecraft')
+                sup, pid, peer = self.session()
+                self.adopt_running_home(sup)
+                if action == 'quit':
+                    self.end_game(sup, pid, 0)
+                else:
+                    reply = self.world(sup, 'off') if action == 'off' else self.stop(sup)
+                    self.close_game(sup, pid, peer)
+                    self.assertTrue(reply[0]['ok'])
+                text = self.runner.notices[-1]['text']
+                self.assertEqual('for this sign-in' in text, action != 'off')
+
     def test_quit_and_stop_use_a_live_home_or_todays_quit_window(self):
         for action in ('quit', 'stop', 'off'):
             for live in (False, True):
@@ -3528,6 +3845,9 @@ class OffPresentationTest(SessionBase):
         sup.tick()
         self.assertIn('Minecraft was closed. Nothing is wrong.', sup.view or '')
         self.missed_super(sup)
+        sup.tick()
+        self.advance(desktop.HOME_PING_WAIT)
+        sup.tick()
         self.assert_recovery_view(sup)
         self.assertEqual((sup.home_ends, self.runner.home_signals, self.runner.notices), (0, [], []))
 
@@ -3567,8 +3887,11 @@ class OffPresentationTest(SessionBase):
                 self.assertNotIn('home search is unavailable', sup.view or '')
                 self.missed_super(sup)
                 sup.tick()
-                self.assert_recovery_view(sup)
                 echo = dict(event='view_alive', alive=True, ping=self.runner.home_pings[-1])
+                self.assertNotIn('home search is unavailable', sup.view or '')
+                self.advance(desktop.HOME_PING_WAIT)
+                sup.tick()
+                self.assert_recovery_view(sup)
                 self.missed_super(sup)
                 self.assertEqual(sum('home search is unavailable' in text for text in self.runner.views), 1)
                 sup.on_home_pidfd(sup.home_pidfd)
@@ -3626,9 +3949,16 @@ class OffPresentationTest(SessionBase):
         self.runner.ping_reply = None
         self.adopt_running_home(sup)
         self.missed_super(sup)
+        sup.tick()
+        self.advance(desktop.HOME_PING_WAIT)
+        sup.tick()
         pidfd = sup.home_pidfd
         self.assertTrue(sup.retry_home()[0])
+        ping = self.runner.home_pings[-1]
         self.assertTrue(sup.retry_home()[0])
+        self.assertEqual(self.runner.home_pings[-1], ping)
+        self.assertEqual(self.runner.home_signals, [])
+        sup.on_helper_status(dict(event='view_alive', alive=False, ping=ping))
         self.assertEqual(self.runner.home_signals, [(pidfd, signal.SIGKILL)])
         self.assertIsNone(sup.home_child)
         sup.on_home_pidfd(pidfd)
@@ -3767,15 +4097,24 @@ class OffPresentationTest(SessionBase):
         self.assertEqual(len(self.runner.notices), 2)
 
     def test_refused_save_shows_why_picture_did_not_take_effect(self):
-        self.style('minecraft')
-        sup, _, peer = self.session()
-        self.adopt_running_home(sup)
-        answers = self.world(sup, 'off')
-        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
-        sup.tick()
-        self.assertEqual((answers[0]['pick'], sup.home_style, self.runner.signals), ('unchanged', 'minecraft', []))
-        self.assertEqual([notice['text'] for notice in self.runner.notices],
-                         ["Your home stayed the same. Minecraft couldn't confirm the save."])
+        for opens in (True, False):
+            with self.subTest(opens=opens):
+                self.style('minecraft')
+                sup, _, peer = self.session()
+                self.adopt_running_home(sup)
+                answers = self.world(sup, 'off')
+                if not opens:
+                    self.runner.show_view = mock.Mock(return_value=False)
+                sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                sup.tick()
+                self.assertEqual((answers[0]['pick'], sup.home_style, self.runner.signals),
+                                 ('unchanged', 'minecraft', []))
+                if opens:
+                    self.assertIn('could not be confirmed as saved', self.runner.visible_view)
+                    self.assertEqual(self.runner.notices, [])
+                else:
+                    self.assertEqual([notice['text'] for notice in self.runner.notices],
+                                     ["Your home stayed the same. Minecraft couldn't confirm the save."])
 
     def test_published_quit_and_shutdown_keep_their_legacy_windows_and_notices(self):
         self.switch.unlink()
