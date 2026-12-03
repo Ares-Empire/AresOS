@@ -15,8 +15,39 @@ Branch `pkg/370-after-update`, from main `c9d9a57f`. Design: `briefs/370-one-pas
 
 ## Left, for the lead
 
-- The hosted suite, then one throwaway build (`check_build=build`). **The probe and the unit have never run on a real system:** on the laptop only their parts ran, with stand-ins.
+- Throwaway build `47004940748` passed the image checks and the shipped unit's boot run. `systemd-run --pipe` then failed with `Connection reset by peer`, before the read-only questions or the due run. The second VM pass did not start. [FIXES-3.md](FIXES-3.md)
+- The hosted suite and another throwaway build (`check_build=build`) are pending. The guest checks below need both VM passes.
 - If the probe names a command, the design changes before step 2 goes on.
+
+## Fix round 3
+
+- The transient service writes JSON to a `0600` file in a `0700` directory under `/run`. The probe runs `restorecon` on both before startup and removes the directory when finished. `systemd-run --wait` uses the shipped unit settings and null stdin. Failed-unit state stays available long enough to read `ExecMainStatus`. A failure includes the wait command's exit status, output tails, and the unit's journal tail.
+- Each external question gets 25 seconds so the probe can ask the remaining questions and the desktop and guardian within the 420-second wait. The due run retains its 420-second start limit and the host retains its 900-second request limit. The question results travel through the file, so a JSON result over journald's message limit is usable.
+- Direct execution checks both guest markers. The due run counts AVC denials with `permissive=0` for its process family. It stops recording forks before reading the trace and fails with an incomplete-log reason if the counts disagree, the records are missing, or the main process's fork is absent. Cleanup verifies the original `.origin` inode, bytes, and mount list before deleting the bind source. It retries unmount once and retains the source if verification still fails.
+
+### What only the next throwaway build can show
+
+- PID 1 accepts the transient unit with the shipped settings and no descriptor handoff. Under enforcing SELinux, the CI service can relabel and read the private `/run` path, and the transient service can write the result there. Confirm that the `after-update-probe-result.json` artifact lists every refused question if the checks fail. A service failure should include its status and journal lines.
+- Both VM passes complete within the real host and service deadlines. The shipped unit writes a passing `health.json` for the stand-in change. The guest's tracefs supplies a complete fork log, the journal supplies the run's audit records, and the guest removes the bind mount and fixtures.
+
+### Local round 3 checks
+
+Ran one module at a time with `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s os/tests -p '<module>.py'`.
+
+| Module | Result |
+| --- | --- |
+| `test_after_update` | 101 tests, OK |
+| `test_guardian_vm` | 20 tests, OK |
+| `test_control_vm` | 110 tests, three `PermissionError` errors on AF_INET sockets and stdin selector registration. The same three errors reproduced with the original probe loaded. |
+| `test_ci_step_environment` | 4 tests, OK |
+| `test_checkout_sources` | 10 tests, OK |
+| `test_ci_api_permissions` | 4 tests, OK |
+| `test_owner_login` | 18 tests, OK |
+| `test_release29_workflow` | 31 tests, OK |
+| `test_release28` | 94 tests, OK |
+| `test_shell_assertions` | 10 tests, OK |
+
+Eight in-memory regressions were caught, covering descriptor handoff, relabeling, refusal aggregation, the direct-entry guard, AVC enforcement, incomplete tracing, the unmount retry, and source retention. `git diff --check` passed. No files over 500 MB were present in `.work/`.
 
 ## PLAN-GAPs
 

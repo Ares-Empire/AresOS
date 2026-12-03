@@ -31,6 +31,7 @@ import audit
 import checks
 import owner as owner_module
 import release_diff as rd
+from channel import MAX_FRAME
 
 try:
     from gi.repository import GLib
@@ -1357,7 +1358,7 @@ class ProbeTest(unittest.TestCase):
             'time = type("Clock", (), dict(monotonic=lambda: next(ticks), sleep=lambda seconds: None))\n')
         files = {probe.PROGRAM: source, '/sys/fs/selinux/enforce': '1', '/proc/self/attr/current': 'a:b:c:s0\0'}
         real = pathlib.Path.read_text
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(probe.subprocess, 'run', run), \
+        with tempfile.TemporaryDirectory() as folder, guest(), mock.patch.object(probe.subprocess, 'run', run), \
                 mock.patch.object(probe, 'SYSROOT', pathlib.Path(folder)), \
                 mock.patch.object(probe, 'ENTRIES', pathlib.Path(folder) / 'entries'), \
                 mock.patch.object(probe.pathlib.Path, 'read_text', lambda path: files.get(str(path)) or real(path)), \
@@ -1366,9 +1367,14 @@ class ProbeTest(unittest.TestCase):
             probe.ENTRIES.mkdir()
             for number, text in enumerate(entries):
                 (probe.ENTRIES / f'ostree-{number}.conf').write_text(text)
-            probe.main()
+            path = probe.SYSROOT / 'result.json'
+            with mock.patch.object(sys, 'argv', [probe.__file__, str(path)]):
+                probe.main()
+            self.result_text = path.read_text()
+            found = json.loads(self.result_text)
+            self.result_size = path.stat().st_size
         self.calls = calls
-        found = json.loads(output.getvalue())
+        self.assertEqual(output.getvalue(), '')
         self.assertEqual((found['enforcing'], found['context']), ('1', 'a:b:c:s0'))
         return {row['command']: row['refused'] for row in found['rows'] if row['refused'] is not None}
 
@@ -1380,6 +1386,7 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][0], ('sfdisk', '--json', '/dev/vda'))
         for _, options in self.calls:
             self.assertEqual((options['env'], options['cwd'], options['stdin']), (load().AS_ROOT['env'], '/', -3))
+            self.assertEqual(options['timeout'], 25)
         owner = (ROOT / 'os/owner-tools/owner.py').read_text()
         for argv in (*[argv for argv, _ in self.calls[:4]], self.calls[9][0]):
             self.assertIn(', '.join(repr(word) for word in argv), owner)
@@ -1402,6 +1409,8 @@ class ProbeTest(unittest.TestCase):
                 (dict(sfdisk=(1, '', 'cannot open')), 'sfdisk --json /dev/vda', 'cannot open'),
                 (dict(sfdisk=FileNotFoundError(2, 'gone')), 'sfdisk --json /dev/vda', 'gone'),
                 (dict(lsblk=(0, '{"blockdevices": []}', '')), 'sfdisk --json', 'no single system disk'),
+                (dict(lsblk=(0, json.dumps(self.DISKS).replace('"/dev/vda"', 'null'), '')),
+                 'sfdisk --json', 'has no device path'),
                 (dict(busctl=(0, 'a{sv} 1', '')), ' '.join(probe.COMMANDS[8]), 'not JSON'),
                 (dict(pgrep=(1, '', '')), 'pgrep -u ares -x labwc', 'exit status 1'),
                 (dict(entries=()), 'the boot entries', 'there are none'),
@@ -1420,22 +1429,71 @@ class ProbeTest(unittest.TestCase):
                                                      ('Description', 'Documentation', 'ExecStart', 'WantedBy')])
         self.assertIn('--property=DefaultDependencies=no', probe.settings(UNIT_PATH))
 
-    def check(self, rows, enforcing='1', said='nothing due: no change was ever recorded\n', status='0', target='4'):
-        commands = []
+    def check(self, rows, enforcing='1', said='nothing due: no change was ever recorded\n', status='0', target='4',
+              failure=None, file_text=None, journal=''):
+        temporary = tempfile.TemporaryDirectory
+        service = None
+        labeled = []
+        self.stopped = []
 
-        def command(*args, timeout=30):
-            commands.append(args)
+        def run(args, *, stdin, capture_output, text, timeout):
+            nonlocal service
+            self.assertIs(stdin, subprocess.DEVNULL)
+            output = ''
             if args[:3] == ('systemctl', 'show', 'graphical.target'):
-                return f'ActiveEnterTimestampMonotonic={target}\n'
-            return {'systemctl': f'Result=success\nExecMainStatus={status}\nExecMainStartTimestampMonotonic=4\n'
-                                 'ExecMainExitTimestampMonotonic=5\n',
-                    'journalctl': said, 'systemd-run': json.dumps(dict(enforcing=enforcing, context='c', rows=rows))}[args[0]]
-        with mock.patch.object(probe, 'command', command), guest(), \
+                output = f'ActiveEnterTimestampMonotonic={target}\n'
+            elif args[:3] == ('systemctl', 'show', UNIT):
+                output = (f'Result=success\nExecMainStatus={status}\nExecMainStartTimestampMonotonic=4\n'
+                          'ExecMainExitTimestampMonotonic=5\n')
+            elif args[:3] == ('systemctl', 'show', service):
+                output = 'Result=exit-code\nExecMainCode=1\nExecMainStatus=17\n'
+            elif args[:2] == ('systemctl', 'stop'):
+                self.stopped.append(args[2])
+            elif args[0] == 'journalctl':
+                if '-u' in args:
+                    unit = args[args.index('-u') + 1]
+                    self.assertIn(unit, (UNIT, service))
+                    output = said if unit == UNIT else journal
+                else:
+                    self.assertEqual(args, ('journalctl', '--sync'))
+            elif args[:2] == ('restorecon', '-R'):
+                folder = pathlib.Path(args[2])
+                file = folder / 'result.json'
+                self.assertEqual((stat.S_IMODE(folder.stat().st_mode), stat.S_IMODE(file.stat().st_mode)), (0o700, 0o600))
+                labeled.append(file)
+            elif args[0] == 'systemd-run':
+                file = pathlib.Path(args[-1])
+                service = file.parent.name + '.service'
+                self.assertEqual(labeled, [file])
+                self.assertEqual(args, ('systemd-run', '--quiet', '--wait', f'--unit={service}',
+                                       '--property=StandardInput=null', *probe.settings(UNIT_PATH),
+                                       '/usr/bin/python3', '-I', '-B', probe.__file__, str(file)))
+                self.assertEqual(timeout, 420)
+                file.write_text(json.dumps(dict(enforcing=enforcing, context='c', rows=rows))
+                                if file_text is None else file_text)
+                if isinstance(failure, Exception):
+                    raise failure
+                if failure is not None:
+                    return subprocess.CompletedProcess(args, failure, 'last stdout', 'last stderr')
+            else:
+                self.fail(f'unexpected command {args}')
+            return subprocess.CompletedProcess(args, 0, output, '')
+
+        with temporary() as test_run, guest(), mock.patch.object(probe.subprocess, 'run', run), \
+                mock.patch.object(probe.tempfile, 'TemporaryDirectory',
+                                  side_effect=lambda **opts: temporary(dir=test_run, prefix=opts['prefix'])) as work, \
                 mock.patch.object(probe.settings, '__defaults__', (str(UNIT_PATH),)), \
                 mock.patch.object(probe, 'due_run', return_value=dict(health=dict(result='pass'))) as due:
-            result = probe.check()
+            try:
+                result = probe.check()
+            except Exception:
+                due.assert_not_called()
+                raise
+            finally:
+                self.assertEqual(list(pathlib.Path(test_run).iterdir()), [])
+                if service:
+                    self.assertEqual(work.call_args.kwargs['dir'], '/run')
         due.assert_called_once_with()
-        self.assertEqual(commands[-1][-4:-1], ('/usr/bin/python3', '-I', '-B'))
         return result
 
     def test_the_action_fails_naming_the_command_and_never_passes_without_proof(self):
@@ -1448,6 +1506,55 @@ class ProbeTest(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(AssertionError):
                 self.check(good, **changes)
 
+    def test_questions_continue_after_a_timeout_an_unreadable_reply_and_a_malformed_disk_tree(self):
+        refused = self.asked(rpm_ostree=subprocess.TimeoutExpired('rpm-ostree', 25),
+                             bootc=UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'invalid byte'),
+                             lsblk=(0, '{"blockdevices": [null]}', ''), entries=(),
+                             desktop='no-answer', guardian='not-active')
+        self.assertEqual(list(refused), ['rpm-ostree status --json', 'bootc status --json', 'sfdisk --json',
+                                         'the boot entries', 'aresos-desktop status as ares',
+                                         'systemctl show aresos-guardian.service'])
+        with self.assertRaises(AssertionError) as error:
+            self.check([dict(command=name, refused=reason) for name, reason in refused.items()])
+        for name, reason in refused.items():
+            self.assertIn(f'{name}: {reason}', str(error.exception))
+
+    def test_a_failed_boot_entry_listing_does_not_hide_the_desktop_and_guardian(self):
+        with mock.patch.object(pathlib.Path, 'glob', side_effect=OSError('cannot list entries')):
+            refused = self.asked(desktop='no-answer', guardian='not-active')
+        self.assertIn('cannot list entries', refused['the boot entries'])
+        self.assertEqual(list(refused), ['the boot entries', 'aresos-desktop status as ares',
+                                         'systemctl show aresos-guardian.service'])
+
+    def test_the_result_can_exceed_a_journal_message(self):
+        # JSON escapes these bytes, so all refusals together exceed journald's default line limit.
+        answer = (1, '', '\0' * 1000)
+        self.asked(**{command[0].replace('-', '_'): answer for command in probe.COMMANDS})
+        self.assertGreater(self.result_size, 48 * 1024)
+        with self.assertRaisesRegex(AssertionError, 'sfdisk --json: lsblk shows no single system disk'):
+            self.check([], file_text=self.result_text)
+
+    def test_service_failure_includes_the_status_output_tail_and_unit_journal(self):
+        with self.assertRaises(AssertionError) as error:
+            self.check([], failure=1, file_text='old output' + 'x' * 10000 + 'end of partial result',
+                       journal='y' * MAX_FRAME + '\nunit journal line')
+        message = str(error.exception)
+        for text in ('exit status 1', "'ExecMainStatus': '17'", 'last stdout', 'last stderr',
+                     'end of partial result', 'unit journal line'):
+            self.assertIn(text, message)
+        self.assertNotIn('old output', message)
+        checks.frame(dict(stderr=message))
+
+    def test_service_timeout_stops_the_unit_and_reports_its_journal(self):
+        with self.assertRaisesRegex(AssertionError, 'timed out.*unit was stopped'):
+            self.check([], failure=subprocess.TimeoutExpired('systemd-run', 420), journal='unit was stopped')
+        self.assertEqual(len(self.stopped), 1)
+        self.assertRegex(self.stopped[0], r'^aresos-ci-after-update-probe-.*\.service$')
+
+    def test_a_missing_result_after_success_reports_the_unit_journal(self):
+        with self.assertRaisesRegex(AssertionError, 'Expecting value.*no result was written'):
+            self.check([], file_text='', journal='no result was written')
+
     def test_the_due_run_uses_the_programs_real_places_and_expects_its_environment(self):
         program = load()
         self.assertEqual((str(probe.TOOLS), str(probe.CHANGES), str(probe.BOOT_ID), probe.OWNER),
@@ -1458,7 +1565,7 @@ class ProbeTest(unittest.TestCase):
 
     def test_it_asks_and_changes_nothing_outside_the_guest(self):
         for marks in (dict(unit='/nowhere'), dict(port='/nowhere'), dict(port=UNIT_PATH), dict(unit='/'), dict(unit='/dev/null')):
-            for action in (probe.check, probe.due_run):
+            for action in (probe.check, probe.due_run, probe.main):
                 with self.subTest(marks=marks, action=action.__name__), guest(**marks), \
                         mock.patch.object(probe, 'command') as command, mock.patch.object(probe, 'shipped') as shipped, \
                         self.assertRaisesRegex(RuntimeError, 'not the disposable CI guest'):
@@ -1473,12 +1580,16 @@ class ProbeTest(unittest.TestCase):
 
     def test_the_family_of_a_process(self):
         line = '  some name-%s [001] d..2. 12.5: sched_process_fork: comm=a b pid=%s child_comm=pid=9 x child_pid=%s\n'
-        trace = '# tracer: nop\n' + ''.join(line % (parent, parent, child) for parent, child in (
-            ('72', '73'), ('1', '7'), ('7', '71'), ('1', '70'), ('70', '700'), ('71', '72'), ('1', '8')))
+        trace = '# tracer: nop\n# entries-in-buffer/entries-written: 7/7   #P:2\n' + ''.join(
+            line % (parent, parent, child) for parent, child in (
+                ('72', '73'), ('1', '7'), ('7', '71'), ('1', '70'), ('70', '700'), ('71', '72'), ('1', '8')))
         self.assertEqual(probe.family('7', trace), {'7', '71', '72', '73'})  # the order of two processors' lines is not certain
-        for main, text in (('9', trace), ('', trace), ('0', trace), ('7', '# tracer: nop\n')):
+        for main in ('9', '', '0'):
             with self.subTest(main=main), self.assertRaisesRegex(AssertionError, 'lacks the start'):
-                probe.family(main, text)
+                probe.family(main, trace)
+        for header in ('7/8', '8/8', 'unreadable'):
+            with self.subTest(header=header), self.assertRaisesRegex(AssertionError, 'incomplete log of forks'):
+                probe.family('7', trace.replace('7/7', header))
 
     def test_the_wiring(self):
         with mock.patch.object(probe, 'check', return_value=dict(fixture=True)):
@@ -1554,12 +1665,14 @@ class DueRunTest(Case):
             self.answers(self.reply)
             self.ended = self.start()[0]
             if (self.trace / 'events/sched/sched_process_fork/enable').read_text().strip() == '1':
-                (self.trace / 'trace').write_text('# tracer: nop\n' + ''.join(
+                header = '# tracer: nop\n# entries-in-buffer/entries-written: 5/5   #P:2\n'
+                (self.trace / 'trace').write_text(header + ''.join(
                     f'  x-{parent} [000] d..2. 9.5: sched_process_fork: comm=x pid={parent} child_comm=x child_pid={child}\n'
                     for parent, child in ((1, 700), (1, 800), (700, 701), (800, 801), (701, 702))))
             self.after_the_run()
             return ''
         if args[:2] == ('systemctl', 'show'):
+            self.assertEqual((self.trace / 'events/sched/sched_process_fork/enable').read_text(), '0')
             return f'Result={"exit-code" if self.ended else "success"}\nExecMainStatus={self.ended}\nExecMainPID=700\n'
         if args[0] == 'runuser':
             return json.dumps(self.reply if self.asked is None else self.asked)
@@ -1641,6 +1754,21 @@ class DueRunTest(Case):
         probe.due_run()
         self.gone()
 
+    def test_only_enforced_denials_count(self):
+        self.denied.extend(self.avc(701).replace(' permissive=0', suffix) for suffix in (' permissive=1', ''))
+        probe.due_run()
+        self.gone()
+
+    def test_an_overwritten_fork_log_fails_even_with_the_main_process_present(self):
+        def lose_a_fork():
+            path = self.trace / 'trace'
+            path.write_text(path.read_text().replace('5/5', '5/6'))
+
+        self.after_the_run = lose_a_fork
+        with self.assertRaisesRegex(AssertionError, 'incomplete log of forks'):
+            probe.due_run()
+        self.gone()
+
     def test_every_healthy_desktop_is_one(self):
         """The program's own rule judges the answer, not the one state that the pass usually finds."""
         for reply in (dict(reason='setup_cancelled'), dict(reason='setup_closed'), dict(state='IN_WORLD', reason=None),
@@ -1668,10 +1796,13 @@ class DueRunTest(Case):
     def test_what_stays_behind_fails_the_pass(self):
         def same_bytes():  # the mount is gone from the list, and another file with the same content is there
             self.origin.write_bytes(self.before)
-            self.mounts.write_text(''.join(self.mounts.read_text().splitlines(True)[:-1]))
+            self.mounts.write_text(''.join(line for line in self.mounts.read_text().splitlines(True)
+                                           if line.split()[4] != str(self.origin)))
 
         def still_listed():  # its own file again, and a mount on it
-            (self.root / 'under the mount').replace(self.origin)
+            underlying = self.root / 'under the mount'
+            if underlying.exists():
+                underlying.replace(self.origin)
 
         def other_bytes():  # its own file without a mount, but written to
             still_listed()
@@ -1685,11 +1816,47 @@ class DueRunTest(Case):
             real = self.command
 
             def command(*args, timeout=30):
-                return unmount() or '' if args[0] == 'umount' else real(*args, timeout=timeout)
+                if args[0] == 'umount':
+                    self.commands.append(args)
+                    unmount()
+                    return ''
+                return real(*args, timeout=timeout)
             with self.subTest(unmount=unmount.__name__), mock.patch.object(probe, 'command', command), \
                     self.assertRaisesRegex(AssertionError, 'not gone'):
                 probe.due_run()
             self.assertEqual(self.origin.read_bytes() == self.before, unmount in (same_bytes, still_listed))
+            self.assertEqual(self.commands.count(('umount', str(self.origin))), 2)
+            self.assertTrue((self.home / 'origin').is_file())
+            self.assertFalse(self.changes.exists())
+
+    def test_a_timed_out_unmount_is_retried_before_removing_its_source(self):
+        attempts = 0
+
+        def command(*args, timeout=30):
+            nonlocal attempts
+            if args[0] == 'umount':
+                self.assertTrue((self.home / 'origin').is_file())
+                attempts += 1
+                if attempts == 1:
+                    raise subprocess.TimeoutExpired(args, timeout)
+            return self.command(*args, timeout=timeout)
+
+        with mock.patch.object(probe, 'command', command):
+            probe.due_run()
+        self.assertEqual(attempts, 2)
+        self.gone()
+
+    def test_a_mount_that_times_out_after_binding_is_still_undone(self):
+        def command(*args, timeout=30):
+            output = self.command(*args, timeout=timeout)
+            if args[0] == 'mount':
+                raise subprocess.TimeoutExpired(args, timeout)
+            return output
+
+        with mock.patch.object(probe, 'command', command), self.assertRaises(subprocess.TimeoutExpired):
+            probe.due_run()
+        self.assertIn(('umount', str(self.origin)), self.commands)
+        self.gone()
 
 
 if __name__ == '__main__':

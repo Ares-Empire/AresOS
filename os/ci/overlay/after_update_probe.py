@@ -18,6 +18,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import types
 
@@ -86,15 +87,17 @@ def system_disk(tree):
         for child in row.get('children', []):
             yield from mounts(child)
     disk, = [row['path'] for row in tree['blockdevices'] if row['type'] == 'disk' and '/sysroot' in mounts(row)]
+    if not isinstance(disk, str) or not disk.startswith('/dev/'):
+        raise ValueError('the system disk has no device path')
     return disk
 
 
 def ask(argv, options):
     """One read-only command as the tools run it: (what happened, its output)."""
     try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd='/', timeout=60,
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd='/', timeout=25,
                                 **options)
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, subprocess.SubprocessError, UnicodeError) as error:
         return dict(command=' '.join(argv), refused=str(error)), ''
     refused = None
     if result.returncode:
@@ -106,25 +109,28 @@ def ask(argv, options):
     elif any(word.startswith('--json') for word in argv):
         try:
             json.loads(result.stdout)
-        except ValueError:
+        except (ValueError, RecursionError):
             refused = 'its output is not JSON'
     return dict(command=' '.join(argv), refused=refused), result.stdout
 
 
 def boot_entries():
     """Every boot entry is read and its link leads to a deployment's folder, as in the tools' resolved_bls()."""
-    refused, paths = None, sorted(ENTRIES.glob('*.conf'))
+    path = ENTRIES
     try:
+        paths = sorted(ENTRIES.glob('*.conf'))
         for path in paths:
             link, = re.findall(r'^options .*\bostree=(\S+)', path.read_text(), re.MULTILINE)
             (SYSROOT / link.lstrip('/')).resolve(strict=True)
     except (OSError, ValueError) as error:
-        refused = f'{path}: {error}'
-    return dict(command='the boot entries', refused=refused if paths else 'there are none')
+        return dict(command='the boot entries', refused=f'{path}: {error}')
+    return dict(command='the boot entries', refused=None if paths else 'there are none')
 
 
 def main():
     """Inside the transient service."""
+    require_guest()
+    output = pathlib.Path(sys.argv[1])
     program = shipped()
     rows, outputs = [], {}
     for argv in COMMANDS:
@@ -132,7 +138,7 @@ def main():
         rows.append(row)
     try:
         disk = system_disk(json.loads(outputs['lsblk']))
-    except (KeyError, TypeError, ValueError) as error:
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
         rows.append(dict(command='sfdisk --json', refused=f'lsblk shows no single system disk: {error!r}'))
     else:
         rows.append(ask(('sfdisk', '--json', disk), program.AS_ROOT)[0])
@@ -143,13 +149,14 @@ def main():
     guardian = program.ask_guardian()
     rows += [dict(command='aresos-desktop status as ares', refused=None if desktop == program.HEALTHY else desktop),
              dict(command='systemctl show ' + program.GUARDIAN, refused=None if guardian == 'active' else guardian)]
-    print(json.dumps(dict(enforcing=pathlib.Path('/sys/fs/selinux/enforce').read_text().strip(),
-                          context=pathlib.Path('/proc/self/attr/current').read_text().strip('\0\n'), rows=rows)))
+    output.write_text(json.dumps(dict(enforcing=pathlib.Path('/sys/fs/selinux/enforce').read_text().strip(),
+                                      context=pathlib.Path('/proc/self/attr/current').read_text().strip('\0\n'),
+                                      rows=rows)), encoding='utf-8')
 
 
 def command(*args, timeout=30):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-    assert result.returncode == 0, (args, result.returncode, result.stdout, result.stderr)
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    assert result.returncode == 0, (args, f'exit status {result.returncode}', result.stdout[-2000:], result.stderr[-2000:])
     return result.stdout
 
 
@@ -189,10 +196,31 @@ def placed(path):
                 mounts=[line for line in MOUNTS.read_text().splitlines() if line.split()[4] == str(path)])
 
 
+def restore_origin(origin, before, tools):
+    """Keep the source of the bind mount until its target has been restored."""
+    error = None
+    for attempt in range(3):  # check before unmounting, after the first try, and after the retry
+        try:
+            after = placed(origin)
+        except OSError as problem:
+            after = str(problem)
+        if after == before:
+            tools.close()
+            return
+        if attempt < 2:
+            try:
+                command('umount', str(origin))
+            except (AssertionError, OSError, subprocess.SubprocessError) as problem:
+                error = problem
+    raise AssertionError(('the stand-ins are not gone: the .origin bind mount was not restored', before, after)) from error
+
+
 def family(main, trace):
     """The process `main` and all that it and its children started, from the kernel's log of forks."""
-    forks = re.findall(r' pid=(\d+) child_comm=.* child_pid=(\d+)$', trace, re.MULTILINE)
-    assert main in [child for _, child in forks], (f'the log of forks lacks the start of process {main}', trace[-2000:])
+    counts = re.search(r'^# entries-in-buffer/entries-written:\s*(\d+)/(\d+)\b', trace, re.MULTILINE)
+    forks = re.findall(r' sched_process_fork: .*? pid=(\d+) child_comm=.* child_pid=(\d+)$', trace, re.MULTILINE)
+    assert counts and int(counts[1]) == int(counts[2]) == len(forks), ('incomplete log of forks', trace[:500], trace[-2000:])
+    assert main in [child for _, child in forks], f'incomplete log of forks: lacks the start of process {main}'
     found = {main}
     while more := {child for parent, child in forks if parent in found} - found:
         found |= more
@@ -213,11 +241,13 @@ def due_run():
     before, boot = placed(origin), BOOT_ID.read_text().strip()
     assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES) and not before['mounts'], (
         'this guest has tools, records or a mount of its own')
-    with contextlib.ExitStack() as undo:
+    with contextlib.ExitStack() as tools, contextlib.ExitStack() as undo:
         toolset = TOOLS / ('tools-' + 'f' * 64)
         for folder, mode in ((TOOLS, 0o700), (TOOLS / 'records', 0o700), (toolset, 0o700), (CHANGES, 0o755)):
             folder.mkdir()
-            if folder in (TOOLS, CHANGES):
+            if folder == TOOLS:
+                tools.callback(shutil.rmtree, folder)
+            elif folder == CHANGES:
                 undo.callback(shutil.rmtree, folder)
             folder.chmod(mode)
         put(toolset / 'at', ENTRY, 0o700)
@@ -230,8 +260,8 @@ def due_run():
         command('cp', '--preserve=all', str(origin), str(named))  # with its owner, mode and label
         named.write_text('[origin]\ncontainer-image-reference=ostree-unverified-registry:localhost/aresos@'
                          + digest + '\n')
+        undo.callback(restore_origin, origin, before, tools.pop_all())
         command('mount', '--bind', str(named), str(origin))
-        undo.callback(command, 'umount', str(origin))
         # Which processes the run consists of: they are gone before anything can ask for them.
         command('mkdir', str(TRACE))
         undo.callback(command, 'rmdir', str(TRACE))
@@ -240,20 +270,19 @@ def due_run():
             '-- cursor: ', 1)[1].strip()
         undo.callback(command, 'systemctl', 'stop', UNIT)
         command('systemctl', 'start', UNIT, timeout=420)  # longer than a desktop that never settles takes
+        (TRACE / 'events/sched/sched_process_fork/enable').write_text('0')
+        values = shown(UNIT, 'Result', 'ExecMainStatus', 'ExecMainPID')
+        processes = family(values.pop('ExecMainPID'), (TRACE / 'trace').read_text())
         command('journalctl', '--sync')
         since = ('journalctl', '--after-cursor=' + cursor, '--output=cat', '--no-pager')
         said, journal = command(*since, '--unit=' + UNIT).splitlines(), command(*since).splitlines()
-        values = shown(UNIT, 'Result', 'ExecMainStatus', 'ExecMainPID')
-        processes = family(values.pop('ExecMainPID'), (TRACE / 'trace').read_text())
         health = json.loads((CHANGES / 'health.json').read_text())
         files = {path.name: (info.st_uid, info.st_gid, oct(stat.S_IMODE(info.st_mode)))
                  for path in (CHANGES, *sorted(CHANGES.iterdir())) for info in [path.lstat()]}
         # What is true at this point of the pass, asked without the unit and judged by the program's own rule.
         reply = json.loads(command('runuser', '-u', 'ares', '--', 'env', '-i', 'HOME=/var/home/ares',
                                    'XDG_RUNTIME_DIR=/run/user/1001', '/usr/libexec/aresos-desktop', 'status'))
-    after = placed(origin)
-    assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES) and after == before, (
-        'the stand-ins are not gone', before, after)
+    assert not os.path.lexists(TOOLS) and not os.path.lexists(CHANGES), 'the stand-ins are not gone'
     found = dict(values=values, health=health, files=files, said=said, desktop=program.judged(reply),
                  reply=[reply.get(name) for name in ('ok', 'state', 'reason')])
     expected = dict(schema='aresos-health1', change=CHANGE, digest=digest, boot=boot, result='pass', check='pass',
@@ -263,7 +292,7 @@ def due_run():
     # And no outcome.json: the tools alone write that.
     assert files == {CHANGES.name: (*OWNER, '0o755'), 'health.json': (*OWNER, '0o644')}, found
     # Only this run's own processes: others in the same SELinux domain are refused things too.
-    refused = [line for line in journal if 'avc:' in line and 'denied' in line
+    refused = [line for line in journal if re.search(r'\bavc:\s+denied\b', line) and re.search(r'\spermissive=0(?:\s|$)', line)
                and processes.intersection(re.findall(r'\bpid=(\d+)', line))]
     assert not refused, ('SELinux refused something', refused, found)
     return found
@@ -273,9 +302,37 @@ def check():
     require_guest()
     own = own_run()
     used = settings()
-    output = command('systemd-run', '--quiet', '--collect', '--wait', '--pipe', '--unit=aresos-ci-after-update-probe', *used,
-                     '/usr/bin/python3', '-I', '-B', str(pathlib.Path(__file__).resolve()), timeout=600)
-    found = json.loads(output)
+    with tempfile.TemporaryDirectory(dir='/run', prefix='aresos-ci-after-update-probe-') as folder:
+        output = pathlib.Path(folder) / 'result.json'
+        output.touch(mode=0o600)
+        command('restorecon', '-R', folder)
+        unit = pathlib.Path(folder).name + '.service'
+        try:
+            # Each question has its own limit. Leave room for the due run in the host's 900 s request.
+            command('systemd-run', '--quiet', '--wait', f'--unit={unit}', '--property=StandardInput=null', *used,
+                    '/usr/bin/python3', '-I', '-B', str(pathlib.Path(__file__).resolve()), str(output), timeout=420)
+            found = json.loads(output.read_text(encoding='utf-8'))
+        except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as error:
+            if isinstance(error, subprocess.TimeoutExpired):
+                with contextlib.suppress(AssertionError, OSError, subprocess.SubprocessError):
+                    command('systemctl', 'stop', unit, timeout=15)
+            try:
+                status = shown(unit, 'Result', 'ExecMainCode', 'ExecMainStatus')
+            except (AssertionError, OSError, subprocess.SubprocessError) as problem:
+                status = str(problem)
+            with contextlib.suppress(AssertionError, OSError, subprocess.SubprocessError):
+                command('journalctl', '--sync', timeout=10)
+            try:
+                journal = command('journalctl', '-b', '-u', unit, '-o', 'cat', '--no-pager', '-n', '20', timeout=15)
+            except (AssertionError, OSError, subprocess.SubprocessError) as problem:
+                journal = str(problem)
+            try:
+                with output.open('rb') as stream:
+                    stream.seek(max(0, output.stat().st_size - 4000))
+                    tail = stream.read(4000).decode('utf-8', errors='replace')
+            except OSError as problem:
+                tail = str(problem)
+            raise AssertionError((unit, str(error), status, tail, journal[-8000:])) from None
     refused = [f'{row["command"]}: {row["refused"]}' for row in found['rows'] if row['refused'] is not None]
     assert not refused, 'a root service with the settings of ' + UNIT + ' was refused: ' + '; '.join(refused)
     assert found['enforcing'] == '1', ('SELinux does not enforce in this guest, so the probe proves nothing', found)
@@ -286,4 +343,4 @@ def check():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    main()
