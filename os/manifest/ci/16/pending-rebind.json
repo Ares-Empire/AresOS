@@ -73,7 +73,8 @@
     "372g: the switch only in pass 3, a cut without a race, ordinary settings writes as before, OFF healthy only with a live home.",
     "372g: the memory wait must be shown, a second frame after the cut logout, greetd and the user's manager count.",
     "372g: the fix check's limits and the design's status.",
-    "372d to 372g on main with 375d (Chrome 158)."
+    "372d to 372g on main with 375d (Chrome 158).",
+    "380a serializes settings writes, routes home picks through the supervisor and preserves the keeper terminal's later pick across replay."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -150,7 +151,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "49e5d094316290f7dceb83bde66fb80d9229a8e9d8cc115c1b3c3b075e1083dc",
+      "sha256": "b582d8d14921a743de496f5db7d3f9d1ec3e5497986ddfd24ac6933112c9c32e",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
