@@ -396,7 +396,8 @@ Today the keeper tries again after a failed supervisor, up to five failures in t
 An unreadable pin file reaches that path before the loop starts (`:5275-5286`). Build the loop first. On a
 start, load and cache the pins behind its door. If the read fails, latch `inputs` and explain why. An adopted
 JVM has already passed the doors. Restore its pins when its readiness or save needs the world name (`:2364-2374`,
-`:3415-3419`). Failure must leave that game running and must never confirm an unchecked save.
+`:3415-3419`), or before showing its kept latch or slow-start window. Failure leaves the game running. A new
+save whose world could not be checked stays unconfirmed. See limit 24 for reuse of an old recorded save.
 
 | Step of today's start | Runs on a boot into OFF (`off`)? | Order, and what changes |
 |---|---|---|
@@ -509,7 +510,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 2 | He goes back to R29, then sets another setting there | R29 drops `home` (`aresos-settings:61-68,110-115`). He may need to pick Picture again after updating. |
 | 3 | Runtime file damaged or removed during this login | A new instance can lose his quit or wait. A live game's lock still prevents a second start (`:1966-1972`, `:2082-2088`). |
 | 4 | Replacement during a switch, or storage fails | The caller may get no reply. A failed write cannot promise what survived. Section 6 gives the pairs and the way to repeat a pick. |
-| 5 | Supervisor dies after recording SIGTERM and before sending it | The game may run on. After 60 s without teardown he gets `stuck`. No automatic resend. A second `stop` can signal it, retaining any pending style (`:3904-3915`, `:4235-4243`). A game that still reports its home ready never got the signal, so a stop or shutdown then asks for a new save first. |
+| 5 | Supervisor dies after recording SIGTERM, either side of sending it | The game may run on. After the 60 s budget without teardown he gets `stuck`. There is no automatic resend. A hung Java can still report ready after receiving SIGTERM. The sender remembers delivery in memory and keeps the expired close. A replacement has no delivery observation. If the game reports ready, a later stop or shutdown asks for a new save. Otherwise a repeated `stop` can send SIGTERM again on the existing close. |
 | 6 | Stop while Prism is loading, before package 7 on a switchless image | "Nothing to stop" can be followed by the game. A forwarded launch and his own click send the same request without a launch ID (`aresos-desktop-java:238-242`). Do not refuse an arbitrary next wrapper. Door 2 closes this gap in OFF. |
 | 7 | `forget-hub`, then supervisor death before `retry` | With the missing-home latch cleared, a fresh setup may start a little early. It is the home he just asked to make (`:3137-3145`). |
 | 8 | Someone starts a second supervisor by hand beside the keeper's | It can read old state before finding the socket taken (`:1630`, `:4823-4835`). The keeper itself waits for its child (`:5325-5328`). |
@@ -527,6 +528,8 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 20 | An adopted shutdown becomes a plain stop on systemd silence and that stop's save is called off | The game keeps running and the shutdown reminder goes. If the game later ends while systemd is still silent, a retry can start it, and after a crash it restarts by itself. He can leave the recovery window alone while the session is ending. |
 | 21 | A restart arrives between Prism's exit during setup and delivery of its exit event | The answer can say Minecraft is already starting, then show `setup_cancelled` without starting another Prism. He can restart or use `retry` from that window. |
 | 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home, behind the black screen for up to its own 90 s. Type `retry` to ask systemd again. A clear negative restores access and permits the requested start. |
+| 23 | A replacement adopts a working game but its pin file is unreadable | After 120 s it can show `slow_start` once because it cannot confirm the ready world. He can type `retry` to clear the window and keep playing. An update or rollback can repair the pins. |
+| 24 | The supervisor dies between recording and sending SIGTERM, the replacement cannot read pins, and the owner plays on | The replacement cannot mark the game ready. A later shutdown after the overrun can reuse the old recorded save even though there have been newer changes. Use Save and Quit inside Minecraft before shutting down, then repair the pins with an update or rollback. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 

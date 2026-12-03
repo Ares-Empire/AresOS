@@ -228,6 +228,79 @@ class PinsTest(GuardianBase):
                 path.rmdir()
             path.write_bytes(original)
 
+    def test_broken_pin_file_shapes_refuse_start(self):
+        cases = (
+            (None, [], 'must be a JSON object'),
+            ('schema', 2, 'unknown desktop lock schema'),
+            ('instance', '..', 'no valid instance name'),
+            ('world', 'two/parts', 'no valid world name'),
+            ('java', [], 'no valid Java path'),
+            ('java.path', 1, 'no valid Java path'),
+            ('java.path', 'bin/java', 'no valid Java path'),
+            ('java.path', '/usr/bin/java\0', 'no valid Java path'),
+            ('minecraft', 26, 'no valid Minecraft or Fabric Loader version data'),
+            ('fabric_loader', [], 'no valid Minecraft or Fabric Loader version data'),
+            ('fabric_loader.version', None, 'no valid Minecraft or Fabric Loader version data'),
+            ('fabric_loader.main_class', None, 'no valid Minecraft or Fabric Loader version data'),
+            ('fabric_loader.libraries', {}, 'invalid entries for name, url, sha256'),
+            ('fabric_loader.libraries.0', 'not an object', 'invalid entries for name, url, sha256'),
+            ('fabric_loader.libraries.0.sha256', 0, 'invalid entries for name, url, sha256'),
+            ('mods.0.file', 0, 'invalid entries for file, sha256'),
+            ('mods.0.file', '../mod.jar', 'invalid file name'),
+            ('components.0.uid', 0, 'invalid entries for file, sha256, uid, version'),
+            ('components.0.file', '../component.json', 'invalid file name'),
+            ('components.0.uid', 'example.other', 'missing Minecraft or LWJGL component pins'),
+            ('world', 'home\ud800', 'surrogates not allowed'),
+            ('fabric_loader.libraries.0.url', 'https://example.test/\ud800.jar', 'surrogates not allowed'),
+        )
+        path = pathlib.Path(self.paths.share, desktop.LOCK_NAME)
+        original = path.read_text()
+        for key, value, why in cases:
+            with self.subTest(key=key, value=value):
+                pins = json.loads(original)
+                if key is None:
+                    pins = value
+                else:
+                    parent = pins
+                    *parts, leaf = (int(part) if part.isdecimal() else part for part in key.split('.'))
+                    for part in parts:
+                        parent = parent[part]
+                    parent[leaf] = value
+                path.write_text(json.dumps(pins))
+                with self.assertRaisesRegex(ValueError, why):
+                    desktop.load_lock(self.paths.share)
+                self.assert_pin_start_refused(why)
+
+        pins = json.loads(original)
+        library = pins['fabric_loader']['libraries'][0]
+        # library_file checks the full artifact against the URL basename. A NUL can pass
+        # that check but is invalid in the resulting path component.
+        library.update(name='group:bad\0artifact:1', url='https://example.test/bad\0artifact-1.jar')
+        path.write_text(json.dumps(pins))
+        with self.assertRaisesRegex(ValueError, 'invalid library file name'):
+            desktop.load_lock(self.paths.share)
+        self.assert_pin_start_refused('invalid library file name')
+
+        # The C decoder on Python 3.14 is limited by the native stack.
+        depth = 100_000
+        path.write_text('[' * depth + '0' + ']' * depth)
+        with self.assertRaises(RecursionError):
+            desktop.load_lock(self.paths.share)
+        self.assert_pin_start_refused(f'could not read {desktop.LOCK_NAME}')
+
+        pins = json.loads(original)
+        pins['world'] = 'Home \U0001f3e0'
+        path.write_text(json.dumps(pins))
+        self.assertEqual(desktop.load_lock(self.paths.share), pins)
+
+    def assert_pin_start_refused(self, why):
+        pathlib.Path(self.paths.state_file).unlink(missing_ok=True)
+        sup = self.cold()
+        sup.begin()
+        self.assertEqual((sup.state, sup.reason, self.stored()['reason']), ('RECOVERY', 'inputs', 'inputs'))
+        self.assertIn(why, self.stored()['detail'])
+        self.assertEqual(self.runner.prisms, [])
+
     def test_boot_settles_and_answers_without_reading_pins_before_door_one(self):
         sup = self.cold()
         begin = sup.begin
@@ -361,6 +434,7 @@ class PinsTest(GuardianBase):
         self.assertEqual((again.launch.mode, len(self.runner.prisms)), ('hub', 1))
 
     def test_door_one_latches_bad_pins_and_a_repaired_file_still_needs_retry(self):
+        hint = 'Once an AresOS update or a rollback has repaired them, type retry.'
         for fault in ('missing', 'unreadable', 'malformed', 'wrong shape', 'incomplete'):
             with self.subTest(fault=fault):
                 pathlib.Path(self.paths.state_file).unlink(missing_ok=True)
@@ -372,7 +446,9 @@ class PinsTest(GuardianBase):
                     self.assertEqual((sup.state, sup.reason, self.stored()['reason']),
                                      ('RECOVERY', 'inputs', 'inputs'))
                     self.assertIn(desktop.LOCK_NAME, sup.status()['message'])
-                    self.assertIn('retry', sup.status()['message'])
+                    self.assertEqual(sup.status()['message'].count('retry'), 1)
+                    self.assertTrue(sup.status()['message'].rstrip().endswith(hint))
+                    self.assertTrue(r29_load(self.stored())['detail'].endswith(hint))
                     self.assertEqual((len(self.runner.prisms), len(self.runner.covers), len(self.runner.views)),
                                      (starts, covers, views + 1))
                 again = self.cold()
@@ -380,6 +456,10 @@ class PinsTest(GuardianBase):
                     again.start()
                     self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
                     self.assertEqual((again.reason, len(self.runner.prisms)), ('inputs', starts))
+                    message = again.status()['message']
+                    self.assertIn('at the last start attempt', message)
+                    self.assertEqual(message.count('retry'), 1)
+                    self.assertTrue(message.rstrip().endswith(hint))
                     read.assert_called_once()
                     self.assertTrue(again.retry()[0])
                     read.assert_called_once()
@@ -429,6 +509,64 @@ class PinsTest(GuardianBase):
             self.assertFalse(ok)
             self.assertIn(desktop.LOCK_NAME, reply['message'])
             self.assertEqual((sup.reason, sup.launch, self.stored()['reason']), ('inputs', None, 'inputs'))
+            self.assertTrue(self.stored()['detail'].endswith('type retry.'))
+
+    def test_inputs_latch_without_a_saved_hint_also_explains_retry(self):
+        sup = self.cold()
+        sup.latch('inputs', 'A pinned jar was missing.')
+        message = sup.status()['message']
+        self.assertIn('A pinned jar was missing.', message)
+        self.assertEqual(message.count('retry'), 1)
+        self.assertTrue(message.rstrip().endswith('has repaired them, type retry.'))
+
+    def test_cold_door_two_refuses_when_settling_a_java_latches_its_unexplained_end(self):
+        old, pid = self.game()
+        again = self.cold()
+        again.start()
+        self.assertIsNone(again.lock)
+        self.runner.processes.pop(pid)
+        again.on_jvm_gone()
+        self.runner.lock_held = True
+        ok, reply = again.on_jvm_start(self.jvm_request())
+        self.assertFalse(ok)
+        self.assertIn('in recovery', reply['message'])
+        self.assertEqual((again.launch.id, again.reason, self.stored()['reason']),
+                         (old.launch.id, 'killed', 'killed'))
+
+    def test_cold_door_two_with_a_wrong_wrapper_rests_after_shutdown_is_disproved(self):
+        sup = self.cold()
+        with mock.patch.object(sup, 'begin'):
+            sup.start()
+        sup.block_admission('shutdown')
+        sup.rest()
+        self.assertEqual((sup.state, sup.lock), (desktop.STOPPING, None))
+        self.runner.system = False
+        ok, reply = sup.on_jvm_start(self.jvm_request(instance='another'))
+        self.assertFalse(ok)
+        self.assertIn(f'Only the {self.lock["instance"]} instance', reply['message'])
+        self.assertEqual((sup.state, sup.block_kind, len(self.runner.prisms)), (desktop.STARTING, None, 1))
+        self.assertFalse(sup.launch.accepted)
+
+    def test_cold_door_two_accepts_after_the_late_explanation_lifts_its_latch(self):
+        old, pid = self.game()
+        launch = old.launch.id
+        self.runner.processes.pop(pid)
+        old.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        old.tick()
+        self.assertEqual(old.reason, 'killed')
+        old.block_admission('shutdown')
+        self.runner.system = True
+        again = self.cold()
+        again.start()
+        self.assertEqual((again.state, again.lock), (desktop.STOPPING, None))
+        self.write_record(launch=launch, status=1, pid=pid, ticks=pid * 7)
+        self.runner.system = False
+        self.runner.lock_held = True
+        ok, reply = again.on_jvm_start(self.jvm_request())
+        self.assertTrue(ok, reply)
+        self.assertIsNone(self.stored()['unresolved'])
+        self.assertEqual((again.status()['failures'], again.persisted.latched), (1, False))
 
     def test_a_wrong_wrapper_cannot_end_a_hand_off_while_the_pins_are_cold(self):
         old = self.supervisor()
@@ -483,6 +621,25 @@ class PinsTest(GuardianBase):
                     self.ready(again)
                     self.assertTrue(again.status()['ready'])
                     read.assert_called_once()
+
+    def test_adopted_game_latch_restores_the_home_path_before_showing(self):
+        old, pid = self.game()
+        old.latch('world_damaged', 'The world failed its checks.')
+        again = self.cold()
+        again.start()
+        self.assertEqual((again.status()['jvm_pid'], again.reason), (pid, 'world_damaged'))
+        self.assertIn('/aresos/worlds/' + self.lock['world'], self.runner.views[-1])
+
+    def test_adopted_game_slow_start_restores_minecraft_log_paths(self):
+        _, pid = self.game()
+        again = self.cold()
+        again.start()
+        self.assertIsNone(again.lock)
+        self.advance(desktop.START_TIMEOUT)
+        again.tick()
+        self.assertEqual((again.status()['jvm_pid'], again.reason), (pid, 'slow_start'))
+        self.assertIn('/logs/latest.log', self.runner.views[-1])
+        self.assertIn('/crash-reports/', self.runner.views[-1])
 
     def test_bad_pins_leave_an_adopted_game_running_and_its_flush_unconfirmed(self):
         for fault, first in itertools.product(('missing', 'unreadable', 'malformed'), ('ready', 'save')):
