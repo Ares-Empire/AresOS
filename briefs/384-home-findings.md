@@ -1,6 +1,6 @@
-# 384: two things the owner found at his home on release 29
+# 384: what the owner found at his home on release 29
 
-384a: a gate stops him before the app opens (the mod). 384b: a click on the world puts his windows away (the helper). One pull request, for release 31.
+384a: a gate stops him before the app opens (the mod). 384b: a click on the world puts his windows away (the helper). 384c: open apps colour their slot (the mod). One pull request, for release 31.
 
 ## 384a: a gate stops him first
 
@@ -23,7 +23,7 @@ A terminal is there in a fraction of a second, and labwc gives a new window the 
 5. **Taken back:** Esc while he is stopped and before the app was asked for calls it off. Nothing opens, he can walk, and the visit ends as after a failed launch
    (`ZoneReturnPayload` with `false`). Esc opens no pause menu in that moment. A second gate's payload, leaving the world, death, a switch to Build mode and a lost focus before the app was asked for
    end it the same way.
-6. **Only gates and walls he walks into.** The search, the hotbar, `/name` and a click open as today, at once: there he presses one key and may type right after it.
+6. **Everything he walks into,** every payload with a visit number: gates, walls, floor logos and zones made by hand. The walking keys are held at all of them. The search, the hotbar, `/name` (visit 0) and a click open as today, at once: there he presses one key and may type right after it.
 
 The wait, the stop and the ends are one small class without Minecraft types (like `FocusReturn`), driven by a clock it is given, so that its rules are tested without a client.
 
@@ -60,7 +60,30 @@ packages are built: say so there), and `reviews/27-first-update-release/rebind.p
 
 **Cost he should know:** on one screen, a video beside the world goes away when he clicks the world to walk. On the monitor it stays.
 
+## 384c: open apps colour their slot
+
+**His words** (2026-12-03): "I literally didnt know open windows had indicators until know. I suggest maybe that the inventory slot is colored". He then saw the three states below on a page with the game's own pictures and chose white: "white is best so thats
+the default". The marks of release 29 (a bar 2 high under the item) go.
+
+In the world's own hotbar, in GUI pixels on the 16 × 16 inside of a slot, drawn between the hotbar's background and the item:
+
+| The app's windows | The slot | Its edge, 1 px | The item |
+|---|---|---|---|
+| in front | white, 85 % | white, solid | as it is |
+| open, not in front | white, 30 % | white 75 %, solid | as it is |
+| all minimized | white, 6 % | white 55 %, dashed: 2 on, 2 off, on all four sides | at 60 % |
+| none | nothing | nothing | as it is |
+
+- The selected slot's frame is vanilla's and lies over it. The number of an item stack, the cooldown and the name above the hotbar stay as they are.
+- An item can't be drawn half clear: lay the slot's own ground colour over it at 40 % instead, so that it looks the same.
+- The colour is one value in one place (white `FFFFFF`; also green `80FF20`, diamond `4AEDD9` and gold `FCCC3C`). Choosing it comes with 380d and 380e, in AresOS's settings, because the bar outside the world will use the same one. Here it is always white.
+- Where the world's hotbar shows no AresOS apps (another world, another screen), nothing changes.
+
+**Tests:** one client test with the four states side by side, checked by pixels at GUI scales 2, 3 and 4 (an edge pixel, a pixel inside, a gap of the dashed edge, a pixel of the item), and a picture of it in `reviews/384-home-findings/` with the mod's own drawn test items, no Mojang texture.
+
 ## Rules
+
+Where the brief leaves something open or the code says otherwise, take the reading that is safer for what he typed and built, say so in the report and go on. Stop only when every reading could cost him something.
 
 As in `briefs/380-style-switch.md`, "Rules for every step" (nothing of the running session, no names, no home paths, small commits with `[skip ci]`, push and stop, never merge). Restore the tracked
 screenshots after client tests (`git checkout -- reviews/`). Builder: Codex Sol, a fresh one for each part. Review: one fresh Codex reviewer over both and, because the Claude week is short, the lead's own
