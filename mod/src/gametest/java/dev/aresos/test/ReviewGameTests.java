@@ -116,7 +116,11 @@ public final class ReviewGameTests {
             try {
                 DesktopWorld.setEnabled(server, true);
                 HubData.store(server, hub);
-                if (omitMat) level.setBlockAndUpdate(matObstruction, Blocks.STONE.defaultBlockState());
+                if (omitMat) {
+                    // The town accepts its own paving under a gate, but the mat requires grass or dirt around it.
+                    level.setBlockAndUpdate(matObstruction, Blocks.STONE.defaultBlockState());
+                    hub.pave(List.of(new HubData.Placed(matObstruction, "minecraft:stone")));
+                }
                 Town.build(server, app, PLACE, old);
                 scenario.run(new Site(helper, level, hub, app, plan));
             } catch (IOException error) {
