@@ -30,11 +30,14 @@ NAME = 'Some_Player_9'
 ARGUMENTS = ['--launch', 'AresDesktop', '--world', 'a world  with spaces', '', '*', '$HOME']
 LIMIT = 10.0
 
-# Stands in for Prism: what it was started with, and when.
+# Stands in for Prism: what it was started with, and when. The environment is the one it was given: where the locale is
+# missing (as on the hosted runner), Python adds LC_CTYPE to its own.
 COMMAND = textwrap.dedent('''\
     #!/usr/bin/python3
     import json, os, sys, time
-    facts = dict(pid=os.getpid(), argv=sys.argv[1:], env=dict(os.environ), at=time.monotonic())
+    with open('/proc/self/environ', 'rb') as source:
+        given = dict(os.fsdecode(entry).split('=', 1) for entry in source.read().split(b'\\0') if entry)
+    facts = dict(pid=os.getpid(), argv=sys.argv[1:], env=given, at=time.monotonic())
     with open(sys.argv[0] + '.part', 'w') as output:
         json.dump(facts, output)
     os.rename(sys.argv[0] + '.part', sys.argv[0] + '.ran')
