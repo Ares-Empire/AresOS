@@ -1,0 +1,19 @@
+# Comparison review: Codex gpt-6.2-astra (2026-12-03, commit f05f106d)
+
+**Blocking — RPM payloads are checked against the candidate’s own database.** `os/ci/release_diff.py:2965` runs `rpm -V`, lists paths and reads file records from the same image. The build verifies the downloaded RPMs, but the comparison never binds those installed records back to the verified RPM headers. An incorrect installed header and matching on-disk file can therefore corroborate each other. At `os/ci/release_diff.py:2978`, only the `net shared` state is constrained. Other unexpected states can pass when the file bytes match. Use the hash-verified RPMs as the source for expected paths and metadata, and require the expected installed state for each path. I traced both checks and confirmed that the passing fixture derives its RPM records from its fixture files at `os/tests/test_release30.py:173`.
+
+**Blocking — The dynamic linker cache can change without a reviewed mapping.** `os/ci/release_diff.py:3111` accepts `etc/ld.so.cache` based solely on file type, mode, owner and xattrs. A stale but well-formed cache can select the wrong library while every installed library passes its RPM check. The same rule accepts changes to DNF’s `packages.toml`, including install reasons for unrelated packages. Rebuild the linker cache from the candidate in scratch space and compare all loader mappings. For DNF, compare parsed state and permit only the reviewed transaction’s changes. I read the rule, the installed R29 DNF state, and the separate graphics check at `os/ci/image-checks.sh:1254`, which checks selected libraries.
+
+**Material — The image root is absent from both inventories.** `os/ci/image_diff.py:18` records each directory’s children and omits the starting directory. A change to `/` permissions can prevent ordinary users from traversing the filesystem without producing a changed path. I changed only a temporary root’s mode and obtained identical inventories. Record `.` with the same metadata as other directories and require it to match the predecessor.
+
+**Material — Merging 373b will stop a correct release.** `os/ci/release_diff.py:2998` pins `rc.xml` to `9e3dbd8b…`. The 373b file hashes to `367cbc1f…`. I ran the XML parser on both Git blobs. Their settings are identical, and the diff changes only a comment. The `aresos3` lock passes its validator. Bind the reviewed XML hash to the corresponding labwc revision. The source, mod-pin and config-path checks I ran found no corresponding mismatch on 368d or 372c.
+
+**Material — Two release-30 test mutations survived.** At `os/tests/test_release30.py:340`, the public-link test edits the alternatives admin record and leaves the symlink intact. All 13 tests passed with physical link validation removed. In a separate run, all 13 also passed with old-side non-ghost RPM file matching removed at `os/ci/release_diff.py:2986`. Add one case changing only a physical public link, and one with an old Java file that disagrees with an independently fixed RPM record. Include a bad link that is equal on both sides so the completeness check has to catch it.
+
+**Minor —** `os/ci/release_diff.py:1214` parses an optional alternatives family and discards it. R29’s installed Java record and the reviewed R30 scriptlet specify no family. Require that for R30.
+
+**Minor —** `os/ci/release_diff.py:3433` copies the expected signer into `previous_signature` even on a direct comparator call. Label it as the expected signer and bind verification evidence to the caller’s successful Cosign result.
+
+I ran the four modules individually in the temporary copy with `PYTHONDONTWRITEBYTECODE=1`. R27 passed 41 tests, R28 passed 94, R29 passed 46 and R30 passed 13. I found no weakened R27–R29 check attributable to the refactor. The actual signed-image pair remains untested. The checkout is clean, the temporary copy was removed, and nothing was committed or posted.
+
+**NOT SAFE for f05f106d.**
