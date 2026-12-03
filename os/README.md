@@ -162,19 +162,46 @@ are described at the top of `config/usr/libexec/aresos-desktop`.
 **Release mod jar (package 368d).** On an integration branch, dispatch
 `check_build=mod-store` on its own. The job builds the jar twice from source
 in the digest-pinned JDK and publishes the equal bytes in the private AresOS
-package. Copy the printed `sha256` and `prebuilt` into the `aresos.jar` row of
-`minecraft/desktop.lock.json` in one pin commit. The `prebuilt` record names
-the OCI digest, producer revision, run, and build identity. The identity
-covers the `mod/` Git tree, both build scripts, and the JDK image digest.
-Run `python3 -I -B os/mod_store.py identity "$(git rev-parse HEAD)"` from the
-repo root to inspect it.
+package. From the repo root, enter the successful fill run's ID and update
+the `aresos.jar` row with its receipt.
+
+```bash
+mkdir -p .work
+read -r -p 'Fill run ID? ' fill_run
+lock=os/minecraft/desktop.lock.json
+gh run view "$fill_run" --log > .work/mod-fill.log &&
+  jq -eRn '[inputs | split("\t")[2] // "" | sub("^[^ ]+ "; "") | fromjson? |
+            objects | select(has("sha256") and has("prebuilt"))] |
+           if length == 1 then .[0] else error("expected one mod store pin") end' \
+    .work/mod-fill.log > .work/mod-pin.json &&
+  jq -e --slurpfile pin .work/mod-pin.json \
+    '(.mods[] | select(.file == "aresos.jar")) |= (. + ($pin[0] // error("missing mod store pin")))' \
+    "$lock" > .work/desktop.lock.json &&
+  mv .work/desktop.lock.json "$lock"
+```
+
+Commit that lock change as one pin commit. The `prebuilt` record names the
+OCI digest, producer revision, run, and build identity. The identity covers
+the `mod/` Git tree, both build scripts, the JDK image digest, the instructions
+in the `mod-throwaway` stage, and the root `.gitattributes`.
+Run `python3 -I -B os/mod_store.py identity "$(git rev-parse HEAD)"` to inspect it.
 
 **Gate for every release cut.** Before the dry run, require one green
 `check_build=build` run on content with the same mod build identity. Its
-`evidence/build.log` must show that it built the jar from source
-(`MOD_JAR_BUILT`) and matched the reviewed pin (`MOD_JAR_PINNED` with that
-hash). Then run `checks_only` on the final head. Repeat the fill, pin, and
-checks if the identity changes.
+log must show that it built the jar from source and matched the reviewed pin.
+Check both lines with the source build run's ID.
+
+```bash
+read -r -p 'Source build run ID? ' build_run
+lock=os/minecraft/desktop.lock.json
+gh run view "$build_run" --log > .work/mod-source-build.log &&
+  jar_hash=$(jq -er '.mods[] | select(.file == "aresos.jar") | .sha256' "$lock") &&
+  grep -F "MOD_JAR_BUILT $jar_hash from " .work/mod-source-build.log &&
+  grep -F "MOD_JAR_PINNED $jar_hash" .work/mod-source-build.log
+```
+
+Then run `checks_only` on the final head. Repeat the fill, pin, and checks if
+the identity changes.
 
 The release and its dry run pull the pinned mod store with
 `bash os/ci/pull-mod-store.sh` in their own authenticated step, alongside the

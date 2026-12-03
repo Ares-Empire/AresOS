@@ -7,25 +7,28 @@
   JDK. It retries twice, after 15 and 30 seconds, using the same Gradle home for
   all attempts in that stage.
 - `os/mod_store.py` computes the identity from the commit's `mod/` tree, the
-  checkout bytes of the two build scripts, and the digest-pinned builder in
-  the Containerfile and lock. The hosted release path checks the identity
-  before pulling and again before building. The release stage checks the
-  supplied revision, its recipe bytes and builder reference, the pin, and
-  the jar's hash and inventory. The JDK stage is outside the release build
-  graph. The install step retains its own hash check.
+  two build scripts, the digest-pinned builder, the instructions in the
+  `mod-throwaway` stage, and the root `.gitattributes`. The hosted release
+  path checks the identity before pulling and again before building. The
+  release stage checks the supplied revision, its recipe bytes and builder
+  reference, the pin, and the jar's hash and inventory. The JDK stage is
+  outside the release build graph. The install step retains its own hash
+  check.
 - `os/ci/mod-store.sh` runs `os/ci/build-mod.sh --twice`, compares the
   two files byte for byte, and checks the scratch image contains exactly
-  `/aresos.jar`. The push step compares the checked digest and jar hash
+  `/aresos.jar`. The image label binds the producer revision, identity, and
+  jar hash to the digest. The push step compares the checked digest and jar hash
   again, checks package privacy, rejects an existing tag, preserves the
   digest on upload, and reads it back. It prints a JSON object with the
   exact fields for the existing jar row. The registry helpers are shared with
   the Fedora store.
 - `os/ci/pull-mod-store.sh` verifies the raw registry manifest digest, the
-  local Podman digest, and the extracted jar. It stages the jar in a separate
-  local build context and removes the registry sign-in before extraction.
+  local Podman digest, the producer label, and the extracted jar. It stages
+  the jar in a separate local build context and removes the registry sign-in
+  before extraction.
   `os/ci/check-build.sh` checks the exact prebuilt receipt and its installed
   pin, and fails if a release log shows `MOD_JAR_BUILT`. The source check
-  retains its existing log and pin behavior.
+  fails on a hash mismatch for the same pinned identity.
 - The workflow's `mod-store` job uses the same branch and dispatch limits as
   `package-store`, with its own concurrency group. It has read access to
   contents and write access to packages. Only its push step gets the token.
@@ -48,8 +51,10 @@ version and SHA-256. The release 28 and 29 rules in `release_diff.py` use the
 jar SHA-256 and also check the full desktop lock against the reviewed bytes.
 Their branch-delta allowance `jar_pin_only` permits replacing only
 `sha256`. A release 30 comparator reusing that allowance needs to account for
-`prebuilt`. The existing runtime and image checks can consume the additional
-field. The image's `aresos-mod.json` still records the image source revision,
+`prebuilt`. The release 30 image-source list needs `os/mod-build.sh` and
+`os/mod_store.py` in addition to the paths in `IMAGE_SOURCES_29`. The
+existing runtime and image checks can consume the additional field. The
+image's `aresos-mod.json` still records the image source revision,
 whose mod tree matches the producer's tree. The producer revision goes in
 `prebuilt` and the build receipt.
 
@@ -195,7 +200,7 @@ tests or screenshots were produced for this OS build change.
   the pull/build interface and the release tests.
 - Require an exact producer revision and a numeric run ID encoded as a JSON
   string. The run is provenance and the revision may differ from the image
-  commit when the four identity fields match.
+  commit when the identity fields match.
 
 ## PLAN-GAP and open questions
 
@@ -246,21 +251,24 @@ branch. Run one job at a time and wait for success before the next step.
    branch=$(git branch --show-current)
    gh workflow run os-image.yml --ref "$branch" -f check_build=mod-store
    gh run list --workflow os-image.yml --branch "$branch" --limit 5
-   gh run watch "$fill_run" --exit-status --interval 60
-   gh run view "$fill_run" --log
+   read -r -p 'Fill run ID? ' fill_run
+   mkdir -p .work
+   gh run watch "$fill_run" --exit-status --interval 60 &&
+     gh run view "$fill_run" --log > .work/mod-fill.log &&
+     jq -eRn '[inputs | split("\t")[2] // "" | sub("^[^ ]+ "; "") | fromjson? |
+               objects | select(has("sha256") and has("prebuilt"))] |
+              if length == 1 then .[0] else error("expected one mod store pin") end' \
+       .work/mod-fill.log > .work/mod-pin.json
    ```
-
-   Set `fill_run` to the ID of this dispatch. Save the final printed JSON
-   object with `sha256` and `prebuilt` to `.work/mod-pin.json`.
 
 2. Commit the pin in the single lock row and push it.
 
    ```bash
    lock=os/minecraft/desktop.lock.json
-   jq --slurpfile pin .work/mod-pin.json \
-      '(.mods[] | select(.file == "aresos.jar")) |= (. + $pin[0])' \
-      "$lock" > .work/desktop.lock.json
-   mv .work/desktop.lock.json "$lock"
+   jq -e --slurpfile pin .work/mod-pin.json \
+      '(.mods[] | select(.file == "aresos.jar")) |= (. + ($pin[0] // error("missing mod store pin")))' \
+      "$lock" > .work/desktop.lock.json &&
+     mv .work/desktop.lock.json "$lock"
    python3 -I -B os/mod_store.py reference "$(git rev-parse HEAD)"
    git diff -- "$lock"
    git add -- "$lock"
@@ -268,25 +276,27 @@ branch. Run one job at a time and wait for success before the next step.
    git push origin "$branch"
    ```
 
-3. Run the independent source build on the pinned head. Set `build_run`
-   to this dispatch's ID and require the source and pinned markers.
+3. Run the independent source build on the pinned head and require the source
+   and pinned markers.
 
    ```bash
    gh workflow run os-image.yml --ref "$branch" -f check_build=build
    gh run list --workflow os-image.yml --branch "$branch" --limit 5
-   gh run watch "$build_run" --exit-status --interval 60
-   gh run view "$build_run" --log > .work/mod-source-build.log
-   jar_hash=$(jq -er '.mods[] | select(.file == "aresos.jar") | .sha256' "$lock")
-   rg -F "MOD_JAR_BUILT $jar_hash from " .work/mod-source-build.log
-   rg -F "MOD_JAR_PINNED $jar_hash" .work/mod-source-build.log
-   python3 -I -B os/mod_store.py identity "$(git rev-parse HEAD)"
+   read -r -p 'Source build run ID? ' build_run
+   gh run watch "$build_run" --exit-status --interval 60 &&
+     gh run view "$build_run" --log > .work/mod-source-build.log &&
+     jar_hash=$(jq -er '.mods[] | select(.file == "aresos.jar") | .sha256' "$lock") &&
+     grep -F "MOD_JAR_BUILT $jar_hash from " .work/mod-source-build.log &&
+     grep -F "MOD_JAR_PINNED $jar_hash" .work/mod-source-build.log &&
+     python3 -I -B os/mod_store.py identity "$(git rev-parse HEAD)"
    ```
 
-4. Run checks on the final head. Set `checks_run` to this dispatch's ID.
+4. Run checks on the final head.
 
    ```bash
    gh workflow run os-image.yml --ref "$branch" -f checks_only=true
    gh run list --workflow os-image.yml --branch "$branch" --limit 5
+   read -r -p 'Checks run ID? ' checks_run
    gh run watch "$checks_run" --exit-status --interval 60
    ```
 
@@ -305,3 +315,90 @@ branch. Run one job at a time and wait for success before the next step.
    Expect a prebuilt receipt and the matching `MOD_JAR_PINNED` line. If any
    identity field has changed, renew on an integration branch and repeat the
    gate before using a dry-run attempt.
+
+## Fix round 1
+
+The store image now carries an `io.aresos.mod` JSON label with the producer
+revision, identity, and jar SHA-256. The release pull verifies it against the
+pin before mounting the image. The checkout and store use the same identity
+comparison. The same checkout identity with different jar bytes now fails the
+source build gate. A different identity or a missing prebuilt pin still
+produces the warning. The identity also covers the uncommented
+`mod-throwaway` instructions and the root `.gitattributes`.
+
+The tests cover the release stage and the arguments handed to Podman, and
+drive both fill scripts through local stand-ins. The README and release 30
+instructions extract the compact receipt from a GitHub job log, update the jar
+row with `jq`, and find the required source and pin markers with `grep`.
+The configure messages describe installing a store jar on the release path.
+The font-cache test locates configure by its mod install command.
+The release 30 source list above records the two new image files.
+
+### Broken copies and branch results
+
+I ran each code mutation separately under `.work/fix-368d/` using
+`python3 -B -m unittest discover -s os/tests -p 'test_mod_store.py' -k <test>`.
+All 25 runs ended with `FAILED` from the intended assertions. The same tests
+passed together on the branch. The scratch logs are under
+`.work/fix-368d/mutations/`.
+
+| Point | Broken copy and observed failure | Branch check |
+| --- | --- | --- |
+| 1. Producer label | Removing the build label gave `'' != 'io.aresos.mod'`. Skipping the pull comparison accepted an edited revision with exit 0 and `MOD_STORE_PULLED`. An edited hash reached the mounted jar hash check. | The label matched the producer and jar. A missing label or a mismatch in revision, hash, or mod tree stopped the pull before mount. |
+| 2. Source gate | Without the gate call, the same-identity case printed the warning and reached the image-check stand-in, exiting 3 where the test expected 1. | The same-identity case exited 1 with `MOD_JAR_UNPINNED for the pinned build identity`. The two warning cases reached the stand-in. |
+| 3. Identity inputs | Ignoring the stage's `ENV JAVA_TOOL_OPTIONS` or the root attributes let the old pin through with exit 0. Including comments changed the identity on a comment-only edit. | The changed instruction and changed attributes were refused with `identity stage_sha256 differs` and `identity attributes_sha256 differs`. A comment-only edit kept the identity. |
+| 4. Release wiring | The five Containerfile copies failed exact-line assertions for the throwaway command, copy from the Gradle stage, missing context copy, missing identity ARG, and throwaway default. Two further copies failed the Podman argument assertion for a missing named context or checkout argument. Dropping the whole argument array also failed. | Both the release stage and the actual argument vector passed. |
+| 5. Fill | The eleven broken copies and their failures are below. | The scripts qualified two builds, staged one jar, printed the checked digest and compact pin, and kept the fixture token out of child environments except for the required authentication. |
+| 6. Commands | The two old docs failed the receipt-extraction check. Passing the prefixed log to `jq` directly exited 5 with a parse error. On the system PATH, `rg` exited 127 with `command not found`. | Both documented command sequences extracted one receipt and updated only the scratch jar row. Their `grep` checks exited 1 without the pin marker and 0 with it. |
+| 7. Configure text and source list | The old files failed with `configure comment still describes the release jar as source-built` and `both release 30 image-source paths must be listed`. | The configure text names the pinned store and the report lists `os/mod-build.sh` and `os/mod_store.py`. |
+
+| Fill mutation | Observed failure |
+| --- | --- |
+| Skip build 2 and copy jar 1 to both paths | The stand-in recorded only `localhost/aresos-mod:1`. The test expected both build tags. |
+| Skip the equal-bytes check | Different jar bytes yielded exit 0 and `MOD_STORE_BUILT`. |
+| Skip the image inventory check | A store containing an extra file yielded exit 0 and `MOD_STORE_BUILT`. |
+| Bypass the job, event, repository and ref guard | Disallowed inputs reached the fake push and printed `MOD_STORE_PUSHED`. |
+| Bypass the historical branch guard | Historical refs reached the fake push and printed `MOD_STORE_PUSHED`. |
+| Remove the privacy check before push | The public-package case reached the stand-in `podman login` and `skopeo copy`. |
+| Skip comparison of the qualified digest and hash | Changing the digest and changing both jar copies each yielded exit 0 and `MOD_STORE_PUSHED`. |
+| Skip the checkout comparison | A commit after qualification reached the fake push and printed `MOD_STORE_PUSHED`. |
+| Drop run and attempt from the tag | The receipt had `MOD_STORE_TAG mod-4bb7f60526ad` where the test expected `mod-4bb7f60526ad-42-3`. |
+| Export the token | The build stand-in stopped with `AssertionError: exported fixture token`. |
+| Skip the registry digest readback comparison | The wrong manifest yielded exit 0 and `MOD_STORE_PUSHED`. |
+
+For point 6 I saved the output of `gh run view 47016043576 --log` and appended
+a synthetic receipt with the same job, step, and timestamp prefix. I used the
+saved run's `MOD_JAR_BUILT` marker and added a matching synthetic
+`MOD_JAR_PINNED` marker for the passing case. The documentation checks used
+scratch copies of the lock and a stand-in for `gh` that returned those saved
+logs.
+
+I ran the affected modules one at a time from the repo root with
+`python3 -B -m unittest discover -s os/tests -p '<file>'`.
+
+| Module | Observed output |
+| --- | --- |
+| `test_check_build.py` | `Ran 1 test in 0.010s`, `OK` |
+| `test_mod_store.py` | `Ran 26 tests in 9.623s`, `OK` |
+| `test_aresos_desktop.py` | `Ran 233 tests in 239.612s`, `FAILED (errors=1, skipped=1)` |
+
+The desktop run found one error in the font-cache ordering test. It looked up
+the old configure comment and raised `ValueError: substring not found`. I
+switched the test to the same configure command used by the jar-pin tests.
+An isolated AST-based check of the actual test method reproduced the old
+error and printed `Configure command anchor: font-cache order assertions passed`
+with the fix. The full desktop module ran once as requested.
+
+`bash -n` on all four changed shell scripts and `git diff --check` exited 0.
+The repo privacy check printed `No file holds a home path with a real user name.`
+No changed file was in the active source bindings, so the pending-rebind record
+needed no refresh. `find .work -type f -size +500M` printed no paths.
+
+### Still open
+
+The first hosted fill, real OCI label and digest round trip through the private
+registry, real pin commit, independent source gate on that pin, and the release
+30 dry run and VM remain open. The same-machine fill and pull digest refusal
+from review point 8 remains a known limit. The hosted steps run on separate
+runners. The corrected font-cache assertion passed in isolation and the
+desktop result above is the only full-module run.
