@@ -419,7 +419,8 @@ G2 builds login-bound records, the single rule for endings, recovery from interr
 the doors. It adds the setting name `home`, the OFF state and reasons, the `world` command, a style on a stop,
 one waiting request and `admit()`. The test image enables them with `/usr/share/aresos/desktop-world-switch`.
 A switchless image answers `world` with "Home styles are not part of this AresOS version yet." The settings
-command refuses `set home` until package 7. Other settings keep working.
+command on that image gives the same answer for `set home` and omits it from usage. `get` still reports
+`home`, and setting another value preserves a valid `home` already in the file.
 
 On either image a quick login after his quit starts the world. In faults he gets his home and window back after
 an interrupted logout, and a stopped world stays closed. An unreadable pin file gives one recovery window over
@@ -427,7 +428,9 @@ a running native home. OFF needs no second copy of the style, no "start owed" fi
 
 | Left to | What | Why it belongs there |
 |---|---|---|
-| Package 7 | Open `set home` and the menu and search rows. Check the home view, add notices, put the home in place of the quit window, and show `waits` in `screens`. Remove the image switch. | This is when he can choose the style. |
+| Package 7 | Open `set home` on the published image and add the menu and search rows. Check the home view, add notices, put the home in place of the quit window, and show `waits` in `screens`. Remove the image switch. | This is when he can choose the style. |
+| Package 7 | Decide how to treat a previously stored `home` when removing the switch. | A value from a test image or a hand-edited file can survive other settings writes. |
+| Package 7 | Report in `status` when the native home never came up under Picture and make the post-update health check use that state. | Under Picture the native home is all he sees. Today OFF alone counts as healthy. |
 | Package 7 | Lock the settings folder across read, merge, rename and folder fsync for every writer. Let `set home picture` write directly when the keeper has given up and the game lock is proven free. | A dead keeper must leave him a way out. A busy socket or a missed reply alone is not that proof. |
 | Package 7 | Check closing Prism's scopes and its memory use, keep the normal home visible at shutdown, and add a line in `docs/EMERGENCY.md` that a return to the previous release starts the world again. | These affect the home he sees and his way back. |
 | Package 3V | The Video style and the player. | No new kind of world stop. |
@@ -530,6 +533,8 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home, behind the black screen for up to its own 90 s. Type `retry` to ask systemd again. A clear negative restores access and permits the requested start. |
 | 23 | A replacement adopts a working game but its pin file is unreadable | After 120 s it can show `slow_start` once because it cannot confirm the ready world. He can type `retry` to clear the window and keep playing. An update or rollback can repair the pins. |
 | 24 | The supervisor dies between recording and sending SIGTERM, the replacement cannot read pins, and the owner plays on | The replacement cannot mark the game ready. A later shutdown after the overrun can reuse the old recorded save even though there have been newer changes. Use Save and Quit inside Minecraft before shutting down, then repair the pins with an update or rollback. |
+| 25 | The session is ending with Picture as the current style | `retry`, `restart` and Play in Prism can say to pick Minecraft while the session is shutting down. Neither door starts the world. |
+| 26 | The disk is full when Picture clears this login's choice and kept window or deadline | Picture shows and discards the records in memory. The old records can survive on disk. A replacement in Picture clears them again and tries to save. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 

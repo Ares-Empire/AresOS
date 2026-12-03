@@ -29,9 +29,17 @@
 
 ## Built
 
-- `aresos-settings` exposes `home` in the CLI and defaults to `minecraft`. Its writer syncs the settings folder
-  after the rename. With the VM image marker, the supervisor uses the shared settings reader once, after identifying
-  the login. The base image check rejects the marker, including a dangling symlink.
+- `aresos-settings get` includes `home` and defaults to `minecraft`. The image check expects its complete
+  output, and a local test compares the command's output with the string in the image check. The audit found
+  no other exact comparison against the live command outside `os/tests`. The indicator reads names individually.
+  The base image check rejects the marker, including a dangling symlink.
+- `set home` and its usage row require the test image marker. A refused write returns 2 with the version
+  message. Other writes preserve a valid `home` already in the file. The writer still syncs the settings
+  folder after rename. The supervisor gets the marker path from the settings program. With the marker it
+  reads the settings once after identifying the login. With no marker it skips the file.
+- A broken reader leaves the supervisor running with Minecraft and logs one line with the reason. The shared
+  reader treats parser `ValueError` as a broken file, opens with a nonblocking flag and checks that the opened
+  file is regular before reading.
 - Picture rests in OFF (`off`) with the native home, view search and an idle helper world. It clears this login's
   choice, kept window, and restart or lock-retry timer. Latches and late accounting survive. An accepted hand-off
   settles first and a live Java process is adopted. An unaccepted Prism launch loses its supervisor and runtime entry.
@@ -40,8 +48,69 @@
   latch. Post-update health recognizes OFF reasons `off`, `quit` and `waits`.
 - Both unreadable and mismatched pins persist the repair and retry hint for rollback. The cold adopted-game
   slow-start window names retry. A failed repeat stop with no prior signal delivery now has a regression test.
+- A called-off stop with no tracked game returns to Picture and the caller hears why the lock prevented
+  confirmation. A failed save over adopted Java still opens the recovery window, and `retry` clears it.
+  Added assertions for the runtime record of an accepted hand-off, the Picture reply before settling it,
+  the adopted game's retry, and the original detail for a world fault unrelated to pins.
 
-## Verified
+## Review fix verification
+
+Ran each module from the worktree root, one at a time, with
+`ARESOS_372_TEST_PICTURE=1 nice -n 15 bash .work/372/<runner> <module>`.
+The six 372c modules had a valid Picture file in the sandbox config. The switchless guardian
+test also put that value in the supervisor’s own settings directory and checked the read,
+launch, quit, Play and crash-restart behavior. The fakes use the checkout’s settings
+program and create the marker only for cases that need it.
+
+| Module | Runner | Result |
+|---|---|---|
+| `test_aresos_crash_sweep` | `sweep-runner.sh` | `Ran 10 tests in 90.989s`, `OK` |
+| `test_aresos_stop_timelines` | `sweep-runner.sh` | `Ran 4 tests in 6.505s`, `OK` |
+| `test_aresos_guardian` | `sweep-runner.sh` | `Ran 227 tests in 3.982s`, `OK` |
+| `test_aresos_guardian_loop` | `run-one.sh` | `Ran 57 tests in 145.852s`, `OK` |
+| `test_aresos_prism_start` | `run-one.sh` | `Ran 22 tests in 13.570s`, `OK` |
+| `test_aresos_desktop` | `run-one.sh` | `Ran 237 tests in 520.593s`, `OK (skipped=1)` |
+| `test_after_update` | `run-one.sh` | `Ran 101 tests in 14.829s`, `OK` |
+| `test_aresos_settings` | `run-one.sh` | `Ran 24 tests in 0.271s`, `OK (skipped=2)` |
+| `test_aresos_indicator` | `run-one.sh` | `Ran 24 tests in 0.387s`, `OK` |
+
+The switchless sweep retained 80 cases and 43,469 replay endings with the existing 25 D3 and
+31 R3 results. Picture retained 14 cases with 570 first and 3,410 second replays. The timelines
+retained 1,200 seeded cases, seven examples and 80 Picture timelines. The desktop JVM scope
+case requires a user systemd manager. The two settings integration cases require a private namespace.
+The indicator printed a GLib deprecation warning and passed.
+
+One guardian trial reported `FAILED (errors=1)`. It read the stop reply before the fake game had
+sent a save refusal. The regression now sends that refusal through the lifecycle peer and advances
+the supervisor before checking the reply. The table contains the completed runs.
+
+All changed Python sources parsed. `bash -n os/ci/image-checks.sh` and `git diff --check` passed.
+No file over 500 MB remained under `.work/`. The command `python3 reviews/27-first-update-release/rebind.py pending`
+with the review fix summary printed `pending: 18 bound files differ from the active bindings, 0 removed`.
+Checkout verification matched all 18 pending bindings.
+
+## Review fix mutations
+
+The runners mounted one changed file at a time over the checkout in the sandbox. The settings module
+used `nice -n 15 bash .work/372/run-one.sh test_aresos_settings` with a temporary read-only bind option.
+The guardian module used `ARESOS_SWEEP_DESKTOP=<variant> nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian`.
+Both received `ARESOS_372_TEST_PICTURE=1`.
+
+All 28 variants exited 1 in the expected test. The 14 settings and image variants ran 24 tests each,
+with the same two namespace skips. The 14 supervisor variants ran 227 tests each.
+
+| Count | Changed behavior the tests detected |
+|---|---|
+| 1 | Restored the old literal JSON in the image check. |
+| 3 | Opened a FIFO in blocking mode, accepted a nonregular file, or let the huge number's parser error escape. |
+| 10 | Changed the installed marker path, accepted a directory as the marker, bypassed the write gate, changed its reply or exit status, exposed either usage path or the settings list without the marker, hid the marked usage row, or dropped a saved home on an unrelated write. |
+| 8 | Let a loader failure or program exit abort startup, dropped the fallback log, queried the wrong marker name, read without the marker or before identifying the login, accepted an invalid style, or ignored a valid Picture. |
+| 2 | Kept the failed-stop window with no game, or dropped it when an adopted game was still running. |
+| 4 | Erased an accepted hand-off in the runtime file, decided a wrapper refusal from state alone, refused retry over adopted Java, or put the pins hint on an unrelated fault. |
+
+The settings module passed again after restoring the runner to its original form.
+
+## Initial build verification
 
 Ran each row one at a time from the worktree root with `nice -n 15 bash .work/372/<runner> <module>`.
 For the six 372c modules, `ARESOS_372_TEST_PICTURE=1` seeded a valid Picture file in the sandbox config directory. A dedicated test
@@ -76,7 +145,7 @@ inventory found no files over 500 MB in `.work/`.
 Ran `python3 reviews/27-first-update-release/rebind.py pending` with the 372d change summary. It printed
 `pending: 18 bound files differ from the active bindings, 0 removed`.
 
-## Mutations
+## Initial build mutations
 
 Ran 22 isolated supervisor variants one at a time with
 `ARESOS_SWEEP_DESKTOP=<variant> ARESOS_372_TEST_PICTURE=1 nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian`.
@@ -92,6 +161,10 @@ Each ran 223 tests and exited 1. The runner mounted the variant for its run and 
 
 ## Plan gaps and what remains
 
+- The original 372d brief exposed `set home` on every image. This round follows the design's switchless
+  refusal and allows direct writes only on the test image. Removing the marker in package 7 requires a
+  decision about old values. The shared marker name means the supervisor now loads the settings program
+  on both images. Only a marked image uses it to read the settings file.
 - Sections 3 and 7 describe all of G2. This step makes only OFF (`off`) reachable. The staged brief keeps the
   existing RECOVERY (`quit`) window even with the marker, and leaves the world commands and waiting start to
   372e and 372f.
@@ -106,6 +179,9 @@ Each ran 223 tests and exited 1. The runner mounted the variant for its run and 
   The local stand-ins cover the keeper, sockets, lock, helper and native-home launch path. The image build and
   visual VM pass remain for 372g. Release 29's source confirms that its settings writer drops the unknown key on
   a later write. An actual boot into Release 29 remains unverified here.
+- Section 13 records the Picture reply during session teardown and the old choice or window that can survive
+  a full disk. Section 10 leaves native-home failure reporting and the corresponding post-update health check
+  to package 7.
 
 # 372c
 
