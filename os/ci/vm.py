@@ -248,8 +248,15 @@ def reboot():
 
 
 def picture_frame(name):
-    screenshot(name)
-    assert guardian_host.lit_share(evidence / name) > guardian_host.BLACK_SHARE, 'Picture home frame is black'
+    # Allow the compositor to present the home after a surface is removed.
+    limit = 3
+    deadline = time.monotonic() + limit
+    while True:
+        screenshot(name)
+        if guardian_host.lit_share(evidence / name) > guardian_host.BLACK_SHARE:
+            return
+        assert time.monotonic() < deadline, f'{name} stayed black for {limit} s'
+        time.sleep(0.2)
 
 
 def release():

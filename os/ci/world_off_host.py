@@ -245,6 +245,7 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
     assert rest['jvm_pid'] is None and home['java'] == home['prism'] == [] and home['starts'] == last['starts']
     assert home['home_scope'] == 'active' and home['home']['pid'] > 0
     search(home['home'], request, keys, 'logout')
+    screenshot('logout-home.png')
     ended = ask('world-logout-again', labwc_signals=cut['labwc_signals'])
     assert ended['boot_id'] == boot2 and ended['session'] == cut['after']
     command(ended, LOGOUT_REPLY)

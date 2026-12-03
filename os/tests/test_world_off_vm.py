@@ -137,7 +137,7 @@ class HostWalkTest(unittest.TestCase):
             ('world-off', dict(jvm=JVMS[1])), ('world-wait', {}), ('world-logout-cut', dict(jvm=JVMS[2])),
             ('world-logout-home', {}), ['meta_l'], ('super-open', dict(lines=dict(keyboard=0))), ['esc'],
             ('super-closed', dict(lines=dict(keyboard=1), pid=1234, started='56')),
-            ('world-logout-again', dict(labwc_signals=0)), (BOOT2, BOOT1),
+            'logout-home.png', ('world-logout-again', dict(labwc_signals=0)), (BOOT2, BOOT1),
         ])
         self.assertEqual(receipt['prism']['rss_kib'], 42)
         self.assertEqual(receipt['pressure'], 'passed')
@@ -285,11 +285,35 @@ class JournalTest(unittest.TestCase):
 
 
 class VMWiringTest(unittest.TestCase):
-    def test_guest_reset_reopens_both_channels_on_the_same_disk_and_firmware(self):
+    def setUp(self):
         spec = importlib.util.spec_from_file_location('gate_two_vm', CI / 'vm.py')
-        vm = importlib.util.module_from_spec(spec)
+        self.vm = importlib.util.module_from_spec(spec)
         with mock.patch.dict(sys.modules, PIL=mock.Mock()):
-            spec.loader.exec_module(vm)
+            spec.loader.exec_module(self.vm)
+
+    def test_logout_frame_allows_a_transient_black_frame(self):
+        vm = self.vm
+        vm.evidence = pathlib.Path('evidence')
+        with mock.patch.object(vm, 'screenshot') as screenshot, \
+                mock.patch.object(vm.guardian_host, 'lit_share', side_effect=(0, 1)) as lit_share, \
+                mock.patch.object(vm.time, 'monotonic', side_effect=(0, 0.1)), mock.patch.object(vm.time, 'sleep'):
+            vm.picture_frame('logout-home.png')
+        self.assertEqual(screenshot.call_args_list, [mock.call('logout-home.png')] * 2)
+        self.assertEqual(lit_share.call_args_list, [mock.call(vm.evidence / 'logout-home.png')] * 2)
+
+    def test_black_home_frames_fail_with_their_filename(self):
+        vm = self.vm
+        vm.evidence = pathlib.Path('evidence')
+        for name in ('picture-home.png', 'logout-home.png'):
+            with self.subTest(name=name), mock.patch.object(vm, 'screenshot') as screenshot, \
+                    mock.patch.object(vm.guardian_host, 'lit_share', return_value=0), \
+                    mock.patch.object(vm.time, 'monotonic', side_effect=(0, 0.1, 3)), mock.patch.object(vm.time, 'sleep'):
+                with self.assertRaisesRegex(AssertionError, f'{name} stayed black'):
+                    vm.picture_frame(name)
+                self.assertEqual(screenshot.call_args_list, [mock.call(name)] * 2)
+
+    def test_guest_reset_reopens_both_channels_on_the_same_disk_and_firmware(self):
+        vm = self.vm
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
             vm.work = vm.evidence = root
