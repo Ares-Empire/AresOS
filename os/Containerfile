@@ -35,7 +35,7 @@ FROM docker.io/library/rust@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58d
 COPY --from=source /source/os/input-portal/ /src/
 RUN bash /src/build.sh /src /out
 
-FROM ghcr.io/ares-empire/aresos@sha256:25773011c89dfdef95749f830674c7576765d49a6491623d97eba54b33e0519f AS locked-packages
+FROM ghcr.io/ares-empire/aresos@sha256:1447a31f49349f7af7464253b96ee7cb7656e84aa42a9a07695316c5d64a0658 AS locked-packages
 
 FROM ghcr.io/ublue-os/bazzite-nvidia-open@sha256:ed93d2158a1bcba16b226bfb3ab6391446d11466646188c800b982d709435151 AS packages
 ARG ARESOS_BUILD_KIND=release

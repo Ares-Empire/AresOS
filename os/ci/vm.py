@@ -116,6 +116,7 @@ try:
     assert incoming.receive() == {'ready': True, 'protocol': 1}
     request('policy')
     request('console-keymap')
+    request('after-update-probe')
     assert {'backend.json', 'runtime-updaters.json', 'updater-regressions.json'} <= export().keys()
     request('power-events')
     assert 'power-events.json' in export()
