@@ -23,8 +23,7 @@ import image_diff
 import release_diff as rd
 
 R29 = rd.previous_release30()
-MAIN = rd.git('rev-parse', 'cbc0279d', text=True).strip()
-PREBUILT = rd.git('rev-parse', '063c39f2', text=True).strip()
+MAIN = rd.git('rev-parse', '063c39f2', text=True).strip()
 DRAG = rd.git('rev-parse', 'dbca7c19', text=True).strip()
 OLD = R29['source_commit']
 REVISIONS = dict(old=OLD, new=MAIN)
@@ -77,7 +76,7 @@ class Source30Test(unittest.TestCase):
                 rd.previous_release30()
 
     def test_build_source_list_covers_actual_inputs(self):
-        for revision, recipe in ((MAIN, 'build.sh'), (PREBUILT, 'mod-build.sh')):
+        for revision, recipe in ((MAIN, 'mod-build.sh'),):
             with self.subTest(recipe=recipe), ExitStack() as stack:
                 self.source_checkout(revision, stack)
                 container = GIT_BYTES(revision, 'os/Containerfile').decode()
@@ -112,13 +111,13 @@ class Source30Test(unittest.TestCase):
 
     def test_wrong_prebuilt_identity_stops_source_verification(self):
         with ExitStack() as stack:
-            self.source_checkout(PREBUILT, stack)
-            lock = desktop_lock(PREBUILT)
+            self.source_checkout(MAIN, stack)
+            lock = desktop_lock(MAIN)
             jar_row(lock)['prebuilt']['identity']['mod_tree'] = 'a' * 40
             stack.enter_context(patch.object(rd, 'git_bytes', side_effect=lambda revision, path:
-                json.dumps(lock).encode() if (revision, path) == (PREBUILT, 'os/minecraft/desktop.lock.json')
+                json.dumps(lock).encode() if (revision, path) == (MAIN, 'os/minecraft/desktop.lock.json')
                 else GIT_BYTES(revision, path)))
-            _, problems = rd.verify_source30(R29, PREBUILT)
+            _, problems = rd.verify_source30(R29, MAIN)
             self.assertEqual(len(problems), 1)
             self.assertIn('361 and 368d mod pin: identity mod_tree differs', problems[0])
 
@@ -130,8 +129,12 @@ class Source30Test(unittest.TestCase):
         self.assertTrue(rd.mod_pin_only30(old, json.dumps(lock)))
         jar['prebuilt'] = {'image': 'store fixture'}
         self.assertTrue(rd.mod_pin_only30(old, json.dumps(lock)))
-        with self.assertRaisesRegex(AssertionError, 'prebuilt jar pin without'):
-            rd.mod_pin30(MAIN, json.dumps(lock))
+        # A release takes the checked jar from the store, so a pin without it, or with a made-up one, stops.
+        for pinned in (True, False):
+            if not pinned:
+                del jar['prebuilt']
+            with self.subTest(pinned=pinned), self.assertRaisesRegex(ValueError, 'prebuilt pin'):
+                rd.mod_pin30(MAIN, json.dumps(lock))
         lock['prism']['sha256'] = 'c' * 64
         self.assertFalse(rd.mod_pin_only30(old, json.dumps(lock)))
 

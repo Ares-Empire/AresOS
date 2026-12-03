@@ -53,7 +53,8 @@
     "jobs: consolidate current release authorization, builds and rehearsal dispatch",
     "375: the walk and the release jobs together; both sides' notes kept.",
     "375: the comparison's fixes with the walk and the jobs; both sides' notes kept.",
-    "375 walk: the offline installer takes the host's signature proof of the same run"
+    "375 walk: the offline installer takes the host's signature proof of the same run",
+    "375 comparison: the mod jar's build inputs are part of the source list, and a release needs the checked jar"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [

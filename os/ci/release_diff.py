@@ -2792,10 +2792,9 @@ PORTAL_FILES = {
 PORTAL_DIRECTORIES = ('usr/share/aresos/input-portal', 'usr/share/licenses/aresos-input-portal')
 IMAGE_SOURCES_30 = IMAGE_SOURCES_29 + (
     '.gitattributes', 'os/ci/build-mod.sh', 'os/locked_rpms.py', 'os/deskflow-stable.json', 'os/deskflow-rpm.sh',
-    ALTERNATIVES_MANIFEST_28, PORTAL_PIN,
+    ALTERNATIVES_MANIFEST_28, PORTAL_PIN, 'os/mod-build.sh', 'os/mod_store.py',
     *('os/input-portal/' + path for path in ('build.sh', 'toolchain.env', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'data', 'src')),
 )
-MOD_STORE_INPUTS = ('os/mod-build.sh', 'os/mod_store.py')
 JAVA_NAMES_30 = {'java-25-openjdk-headless', 'java-25-openjdk-crypto-adapter'}
 JAVA_REVIEW_30 = 'be9f721eed83bd10be5a6cd122ac318e29f7fe38'  # 368c, resolve 47005533589.
 DESKFLOW_ENTRY = 'usr/share/applications/org.deskflow.deskflow.desktop'
@@ -2884,9 +2883,6 @@ def mod_pin_only30(before, after):
 def mod_pin30(revision, raw):
     jar, = [row for row in json.loads(raw)['mods'] if row.get('file') == 'aresos.jar']
     assert 'url' not in jar and re.fullmatch('[0-9a-f]{64}', jar['sha256']), 'invalid AresOS jar pin'
-    if blob(revision, 'os/mod_store.py') is None:
-        assert 'prebuilt' not in jar, 'prebuilt jar pin without the 368d build inputs'
-        return
     recipe, _ = source_module(revision, 'os/mod_store.py')
     paths = ('os/mod-build.sh', 'os/Containerfile', 'os/minecraft/desktop.lock.json')
     with tempfile.TemporaryDirectory() as folder:
@@ -2903,16 +2899,11 @@ def mod_pin30(revision, raw):
 
 
 def verify_source30(previous, main_base):
-    optional = git('ls-tree', '--name-only', 'HEAD', '--', *MOD_STORE_INPUTS, text=True).splitlines()
-    sources = IMAGE_SOURCES_30 + (MOD_STORE_INPUTS if optional else ())
-    # Include the optional inputs in the merge-base comparison even if removed at the cut.
-    if not optional and git('ls-tree', '--name-only', main_base, '--', *MOD_STORE_INPUTS, text=True).strip():
-        sources += MOD_STORE_INPUTS
-    main, problems = verify_sources(previous, main_base, '29', PREVIOUS_SOURCE_30, IMAGE_SOURCES_29, sources, {
+    main, problems = verify_sources(previous, main_base, '29', PREVIOUS_SOURCE_30, IMAGE_SOURCES_29, IMAGE_SOURCES_30, {
         'os/minecraft/desktop.lock.json': ('361 and 368d: renew only the AresOS jar SHA-256 and its prebuilt store pin', mod_pin_only30),
     })
     if not problems:
-        main['source_trees'] = [dict(path=path, tree=git('rev-parse', f'HEAD:{path}', text=True).strip()) for path in sources]
+        main['source_trees'] = [dict(path=path, tree=git('rev-parse', f'HEAD:{path}', text=True).strip()) for path in IMAGE_SOURCES_30]
         revision = os.environ['GITHUB_SHA']
         try:
             raw = git_bytes(revision, 'os/minecraft/desktop.lock.json')
