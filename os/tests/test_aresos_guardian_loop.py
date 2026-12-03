@@ -28,6 +28,7 @@ import textwrap
 import threading
 import time
 import unittest
+from unittest import mock
 
 import test_aresos_desktop as base
 
@@ -476,6 +477,24 @@ class GuardianLoopTest(base.Base):
         self.prism_start = []  # what stands in front of Prism (package 371)
         self.credentials = set()
         self.addCleanup(self.stop)
+
+    def test_a_closing_listener_cannot_unlink_its_successor(self):
+        # Exercise only listener publication and retirement, with no children or session loop.
+        old = desktop.Loop(self.paths, self.lock)
+        self.addCleanup(old.selector.close)
+        listener = old.listener
+        self.addCleanup(listener.close)
+        def replace_at_close():
+            listener.close()
+            with desktop.keeper_lock(self.paths, wait=True):
+                new = desktop.Loop(self.paths, self.lock)
+            self.addCleanup(new.selector.close)
+            self.addCleanup(new.listener.close)
+
+        old.runner = mock.Mock()
+        old.listener = mock.Mock(close=replace_at_close)
+        old.close()
+        self.assertTrue(desktop.supervisor_listening(self.paths.socket))
 
     # -- the supervisor under test
 

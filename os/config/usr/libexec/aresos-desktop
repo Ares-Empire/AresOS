@@ -6318,7 +6318,8 @@ class Loop:
         if os.path.lexists(path):
             if supervisor_listening(path):
                 raise SystemExit('another aresos-desktop supervisor is already running')
-            os.unlink(path)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)  # the previous supervisor can finish exiting during the probe
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
         old = os.umask(0o177)
         try:
@@ -6717,11 +6718,14 @@ class Loop:
                 data.sock.close()
             elif kind == 'prism-output':
                 data.stdout.close()
-        self.listener.close()
+        # Once the listener closes, a new supervisor may already own the path.
         try:
             os.unlink(self.paths.socket)
         except FileNotFoundError:
             pass
+        finally:
+            self.listener.close()
+
 
 
 # ---------------------------------------------------------------- command line
