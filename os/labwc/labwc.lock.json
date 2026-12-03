@@ -165,7 +165,7 @@
     },
     {
       "file": "0003-drag-after-click.patch",
-      "sha256": "89d68129237dba939a5050cd10ed3b44c4fd95618ce5d6732244a716d30ca08a"
+      "sha256": "b53fe55bd55c3a3b4f624149f0370564491fe6841c39843683551790595fe6e9"
     }
   ],
   "result": {
@@ -173,11 +173,11 @@
     "replaces": "labwc-0.9.6-1.fc44.x86_64",
     "normalized_sha256": {
       "/usr/bin/labnag": "a8c18c6edcaa732af984c715a4938181cb90051b8230f652f7842030c925ef86",
-      "/usr/bin/labwc": "eddb6be66f6c0d01c5789146359039e812f8cf17165480dc6c7a04dcc48235f9"
+      "/usr/bin/labwc": "11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74"
     },
     "loaded_sha256": {
       "/usr/bin/labnag": "346cd84b192a84da8f53ae1b12c99cb116fc82b3f2556d498c2f51918a7d23e9",
-      "/usr/bin/labwc": "813b24300d255286f13d18304ca4e49a48ccfdb0f72aec9ad59e38b30f726c3e"
+      "/usr/bin/labwc": "7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482"
     }
   },
   "build_dependencies": [

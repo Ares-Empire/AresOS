@@ -1,45 +1,14 @@
 From: AresOS
 Subject: [PATCH] distinguish a second click from a title-bar drag
 
-Wait for the second release before running a double-click binding. Keep
-the original button and a lifetime-tracked target, and hand off to any
-matching drag bindings once the cursor leaves a five-pixel slop region.
-Keep the original press position as the interactive move anchor.
+Wait for the second release on the same target. Motion past five
+logical pixels clears the waiting action and lets the normal drag start.
 ---
-diff --git a/include/input/cursor.h b/include/input/cursor.h
-index 12b96aa..d068fab 100644
---- a/include/input/cursor.h
-+++ b/include/input/cursor.h
-@@ -44,6 +44,7 @@ struct cursor_context_saved {
- 	struct wl_listener view_destroy;
- 	struct wl_listener node_destroy;
- 	struct wl_listener surface_destroy;
-+	struct wl_listener surface_unmap;
- };
- 
- /**
-@@ -151,6 +152,8 @@ bool cursor_process_button_release(struct seat *seat, uint32_t button, uint32_t
-  */
- bool cursor_finish_button_release(struct seat *seat, uint32_t button);
- 
-+void cursor_cancel_double_click(void);
-+void cursor_cancel_double_click_for_focus_override(struct seat *seat);
- void cursor_init(struct seat *seat);
- void cursor_reload(struct seat *seat);
- void cursor_emulate_move(struct seat *seat,
 diff --git a/src/input/cursor.c b/src/input/cursor.c
-index 891beea..a371478 100644
+index 891beea..bd5c405 100644
 --- a/src/input/cursor.c
 +++ b/src/input/cursor.c
-@@ -3,6 +3,7 @@
- #include "input/cursor.h"
- #include <assert.h>
- #include <time.h>
-+#include <wlr/backend/session.h>
- #include <wlr/backend/libinput.h>
- #include <wlr/types/wlr_cursor.h>
- #include <wlr/types/wlr_cursor_shape_v1.h>
-@@ -34,11 +35,24 @@
+@@ -34,11 +34,20 @@
  #include "output.h"
  #include "resistance.h"
  #include "resize-outlines.h"
@@ -51,186 +20,72 @@ index 891beea..a371478 100644
  #define LAB_CURSOR_SHAPE_V1_VERSION 1
 +#define DOUBLE_CLICK_SLACK 5
 +
-+/* Labwc has one seat. Keep the second press separate from seat->pressed. */
++/* The second press may still become a drag. */
 +static struct {
-+	struct cursor_context_saved previous, target;
-+	struct timespec last_press;
-+	uint32_t last_button, button, modifiers, drag_button;
++	struct cursor_context_saved target;
++	uint32_t button, modifiers;
 +	double x, y;
-+	enum lab_edge resize_edges;
-+	bool moved;
-+	struct wl_listener grab_begin, session_active;
-+} double_click;
++} pending_click;
  
  struct constraint {
  	struct seat *seat;
-@@ -449,6 +463,9 @@ clear_cursor_context(struct cursor_context_saved *saved_ctx)
- 	if (saved_ctx->view_destroy.notify) {
- 		wl_list_remove(&saved_ctx->view_destroy.link);
- 	}
-+	if (saved_ctx->surface_unmap.notify) {
-+		wl_list_remove(&saved_ctx->surface_unmap.link);
-+	}
- 	*saved_ctx = (struct cursor_context_saved) {0};
+@@ -619,9 +628,55 @@ cursor_get_resize_edges(struct wlr_cursor *cursor, struct cursor_context *ctx)
+ 	return resize_edges;
  }
  
-@@ -501,6 +518,93 @@ cursor_context_save(struct cursor_context_saved *saved_ctx,
- 	}
- }
- 
-+static void
-+handle_click_surface_unmap(struct wl_listener *listener, void *data)
-+{
-+	struct cursor_context_saved *saved_ctx =
-+		wl_container_of(listener, saved_ctx, surface_unmap);
-+	clear_cursor_context(saved_ctx);
-+}
-+
-+static void
-+save_click_context(struct cursor_context_saved *saved_ctx,
-+		const struct cursor_context *ctx)
-+{
-+	cursor_context_save(saved_ctx, ctx);
-+
-+	/* An SSD part has no surface of its own. Track its toplevel's unmap. */
-+	struct wlr_surface *surface = ctx->surface;
-+	if (!surface && ctx->view) {
-+		surface = ctx->view->surface;
-+	}
-+	if (surface) {
-+		saved_ctx->surface_unmap.notify = handle_click_surface_unmap;
-+		wl_signal_add(&surface->events.unmap, &saved_ctx->surface_unmap);
-+	}
-+}
-+
-+static void
-+clear_double_click(void)
-+{
-+	cursor_context_save(&double_click.target, NULL);
-+	double_click.button = 0;
-+}
-+
-+void
-+cursor_cancel_double_click(void)
-+{
-+	clear_double_click();
-+	cursor_context_save(&double_click.previous, NULL);
-+	double_click.last_button = 0;
-+}
-+
-+void
-+cursor_cancel_double_click_for_focus_override(struct seat *seat)
-+{
-+	uint32_t button = double_click.button;
-+	if (button && !lab_set_contains(&seat->bound_buttons, button)) {
-+		struct timespec now;
-+		clock_gettime(CLOCK_MONOTONIC, &now);
-+		wlr_seat_pointer_notify_button(seat->seat,
-+			now.tv_sec * 1000 + now.tv_nsec / 1000000, button,
-+			WL_POINTER_BUTTON_STATE_RELEASED);
-+		wlr_seat_pointer_notify_frame(seat->seat);
-+		lab_set_add(&seat->bound_buttons, button);
-+	}
-+	cursor_cancel_double_click();
-+	double_click.drag_button = 0;
-+}
-+
 +static bool
 +double_click_allowed(struct seat *seat)
 +{
-+	struct server *server = seat->server;
-+	return server->input_mode == LAB_INPUT_STATE_PASSTHROUGH
-+		&& !server->session_lock_manager->locked
-+		&& (!server->session || server->session->active)
++	return seat->server->input_mode == LAB_INPUT_STATE_PASSTHROUGH
 +		&& !seat_bindings_inhibited(seat)
++		&& !seat->server->session_lock_manager->locked
 +		&& !wlr_seat_pointer_has_grab(seat->seat)
 +		&& !(seat->current_constraint
 +			&& seat->current_constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED);
 +}
 +
 +static bool
-+same_click_target(const struct cursor_context *a, const struct cursor_context *b)
++double_click_moved(struct wlr_cursor *cursor)
 +{
-+	return a->type != LAB_NODE_NONE && a->type == b->type
-+		&& a->view == b->view && a->surface == b->surface;
-+}
-+
-+static bool
-+mousebind_matches(struct mousebind *mousebind, const struct cursor_context *ctx,
-+		uint32_t button, uint32_t modifiers)
-+{
-+	return mousebind->button == button && mousebind->modifiers == modifiers
-+		&& node_type_contains(mousebind->context, ctx->type)
-+		&& !(ctx->type == LAB_NODE_CLIENT
-+			&& view_inhibits_actions(ctx->view, &mousebind->actions));
-+}
-+
- static bool
- update_pressed_surface(struct seat *seat, const struct cursor_context *ctx)
- {
-@@ -619,9 +723,61 @@ cursor_get_resize_edges(struct wlr_cursor *cursor, struct cursor_context *ctx)
- 	return resize_edges;
- }
- 
-+static bool
-+double_click_moved(struct seat *seat)
-+{
-+	return fabs(seat->cursor->x - double_click.x) > DOUBLE_CLICK_SLACK
-+		|| fabs(seat->cursor->y - double_click.y) > DOUBLE_CLICK_SLACK;
++	return fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK
++		|| fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK;
 +}
 +
 +static void
-+process_double_click_motion(struct seat *seat)
++clear_pending_click(bool keep_drag)
 +{
-+	struct server *server = seat->server;
-+	struct cursor_context *ctx = &double_click.target.ctx;
-+	if (!double_click.button || double_click.moved || !double_click_moved(seat)) {
-+		return;
-+	}
-+
-+	/* Motion cancels the click even when there is no Drag binding. */
-+	double_click.moved = true;
-+	uint32_t button = double_click.button;
-+	struct mousebind *mousebind;
-+	wl_list_for_each(mousebind, &rc.mousebinds, link) {
-+		if (ctx->type == LAB_NODE_NONE) {
-+			break;
-+		}
-+		if (mousebind->mouse_event != MOUSE_ACTION_DRAG
-+				|| !mousebind_matches(mousebind, ctx, button, double_click.modifiers)) {
-+			continue;
-+		}
-+
-+		/* Another button may have changed the shared interactive grab. */
-+		if (ctx->view) {
-+			interactive_set_grab_context(ctx);
-+			server->grab_x = double_click.x;
-+			server->grab_y = double_click.y;
-+			server->resize_edges = double_click.resize_edges;
-+		}
-+		actions_run(ctx->view, server, &mousebind->actions, ctx);
-+		if (server->input_mode == LAB_INPUT_STATE_MOVE
-+				|| server->input_mode == LAB_INPUT_STATE_RESIZE) {
-+			double_click.drag_button = button;
-+			break;
++	if (pending_click.button && !keep_drag) {
++		struct mousebind *mousebind;
++		wl_list_for_each(mousebind, &rc.mousebinds, link) {
++			if (mousebind->button == pending_click.button) {
++				mousebind->pressed_in_context = false;
++			}
 +		}
 +	}
++	cursor_context_save(&pending_click.target, NULL);
++	pending_click.button = 0;
 +}
 +
  bool
  cursor_process_motion(struct server *server, uint32_t time, double *sx, double *sy)
  {
 +	struct seat *seat = &server->seat;
-+	if (double_click_allowed(seat)) {
-+		process_double_click_motion(seat);
-+	} else {
-+		cursor_cancel_double_click();
++	struct cursor_context *target = &pending_click.target.ctx;
++	bool start_drag = false;
++	if (pending_click.button) {
++		if (!double_click_allowed(seat) || target->type == LAB_NODE_NONE
++				|| (target->view && target->view != server->grabbed_view)) {
++			clear_pending_click(false);
++		} else if (double_click_moved(seat->cursor)) {
++			start_drag = true;
++			clear_pending_click(true);
++		}
 +	}
 +
  	/* If the mode is non-passthrough, delegate to those functions. */
  	if (server->input_mode == LAB_INPUT_STATE_MOVE) {
  		process_cursor_move(server, time);
-@@ -633,7 +789,6 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
+@@ -633,7 +688,6 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
  
  	/* Otherwise, find view under the pointer and send the event along */
  	struct cursor_context ctx = get_cursor_context(server);
@@ -238,328 +93,193 @@ index 891beea..a371478 100644
  
  	if (ctx.type == LAB_NODE_MENUITEM) {
  		menu_process_cursor_motion(ctx.node);
-@@ -841,6 +996,9 @@ constrain_cursor(struct server *server, struct wlr_pointer_constraint_v1
- 	}
- 
- 	seat->current_constraint = constraint;
-+	if (constraint && constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
-+		cursor_cancel_double_click();
-+	}
- 
- 	if (!constraint) {
- 		wl_list_init(&seat->constraint_commit.link);
-@@ -1061,36 +1219,25 @@ process_release_mousebinding(struct server *server,
- }
- 
- static bool
--is_double_click(long double_click_speed, uint32_t button,
--		struct cursor_context *ctx)
-+is_double_click(uint32_t button, struct cursor_context *ctx)
- {
--	static enum lab_node_type last_type;
--	static uint32_t last_button;
--	static struct view *last_view;
--	static struct timespec last_click;
- 	struct timespec now;
--
- 	clock_gettime(CLOCK_MONOTONIC, &now);
--	long ms = (now.tv_sec - last_click.tv_sec) * 1000 +
--		(now.tv_nsec - last_click.tv_nsec) / 1000000;
--	last_click = now;
--	if (last_button != button || last_view != ctx->view
--			|| last_type != ctx->type) {
--		last_button = button;
--		last_view = ctx->view;
--		last_type = ctx->type;
--		return false;
--	}
--	if (ms < double_click_speed && ms >= 0) {
--		/*
--		 * End sequence so that third click is not considered a
--		 * double-click
--		 */
--		last_button = 0;
--		last_view = NULL;
--		last_type = LAB_NODE_NONE;
-+	long ms = (now.tv_sec - double_click.last_press.tv_sec) * 1000 +
-+		(now.tv_nsec - double_click.last_press.tv_nsec) / 1000000;
-+
-+	if (double_click.last_button == button
-+			&& same_click_target(&double_click.previous.ctx, ctx)
-+			&& ms < rc.doubleclick_time && ms >= 0) {
-+		/* A third click starts a new sequence. */
-+		cursor_context_save(&double_click.previous, NULL);
-+		double_click.last_button = 0;
- 		return true;
- 	}
-+
-+	save_click_context(&double_click.previous, ctx);
-+	double_click.last_button = button;
-+	double_click.last_press = now;
- 	return false;
- }
- 
-@@ -1098,61 +1245,102 @@ static bool
- process_press_mousebinding(struct server *server, struct cursor_context *ctx,
- 		uint32_t button)
- {
--	if (server->input_mode == LAB_INPUT_STATE_CYCLE) {
--		return false;
--	}
--	if (seat_bindings_inhibited(&server->seat)) {
-+	struct seat *seat = &server->seat;
-+	if (server->input_mode == LAB_INPUT_STATE_CYCLE
-+			|| seat_bindings_inhibited(seat)) {
- 		return false;
- 	}
- 
--	struct mousebind *mousebind;
--	bool double_click = is_double_click(rc.doubleclick_time, button, ctx);
-+	bool matched_double = double_click_allowed(seat) && is_double_click(button, ctx);
- 	bool consumed_by_frame_context = false;
--	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
-+	uint32_t modifiers = keyboard_get_all_modifiers(seat);
-+
-+	/*
-+	 * Detect the binding before running Press actions, which can move or
-+	 * destroy the target or take over input.
-+	 */
-+	struct mousebind *mousebind;
-+	if (matched_double && !double_click.button) {
-+		wl_list_for_each(mousebind, &rc.mousebinds, link) {
-+			if (mousebind->mouse_event == MOUSE_ACTION_DOUBLECLICK
-+					&& mousebind_matches(mousebind, ctx, button, modifiers)) {
-+				save_click_context(&double_click.target, ctx);
-+				double_click.button = button;
-+				double_click.modifiers = modifiers;
-+				double_click.x = seat->cursor->x;
-+				double_click.y = seat->cursor->y;
-+				double_click.resize_edges = cursor_get_resize_edges(seat->cursor, ctx);
-+				double_click.moved = false;
-+				break;
-+			}
-+		}
-+	}
- 
- 	wl_list_for_each(mousebind, &rc.mousebinds, link) {
--		if (ctx->type == LAB_NODE_CLIENT
--				&& view_inhibits_actions(ctx->view, &mousebind->actions)) {
-+		if (!mousebind_matches(mousebind, ctx, button, modifiers)) {
+@@ -652,7 +706,8 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
  			continue;
  		}
--		if (node_type_contains(mousebind->context, ctx->type)
--				&& mousebind->button == button
--				&& modifiers == mousebind->modifiers) {
--			switch (mousebind->mouse_event) {
--			case MOUSE_ACTION_DRAG: /* fallthrough */
--			case MOUSE_ACTION_CLICK:
+ 		if (mousebind->mouse_event == MOUSE_ACTION_DRAG
+-				&& mousebind->pressed_in_context) {
++				&& mousebind->pressed_in_context
++				&& mousebind->button != pending_click.button) {
+ 			/*
+ 			 * Use view and resize edges from the press
+ 			 * event (not the motion event) to prevent
+@@ -668,6 +723,12 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
+ 		}
+ 	}
+ 
++	if (start_drag && (server->input_mode == LAB_INPUT_STATE_MOVE
++			|| server->input_mode == LAB_INPUT_STATE_RESIZE)) {
++		/* Apply the motion that crossed the threshold to the new grab. */
++		return cursor_process_motion(server, time, sx, sy);
++	}
++
+ 	/*
+ 	 * Cursor context that is actually interacting with cursor and should
+ 	 * be notified to the client. E.g. it is cleared when menu is open,
+@@ -726,6 +787,10 @@ _cursor_update_focus(struct server *server)
+ void
+ cursor_update_focus(struct server *server)
+ {
++	/* A newly mapped capture layer can take focus without pointer motion. */
++	if (pending_click.button && seat_bindings_inhibited(&server->seat)) {
++		clear_pending_click(false);
++	}
+ 	/* Prevent recursion via view_move_to_front() */
+ 	static bool updating_focus = false;
+ 	if (!updating_focus) {
+@@ -1024,7 +1089,7 @@ handle_motion_absolute(struct wl_listener *listener, void *data)
+ 
+ static void
+ process_release_mousebinding(struct server *server,
+-		struct cursor_context *ctx, uint32_t button)
++		struct cursor_context *ctx, uint32_t button, bool deferred)
+ {
+ 	if (server->input_mode == LAB_INPUT_STATE_CYCLE) {
+ 		return;
+@@ -1034,9 +1099,17 @@ process_release_mousebinding(struct server *server,
+ 	}
+ 
+ 	struct mousebind *mousebind;
+-	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
++	uint32_t modifiers = deferred ? pending_click.modifiers
++		: keyboard_get_all_modifiers(&server->seat);
+ 
+ 	wl_list_for_each(mousebind, &rc.mousebinds, link) {
++		if (deferred && (pending_click.target.ctx.type == LAB_NODE_NONE
++				|| !double_click_allowed(&server->seat))) {
++			break;
++		}
++		if ((mousebind->mouse_event == MOUSE_ACTION_DOUBLECLICK) != deferred) {
++			continue;
++		}
+ 		if (ctx->type == LAB_NODE_CLIENT
+ 				&& view_inhibits_actions(ctx->view, &mousebind->actions)) {
+ 			continue;
+@@ -1045,6 +1118,7 @@ process_release_mousebinding(struct server *server,
+ 				&& mousebind->button == button
+ 				&& modifiers == mousebind->modifiers) {
+ 			switch (mousebind->mouse_event) {
++			case MOUSE_ACTION_DOUBLECLICK:
+ 			case MOUSE_ACTION_RELEASE:
+ 				break;
+ 			case MOUSE_ACTION_CLICK:
+@@ -1107,6 +1181,7 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+ 
+ 	struct mousebind *mousebind;
+ 	bool double_click = is_double_click(rc.doubleclick_time, button, ctx);
++	bool defer_click = double_click && double_click_allowed(&server->seat);
+ 	bool consumed_by_frame_context = false;
+ 	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
+ 
+@@ -1121,17 +1196,16 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+ 			switch (mousebind->mouse_event) {
+ 			case MOUSE_ACTION_DRAG: /* fallthrough */
+ 			case MOUSE_ACTION_CLICK:
 -				/*
 -				 * DRAG and CLICK actions will be processed on
 -				 * the release event, unless the press event is
 -				 * counted as a DOUBLECLICK.
 -				 */
--				if (!double_click) {
--					/* Swallow the press event */
--					consumed_by_frame_context |=
--						mousebind->context == LAB_NODE_FRAME;
--					consumed_by_frame_context |=
--						mousebind->context == LAB_NODE_ALL;
--					mousebind->pressed_in_context = true;
--				}
-+		switch (mousebind->mouse_event) {
-+		case MOUSE_ACTION_DRAG:
-+			/*
-+			 * A second press can become a drag. Preserve the
-+			 * normal client-consumption rule for that binding.
-+			 */
-+			if (matched_double && double_click.button != button) {
++				/* A second press can still become a drag. */
+ 				if (!double_click) {
+ 					/* Swallow the press event */
+ 					consumed_by_frame_context |=
+ 						mousebind->context == LAB_NODE_FRAME;
+ 					consumed_by_frame_context |=
+ 						mousebind->context == LAB_NODE_ALL;
++				}
++				if (!double_click || (defer_click
++						&& mousebind->mouse_event == MOUSE_ACTION_DRAG)) {
+ 					mousebind->pressed_in_context = true;
+ 				}
  				continue;
--			case MOUSE_ACTION_DOUBLECLICK:
--				if (!double_click) {
--					continue;
--				}
--				break;
--			case MOUSE_ACTION_PRESS:
--				break;
--			default:
-+			}
-+			if (!matched_double) {
-+				mousebind->pressed_in_context = true;
-+			}
-+			break;
-+		case MOUSE_ACTION_CLICK:
-+			if (matched_double) {
- 				continue;
+@@ -1139,6 +1213,13 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+ 				if (!double_click) {
+ 					continue;
+ 				}
++				if (defer_click && !pending_click.button) {
++					cursor_context_save(&pending_click.target, ctx);
++					pending_click.button = button;
++					pending_click.modifiers = modifiers;
++					pending_click.x = server->seat.cursor->x;
++					pending_click.y = server->seat.cursor->y;
++				}
+ 				break;
+ 			case MOUSE_ACTION_PRESS:
+ 				break;
+@@ -1147,7 +1228,9 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
  			}
--			consumed_by_frame_context |= mousebind->context == LAB_NODE_FRAME;
--			consumed_by_frame_context |= mousebind->context == LAB_NODE_ALL;
-+			mousebind->pressed_in_context = true;
-+			break;
-+		case MOUSE_ACTION_DOUBLECLICK:
-+			if (!matched_double || double_click.button != button) {
-+				continue;
+ 			consumed_by_frame_context |= mousebind->context == LAB_NODE_FRAME;
+ 			consumed_by_frame_context |= mousebind->context == LAB_NODE_ALL;
+-			actions_run(ctx->view, server, &mousebind->actions, ctx);
++			if (mousebind->mouse_event == MOUSE_ACTION_PRESS) {
++				actions_run(ctx->view, server, &mousebind->actions, ctx);
 +			}
-+			break;
-+		case MOUSE_ACTION_PRESS:
- 			actions_run(ctx->view, server, &mousebind->actions, ctx);
-+			break;
-+		default:
-+			continue;
  		}
-+		consumed_by_frame_context |= mousebind->context == LAB_NODE_FRAME;
-+		consumed_by_frame_context |= mousebind->context == LAB_NODE_ALL;
  	}
  	return consumed_by_frame_context;
- }
+@@ -1180,6 +1263,8 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
+ 	struct server *server = seat->server;
+ 	struct cursor_context ctx = get_cursor_context(server);
  
-+static void
-+finish_double_click(struct seat *seat, uint32_t button)
-+{
-+	if (double_click.button != button) {
-+		return;
-+	}
-+	struct server *server = seat->server;
-+	struct cursor_context ctx = get_cursor_context(server);
-+	if (double_click_allowed(seat) && !double_click.moved
-+			&& !double_click_moved(seat)
-+			&& same_click_target(&double_click.target.ctx, &ctx)) {
-+		struct mousebind *mousebind;
-+		wl_list_for_each(mousebind, &rc.mousebinds, link) {
-+			if (!same_click_target(&double_click.target.ctx, &ctx)) {
-+				break;
-+			}
-+			if (mousebind->mouse_event == MOUSE_ACTION_DOUBLECLICK
-+					&& mousebind_matches(mousebind, &ctx, button, double_click.modifiers)) {
-+				actions_run(ctx.view, server, &mousebind->actions, &ctx);
-+			}
-+		}
-+	}
-+	clear_double_click();
-+}
++	clear_pending_click(false);
 +
- static struct wlr_layer_surface_v1 *
- get_root_layer(struct wlr_surface *wlr_surface)
- {
-@@ -1184,8 +1372,10 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
+ 	/* Used on next button release to check if it can close menu or select menu item */
  	press_msec = time_msec;
  
- 	if (ctx.view || ctx.surface) {
--		/* Store cursor context for later action processing */
--		cursor_context_save(&seat->pressed, &ctx);
-+		if (!seat->pressed.ctx.surface || !seat->seat->pointer_state.button_count) {
-+			/* Don't replace another button's client implicit grab. */
-+			cursor_context_save(&seat->pressed, &ctx);
-+		}
- 		interactive_set_grab_context(&ctx);
- 	}
+@@ -1253,6 +1338,10 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
+ 	struct cursor_context ctx = get_cursor_context(server);
+ 	struct wlr_surface *pressed_surface = seat->pressed.ctx.surface;
  
-@@ -1256,7 +1446,9 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
++	if (button == pending_click.button && !double_click_allowed(seat)) {
++		clear_pending_click(false);
++	}
++
  	/* Always notify button release event when it's not bound */
  	const bool notify = !lab_set_contains(&seat->bound_buttons, button);
  
--	cursor_context_save(&seat->pressed, NULL);
-+	if (seat->seat->pointer_state.button_count <= (notify ? 1 : 0)) {
-+		cursor_context_save(&seat->pressed, NULL);
-+	}
+@@ -1289,7 +1378,7 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
+ 		return notify;
+ 	}
  
- 	if (server->input_mode == LAB_INPUT_STATE_MENU) {
- 		/* TODO: take into account overflow of time_msec */
-@@ -1299,6 +1491,9 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
+-	process_release_mousebinding(server, &ctx, button);
++	process_release_mousebinding(server, &ctx, button, false);
+ 
+ 	return notify;
+ }
+@@ -1299,6 +1388,19 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
  {
  	struct server *server = seat->server;
  
-+	/* Send the client release before a binding can change focus or close it. */
-+	finish_double_click(seat, button);
++	/* The caller forwards any client release before bindings change focus. */
++	if (button == pending_click.button) {
++		struct cursor_context ctx = get_cursor_context(server);
++		struct cursor_context *target = &pending_click.target.ctx;
++		if (ctx.type == target->type && ctx.view == target->view
++				&& ctx.surface == target->surface
++				&& (!ctx.view || ctx.view == server->grabbed_view)
++				&& !double_click_moved(seat->cursor)) {
++			process_release_mousebinding(server, &ctx, button, true);
++		}
++		clear_pending_click(true);
++	}
 +
  	/* Clear "pressed" status for all bindings of this mouse button */
  	struct mousebind *mousebind;
  	wl_list_for_each(mousebind, &rc.mousebinds, link) {
-@@ -1311,6 +1506,10 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
- 
- 	if (server->input_mode == LAB_INPUT_STATE_MOVE
- 			|| server->input_mode == LAB_INPUT_STATE_RESIZE) {
-+		if (double_click.drag_button && double_click.drag_button != button) {
-+			return false;
-+		}
-+		double_click.drag_button = 0;
- 		if (resize_outlines_enabled(server->grabbed_view)) {
- 			resize_outlines_finish(server->grabbed_view);
- 		}
-@@ -1322,6 +1521,7 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
- 		interactive_cancel(server->grabbed_view);
- 	}
- 
-+	double_click.drag_button = 0;
- 	return false;
- }
- 
-@@ -1653,6 +1853,7 @@ cursor_load(struct seat *seat)
+@@ -1653,6 +1755,7 @@ cursor_load(struct seat *seat)
  void
  cursor_reload(struct seat *seat)
  {
-+	cursor_cancel_double_click();
++	clear_pending_click(false);
  	cursor_load(seat);
  #if HAVE_XWAYLAND
  	xwayland_reset_cursor(seat->server);
-@@ -1660,9 +1861,27 @@ cursor_reload(struct seat *seat)
- 	cursor_update_image(seat);
- }
- 
-+static void
-+handle_pointer_grab_begin(struct wl_listener *listener, void *data)
-+{
-+	cursor_cancel_double_click();
-+}
-+
-+static void
-+handle_session_active(struct wl_listener *listener, void *data)
-+{
-+	cursor_cancel_double_click();
-+}
-+
- void
- cursor_init(struct seat *seat)
- {
-+	double_click.grab_begin.notify = handle_pointer_grab_begin;
-+	wl_signal_add(&seat->seat->events.pointer_grab_begin, &double_click.grab_begin);
-+	if (seat->server->session) {
-+		double_click.session_active.notify = handle_session_active;
-+		wl_signal_add(&seat->server->session->events.active, &double_click.session_active);
-+	}
- 	cursor_load(seat);
- 
- 	/* Set the initial cursor image so the cursor is visible right away */
-@@ -1697,6 +1916,11 @@ cursor_init(struct seat *seat)
+@@ -1697,6 +1800,7 @@ cursor_init(struct seat *seat)
  
  void cursor_finish(struct seat *seat)
  {
-+	cursor_cancel_double_click();
-+	wl_list_remove(&double_click.grab_begin.link);
-+	if (double_click.session_active.notify) {
-+		wl_list_remove(&double_click.session_active.link);
-+	}
++	clear_pending_click(false);
  	wl_list_remove(&seat->on_cursor.motion.link);
  	wl_list_remove(&seat->on_cursor.motion_absolute.link);
  	wl_list_remove(&seat->on_cursor.button.link);
-diff --git a/src/seat.c b/src/seat.c
-index ec75de5..d0b9db6 100644
---- a/src/seat.c
-+++ b/src/seat.c
-@@ -861,6 +861,9 @@ seat_set_focus_layer(struct seat *seat, struct wlr_layer_surface_v1 *layer)
- 	seat_focus(seat, layer->surface, /*replace_exclusive_layer*/ true,
- 		/*is_lock_surface*/ false);
- 	seat->focused_layer = layer;
-+	if (seat_bindings_inhibited(seat)) {
-+		cursor_cancel_double_click();
-+	}
- }
- 
- /* The namespace of the capture surface of aresos-input-portal */
-@@ -919,6 +922,7 @@ seat_focus_override_begin(struct seat *seat, enum input_mode input_mode,
- 	assert(!seat->focus_override.surface);
- 	assert(seat->server->input_mode == LAB_INPUT_STATE_PASSTHROUGH);
- 
-+	cursor_cancel_double_click_for_focus_override(seat);
- 	seat->server->input_mode = input_mode;
- 
- 	seat->focus_override.surface = seat->seat->keyboard_state.focused_surface;
