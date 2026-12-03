@@ -362,6 +362,7 @@ class UpdateWalk:
         r29.confirm(self.vm, walk.guest, console, 'trial-manual', lines, 'Update', self.after.reference, self.new_order,
                     self.candidate)
         self.reader(walk, 'trial-manual', self.after.digest, 14, 'health.json is missing')
+        return console
 
     def session_reboot(self, walk, stage, *, blocked=False):
         guest = walk.guest
@@ -466,9 +467,11 @@ class UpdateWalk:
                 'STOP: the second start lost the original finish error'
             self.reader(walk, 'stage-8-closed', self.after.digest, 14, 'the latest change is forward, with no current update outcome')
 
-    def return_to_old(self, walk):
+    def return_to_old(self, walk, console=None):
         stage = 'stage-7-previous'
-        console = baseline.console_login(self.vm, walk.guest, self.password, stage, self.candidate['commands'])
+        # The trial's manual confirmation is still signed in on tty3, which shows no second login prompt.
+        if console is None:
+            console = baseline.console_login(self.vm, walk.guest, self.password, stage, self.candidate['commands'])
         lines = self.vm.result_lines(console.run('previous', stage))
         assert 'Previous AresOS queued for the next start ' + self.before.reference in lines, \
             'STOP: previous reported the wrong release'
@@ -660,18 +663,18 @@ class UpdateWalk:
                     # The check after the start stops when it meets another rpm-ostree or bootc client, and
                     # shape() is one. Nothing asks for the deployments before that check has ended.
                     self.first_start(walk)
-                    self.start_candidate(walk)
+                    console = self.start_candidate(walk)
                     current = r28.home(walk.guest, 'one-password-booted', self.vm, write_saves=True)
                     current['worlds'].update(parked_home(walk))
                     r28.home_unchanged(self.guard_home, current, prism_started=True)
             else:
                 with self.times.stage('trial-manual-confirmation'):
-                    self.start_candidate(walk)
+                    console = self.start_candidate(walk)
                     r28.home_unchanged(self.home, r28.home(walk.guest, 'one-password-booted', self.vm, write_saves=True),
                                        prism_started=True)
             if 6 not in stages:
                 with self.times.stage('stage-7-queue-previous'):
-                    self.return_to_old(walk)
+                    self.return_to_old(walk, console)
         if 6 in stages:
             with self.boot('stage-6', terminal=False) as walk:
                 with self.stage(6, 'next-start'):

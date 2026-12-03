@@ -697,6 +697,7 @@ class RecordingGuest:
         self.pending = False
         self.caller_stage = None
         self.parking_armed = self.observer_armed = self.parked = False
+        self.signed_in = False
         self.guest = mock.Mock()
         self.guest.command.side_effect = self.command
         self.guest.hard_reset.side_effect = lambda stage: self.note(stage + ':reset')
@@ -760,6 +761,7 @@ class RecordingGuest:
         if stage == 'stage-3-start':
             assert self.checkpoint_state() == self.recovered, 'STOP: the second cut state was not carried forward'
         self.note('boot:' + stage)
+        self.signed_in = False
         if stage == 'candidate-first-start':
             self.parked = self.parking_armed
         if stage == 'stage-7' and self.route.checks_after_start:
@@ -992,6 +994,12 @@ class RecordingGuest:
             public['health.json'] = dict(record=health, uid=0, mode=0o644, mtime_ns=1)
         return self.answer('public', stage, public)
 
+    def console_login(self, vm, guest, password, stage, commands):
+        self.note('login:' + stage)
+        assert not self.signed_in, 'STOP: tty3 is signed in and shows no login prompt at ' + stage
+        self.signed_in = True
+        return SimpleNamespace(run=self.console)
+
     def console(self, word, stage):
         self.note('console:' + stage)
         return self.answer('console', stage, {
@@ -1034,7 +1042,7 @@ class RecordingGuest:
                 (walk, 'target_branch', self.branch),
                 (walk, 'arm_guardian', lambda _: self.note('arm-guardian')),
                 (walk, 'daily_read', self.parked_reply),
-                (baseline, 'console_login', lambda *args: SimpleNamespace(run=self.console)),
+                (baseline, 'console_login', self.console_login),
                 (baseline, 'reach', lambda *args, **kw: state),
                 (registry_auth, 'baseline_run', lambda: {}),
                 (r28, 'home', self.home),

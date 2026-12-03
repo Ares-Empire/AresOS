@@ -302,7 +302,7 @@
       "path": "os/ci/release_baseline.py"
     },
     {
-      "sha256": "be0618ada53002bc036336d09729fe1d75441f99402279e6f6778f1af31509e4",
+      "sha256": "34a8e241cbfaa69d854d42ab219b3b50f5b999d2447374de0d377870ad50fae3",
       "path": "os/ci/release_walk.py"
     },
     {
@@ -1294,7 +1294,7 @@
       "path": "os/tests/test_release_squash_binding.py"
     },
     {
-      "sha256": "e89111682c57f50701d1f923555dca15039f85fac6f3a8b34b7b63375f34750d",
+      "sha256": "965af8c866715ef3f25d7db5db8218129fcc19e84be946082a4e114f82502c75",
       "path": "os/tests/test_release_walk.py"
     },
     {
