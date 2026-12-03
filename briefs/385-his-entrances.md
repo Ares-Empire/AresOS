@@ -7,25 +7,29 @@ of some of the apps to look a bit nicer. can we save that and make sure the bloc
 - Release 29 brought a new picture converter, so every logo was due to be redrawn. The town takes a logo down first (`Town.remove`) and then builds it (`Town.build`). A block he had changed stays his, so the build found the
   place "not clear". All seven logos moved to another place, and his blocks stayed behind.
 - This is HUB.md 2.5's rule ("a logo with something of his in its place moves one place on"), and the rule is wrong for him: those blocks belong to the app.
-- He has since cleared the old places and changed four entrances again where the logos stand now (27 blocks). He replaces the black back of the doorway (`GatePalette.BLACK` in `GatePlan.of`) with blocks that carry the logo's picture on.
+- He has since cleared the old places and changed **all seven entrances again** where the logos stand now. His pattern is the same everywhere: the doormat (8 blocks, the group's concrete by the mod) and the black back of the doorway
+  (6 blocks, `GatePalette.BLACK` in `GatePlan.of`) get the logo's own colours. Chrome, Discord and Notepad have both; Lan Mouse, Lunar Client and Terminal have a black doormat and keep the black back; LocalSend has no doormat (grass and dirt) and a
+  cyan base in its doorway. Above the ground that is 27 blocks.
 - It can happen again without a release: any change of an app's icon, name or short name redraws its logo (`TownKeeper.changed`).
 
 ## What must be true afterwards
 
 1. **A redraw never moves a logo.** It is drawn again where it stands, whatever he has put into it or taken out of it.
 2. **A redraw never touches what he changed.** In a logo's own space, a cell is *his* when it isn't as the mod left it: a recorded block that is another one now or is gone, or a block where the mod had placed none.
-   The redraw leaves these cells exactly as they are, air included, and draws the others.
+   The redraw leaves these cells exactly as they are, air included, and draws the others. Today's record can't say it: `HubData.forget` drops a cell from `placed` the moment its block changes, so a block he took out leaves no trace.
 3. **The town knows which cells are his** and keeps that in the logo's record, so that it still knows after the next redraw, a restart and a new converter. If he puts the mod's own block back, or the new picture has that very block there, the cell is the mod's again.
 4. **Nothing comes down that can't go up again.** Everything is checked before the first block changes. If a redraw can't be done (not loaded, or something of his would fall or break), the logo stays as it was and works, and the game says why once. The town tries again later.
 5. **Where a logo does move, his changes go with it:** `/aresos app swap` and `move`, and `hub rebuild`. His cells are read before, turned with the logo, put into the new place, and the old place is left as untouched ground. A block that holds something (a chest, a written sign,
    anything with a block entity) is never carried and never destroyed: the command is refused and names it. A redraw leaves such a block alone like any other of his.
 6. **An app that goes away** (uninstalled, or out of My apps) takes his changes with it: they are kept with its record and leave the world, and come back with it. With a block that holds something, the logo comes down as today, that block stays, and the game says so.
 7. **The ground counts too:** the floor under the logo, the doormat and the layer in front, where the mod placed or recorded something. What he builds around a logo is not part of it and is never touched, as today.
-8. **The first visit after the update changes nothing of his.** His 27 blocks stand in logos of today's records, which know nothing of "his" cells: they are found by comparing the world with the record. Nothing has to be prepared in his world.
+8. **The first visit after the update changes nothing of his.** His blocks stand in logos of today's records, which know nothing of "his" cells: they are found by comparing the world with the record and with the plan it came from: a cell the old plan has (the same picture and converter, or the record's `ground` for the doormat) and the record
+   hasn't is his, and so is a block where the old plan has none. Where the old picture is no longer known (the icon changed with the update), any cell in the logo's space that isn't air and isn't recorded is his, and so is any doormat cell that `ground` has and `placed` hasn't.
+   What can't be known then is a block he only took out of the picture: say so as a known limit. His world has none. Nothing has to be prepared in his world.
 9. **Back to an older release:** release 30's mod reads the new record, ignores what it doesn't know, and his blocks stay in the world. It may then move a logo again: a known limit, said in the report.
 
-**One more change, if the owner says yes** (the lead tells the builder): the back of every doorway carries the logo's picture on instead of being black, as he did by hand. Where the picture has nothing, it stays black. This needs a new converter number, so
-every logo is redrawn once. That redraw is the first real test of points 1 to 4.
+**One more change, if the owner says yes** (the lead tells the builder): the doormat and the back of every doorway take the logo's own colours, as he did by hand at all seven. The back carries the picture on; where the picture has nothing there, it takes
+the colour next to it. The doormat carries on the picture's lowest row. This needs a new converter number, so every logo is redrawn once. That redraw is the first real test of points 1 to 4: what he did by hand stays, block for block.
 
 **Putting them back in front, if the owner says yes:** his seven apps stood in the first rows until 2026-12-02 and were moved further out. The lead says how once the pieces stand; it uses point 5's move.
 
@@ -48,7 +52,7 @@ Game tests as `TownGameTests` has them, each red without the code:
 - A record without the new field (release 29's and 30's), and a crash between the blocks and the record: the next start must not take the mod's new blocks for his.
 - One test on a copy of the old record format from a real world, without any of his data in the repository.
 
-**On his world:** the lead runs the finished jar once on a copy of his world (never the live one, and nothing from it goes into the repository) and compares every block before and after: his 27 cells are the same and no logo moved.
+**On his world:** the lead runs the finished jar once on a copy of his world (never the live one, and nothing from it goes into the repository) and compares every block before and after: his cells above the ground and in all seven doormats are the same, and no logo moved.
 
 ## Steps and rules
 
