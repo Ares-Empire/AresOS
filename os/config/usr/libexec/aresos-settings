@@ -20,8 +20,9 @@ CHOICES = {
     'look': ('A', 'B', 'C'),
     'indicator-place': ('top', 'bottom'),
     'indicator-size': ('small', 'medium', 'large'),
+    'home': ('minecraft', 'picture'),
 }
-DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium'}
+DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium', 'home': 'minecraft'}
 # Settings whose change shows the plate once, with the current volume, at the new place and size.
 SHOWN = ('indicator-place', 'indicator-size')
 LEVEL = '/usr/libexec/aresos-level'
@@ -32,10 +33,13 @@ def log(message):
     print(f'aresos-settings: {message}', file=sys.stderr, flush=True)
 
 
-def path():
-    config = os.environ.get('XDG_CONFIG_HOME', '')
+def path(environ=None):
+    environ = os.environ if environ is None else environ
+    config = environ.get('XDG_CONFIG_HOME', '')
     # The base directory specification ignores a relative value.
-    base = pathlib.Path(config) if os.path.isabs(config) else pathlib.Path.home() / '.config'
+    home = environ.get('HOME')
+    base = (pathlib.Path(config) if os.path.isabs(config)
+            else (pathlib.Path(home) if home else pathlib.Path.home()) / '.config')
     return base / 'aresos' / 'settings.json'
 
 
@@ -53,7 +57,7 @@ def chosen(file=None):
         return {}, [f'{file} is larger than {LIMIT} bytes']
     try:
         stored = json.loads(data)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return {}, [f'{file} is not JSON']
     if not isinstance(stored, dict) or stored.get('version') != VERSION or isinstance(stored.get('version'), bool):
         return {}, [f'{file} is not a version {VERSION} settings object']
@@ -77,7 +81,7 @@ def load(file=None, *, report=True):
 
 
 def write(values, file=None):
-    """Writes the whole file at once: a temporary file in the same folder, flushed, renamed into place."""
+    """Writes the whole file at once and syncs its folder after the rename."""
     file = file or path()
     file.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix='.settings.', suffix='.tmp', dir=file.parent)
@@ -88,6 +92,11 @@ def write(values, file=None):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, file)
+        folder = os.open(file.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
     except BaseException:
         try:
             os.unlink(temporary)

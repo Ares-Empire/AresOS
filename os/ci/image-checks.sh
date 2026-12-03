@@ -49,6 +49,12 @@ assert {section: dict(unit[section]) for section in unit.sections()} == {
 }, 'console keymap unit differs from the reviewed boot-only setup'
 CONSOLE_UNIT
 test "$(systemctl --root=/ is-enabled aresos-console-keymap.service)" = enabled
+# The VM overlay alone enables the world switch. Even a dangling link here is a release error.
+world_switch=/usr/share/aresos/desktop-world-switch
+test ! -e "$world_switch"
+test ! -L "$world_switch"
+pass 'the base image leaves the desktop world switch to the VM overlay'
+
 # Package 25: the shutdown guard. Enabled; ordered after everything that must still be there while the home is
 # saved, with every login session ordered before it; its stop is the supervisor's command, inside 85 s. The check
 # build's VM proves the order at a real shutdown.

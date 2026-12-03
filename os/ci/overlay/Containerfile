@@ -21,6 +21,7 @@ RUN install -Dm0644 /tmp/aresos-ci/aresos-ci.service /usr/lib/systemd/system/are
     rm -rf /tmp/aresos-ci && \
     mkdir -p /usr/lib/systemd/system/multi-user.target.wants && \
     ln -s ../aresos-ci.service /usr/lib/systemd/system/multi-user.target.wants/aresos-ci.service && \
+    install -m0644 /dev/null /usr/share/aresos/desktop-world-switch && \
     printf 'KEYMAP=us\n' > /etc/vconsole.conf && \
     mkdir -p /etc/NetworkManager/conf.d && \
     printf '[main]\nhostname-mode=none\n' > /etc/NetworkManager/conf.d/90-aresos-ci-hostname.conf && \

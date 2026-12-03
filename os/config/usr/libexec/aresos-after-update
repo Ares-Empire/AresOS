@@ -434,6 +434,8 @@ def judged(reply):
     state = reply.get('state')
     if state in ('IN_WORLD', 'AUTH_REQUIRED'):
         return HEALTHY
+    if state == 'OFF' and reply.get('reason') in ('off', 'quit', 'waits'):
+        return HEALTHY
     if state == 'SETUP':  # his first start: it runs, or he closed Prism or Minecraft before his home was made
         return HEALTHY if reply.get('reason') in ('setup', 'setup_cancelled', 'setup_closed') else 'setup-failed'
     if state == 'RECOVERY':

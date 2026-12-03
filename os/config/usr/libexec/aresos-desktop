@@ -60,8 +60,8 @@ when the supervisor stops. It is best effort: a cover that does not start,
 crashes or is missing changes nothing else.
 
 States (B2): SETUP (first start: Prism's own sign-in, then the hub is created
-with the mod's AresOS button), STARTING, IN_WORLD, AUTH_REQUIRED, RECOVERY and
-STOPPING (package 25: a planned stop runs, below; no message window meanwhile).
+with the mod's AresOS button), STARTING, IN_WORLD, AUTH_REQUIRED, RECOVERY,
+STOPPING (a planned stop or session end) and OFF (Picture with the image switch).
 SETUP, AUTH_REQUIRED and RECOVERY show a foot terminal with what happened and
 what to do. Restart policy: an unexpected game exit is retried after a short
 backoff; three failures within five minutes or three in a row latch RECOVERY.
@@ -198,6 +198,7 @@ import logging.handlers
 import math
 import os
 import re
+import runpy
 import secrets
 import select
 import selectors
@@ -230,6 +231,8 @@ SYSTEMCTL = '/usr/bin/systemctl'
 HELPER = '/usr/libexec/aresos-shell'
 WRAPPER = '/usr/libexec/aresos-desktop-java'
 SELF = '/usr/libexec/aresos-desktop'
+SETTINGS = '/usr/libexec/aresos-settings'
+WORLD_SWITCH = '/usr/share/aresos/desktop-world-switch'
 FOOT = '/usr/bin/foot'
 BASH = '/usr/bin/bash'
 VIEW_RC = '/usr/share/aresos/desktop-view.bashrc'
@@ -430,6 +433,9 @@ RENAME_NOREPLACE = 1  # renameat2(2): EEXIST instead of replacing the target
 
 SETUP, STARTING, IN_WORLD, AUTH_REQUIRED, RECOVERY = 'SETUP', 'STARTING', 'IN_WORLD', 'AUTH_REQUIRED', 'RECOVERY'
 STOPPING = 'STOPPING'  # a stop runs, or the session is ending: no message window, and nothing starts (section 2)
+OFF = 'OFF'
+PICTURE_HOME = 'Picture is your home.'
+PICK_MINECRAFT = PICTURE_HOME + ' Pick the Minecraft world to start it.'
 SIGKILL = 9  # signal.SIGKILL, spelled out so the tests also load this file on Windows
 SIGKILL_STATUSES = (-SIGKILL, 128 + SIGKILL)
 
@@ -1617,6 +1623,8 @@ def found_homes_text(homes):
 
 
 def message(state, reason, detail, lock, persisted, homes=None):
+    if state == OFF:
+        return PICTURE_HOME + '\n'
     world = f'~/.local/share/aresos/worlds/{lock["world"]}' if lock is not None else 'the home folder'
     if state == STOPPING:
         return 'AresOS is stopping Minecraft.\n'  # no window shows it; `status` and `explain` do
@@ -1662,8 +1670,12 @@ def message(state, reason, detail, lock, persisted, homes=None):
 
     texts = {
         'quit': 'Minecraft was closed. Nothing is wrong.\n\n' + RETRY.replace('try again', 'open the hub again'),
-        'slow_start': (f'The hub did not open within {int(START_TIMEOUT)} seconds. Minecraft is still running and\n'
-                       'may still get there; this window closes by itself if it does.\n\nLogs:\n'
+        'slow_start': (f'The hub did not open within {int(START_TIMEOUT)} seconds. Minecraft is still running'
+                       + (' and\nmay still get there; this window closes by itself if it does.'
+                          if lock is not None else
+                          '.\nAresOS could not read the Minecraft pins to confirm the hub.\n'
+                          'Type  retry  and press Enter to close this window.')
+                       + '\n\nLogs:\n'
                        + instance_logs(lock)),
         'prism_failed': f'Prism Launcher could not start the desktop ({detail}).\n\nLogs:\n' + instance_logs(lock)
                         + f'\n\n{RETRY}',
@@ -1737,6 +1749,7 @@ class Supervisor:
         # told. Taken once (watch_session) and compared whole: the runtime folder, and the instance with it, can
         # outlive a login. Every record that belongs to one login names it (GATE-2-OFF 4).
         self.login = None
+        self.home_style = 'minecraft'
         # What the last supervisor left is settled once nothing of its game is there any more (settle_left), and while
         # that goes on nothing is decided (GATE-2-OFF 5).
         self.left_open, self.settling = False, False
@@ -2005,6 +2018,26 @@ class Supervisor:
         """No start comes by itself any more, neither B2's restart nor one that waits for the desktop lock."""
         self.retry_at = self.lock_at = None
 
+    def clear_picture_records(self):
+        """Only this login's window, deadline and choice expire. The latch, stop and late facts are independent."""
+        self.disarm()
+        changed = False
+        for key in ('choice', 'disposition'):
+            record = getattr(self.persisted, key)
+            if isinstance(record, dict) and record.get('login') == self.login:
+                setattr(self.persisted, key, None)
+                changed = True
+        if changed:
+            self.keep(durable=True)
+
+    def forget_prism_launch(self):
+        """Retire an unaccepted launch without closing Prism or disturbing unresolved ends."""
+        self.launch = None
+        try:
+            self.save_runtime()
+        except OSError as error:
+            LOG.error('the unaccepted launch could not be taken out of the runtime file: %s', error)
+
     def accept_start(self):
         """A start he asked for, or a game that came with its wrapper, is accepted: his choice, and the window and the
         deadline the start replaces, end in one write, before anything is launched or answered. From here a
@@ -2059,7 +2092,10 @@ class Supervisor:
         if self.settling or self.stop is not None or self.live():
             return
         self.settle_left()
-        self.disarm()
+        if self.home_style == 'picture':
+            self.clear_picture_records()
+        else:
+            self.disarm()
         kept = self.persisted.disposition
         if not isinstance(kept, dict) or kept.get('login') != self.login:
             kept = {}  # a window or a deadline of another login
@@ -2068,7 +2104,10 @@ class Supervisor:
         if self.ending():
             # A latch, his choice and a deadline stay on the disk; only the latch counts in the next login.
             self.enter(STOPPING, 'session')
-        # Row 2, a normal style, comes here with the home styles.
+        elif self.home_style == 'picture':
+            if self.launch is not None and not self.launch.accepted:
+                self.forget_prism_launch()
+            self.enter(OFF, 'off')
         elif self.persisted.latched:
             if self.pins_error is None or self.persisted.reason != 'inputs':
                 self.load_pins()  # a failed read at a door already supplied the inputs error
@@ -2119,13 +2158,22 @@ class Supervisor:
             # Keep the adoption record intact even if this supervisor dies before it watches the game.
             runtime.update(instance=self.instance, view_token=self.view_token)
             self.write_runtime(runtime)
+        switch = os.path.isfile(WORLD_SWITCH)
+        if switch:
+            self.watch_session()  # identify the login before reading its style
+            settings = runpy.run_path(SETTINGS)
+            self.home_style = settings['load'](settings['path'](self.environ))['home']
         adopted = self.adopt(runtime)
         self.start_helper()
         if adopted:
             self.save_runtime()
-        if self.lock is not None:
+        elif (self.home_style == 'picture' and runtime.get('launch') and runtime.get('accepted') is not True
+              and runtime.get('jvm_pid') is None):
+            self.forget_prism_launch()
+        if self.lock is not None and (adopted or self.home_style != 'picture'):
             self.log_leftovers()
-        self.watch_session()  # from here on the login has its name
+        if not switch:
+            self.watch_session()
         self.home_due = self.clock()
         self.home_attempt()
         if not first:  # the runtime file's first supervisor replaces nobody
@@ -2138,6 +2186,8 @@ class Supervisor:
             else:
                 self.show_start()  # readiness is checked again within START_TIMEOUT: the mod reconnects to the helper
             self.resume_stop()  # a stop the previous supervisor began on this game is called off or goes on (2.8)
+            if self.home_style == 'picture':
+                self.clear_picture_records()
             return
         if runtime.get('accepted') is True:
             self.lock_by = self.clock() + LOST_HANDOFF_WAIT  # its wrapper may still be letting go of the lock
@@ -2254,8 +2304,7 @@ class Supervisor:
             self.pins_error = f'could not read {LOCK_NAME}: {error}'
             LOG.error('cannot read the Minecraft pins: %s', error)
             if for_start:
-                # Older images show the saved detail after a rollback.
-                self.refuse_start('inputs', self.pins_error + '\n\n' + PINS_REPAIR)
+                self.refuse_start('inputs', self.pins_error)
             return self.pins_error
         self.pins_error = None
         self.log_leftovers()
@@ -2299,7 +2348,7 @@ class Supervisor:
             if self.stop is None:
                 self.enter(STOPPING, 'session')
             return
-        if self.persisted.latched or self.block_kind == UNCONFIRMED:
+        if self.home_style == 'picture' or self.persisted.latched or self.block_kind == UNCONFIRMED:
             self.rest()
             return
         lock = self.runner.jvm_lock_state()
@@ -2718,6 +2767,10 @@ class Supervisor:
 
     def on_jvm_start(self, request):
         """The wrapper asks for its launch: (ok, reply fields). Every JVM passes the same gate."""
+        if self.home_style == 'picture' or (self.state == OFF and self.reason == 'off'):
+            return False, {'message': PICK_MINECRAFT}
+        if self.state == OFF:
+            return False, {'message': 'Start the Minecraft world from home.'}
         if self.stop is not None:
             return False, {'message': 'AresOS is stopping, so Minecraft is not started now.'}
         launch = self.launch
@@ -3415,6 +3468,8 @@ class Supervisor:
         launch = self.launch
         running = (launch is not None and launch.jvm_pid is not None
                    and self.runner.alive(launch.jvm_pid, launch.jvm_ticks))
+        if self.home_style == 'picture' and not running:
+            return False, PICK_MINECRAFT
         refusal = self.start_refusal()
         if refusal is not None and not (running and self.block_kind == UNCONFIRMED):  # over a game, only a window goes
             return False, refusal
@@ -3468,6 +3523,8 @@ class Supervisor:
                    'setup' if launch.mode == 'setup' else None)
 
     def forget_hub(self):
+        if self.home_style == 'picture':
+            return False, PICK_MINECRAFT
         error = self.load_pins()
         if error is not None:
             return False, error
@@ -3498,7 +3555,7 @@ class Supervisor:
                     # and why the session is ending under this supervisor (3.2, 3.3).
                     windows=self.app_windows(), labwc=self.labwc_watched, session_over=self.session_over,
                     # New homes that never became the home (4.5): listed, never deleted.
-                    leftovers=self.leftovers()[:MAX_WINDOWS],
+                    leftovers=[] if self.state == OFF else self.leftovers()[:MAX_WINDOWS],
                     message=self.message() if self.state else '')
 
     # -- world folders: package 48's leftovers (package 25, brief section 4)
@@ -3557,6 +3614,9 @@ class Supervisor:
             self.disarm()
             self.enter(SETUP, 'setup_unfinished', detail)
         else:
+            if problem == 'inputs':
+                # Older images show the saved detail after a rollback.
+                detail += '\n\n' + PINS_REPAIR
             self.latch(problem, detail)
 
     # -- the shutdown guard (package 25, brief 3.1)
@@ -3700,9 +3760,13 @@ class Supervisor:
     def use_home(self, name):
         """`aresos-desktop use-home <folder>` (4.2): a dated folder that passes the home checks becomes the home,
         only while no home exists. (ok, message)."""
-        error = self.load_pins()
-        if error is not None:
-            return False, f'Not moved: the home folder could not be checked ({error}).'
+        if self.home_style == 'picture':
+            if self.lock is None:
+                return False, f'Not moved: the home folder could not be checked. {PICTURE_HOME}'
+        else:
+            error = self.load_pins()
+            if error is not None:
+                return False, f'Not moved: the home folder could not be checked ({error}).'
         world = self.lock['world']
         if dated_home(name, world) is None:
             return False, ('Not moved: use-home takes the name of a dated home in ~/.local/share/aresos/worlds: '
@@ -4120,6 +4184,9 @@ class Supervisor:
         no second stop, no second save, the deadline stays, and a `shutdown` makes it one that cannot be called
         off. His choice `closed` goes with the act that closes the world (the table in GATE-2-OFF 5): in the write that
         opens the record, or alone when nothing runs, and before a block is published or anyone is answered."""
+        if kind == 'restart' and self.home_style == 'picture':
+            call_back(done, dict(ok=False, message=PICK_MINECRAFT))
+            return
         now = self.clock()
         # A guard that lost its connection asks afresh, even when the replacement resumed a plain stop.
         if kind == 'shutdown' and self.session_over is None and not self.labwc_gone:
@@ -4485,6 +4552,10 @@ class Supervisor:
         instance stays. Returns `started`, `starting` (a start was already on its way: no second one) or `failed`
         (a window says why) or `refused` (the session may be ending; the reply says why). Only here is the new start
         accepted: until then `closed` stands, and a replacement never revives it."""
+        if self.home_style == 'picture':
+            self.rest()
+            stop.note = PICK_MINECRAFT
+            return 'refused'
         launch = self.launch
         refusal = self.start_refusal()
         if refusal is not None:

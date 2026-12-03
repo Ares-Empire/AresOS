@@ -1,4 +1,4 @@
-"""Package 320: aresos-settings, the owner's three desktop settings (briefs/320-indicator.md, Decisions 2 and 3).
+"""The desktop settings and their writer (packages 320 and 372d).
 
 The program is loaded as a module for most tests, with its path to aresos-level pointed at a recording stand-in. Every
 run of the command that can show the plate (`set`) uses level_sandbox: the program at its image path, a stand-in or
@@ -11,6 +11,7 @@ import io
 import json
 import os
 import pathlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,7 @@ from level_sandbox import Sandbox
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROGRAM = ROOT / 'os/config/usr/libexec/aresos-settings'
-DEFAULTS = {'indicator-place': 'top', 'indicator-size': 'medium', 'look': 'B'}
+DEFAULTS = {'indicator-place': 'top', 'indicator-size': 'medium', 'look': 'B', 'home': 'minecraft'}
 
 
 def load_program():
@@ -75,7 +76,8 @@ class DefaultsTest(SettingsCase):
     def test_the_defaults_and_choices_are_the_briefs(self):
         self.assertEqual(self.program.DEFAULTS, DEFAULTS)
         self.assertEqual(self.program.CHOICES, {'look': ('A', 'B', 'C'), 'indicator-place': ('top', 'bottom'),
-                                                'indicator-size': ('small', 'medium', 'large')})
+                                                'indicator-size': ('small', 'medium', 'large'),
+                                                'home': ('minecraft', 'picture')})
         self.assertEqual(self.program.path(), self.file)
 
     def test_xdg_config_home_is_honoured_and_a_relative_one_ignored(self):
@@ -87,7 +89,7 @@ class DefaultsTest(SettingsCase):
     def test_a_broken_file_means_the_defaults_and_one_journal_line(self):
         self.file.parent.mkdir(parents=True)
         for content in (b'{not json', b'\xff\xfe', b'[]', b'{"look": "A"}', b'{"version": 2, "look": "A"}',
-                        b'{"version": true, "look": "A"}', b' ' * (64 * 1024 + 1)):
+                        b'{"version": true, "look": "A"}', b' ' * (64 * 1024 + 1), b'[' * 5000):
             with self.subTest(content=content[:30]):
                 self.file.write_bytes(content)
                 settings, err = self.get()
@@ -98,11 +100,11 @@ class DefaultsTest(SettingsCase):
     def test_a_bad_value_falls_back_alone_with_one_line_for_all_problems(self):
         self.file.parent.mkdir(parents=True)
         self.file.write_text(json.dumps({'version': 1, 'look': 'A', 'indicator-size': 'huge',
-                                         'indicator-place': 3, 'colour': 'red'}))
+                                         'indicator-place': 3, 'colour': 'red', 'home': 'video'}))
         settings, err = self.get()
         self.assertEqual(settings, dict(DEFAULTS, look='A'))
         self.assertEqual(len(err.splitlines()), 1, err)
-        for word in ('indicator-size', 'huge', 'indicator-place', 'colour'):
+        for word in ('indicator-size', 'huge', 'indicator-place', 'colour', 'home', 'video'):
             self.assertIn(word, err)
 
     def test_an_unreadable_file_means_the_defaults(self):
@@ -130,12 +132,14 @@ class SetTest(SettingsCase):
 
     def test_values_accumulate_and_only_place_and_size_show_the_plate(self):
         self.assertEqual(self.run_main('set', 'look', 'A')[0], 0)
+        self.assertEqual(self.run_main('set', 'home', 'picture')[0], 0)
         self.assertEqual(self.shows(), [])
         self.assertEqual(self.run_main('set', 'indicator-place', 'bottom')[0], 0)
         self.assertEqual(self.run_main('set', 'indicator-size', 'large')[0], 0)
         self.assertEqual(self.shows(), ['show-volume', 'show-volume'])
         self.assertEqual(json.loads(self.file.read_text()),
-                         {'version': 1, 'indicator-place': 'bottom', 'indicator-size': 'large', 'look': 'A'})
+                         {'version': 1, 'indicator-place': 'bottom', 'indicator-size': 'large', 'look': 'A',
+                          'home': 'picture'})
 
     def test_a_bad_name_or_value_is_refused_and_the_file_kept(self):
         self.file.parent.mkdir(parents=True)
@@ -146,6 +150,7 @@ class SetTest(SettingsCase):
                 code, out, err = self.run_main(*argv)
                 self.assertEqual(code, 2)
                 self.assertIn('usage: aresos-settings', err)
+                self.assertIn('home: minecraft | picture (default minecraft)', err)
                 self.assertEqual(self.file.read_text(), '{"version": 1, "look": "C"}\n')
         self.assertEqual(self.shows(), [])
 
@@ -183,20 +188,23 @@ class AtomicWriteTest(SettingsCase):
         self.assertEqual([path.name for path in self.file.parent.iterdir()], ['settings.json'])
 
     def test_the_new_file_is_written_beside_it_flushed_and_renamed_into_place(self):
-        renamed, synced = [], []
+        events = []
         real_replace, real_fsync = os.replace, os.fsync
 
         def replace(source, target):
-            renamed.append((pathlib.Path(source).parent, pathlib.Path(target)))
             self.assertEqual(self.file.read_text(), self.original)
-            self.assertTrue(synced)
+            events.append(('rename', pathlib.Path(source).parent, pathlib.Path(target)))
             return real_replace(source, target)
 
+        def fsync(fd):
+            events.append('folder sync' if stat.S_ISDIR(os.fstat(fd).st_mode) else 'file sync')
+            return real_fsync(fd)
+
         with mock.patch.object(self.program.os, 'replace', replace), \
-                mock.patch.object(self.program.os, 'fsync', lambda fd: synced.append(fd) or real_fsync(fd)):
-            self.assertEqual(self.run_main('set', 'look', 'B')[0], 0)
-        self.assertEqual(renamed, [(self.file.parent, self.file)])
-        self.assertEqual(json.loads(self.file.read_text()), {'version': 1, 'look': 'B'})
+                mock.patch.object(self.program.os, 'fsync', fsync):
+            self.assertEqual(self.run_main('set', 'home', 'picture')[0], 0)
+        self.assertEqual(events, ['file sync', ('rename', self.file.parent, self.file), 'folder sync'])
+        self.assertEqual(json.loads(self.file.read_text()), {'version': 1, 'look': 'A', 'home': 'picture'})
 
     def test_a_failed_rename_keeps_the_old_file_and_leaves_no_temporary(self):
         with mock.patch.object(self.program.os, 'replace', side_effect=OSError(28, 'No space left on device')):
@@ -250,7 +258,8 @@ class CommandInSandboxTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(lines[:4], ['rc=0', 'rc=0', 'rc=0', 'rc=2'])
-        self.assertEqual(json.loads(lines[4]), {'indicator-place': 'bottom', 'indicator-size': 'large', 'look': 'A'})
+        self.assertEqual(json.loads(lines[4]),
+                         dict(DEFAULTS, **{'indicator-place': 'bottom', 'indicator-size': 'large', 'look': 'A'}))
         self.assertEqual((box.state_dir / 'level.log').read_text().splitlines(), ['show-volume', 'show-volume'])
         self.assertEqual(json.loads((box.home / '.config/aresos/settings.json').read_text()),
                          {'version': 1, 'indicator-place': 'bottom', 'indicator-size': 'large', 'look': 'A'})
