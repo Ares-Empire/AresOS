@@ -4211,19 +4211,23 @@ class ImageBuildTest(unittest.TestCase):
         store, = re.findall(r'^FROM (ghcr\.io/ares-empire/aresos@sha256:[0-9a-f]{64}) AS locked-packages$', containerfile, re.M)
         # The workflow checks the first FROM against the pinned base; it stays first.
         self.assertEqual(stages, [['FROM', base, 'AS', 'source'],
-                                  ['FROM', self.BUILDER, 'AS', 'mod'], ['FROM', base, 'AS', 'labwc-inputs'],
+                                  ['FROM', self.BUILDER, 'AS', 'mod-throwaway'],
+                                  ['FROM', 'scratch', 'AS', 'mod-store-input'],
+                                  ['FROM', 'source', 'AS', 'mod-release'],
+                                  ['FROM', 'mod-${ARESOS_BUILD_KIND}', 'AS', 'mod'],
+                                  ['FROM', base, 'AS', 'labwc-inputs'],
                                   ['FROM', labwc_base, 'AS', 'labwc'],
                                   ['FROM', portal_builder, 'AS', 'input-portal'], ['FROM', store, 'AS', 'locked-packages'],
                                   ['FROM', base, 'AS', 'packages'],
                                   ['FROM', 'packages', 'AS', 'aresos']])
         source_stage = containerfile.split(' AS source\n', 1)[1].split('\nFROM ', 1)[0]
-        self.assertIn('RUN bash /tmp/aresos-mod/build.sh source "$ARESOS_SOURCE_REVISION" /source', source_stage)
-        mod_stage = containerfile.split(' AS mod\n', 1)[1].split('\nFROM ', 1)[0]
+        self.assertIn('RUN bash /tmp/aresos-mod/mod-build.sh source "$ARESOS_SOURCE_REVISION" /source', source_stage)
+        mod_stage = containerfile.split(' AS mod-throwaway\n', 1)[1].split('\nFROM ', 1)[0]
         # Only mod/ crosses into the JDK stage, which runs only Gradle.
         self.assertEqual([line for line in mod_stage.splitlines() if line.startswith(('COPY', 'RUN'))],
-                         ['COPY build.sh /tmp/aresos-mod/build.sh',
+                         ['COPY mod-build.sh /tmp/aresos-mod/mod-build.sh',
                           'COPY --from=source /source/mod /tmp/aresos-mod/mod',
-                          'RUN bash /tmp/aresos-mod/build.sh mod /tmp/aresos-mod/mod /out "$ARESOS_SOURCE_REVISION"'])
+                          'RUN bash /tmp/aresos-mod/mod-build.sh mod /tmp/aresos-mod/mod /out "$ARESOS_SOURCE_REVISION" throwaway'])
         portal_stage = containerfile.split(' AS input-portal\n', 1)[1].split('\nFROM ', 1)[0]
         self.assertEqual(portal_stage.splitlines(),
                          ['COPY --from=source /source/os/input-portal/ /src/', 'RUN bash /src/build.sh /src /out'])
@@ -4246,8 +4250,7 @@ class ImageBuildTest(unittest.TestCase):
         self.assertIn('^MOD_SOURCE $revision [0-9a-f]{64}', build)
         self.assertIn('MOD_JAR_BUILT [0-9a-f]{64} from $revision', build)
         renew = (ROOT / 'os/ci/build-mod.sh').read_text()
-        self.assertIn('sudo podman build --no-cache --target mod --format=oci --build-arg '
-                      '"ARESOS_SOURCE_REVISION=$revision"', renew)
+        self.assertIn('sudo podman build --no-cache --target mod --format=oci --build-arg ARESOS_BUILD_KIND=throwaway', renew)
         self.assertIn('--file os/Containerfile os', renew)
         self.assertIn('python3 os/ci/builder-tools.py --check', renew)
         self.assertNotIn('podman run', renew, 'no second way to build the jar')
@@ -4286,7 +4289,7 @@ class ImageBuildTest(unittest.TestCase):
             env = {'PATH': str(tools), 'JAVA_HOME': str(root / 'jdk'), 'HOME': str(root)}
             bash = str(tools / 'bash')
             revision = 'cd' * 20
-            result = subprocess.run([bash, str(ROOT / 'os/build.sh'), 'mod', str(src), str(root / 'out'), revision],
+            result = subprocess.run([bash, str(ROOT / 'os/mod-build.sh'), 'mod', str(src), str(root / 'out'), revision, 'throwaway'],
                                     env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f'MOD_JAR_BUILT {hashlib.sha256(b"jar-bytes").hexdigest()} from {revision}', result.stdout)
@@ -4295,7 +4298,7 @@ class ImageBuildTest(unittest.TestCase):
             self.assertEqual(args[args.index('-jar') + 1], str(src / 'gradle/wrapper/gradle-wrapper.jar'))
             self.assertEqual(args[-3:], ['--no-daemon', '--console=plain', 'jar'])
             # The same sandbox refuses what the image cannot do: fetching (run 42854477440's failure).
-            fetch = subprocess.run([bash, str(ROOT / 'os/build.sh'), 'source', revision, str(root / 'source')],
+            fetch = subprocess.run([bash, str(ROOT / 'os/mod-build.sh'), 'source', revision, str(root / 'source')],
                                    env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(fetch.returncode, 127, fetch.stderr)
             self.assertIn('curl: command not found', fetch.stderr)
@@ -4332,7 +4335,7 @@ class ImageBuildTest(unittest.TestCase):
                                         f'url=$a; done\necho "$@" > {root}/curl-args\ncp {archive} "$out"\n')
             (stubs / 'curl').chmod(0o755)
             env = dict(os.environ, PATH=f'{stubs}:/usr/bin:/bin')
-            result = subprocess.run(['bash', str(ROOT / 'os/build.sh'), 'source', revision, str(root / 'out')],
+            result = subprocess.run(['bash', str(ROOT / 'os/mod-build.sh'), 'source', revision, str(root / 'out')],
                                     env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / 'curl-args').read_text().split(),
@@ -4354,7 +4357,7 @@ class ImageBuildTest(unittest.TestCase):
                 for bad in ('unrecorded', 'main', 'ab' * 19, 'AB' * 20):
                     args = [bad, str(root / 'out2')] if mode == 'source' else [str(root / 'out/mod'), str(root / 'o'),
                                                                                 bad]
-                    refused = subprocess.run(['bash', str(ROOT / 'os/build.sh'), mode, *args], env=env,
+                    refused = subprocess.run(['bash', str(ROOT / 'os/mod-build.sh'), mode, *args], env=env,
                                              capture_output=True, text=True, timeout=60)
                     self.assertNotEqual(refused.returncode, 0, (mode, bad))
                     self.assertIn('exact commit', refused.stderr)
@@ -4529,7 +4532,7 @@ class ModJarPinTest(unittest.TestCase):
         pinned = f'MOD_JAR_PINNED {self.PIN}'
         unpinned = self.UNPINNED.format(pin=self.PIN, built=built, revision=self.REVISION)
 
-        def run(job, line, *, omit=None, count=2, verified_kind=None):
+        def run(job, line, *, omit=None, count=2, verified_kind=None, release_receipt=True, gradle=False):
             work = pathlib.Path(tempfile.mkdtemp(dir=self.root))
             (work / 'os/ci').mkdir(parents=True)
             shutil.copy(ROOT / 'os/ci/check-build.sh', work / 'os/ci/check-build.sh')
@@ -4541,11 +4544,17 @@ class ModJarPinTest(unittest.TestCase):
             (work / 'os/ci/check-image.sh').write_text('echo "$@" > check-image-args\nexit 3\n')
             stubs = work / 'bin'
             stubs.mkdir()
+            receipt = f'MOD_JAR_PREBUILT {self.PIN} tree {"f" * 40} from {"1" * 40} run 42'
+            built_line = f'MOD_JAR_BUILT {built} from {self.REVISION}'
+            mod_lines = [built_line] if job == 'check-build' else ([receipt] if release_receipt else [])
+            if gradle:
+                mod_lines.append(built_line)
             for name, body in (('git', f'echo {self.REVISION}'),
+                               ('python3', f'if [ "$4" = log ]; then echo "{receipt}"; fi'),
                                ('sudo', 'echo "$@" >> sudo-args\nif [ "$2" = build ]; then\n'
                                         f'echo "MOD_SOURCE {self.REVISION} {"c" * 64}"\n'
-                                        f'echo "MOD_JAR_BUILT {built} from {self.REVISION}"\n'
-                                        'printf "%s\\n" "$STUB_LINE" "$STUB_PACKAGES"\nfi\n')):
+                                        + ''.join(f'echo "{marker}"\n' for marker in mod_lines)
+                                        + 'printf "%s\\n" "$STUB_LINE" "$STUB_PACKAGES"\nfi\n')):
                 (stubs / name).write_text('#!/bin/sh\n' + body)
                 (stubs / name).chmod(0o755)
             kind = verified_kind or ('throwaway' if job == 'check-build' else 'release')
@@ -4590,6 +4599,13 @@ class ModJarPinTest(unittest.TestCase):
             self.assertIn('--build-arg ARESOS_BUILD_KIND=release', build)
             self.assertIsNone(images)
             self.assertNotIn('::warning', result.stdout)
+        for options, refusal in (({'release_receipt': False}, 'missing the pinned MOD_JAR_PREBUILT'),
+                                 ({'gradle': True}, 'contains MOD_JAR_BUILT')):
+            with self.subTest(options=options):
+                result, _, images = run('release-30-dry-run', pinned, **options)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(refusal, result.stderr)
+                self.assertIsNone(images)
         for line in (pinned, unpinned):
             result, build, images = run('check-build', line)
             self.assertEqual(result.returncode, 3, result.stderr)
