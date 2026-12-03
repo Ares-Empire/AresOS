@@ -1,4 +1,4 @@
-"""Gate 2, step 1. Replay today's operations against the switchless rules of section 5."""
+"""Gate 2 crash sweep. Replay section 5 with the switch absent and with Picture chosen."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
@@ -448,7 +448,7 @@ class CrashSweepTest(unittest.TestCase):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, old_level)
         results = Results()
-        if results.selected in NAMED_ONLY:
+        if results.selected in NAMED_ONLY or results.selected == 'picture':
             return
         totals = Counter()
         resumed = Counter()
@@ -510,6 +510,53 @@ class CrashSweepTest(unittest.TestCase):
               f'Failures {dict(sorted(counts.items()))}.')
         print(f'First replacements in the four groups {dict(sorted(resumed.items()))}.')
         results.check(self, select=lambda key: key[1] != 'named')
+
+    def test_picture_crash_sweep(self):
+        if os.environ.get('ARESOS_SWEEP_CASE') not in (None, '', 'picture'):
+            return
+        previous = logging.root.manager.disable
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, previous)
+        cases = [sweep.Case(op, start) for start in ('picture', 'picture-adopted')
+                 for op in ('idle', 'stop', 'restart', 'logout', 'shutdown')]
+        cases += [sweep.Case(op, 'picture-adopted', variant='late-report') for op in ('quit', 'crash')]
+        cases.append(sweep.Case('stop', 'picture', variant='late-wrapper'))
+        cases.append(sweep.Case('stop', 'picture-adopted', join='shutdown', when='after-signal'))
+        totals = Counter()
+
+        def check(run, end):
+            self.assertEqual((end.starts, end.admissions, end.unsafe_starts, end.waited_for_restart), (0, 0, 0, False))
+            if not (end.game or end.lock or end.state == 'STOPPING'):
+                self.assertEqual((end.state, end.reason, end.window, end.home, end.search, run.sup.chosen() is not None),
+                                 ('OFF', 'off', False, True, 'view', False))
+
+        for case in cases:
+            with self.subTest(case=case.name):
+                run = self.run_case(case)
+                switch = run.fixture.root / 'world-switch'
+                switch.touch()
+                with mock.patch.multiple(sweep.desktop, WORLD_SWITCH=switch,
+                                         SETTINGS=sweep.base.CONFIG / 'usr/libexec/aresos-settings'):
+                    live = run.trace()
+                    check(run, live)
+                    if case.operation == 'restart':
+                        _, answer = live.answers[0]
+                        self.assertFalse(dict(answer)['ok'])
+                        self.assertIn('Picture', dict(answer)['message'])
+                    if case.operation in ('quit', 'crash'):
+                        self.assertEqual((live.state, live.consecutive), ('OFF', int(case.operation == 'crash')))
+                    for cut, boundary in tuple(run.cuts.items()):
+                        for login in (sweep.SAME, sweep.NEXT, sweep.REBOOT):
+                            with self.subTest(boundary=boundary, login=login.name):
+                                inputs = sweep.Replay(save='saved')
+                                check(run, run.replay(cut, login, durable=login.reboot, observe=True, inputs=inputs))
+                                totals['first'] += 1
+                                for second in tuple(run.cuts):
+                                    check(run, run.replay(second, login, same_context=True, inputs=inputs))
+                                    totals['second'] += 1
+        self.assertGreater(totals['first'], len(cases))
+        self.assertGreater(totals['second'], totals['first'])
+        print(f'Picture sweep {len(cases)} cases, {totals["first"]} first and {totals["second"]} second replays.')
 
     @staticmethod
     def find_cut(run, boundary):

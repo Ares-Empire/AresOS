@@ -22,6 +22,13 @@ JAVA, WRAPPER = 4001, 4000
 HOME = 300
 
 
+def write_picture(paths):
+    settings = Path(paths.home, '.config/aresos/settings.json')
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text('{"version": 1, "home": "picture"}\n')
+    return settings
+
+
 @dataclass(frozen=True)
 class Case:
     operation: str
@@ -375,6 +382,8 @@ class Sweep:
         self.runner.on_logout = self.signal_labwc
         self.sup = base.Base.supervisor(self.fixture, environ={
             'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime, 'LABWC_PID': str(login.labwc)})
+        if self.case.start in ('picture', 'picture-adopted'):
+            self.sup.lock = None
 
     def signal_java(self):
         self.signals += 1
@@ -389,7 +398,7 @@ class Sweep:
     def answer(self, index, reply):
         self.answers.append((index, tuple(sorted((k, v) for k, v in (reply or {}).items() if k != 'seconds'))))
         if index == 0:
-            self.facts = replace(self.facts, accepted=True, overrun=reply['close'] == 'overrun',
+            self.facts = replace(self.facts, accepted=True, overrun=reply.get('close') == 'overrun',
                                  newer_closed=self.case.variant == 'after-stop',
                                  restart_accepted=self.facts.restart_accepted or
                                  (reply.get('restart') in ('started', 'starting') and not self.facts.dropped))
@@ -574,6 +583,12 @@ class Sweep:
 
     def seed(self):
         start = self.case.start
+        picture = start in ('picture', 'picture-adopted')
+        settings = None
+        if start == 'picture':
+            settings = write_picture(self.paths)
+        if start == 'picture-adopted':
+            start = 'world'
         if start == 'setup':
             Path(self.paths.worlds, self.fixture.lock['world']).rename(Path(self.paths.home, 'unused-test-world'))
         self.new_supervisor(STOPPING if 'shutdown' in self.case.callers else SAME)
@@ -610,8 +625,22 @@ class Sweep:
             self.sup.persisted.consecutive = 3
             self.sup.persisted.failures = [self.fixture.wall[0] - i for i in (3, 2, 1)]
             self.sup.save()
+        if self.case.start == 'picture-adopted':
+            settings = write_picture(self.paths)
+            login, processes = self.login, self.runner.processes
+            self.new_supervisor(login)
+            self.runner.processes, self.runner.lock_held = processes, True
+            self.sup.start()
+            assert self.sup.launch is not None and self.sup.launch.jvm_pid == JAVA
+            self.connect()
+            self.keep_ready()
+            self.sup.on_helper_status(dict(event='windows', count=0, names=[]))
+        if picture:
+            assert not self.runner.prisms, 'Picture startup invoked Prism'
         self.files = self.read_files()
         self.durable = {p: data for p, data in self.files.items() if p.is_relative_to(self.roots[0])}
+        if settings is not None:
+            self.durable[settings] = self.files[settings]
         self.admissions.clear()
 
     def trace(self):
