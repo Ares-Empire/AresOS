@@ -508,6 +508,61 @@ class KeeperPickTest(KeeperCase):
         self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
         self.assertFalse(sidecar.exists())
 
+    def test_keeper_write_failure_before_confirmation_only_promises_a_conditional_replay(self):
+        self.switch.touch()
+        state = pathlib.Path(self.paths.state_file)
+        state.parent.mkdir(parents=True)
+        state.write_text('{"schema":1,"stop":{"open":true,"launch":"old-game","style":"picture","save":null}}')
+        with mock.patch.object(self.program, 'write', side_effect=OSError('settings rename failed')):
+            code, out, err = self.run_main('set', 'home', 'picture')
+        self.assertEqual((code, out), (1, ''))
+        self.assertTrue(err.startswith('unchanged:'), err)
+        self.assertIn('if replay confirms the save', err)
+        self.assertFalse(self.file.exists())
+        self.assertEqual(json.loads(pathlib.Path(self.paths.keeper_pick).read_bytes()),
+                         dict(launch='old-game', home='picture'))
+
+    def test_direct_supervisor_start_waits_for_the_way_out_before_loading_state(self):
+        self.switch.touch()
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text('{"version":1,"home":"minecraft"}')
+        g = self.desktop['supervise'].__globals__
+        startup = threading.Event()
+        loaded = threading.Event()
+        observed = []
+        real_flock = fcntl.flock
+
+        def lock(fd, flags):
+            if flags == fcntl.LOCK_EX and os.readlink(f'/proc/self/fd/{fd}') == self.paths.run_dir:
+                startup.set()
+            return real_flock(fd, flags)
+
+        def loop(paths):
+            observed.append((self.note.exists(), json.loads(self.file.read_bytes())['home']))
+            loaded.set()
+            return mock.Mock()
+
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            def probe(_):
+                # The next supervisor appears just as recovery sees that nothing is listening.
+                started = pool.submit(self.desktop['main'], ['supervise'])
+                futures.append(started)
+                self.assertTrue(startup.wait(2) or loaded.is_set())
+                seen_before_recovery_write.append(loaded.is_set())
+                raise ConnectionRefusedError()
+
+            futures, seen_before_recovery_write = [], []
+            sock = mock.MagicMock()
+            sock.__enter__.return_value.connect.side_effect = probe
+            with mock.patch.dict(self.desktop, request=mock.Mock(side_effect=self.desktop['NoSupervisor']())), \
+                    mock.patch.dict(g, WORLD_SWITCH=self.switch, Loop=loop, setup_logging=mock.Mock()), \
+                    mock.patch.object(fcntl, 'flock', lock), mock.patch.object(socket, 'socket', return_value=sock):
+                code, out, err = self.run_main('set', 'home', 'picture')
+                self.assertEqual(futures[0].result(timeout=3), 0)
+        self.assertEqual((code, err), (0, ''))
+        self.assertTrue(out.startswith('saved:'), out)
+        self.assertEqual((seen_before_recovery_write, observed), ([False], [(False, 'picture')]))
+
     def test_command_sends_one_world_request_over_the_socket(self):
         with socket.socket(socket.AF_UNIX) as server, concurrent.futures.ThreadPoolExecutor(1) as pool:
             server.bind(self.paths.socket)

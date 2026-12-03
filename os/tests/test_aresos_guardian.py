@@ -2116,6 +2116,7 @@ class WorldOffTest(StopBase):
         visible = 'minecraft' if fault == 'rename' else 'picture'
         self.assertEqual(json.loads(self.file.read_bytes())['home'], visible)
         self.assertFalse(reply['ok'])
+        self.assertEqual(reply['pick'], 'saved' if fault == 'close' else 'pending')
         self.assertIn('the home was saved first; Minecraft closed', reply['message'])
         self.assertIn('close could not be recorded' if fault == 'close' else f'reads {visible}', reply['message'])
         if fault == 'close':
@@ -2146,6 +2147,115 @@ class WorldOffTest(StopBase):
     def saved_record(self, **fields):
         return dict(dict(open=True, launch='old-game', login=None, kind='stop', style='picture', save='saved',
                          sigterm=True), **fields)
+
+    def pick_in_recovery(self, style):
+        main = runpy.run_path(self.settings_program)['main']
+        note = pathlib.Path(self.paths.keeper_note)
+        note.write_text('{"pid":77,"ticks":123}')
+        with mock.patch.dict(os.environ, HOME=self.paths.home, XDG_CONFIG_HOME=str(self.file.parent.parent),
+                             XDG_RUNTIME_DIR=self.paths.runtime, LABWC_PID='77'), \
+                mock.patch.object(runpy, 'run_path', return_value=vars(desktop)), \
+                mock.patch.object(desktop, 'labwc_problem', return_value=None), \
+                mock.patch.object(desktop, 'process_ticks', return_value=123), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(['set', 'home', style]), 0)
+        self.assertTrue(out.getvalue().startswith('saved:'), out.getvalue())
+
+    def test_keeper_pick_wins_when_replacement_confirms_a_failed_handoff(self):
+        sup = self.supervisor()
+        sup.start()
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        launch = sup.launch.id
+        self.off(sup)
+        self.assertIsNone(self.record()['save'])
+        facts, _ = wrapper.end_report(launch, sup.login, 'Java never ran', None, None, None, [])
+        wrapper.write_exit(self.paths.exit_file, facts)
+        self.runner = StopRunner()
+        self.pick_in_recovery('minecraft')
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((self.record()['open'], self.record()['save'], self.stored()['accounted']),
+                         (False, 'nothing', launch))
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+        self.assertFalse(pathlib.Path(self.paths.keeper_pick).exists())
+
+    def test_confirmed_stop_without_launch_cannot_reverse_keeper_pick(self):
+        pathlib.Path(self.paths.keeper_note).parent.mkdir(parents=True, exist_ok=True)
+        record = self.saved_record()
+        del record['launch']
+        desktop.Persisted(stop=record, hub_seen=True).save(self.paths.state_file)
+        self.pick_in_recovery('minecraft')
+        self.assertFalse(pathlib.Path(self.paths.keeper_pick).exists())
+        self.next_session()
+        self.assertFalse(self.record()['open'])
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+
+    def test_keeper_pick_for_unconfirmed_stop_retires_after_unsaved_accounting(self):
+        pathlib.Path(self.paths.keeper_note).parent.mkdir(parents=True, exist_ok=True)
+        desktop.Persisted(stop=self.saved_record(save=None, sigterm=False), hub_seen=True).save(self.paths.state_file)
+        self.pick_in_recovery('minecraft')
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        self.assertTrue(sidecar.exists())
+        self.assertEqual(json.loads(sidecar.read_bytes()), dict(launch='old-game', home='minecraft'))
+        self.next_session()
+        self.assertEqual((self.record()['open'], self.stored()['reason'], self.stored()['accounted']),
+                         (False, 'unsaved', 'old-game'))
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+        self.assertFalse(sidecar.exists())
+
+    def test_unrecorded_handoff_confirmation_is_retried_without_promising_the_pick(self):
+        sup = self.supervisor()
+        sup.start()
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        launch = sup.launch.id
+        answers = self.off(sup)
+        self.assertIsNone(self.record()['save'])
+        sup.on_jvm_failed(launch, desktop.End(None, 'Java never ran'))
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('confirmation write failed')):
+            self.unlock(sup)
+        reply, = answers
+        self.assertIsNone(self.record()['save'])
+        self.assertEqual(self.file.read_bytes(), self.original)
+        self.assertEqual(reply['pick'], 'unchanged')
+        self.assertIn('confirmation could not be recorded', reply['message'])
+        self.assertIn('tries again every minute', reply['message'])
+        state = pathlib.Path(self.paths.state_file)
+        at_cut = state.read_bytes()
+        self.advance(60)
+        sup.tick()
+        self.assert_picture(sup)
+        # Replay the cut from the bytes that had reached disk when the caller got its answer.
+        state.write_bytes(at_cut)
+        self.file.write_bytes(self.original)
+        self.next_session()
+        self.assertEqual((self.record()['open'], self.stored()['reason']), (False, 'unsaved'))
+        self.assertEqual(self.file.read_bytes(), self.original)
+
+    def test_picture_repeat_uses_one_keeper_read_for_the_write_and_reply(self):
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        sidecar.write_text('{"launch":"old-game","home":"minecraft"}')
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('confirmation write failed')):
+            sup = self.supervisor()
+            sup.start()
+        self.assertTrue(self.record()['open'])
+        read = desktop.read_object
+        reads = []
+
+        def fail_first(path, **kwargs):
+            if path == self.paths.keeper_pick:
+                reads.append(path)
+                if len(reads) == 1:
+                    raise OSError('one failed keeper read')
+            return read(path, **kwargs)
+
+        with mock.patch.object(desktop, 'read_object', fail_first):
+            reply, = self.off(sup)
+        self.assertEqual((reply['pick'], json.loads(self.file.read_bytes())['home']), ('saved', 'picture'))
+        self.assertEqual(len(reads), 1)
 
     def test_keeper_pick_survives_either_cut_and_closes_only_its_launch(self):
         main = runpy.run_path(self.settings_program)['main']
@@ -2184,9 +2294,15 @@ class WorldOffTest(StopBase):
                             mock.patch.object(desktop, 'labwc_problem', return_value=None), \
                             mock.patch.object(desktop, 'process_ticks', return_value=123), \
                             mock.patch.object(os, 'fsync', at_sync), mock.patch.object(os, 'replace', at_rename), \
-                            contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                            contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as out:
                         rc = main(['set', 'home', style])
-                    self.assertEqual(rc, 1 if cut == 'before settings rename' else 0)
+                    self.assertEqual(rc, 0, err.getvalue())
+                    self.assertEqual(err.getvalue(), '')
+                    if cut == 'before settings rename':
+                        self.assertTrue(out.getvalue().startswith('pending:'), out.getvalue())
+                        self.assertIn('replay', out.getvalue())
+                    else:
+                        self.assertTrue(out.getvalue().startswith('saved:'), out.getvalue())
                     self.assertEqual(json.loads(self.file.read_bytes())['home'],
                                      previous if cut == 'before settings rename' else style)
                     self.assertEqual(pathlib.Path(self.paths.state_file).read_bytes(), before)
@@ -3025,6 +3141,51 @@ class WorldOnTest(SessionBase):
         self.assertEqual(self.world(), dict(ok=True, pick='saved', message=desktop.MEMORY_WAIT))
         self.assertEqual(self.stored()['choice'], dict(what='waits', login=self.sup.login))
         self.assertEqual((self.sup.state, self.sup.reason), ('OFF', 'waits'))
+
+    def assert_busy_preserves_world_choice(self, action):
+        state = pathlib.Path(self.paths.state_file)
+        original = (state.read_bytes(), self.file.read_bytes())
+        def timers():
+            return (self.sup.wait_at, self.sup.wait_repick, self.sup.wait_style_synced, self.sup.wait_error,
+                    self.sup.world_retry_at, self.sup.retry_at, self.sup.lock_at)
+        before = (self.sup.chosen(), self.sup.state, self.sup.reason, timers())
+        fd = os.open(self.file.parent, os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            reply = self.world(action)
+        finally:
+            os.close(fd)
+        self.assertEqual(reply['pick'], 'unchanged')
+        self.assertEqual((state.read_bytes(), self.file.read_bytes()), original)
+        self.assertEqual((self.sup.chosen(), self.sup.state, self.sup.reason, timers()), before)
+        self.assertIn('Nothing changed', reply['message'])
+
+    def test_busy_world_on_from_closed_does_not_start_on_replacement(self):
+        self.world(anyway=True)
+        self.assertTrue(self.stop(self.sup)[0]['ok'])
+        self.assertEqual((self.sup.home_style, self.sup.chosen()), ('minecraft', 'closed'))
+        self.assert_busy_preserves_world_choice('on')
+        starts = len(self.runner.prisms)
+        again = self.supervisor()
+        again.start()
+        again.tick()
+        self.assertEqual((again.chosen(), len(self.runner.prisms)), ('closed', starts))
+
+    def test_busy_repeat_world_on_preserves_the_memory_sampler(self):
+        self.wait()
+        self.assert_busy_preserves_world_choice('on')
+        self.runner.pressure = 0
+        self.advance(desktop.PRESSURE_SAMPLE)
+        self.sup.tick()
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_busy_picture_does_not_cancel_the_memory_wait(self):
+        self.wait()
+        self.assert_busy_preserves_world_choice('off')
+        self.runner.pressure = 0
+        self.advance(desktop.PRESSURE_SAMPLE)
+        self.sup.tick()
+        self.assertEqual(len(self.runner.prisms), 1)
 
     def test_state_reports_the_style_and_wait_on_first_send_and_at_changes(self):
         def packet():
