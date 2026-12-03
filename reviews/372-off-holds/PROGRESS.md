@@ -71,6 +71,9 @@ Checked after the change: the supervisor from before 372b fails the sweep in 844
 the open stop writes no `closed` (128 rows), a restart starts without consuming his choice (8 rows), and the closing write of a
 restart drops the choice too early (34 rows).
 
+After review 1c the lead made the restart's point stricter: a choice that goes while the old wrapper still holds the lock is lost, not
+consumed. The sweep stays green.
+
 ## Tests that changed, with the note's sentence
 
 | Test | What it pinned | The note |

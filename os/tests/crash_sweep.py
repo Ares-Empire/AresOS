@@ -285,14 +285,15 @@ class Sweep:
     def record_restart(self, previous, current):
         """A restart's new start is accepted, and owed from then on, by the write that consumes his choice or the window
         that waited for him: before anything is launched, and after the old game's end is closed (section 5, the event
-        table and row 8). A choice that is missing already when the stop closes was lost, not consumed."""
+        table and row 8). A choice that is missing already when the stop closes was lost, not consumed, and so is one that
+        goes while the old wrapper still holds the lock: that stop can still overrun and drop the restart."""
         def waits_for_him(data):
             record = json.loads(data) if data else {}
             window = record.get('disposition') or {}
             closed = not (record.get('stop') or {}).get('open')
             return closed, bool(record.get('choice') or (window and window.get('retry_after') is None))
 
-        if (self.live and self.case.operation == 'restart' and not self.facts.dropped
+        if (self.live and self.case.operation == 'restart' and not self.facts.dropped and not self.runner.lock_held
                 and waits_for_him(previous) == (True, True) and waits_for_him(current) == (True, False)):
             self.facts = replace(self.facts, restart_accepted=True)
 

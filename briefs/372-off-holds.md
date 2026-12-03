@@ -174,3 +174,74 @@ two VM proofs (save, timeout) on the final head. It rides R30 only if it is SAFE
 
 **Model:** Claude Opus, fresh, `--effort` as the session's. Not Fable: the rule is settled and the sweep shows a wrong build at
 once. If two fix rounds each find the next case one level deeper, the lead stops and looks at the design again.
+
+### 372b, first fix round
+
+Three fresh reviewers read `c8accaee`: `reviews/372-off-holds/REVIEW-1a.md` (A), `REVIEW-1b.md` (B), `REVIEW-1c.md` (C). All say NOT SAFE. The lead sorted their
+findings by what the owner would lose. Their probes are in `.work/372/probes/` (git-ignored; copy a module into `os/tests` to run it,
+and take it out again).
+
+**Reproduce each finding before you fix it.** If you can't, change nothing for it and say so with what you ran. Fix by the rule, not by the
+reviewer's one sequence: for each rule below, look for the other paths that break it.
+
+**Rule 1: an end that is known is settled before a request acts on the game** (A5, A6, A9, B5, C-F2, C-F5). Between Java's end and its accounting
+(`jvm_ended`, or a replacement that waits for the wrapper's word) no request opens a new record and nothing replaces `self.launch`.
+- Door 2: the new wrapper holds the lock, so nothing more comes from the old one. Settle that end now from the report or the exit
+  record, then go on with the door's checks (a latch can refuse).
+- `stop`, `restart`, `logout` or a shutdown, with an open record that names this launch: the request joins that close. Its save, `why` and SIGTERM mark
+  stay, and it gets the answer of that close.
+- The same without such a record: the request waits for the end and then runs as one with nothing running. What he asked for stands
+  over what the end decided (a deadline, a window's timer).
+- The lock held by the wrapper of the launch that just ended is not "a Minecraft that AresOS cannot see". The request waits for it as an
+  owed start does (`lock_by`). Only after that is it unseen.
+- The wait is part of the request's 60 s. `retry` stays as it is ("in a moment").
+
+**Rule 2: a timer that is due does its work or is not due** (C-F1, a regression). `prism_gave_up` stays due while a stop runs, because `rest()` does
+nothing then, and `tick()` takes the earliest: every later timer starves, also the stop's own. Go through **every** item of the timer list
+and every callback that ends in `rest()`, `settle()` or `latch()`, and make sure that none stays due after its callback. One test drives each of them
+through a logout that waits for the helper and for labwc, with neither answering, and sees the logout answered in its time.
+
+**Rule 3: what the session's end allows is asked anew at every start he asks for, and the state follows the answer** (A4, B4, A7, B2, B6).
+- Door 2 passes an existing block through `start_refusal()`. Only a running stop refuses before it.
+- When a block goes on systemd's clear no and STOPPING shows, what he sees is decided at that moment, before a later check of `retry`
+  can refuse. `retry` still leads to one start, never two.
+- A replacement judges the open record and the block together: a shutdown in either counts, also beside a logout's block. The
+  reminder survives the next replacement, and a logout that fails leaves it as it was.
+- The guard waits 62 s. The answer to a shutdown leaves within the 60 s of the request's arrival, also when systemd never answers: the
+  question at the entry is inside the budget, and nothing is asked between the deadline and the answer.
+- Not a finding: the guard that asks a replacement again (A1). Its request is a new one, judged as the first was: closing is right unless
+  systemd clearly says no. Say so in a comment.
+
+**Rule 4: each caller hears what became of his own request** (A11, A14, A15, B7, B8, B9, C-F3).
+- `ok` follows from the common save and close, plus the restart only for who asked for a restart, plus the logout only for who asked for a logout.
+- `restart` says `starting` only while something is on its way: a Prism that still runs, or a start that waits for the lock. After a setup that was
+  cancelled it starts one.
+- If the write that closes, overruns or withdraws the record fails, `recorded` is false, and the next supervisor can still finish that record.
+
+**Rule 5: no claim without evidence** (A2, A3, A12, C-F4).
+- "Nothing to save" needs Java that never ran, a worlds folder with nothing in it, or a launch of which this supervisor knows that no world was open
+  and that never refused or owed a save answer. Otherwise the save is not confirmed.
+- A pidfd that can be signalled belongs to the PID with the recorded start ticks, read after it was opened. An error while reading is "not known
+  yet": it is tried again, the launch stays, and nothing is signalled.
+- `retry` over a Java that had its SIGTERM clears the window and nothing else, also not a latch that stood before.
+- `latch()` survives a full disk as the other writes do.
+
+**Known limits, decided by the lead. Don't build them:** a shutdown taken back by systemd in the seconds between the request and the save's refusal
+(B1); `/proc` of a live, watched labwc that can't be read (B3); a restart whose Java was saved and then ended with another status than 143
+starts again (A8); a power-off in the first second of a login, before the runtime file's first supervisor wrote it (A10); a crash count that a late
+report doesn't correct once another latch or his `retry` came first (A13); a wrapper that holds the lock for a minute after Java's end, or a lock
+that can't be read: the window is wrong until the next `stop` (A16, A17); a click in Prism whose consumed choice couldn't be written (half of B8).
+
+**Tests.** Each fixed finding gets a test that fails on `c8accaee`, in `test_aresos_guardian` or beside its nearest relatives. Also the five missing checks from C's
+table that concern the supervisor alone: the old window after `accept_start()`, a called-off stop after *quit* with a replacement, an open shutdown record
+without its block at `retry`, the third failed start during a stop, the clock moved back. Don't change `crash_sweep.py` or
+`test_aresos_crash_sweep.py`: the sweep must stay green as it is. If it doesn't, the fix is wrong, or you say why the sweep is.
+At least twelve mutations of the new lines, each with the test that catches it.
+
+**Keep it small.** The supervisor grew by 230 lines in 372b. A rule that lives in one place beats five conditions. If a fix needs a new field, say in
+the report which old one it makes unnecessary, or why none.
+
+**End:** the five modules green (sweep, guardian, guardian_loop, prism_start, desktop), `rebind.py pending`, `PROGRESS.md` with a section "372b, first fix round" (per
+finding: fixed, not reproduced, or limit; the numbers; what you are least sure about). Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-astra`, `high`: the supervisor's order of events is the hard part, and the first version came from the other family.
