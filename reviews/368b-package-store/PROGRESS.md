@@ -1,9 +1,11 @@
 # 368b progress
 
-## Done: step 1 and its first fix round
+## Done
 
-The store job has never been dispatched. It adds a `lock-…` tag to the existing private release package
-`ghcr.io/ares-empire/aresos`. The fix round needs review before the first run.
+### Step 1 and the first fill
+
+The reviewed store job filled the existing private release package `ghcr.io/ares-empire/aresos` in run
+`46995015365`. The lead checked its visibility, anonymous refusal and digest. The fill details are below.
 
 - `os/locked_rpms.py`: the check of the locked files. It stands alone, so the image build can call it:
   `python3 -I locked_rpms.py packages.lock.json <folder>`. Fedora 44's key file lies next to it in `os/keys/`.
@@ -13,20 +15,32 @@ The store job has never been dispatched. It adds a `lock-…` tag to the existin
 - `.github/workflows/os-image.yml`: the choice `check_build=package-store` and its job.
 - `os/tests/test_package_store.py`, and the tests that list the workflow's writers, API calls and inputs.
 
+### Step 2 and local verification
+
+- The full check build pulls the pinned digest into rootful Podman in its own workflow step. The sign-in is
+  removed before the build. The packages stage verifies the mounted RPMs, installs them with Chrome and
+  checks the transaction before the labwc swap. The layer scan checks for store RPMs, including in intermediate
+  layers. A release also needs the Deskflow stable receipt from run `46495770925`.
+- Both resolve modes still use live Fedora data. The lock probe refuses a repository failure. `os/ci/renew.txt`
+  can name pins that are still available and should be renewed.
+- The saved 32 RPMs passed the shared checker in release mode. Commands, deliberate breakages and historical
+  release behavior are in [REPORT.md](REPORT.md).
+
 ## Left, in order
 
-1. Review the fixes from the two step 1 reviews.
-2. The lead dispatches `check_build=package-store` on this branch and checks that the package is still private, an anonymous
-   pull is refused, and the digest matches. No exact copy is kept outside GitHub.
-3. Step 2, by a fresh builder.
+1. Review step 2 and have the OS lead read the image and workflow changes.
+2. The lead dispatches `gh workflow run os-image.yml --ref pkg/368b-package-store -f check_build=build`
+   on the final head. Record the run ID and inspect the pull, RPM, transaction, layer and VM lines in the report.
+   Compare the exported `image/manifest/packages.txt` with that from the exact signed R29 image.
+3. Then dispatch `checks_only=true` on the same head, record its ID and check the result. Dispatch one at a time.
+4. Release 30 wires its dry-run and release jobs to the same pull script and passes the hosted dry run before publication.
 
 ## What only the hosted run can show
 
-- The job token can read the existing release package's private visibility and add a tag to it.
-- The hosted skopeo gets the definitive "manifest unknown" response from GHCR when it probes a free tag.
-- GHCR gives the same digest back, and the release package stays private and refuses an anonymous pull.
-- The runner has room for the 13 GB base after the four removals.
-- The runner's rootful podman 4.9.3 and skopeo 1.13.3 do what podman 5.8.7 did rootless on the laptop.
+- The read-only job can pull this private digest, and the build can use it in the same rootful storage after sign-out.
+- The hosted runner's Podman 4.9.3 mounts the store read-only and completes the full install, labwc swap, layer scan and VM.
+- The installed package comparison with signed R29 has only the reviewed differences.
+- Release 30's dry run exercises the receipt gate inside the full release build.
 
 ## What the code doesn't show
 
@@ -37,11 +51,11 @@ The store job has never been dispatched. It adds a `lock-…` tag to the existin
   `os/locked_rpms.py` writes it out; step 2 can use it for the Deskflow receipt.
 - In the store image the files are under `/rpms`.
 - `package-store.sh pull` checks the release package even when the Containerfile names no store. Once that check passes,
-  a fill with no pin gets its files from Fedora. The image build's own pull in step 2 must stop at a missing pin.
+  a fill with no pin gets its files from Fedora. The image build's own pull stops at a missing pin.
 - **Two RPM versions read the signature.** In the image build and the store job it is rpm 6 in the base, which prints the
   whole fingerprint. The hosted tests run with Ubuntu's rpm 4.18, which prints only its last 8 digits. What decides is the
   keyring with only Fedora 44's key and the exit code of rpmkeys. The printed line is a second look.
-- **Three pins have no second source until the first fill:** the 32-bit `libblkid`, `libmount` and `libuuid`. Fedora's
+- **Three pins had no second source before the first fill:** the 32-bit `libblkid`, `libmount` and `libuuid`. Fedora's
   updates archive has no 32-bit packages (asked on 2026-12-02: 404 for all three, 200 for the 64-bit `libblkid`), so it
   isn't asked for them. If Fedora replaces one before a store holds it, the job stops and names it.
 - A file in the old store that has a locked file's name but other bytes stops the job at the check. It isn't fetched again
@@ -124,4 +138,4 @@ Run `46995015365` on the reviewed commit `3291567b`: success in about four minut
   `UNAUTHORIZED`.
 - 108 GB were free after "Make room".
 
-**Step 2 pins this digest in `os/Containerfile`.**
+Step 2 pins this digest in `os/Containerfile`.
