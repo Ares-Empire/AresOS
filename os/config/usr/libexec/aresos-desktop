@@ -1555,6 +1555,7 @@ class HomeQuestion:
     ping: int
     deadline: float
     done: object
+    target: tuple | None
 
 
 @dataclasses.dataclass
@@ -1872,6 +1873,7 @@ class Supervisor:
         self.home_pidfd = self.home_kill_at = None
         self.home_rotating = False
         self.home_kill_reason = None
+        self.home_ping_target = None
         self.view = None
         # The startup cover (package 23b): whether one is up, and when stopped covers get SIGKILL.
         self.cover = False
@@ -2690,6 +2692,7 @@ class Supervisor:
         except HOME_ERRORS as error:
             LOG.warning('the native search went silent; SIGKILL to the home failed (%s)', type(error).__name__)
             return
+        self.set_home_ping_target(None)
         LOG.warning('the native search went silent; %s', done)
         self.runner.send_helper(json.dumps(dict(op='notice', text=HOME_SILENT_NOTICE)).encode('utf-8'))
 
@@ -3259,6 +3262,22 @@ class Supervisor:
         env.pop('LD_PRELOAD', None)
         return env
 
+    def set_home_ping_target(self, target):
+        # A fresh tuple for each watch also distinguishes adoptions that reuse a pidfd number.
+        self.home_ping_target = target
+        self.finish_home_question()
+
+    def home_can_answer(self, target):
+        if target is None or target is not self.home_ping_target:
+            return False
+        child, fd = target
+        try:
+            if child is not None:
+                return child is self.home_child and child.poll() is None
+            return fd == self.home_pidfd and self.runner.home_pidfd_alive(fd)
+        except HOME_ERRORS:
+            return False
+
     def start_home_step(self, step, command, env, timeout):
         child = self.runner.start_home_step(step, command, env)
         self.home_step, self.home_child = step, child
@@ -3318,6 +3337,7 @@ class Supervisor:
             self.home_ended(f'could not start ({type(error).__name__})')
             return
         self.home_started = self.clock()
+        self.set_home_ping_target((self.home_child, None))
         LOG.info('started the native home scope')
 
     def clear_home_step(self):
@@ -3337,6 +3357,7 @@ class Supervisor:
         else:
             # pending() holds the retry until the gate opens again (review 1, NIT 1).
             LOG.info('the native home %s; no retry while the session stops or ends', reason)
+        self.set_home_ping_target(None)
 
     def on_home_child(self, child, code):
         if child is not self.home_child:
@@ -3388,6 +3409,7 @@ class Supervisor:
             error_at_bound = type(error).__name__
         if error_at_bound is not None:
             reason += f' ({error_at_bound})'
+        self.set_home_ping_target(None)
         self.home_ended(self.kill_home_step(child, reason))
 
     def kill_home_step(self, child, reason):
@@ -3448,6 +3470,7 @@ class Supervisor:
             self.home_adopted_pid = pid
             self.home_started = self.clock() - HOME_HEALTHY
             if token is not None and hmac.compare_digest(token, self.view_token.encode('ascii')):
+                self.set_home_ping_target((None, self.home_pidfd))
                 LOG.info('adopted the native home scope')
             else:
                 self.rotate_home(token_error)
@@ -3463,6 +3486,7 @@ class Supervisor:
                     LOG.warning('could not close the native home pidfd (%s)', type(error).__name__)
 
     def rotate_home(self, token_error):
+        self.set_home_ping_target(None)
         try:
             self.runner.signal_home(self.home_pidfd, signal.SIGTERM)
         except ProcessLookupError:
@@ -4417,9 +4441,10 @@ class Supervisor:
 
     def ask_home(self, done):
         self.home_ping_number += 1
-        self.home_question = HomeQuestion(self.home_ping_number, self.clock() + HOME_PING_WAIT, done)
+        self.home_question = HomeQuestion(self.home_ping_number, self.clock() + HOME_PING_WAIT, done,
+                                          self.home_ping_target)
         packet = json.dumps(dict(op='view_ping', ping=self.home_ping_number)).encode()
-        if not self.runner.send_helper(packet):
+        if self.home_ping_target is None or not self.runner.send_helper(packet):
             self.finish_home_question()
 
     def finish_home_question(self, alive=False):
@@ -4427,7 +4452,8 @@ class Supervisor:
         if question is None:
             return
         if (alive and self.clock() < question.deadline and self.runner.helper_running()
-                and not self.ending() and self.stop is None and self.open_stop() is None):
+                and not self.ending() and self.stop is None and self.open_stop() is None
+                and self.home_can_answer(question.target)):
             if self.live():
                 self.style_explicit = True
                 self.request_stop('stop', question.done, style='picture')
@@ -4624,7 +4650,6 @@ class Supervisor:
         no second stop, no second save, the deadline stays, and a `shutdown` makes it one that cannot be called
         off. His choice `closed` goes with the act that closes the world (the table in GATE-2-OFF 5): in the write that
         opens the record, or alone when nothing runs, and before a block is published or anyone is answered."""
-        self.finish_home_question()  # a newer stop takes precedence, even if it finishes before the reply
         if kind == 'restart' and self.home_style == 'picture' and not self.styled_stop():
             refusal = self.wait_error if self.chosen() == WAITS and self.wait_repick else PICK_MINECRAFT
             call_back(done, dict(ok=False, message=refusal))
@@ -4647,6 +4672,7 @@ class Supervisor:
             self.resume_stop(ended=True)
             self.stop.deadline = min(self.stop.deadline, now + STOP_BUDGET)
         if self.stop is not None:
+            self.finish_home_question()
             self.join_stop(kind, done)
             return
         if self.style_end is not None:
@@ -4654,10 +4680,12 @@ class Supervisor:
             result = Stop(kind, now, now, now, save=end.save, why=end.why, close='overrun', ended=True, style='picture',
                           recorded=self.stop_record_durable)
             if kind == 'shutdown':
+                self.finish_home_question()
                 self.note_request(result, kind='shutdown')
                 self.block_admission('shutdown')
                 self.enter(STOPPING, 'session')
             elif kind == 'stop' and self.chosen() != CLOSED:
+                self.finish_home_question()
                 self.note_request(result)
             if self.style_error or kind == 'logout':
                 result.style_message = self.pending_style_message()
@@ -4667,6 +4695,7 @@ class Supervisor:
                                  recorded=result.recorded, message=stop_text(result, True, kind)))
             return
         if self.overran():
+            self.finish_home_question()
             self.repeat_stop(kind, done)
             return
         asked = 'world' if style else kind
@@ -4682,6 +4711,7 @@ class Supervisor:
                 LOG.info('logout refused, nothing is stopped: %s', refusal['message'])
                 call_back(done, refusal)
                 return
+        self.finish_home_question()  # a stop that proceeds takes precedence over the pending pick
         stop = self.stop = Stop(kind, now, now + STOP_BUDGET, now + STOP_SAVE_WAIT, callers=[(asked, done)], style=style)
         if asked == 'logout' and kind == 'stop':
             stop.note = 'Not logged out: Minecraft had to close first. Log out again.'

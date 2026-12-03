@@ -19,6 +19,7 @@ import pathlib
 import re
 import runpy
 import shutil
+import signal
 import time
 import unittest
 from unittest import mock
@@ -1519,10 +1520,111 @@ class WorldOffTest(StopBase):
         self.original = b'{"version":1,"look":"C","home":"minecraft"}'
         self.file.write_bytes(self.original)
 
+    def connected(self, *, adopted=True):
+        sup, pid, peer = super().connected()
+        if adopted:
+            self.adopt_running_home(sup)
+        else:
+            sup.on_home_child(sup.home_child, 0)  # inactive scope, so a new child is launched
+        return sup, pid, peer
+
+    def start_with_home(self, sup):
+        sup.start()
+        self.adopt_running_home(sup)
+
     def off(self, sup, action='off', style='picture'):
         replies = []
         sup.request_world(action, style, replies.append)
         return replies
+
+    def assert_pick_left_world_alone(self, replies, peer):
+        self.assertEqual(([reply['pick'] for reply in replies], peer.sent, self.record(), self.file.read_bytes()),
+                         (['unchanged'], [], None, self.original))
+
+    def test_home_exit_cancels_the_pick_before_a_queued_echo(self):
+        for adopted in (False, True):
+            with self.subTest(adopted=adopted):
+                sup, _, peer = self.connected(adopted=adopted)
+                self.runner.ping_reply = None
+                replies = self.off(sup)
+                echo = dict(event='view_alive', ping=self.runner.home_pings[-1], alive=True)
+                if adopted:
+                    sup.on_home_pidfd(sup.home_pidfd)
+                else:
+                    sup.on_home_child(sup.home_child, 1)
+                cancelled = list(replies)
+                sup.on_helper_status(echo)
+                self.assert_pick_left_world_alone(replies, peer)
+                self.assertEqual(cancelled, replies)
+
+    def test_echo_checks_home_exit_before_the_selector_dispatches_it(self):
+        for adopted in (False, True):
+            with self.subTest(adopted=adopted):
+                sup, _, peer = self.connected(adopted=adopted)
+                self.runner.ping_reply = None
+                replies = self.off(sup)
+                self.assertEqual(replies, [])
+                if adopted:
+                    self.runner.home_gone = True
+                else:
+                    sup.home_child.code = 1
+                sup.on_helper_status(dict(event='view_alive', ping=self.runner.home_pings[-1], alive=True))
+                self.assert_pick_left_world_alone(replies, peer)
+
+    def test_watchdog_cancels_the_pick_while_the_signalled_home_is_still_running(self):
+        for adopted in (False, True):
+            with self.subTest(adopted=adopted):
+                sup, _, peer = self.connected(adopted=adopted)
+                self.runner.ping_reply = None
+                first = self.off(sup)
+                echo = dict(event='view_alive', ping=self.runner.home_pings[-1], alive=True)
+                sup.on_helper_status(dict(event='ack', seq=sup.helper_seq, home_silent=1))
+                if adopted:
+                    self.assertEqual(self.runner.home_signals, [(sup.home_pidfd, signal.SIGKILL)])
+                else:
+                    self.assertTrue(sup.home_child.killed)
+                    self.assertIsNone(sup.home_child.poll())
+                cancelled = list(first)
+                sup.on_helper_status(echo)
+                self.assert_pick_left_world_alone(first, peer)
+                self.assertEqual(cancelled, first)
+                self.runner.ping_reply = True
+                self.assert_pick_left_world_alone(self.off(sup), peer)
+
+    def test_a_replacement_process_cannot_answer_the_old_homes_question(self):
+        sup, _, peer = self.connected(adopted=False)
+        self.runner.ping_reply = None
+        replies = self.off(sup)
+        echo = dict(event='view_alive', ping=self.runner.home_pings[-1], alive=True)
+        # A new watch is visible before a separate exit notification for the old watch.
+        old = sup.home_child
+        old.code = 1
+        sup.launch_home()
+        self.assertIsNot(sup.home_child, old)
+        sup.on_helper_status(echo)
+        self.assert_pick_left_world_alone(replies, peer)
+
+    def test_refused_logout_leaves_the_picture_check_to_finish(self):
+        sup, pid, peer = self.connected()
+        self.runner.lock_held = True
+        self.runner.ping_reply = None
+        replies = self.off(sup)
+        echo = dict(event='view_alive', ping=self.runner.home_pings[-1], alive=True)
+        for count, watched, error in ((1, True, 'apps_open'), (None, True, 'apps_unknown'),
+                                      (0, False, 'no_session')):
+            sup.labwc_watched = watched
+            sup.on_helper_status(dict(event='windows', count=count))
+            refused, = self.stop(sup, 'logout')
+            self.assertEqual((refused['result'], refused['error']), ('refused', error))
+            self.assertEqual((replies, peer.sent, self.record(), self.file.read_bytes()),
+                             ([], [], None, self.original))
+        sup.on_helper_status(echo)
+        self.assertEqual([msg['op'] for msg in peer.sent], ['save_world'])
+        self.confirm(sup, peer)
+        self.end_game(sup, pid, 143)
+        self.unlock(sup)
+        self.assertEqual([reply['pick'] for reply in replies], ['saved'])
+        self.assert_picture(sup)
 
     def test_only_the_current_question_can_start_a_save(self):
         sup, _, peer = self.connected()
@@ -1705,7 +1807,7 @@ class WorldOffTest(StopBase):
         sup.on_jvm_gone()
         if replace_supervisor:
             sup = self.supervisor()
-            sup.start()
+            self.start_with_home(sup)
         answers = self.off(sup)
         self.assertIsNone(self.record())
         self.assertEqual(answers, [])
@@ -1848,7 +1950,7 @@ class WorldOffTest(StopBase):
 
     def test_confirmation_first_learned_at_exit_is_on_disk_before_picture(self):
         sup = self.supervisor()
-        sup.start()
+        self.start_with_home(sup)
         self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
         self.runner.lock_held = True
         launch = sup.launch.id
@@ -1874,7 +1976,7 @@ class WorldOffTest(StopBase):
 
     def test_failed_handoff_in_a_styled_stop_is_counted_once(self):
         sup = self.supervisor()
-        sup.start()
+        self.start_with_home(sup)
         self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
         launch = sup.launch.id
         self.runner.lock_held = True
@@ -2163,7 +2265,7 @@ class WorldOffTest(StopBase):
 
     def test_keeper_pick_wins_when_replacement_confirms_a_failed_handoff(self):
         sup = self.supervisor()
-        sup.start()
+        self.start_with_home(sup)
         self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
         self.runner.lock_held = True
         launch = sup.launch.id
@@ -2206,7 +2308,7 @@ class WorldOffTest(StopBase):
 
     def test_unrecorded_handoff_confirmation_is_retried_without_promising_the_pick(self):
         sup = self.supervisor()
-        sup.start()
+        self.start_with_home(sup)
         self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
         self.runner.lock_held = True
         launch = sup.launch.id
@@ -2235,7 +2337,7 @@ class WorldOffTest(StopBase):
 
     def test_overrun_with_unrecorded_confirmation_describes_the_retry_without_a_promise(self):
         sup = self.supervisor()
-        sup.start()
+        self.start_with_home(sup)
         self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
         self.runner.lock_held = True
         answers = self.off(sup)
@@ -2416,7 +2518,7 @@ class WorldOffTest(StopBase):
 
     def test_busy_no_game_tells_him_to_repeat_either_pick(self):
         sup = self.supervisor()
-        sup.start()
+        self.start_with_home(sup)
         self.stop(sup)
         fd = os.open(self.file.parent, os.O_DIRECTORY)
         try:
@@ -2487,6 +2589,7 @@ class WorldOffTest(StopBase):
         self.assertEqual(self.file.read_bytes(), b'broken settings')
         self.assertFalse(self.record()['open'])
         self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+        self.adopt_running_home(sup)
         self.assertTrue(self.off(sup)[0]['ok'])
         self.assert_picture(sup)
 
@@ -2518,7 +2621,7 @@ class WorldOffTest(StopBase):
 
     def test_accepted_handoff_settles_its_own_stop_before_switching(self):
         sup = self.supervisor()
-        sup.start()
+        self.start_with_home(sup)
         self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
         self.runner.lock_held = True
         answers = self.off(sup)
@@ -2556,7 +2659,7 @@ class WorldOffTest(StopBase):
 
     def test_no_game_must_stage_closed_before_writing_picture(self):
         sup = self.supervisor()
-        sup.start()
+        self.start_with_home(sup)
         with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
             reply, = self.off(sup)
         self.assertFalse(reply['ok'])
@@ -2570,7 +2673,7 @@ class WorldOffTest(StopBase):
         for same_login in (True, False):
             with self.subTest(same_login=same_login):
                 sup = self.supervisor()
-                sup.start()
+                self.start_with_home(sup)
                 login = sup.login if same_login else dict(instance='previous-login', labwc=None)
                 kept = dict(login=login, state='RECOVERY', reason='setup_unfinished')
                 sup.persisted.disposition = kept
@@ -3166,6 +3269,12 @@ class WorldOnTest(SessionBase):
         self.file.parent.mkdir(parents=True)
         self.file.write_text('{"version":1,"home":"picture","look":"C"}')
         self.sup, _, _ = self.session(game=False)
+
+    def session(self, **kwargs):
+        sup, pid, peer = super().session(**kwargs)
+        sup.on_home_child(sup.home_child, 0)
+        self.runner.home_matches.add(sup.home_child.pid)
+        return sup, pid, peer
 
     def world(self, action='on', *, anyway=False, sup=None):
         replies = []

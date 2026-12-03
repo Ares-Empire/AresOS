@@ -1275,7 +1275,9 @@ class GuardianLoopTest(base.Base):
     def test_silent_home_leaves_the_supervisor_serving_other_callers(self):
         (self.root / 'world-switch').touch()
         (self.control / 'hold-ping').touch()
+        (self.control / 'home-enabled').touch()
         self.start()
+        self.wait(self.native_homes)
         helper = self.first_helper()
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as first:
             first.settimeout(4)
