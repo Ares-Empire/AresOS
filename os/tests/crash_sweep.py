@@ -273,7 +273,7 @@ class Sweep:
         elif path == self.paths.state_file:
             if self.stage == 'request' and self.case.variant == 'after-stop':
                 self.facts = replace(facts, newer_closed=True)
-            elif self.stage == 'request' and self.case.operation in ('stop', 'restart', 'logout', 'shutdown'):
+            elif self.stage == 'request' and self.case.operation in ('stop', 'restart', 'logout', 'shutdown', 'world off'):
                 self.facts = replace(facts, accepted=True, stop_opened=self.wrapper is not None,
                                      stop_kind=self.case.operation if self.wrapper is not None else None)
             elif self.stage == 'join' and self.case.join == 'shutdown' and facts.stop_opened:
@@ -311,6 +311,11 @@ class Sweep:
         def rename(source, destination, *args, **kwargs):
             path = Path(destination)
             self.cut('rename before ' + path.name)
+            if self.case.operation == 'world off' and path.name == 'settings.json':
+                assert not self.runner.lock_held and JAVA not in self.runner.processes, 'Picture before exit and unlock'
+                if self.case.start in ('world', 'handoff'):
+                    assert (self.facts.save_marked and self.case.variant != 'save-refused'
+                            or self.replacement_save_marked), 'Picture without a confirmed save'
             result = original_replace(source, destination, *args, **kwargs)
             previous, self.files[path] = self.files.get(path), path.read_bytes()
             if str(path) == self.paths.exit_file and self.wrapper is not None:
@@ -410,7 +415,12 @@ class Sweep:
             self.facts = replace(self.facts, joined=True, dropped=(
                 self.case.operation == 'restart' and operation in ('stop', 'logout', 'shutdown')))
             self.cut('join received')
-        self.sup.request_stop(operation, lambda reply: self.answer(index, reply))
+        def done(reply):
+            self.answer(index, reply)
+        if operation == 'world off':
+            self.sup.request_world('off', 'picture', done)
+        else:
+            self.sup.request_stop(operation, done)
         self.stage = 'step'
 
     def admit(self, report_pid):
@@ -675,7 +685,13 @@ class Sweep:
                     self.cut('Java reported')
                     self.run_until(self.now + desktop.STOP_ASK_AGAIN, live=True)
                 if self.wrapper is not None and self.sup.stop is not None and self.peer.sent:
-                    self.saved()
+                    if self.case.variant == 'save-refused':
+                        self.stage = 'save answer'
+                        self.sup.on_lifecycle_message(self.peer, self.fixture.refused(self.peer.sent[-1]['id'], 'error'))
+                        self.sup.tick()
+                        self.stage = 'step'
+                    else:
+                        self.saved()
                 if self.case.when == 'after-signal':
                     self.request(self.case.join, 1)
                 if self.case.when == 'overrun':

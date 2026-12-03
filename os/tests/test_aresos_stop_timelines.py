@@ -157,6 +157,20 @@ class StopTimelineTest(StopBase):
         name, options, ending, events, answers = EXAMPLES[number - 1]
         self.check_timeline(0, number, options, ending, events, example=name, answers=answers)
 
+    def test_world_off_timelines(self):
+        (self.root / 'world-switch').touch()
+        settings = Path(self.paths.home, '.config/aresos/settings.json')
+        randomizer = random.Random(3725)
+        for number in range(1, 81):
+            options, ending, events = generate(randomizer, extended=number % 2 == 0)
+            settings.unlink(missing_ok=True)
+            options['world_switch'] = True
+            if number % 2:
+                ending = 'world off'
+            else:
+                events.append((randomizer.choice(OFFSETS), 'world off'))
+            self.check_timeline(3725, number, options, ending, sorted(events))
+
     def test_picture_timelines_at_boot_and_with_an_adopted_game(self):
         switch = self.root / 'world-switch'
         switch.touch()

@@ -3,6 +3,7 @@
 import heapq
 import itertools
 import math
+import os
 from pathlib import Path
 import random
 from unittest import mock
@@ -337,7 +338,10 @@ class Timeline:
                 entry.update(reply=reply, done=self.now)
                 self.observe('answer', op, index, reply)
             try:
-                self.supervisor.request_stop(op, done)
+                if op == 'world off':
+                    self.supervisor.request_world('off', 'picture', done)
+                else:
+                    self.supervisor.request_stop(op, done)
             except StateDiskFull:
                 done(dict(ok=False, error='internal', message='the request failed; see desktop.log'))
         self.turn()
@@ -511,7 +515,7 @@ class TimelineRunner(sweep.Runner):
 
 
 SYSTEM_ANSWERS = {'system stopping': True, 'system running': False, 'system silent': None}
-CLOSE_REQUESTS = ('stop', 'restart', 'logout', 'shutdown')
+CLOSE_REQUESTS = ('stop', 'restart', 'logout', 'shutdown', 'world off')
 EXIT_STATUSES = {'quit': 0, 'crash': 1, 'kill': -9, 'external SIGTERM': 143}
 
 
@@ -540,11 +544,21 @@ def play(fixture, options, ending, events):
     def validate(supervisor, inputs=True):
         return None, 'setup' if options.get('setup') and not supervisor.persisted.hub_seen else 'hub'
 
+    replace = os.replace
+
+    def observe_rename(source, target):
+        if options.get('world_switch') and Path(target).name == 'settings.json':
+            if timeline.lock is not None or any(game['alive'] for game in timeline.wrappers):
+                timeline.failures.append('Picture was published before Java exited and the lock was released')
+            timeline.picture_at = timeline.now
+        return replace(source, target)
+
     atomic, durable = desktop.write_atomic, desktop.write_durable
     with (mock.patch.object(desktop, 'write_atomic', lambda *args, **kw: timeline.state_write(atomic, *args, **kw)),
           mock.patch.object(desktop, 'write_durable', lambda *args, **kw: timeline.state_write(durable, *args, **kw)),
           mock.patch.object(desktop.Supervisor, 'validate', validate),
           mock.patch.object(desktop.Supervisor, 'preflight', validate),
+          mock.patch.object(os, 'replace', observe_rename),
           mock.patch.object(desktop.os, 'fsync', lambda fd: None)):
         if options.get('picture') == 'boot':
             timeline.set_picture()
@@ -648,6 +662,8 @@ class StartExpectations:
 
     def stop_answer(self, operation, index, reply, failures):
         self.pending.pop(index, None)
+        if operation == 'world off' and not reply.get('close'):
+            return
         if reply.get('error') or reply.get('close') == 'called_off':
             return
         if operation == 'restart':
@@ -679,6 +695,10 @@ def judge_answers(timeline, failures):
             failures.append(f"{operation} answered {request['answers']} times")
         if request['done'] - request['at'] > 60.001:
             failures.append(f'{operation} answered after 60 seconds')
+        if operation == 'world off' and ('Picture is now your home.' in reply['message']
+                                         or 'Your home changes when Minecraft has closed.' in reply['message']):
+            if timeline.picture_at is None and timeline.lock is None and not timeline.session_ended:
+                failures.append('the promised Picture was lost after the lock was released')
         games = [game for game in timeline.wrappers
                  if game['spawned'] <= request['at'] < game.get('ended', float('inf'))]
         if reply.get('save') == 'saved' and not any(game.get('saved') for game in timeline.wrappers):
@@ -772,7 +792,7 @@ def judge_picture(timeline):
     if any(event[0] + START_TIME >= timeline.picture_at and event[1] == 'CLICK' and event[2]
            for event in timeline.log):
         failures.append('a wrapper was accepted under Picture')
-    if timeline.options['picture'] == 'adopted' and not timeline.picture_adopted:
+    if timeline.options.get('picture') == 'adopted' and not timeline.picture_adopted:
         failures.append('the live game was not adopted under Picture')
     if timeline.session_ended:
         return failures

@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 import hashlib
+import json
 import logging
 import os
 import unittest
@@ -448,7 +449,7 @@ class CrashSweepTest(unittest.TestCase):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, old_level)
         results = Results()
-        if results.selected in NAMED_ONLY or results.selected == 'picture':
+        if results.selected in NAMED_ONLY or results.selected in ('picture', 'world off'):
             return
         totals = Counter()
         resumed = Counter()
@@ -510,6 +511,131 @@ class CrashSweepTest(unittest.TestCase):
               f'Failures {dict(sorted(counts.items()))}.')
         print(f'First replacements in the four groups {dict(sorted(resumed.items()))}.')
         results.check(self, select=lambda key: key[1] != 'named')
+
+    def test_world_off_crash_sweep(self):
+        if os.environ.get('ARESOS_SWEEP_CASE') not in (None, '', 'world off'):
+            return
+        previous = logging.root.manager.disable
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, previous)
+        cases = [sweep.Case('world off', start) for start in ('world', 'loading', 'quit', 'due')]
+        cases += [sweep.Case('world off', join=join, when=when)
+                  for join in ('stop', 'logout', 'restart', 'shutdown')
+                  for when in ('before-save', 'after-signal', 'overrun')]
+        cases.append(sweep.Case('world off', join='shutdown', when='before-save', variant='save-refused'))
+        counts = Counter()
+
+        def picture_in(files):
+            return json.loads(files.get(settings, b'{}')).get('home', 'minecraft') == 'picture'
+
+        def check(end, picture, *, unsaved=False):
+            self.assertEqual(picture_in(run.files), picture)
+            self.assertEqual((end.consecutive, end.failures), (int(case.start == 'due'),) * 2)
+            self.assertEqual(end.latch, 'unsaved' if unsaved else None)
+            self.assertEqual(end.unsafe_starts, 0)
+            if picture:
+                self.assertEqual((end.starts, end.game, end.lock, end.window), (0, False, False, False))
+                if end.state != 'STOPPING':
+                    self.assertEqual((end.state, end.reason, end.home, end.search), ('OFF', 'off', True, 'view'))
+            elif unsaved and end.state != 'STOPPING':
+                self.assertEqual((end.state, end.reason, end.starts), ('RECOVERY', 'unsaved', 0))
+            for index, pairs in end.answers:
+                reply = dict(pairs)
+                message = reply['message']
+                if 'Picture is now your home.' in message or 'Your home changes when Minecraft has closed.' in message:
+                    self.assertTrue(picture)
+                    self.assertEqual(end.starts, 0)
+                if case.callers[index] == 'restart':
+                    self.assertFalse(reply['ok'])
+                    self.assertIn('not started again', message)
+                if case.callers[index] == 'logout':
+                    self.assertFalse(reply['ok'])
+                    self.assertIn('Not logged out', message)
+
+        def replay(cut, login, durable, *, observe, context=False):
+            # For a successor cut, use the power-loss pairs to distinguish a cancellation
+            # already written by the first adopter from one it was just about to write.
+            files = dict(cut.durable if durable else cut.files)
+            state = json.loads(files.get(state_file, b'{}'))
+            record = state.get('stop') or {}
+            open_pick = record.get('open') and record.get('style') == 'picture'
+            marked = open_pick and record.get('sigterm') is True
+            saved = record.get('save') in ('saved', 'nothing')
+            dead = (login.reboot and not context or sweep.JAVA not in dict(cut.processes))
+            exits = cut.wrapper and cut.wrapper.exit_at is not None
+            resumes = open_pick and record.get('kind') == 'shutdown' and not marked
+            picture = picture_in(files) or bool(open_pick and (
+                saved and (dead or exits) or not dead and resumes))
+            unsaved = state.get('reason') == 'unsaved' or bool(
+                open_pick and not saved and (dead or exits and not resumes))
+            end = run.replay(cut, login, durable=durable, observe=observe, same_context=context,
+                             inputs=sweep.Replay(save='saved'))
+            check(end, picture, unsaved=unsaved)
+            if not dead and not exits and not resumes:
+                self.assertEqual((end.game, end.starts), (True, 0))
+            if marked and not dead and not exits:
+                self.assertTrue(end.game)
+                self.assertEqual(end.signals, cut.signals)
+            if dead and not picture and not unsaved and login.reboot and not context:
+                self.assertEqual(end.starts, 1)
+            return end
+
+        for case in cases:
+            with self.subTest(case=case.name):
+                run = self.run_case(case)
+                (run.fixture.root / 'world-switch').touch()
+                settings = run.roots[2] / 'aresos/settings.json'
+                state_file = sweep.Path(run.paths.state_file)
+                # Reuse the installed program's code, never a read or a write result.
+                program = sweep.desktop.runpy.run_path(run.fixture.settings_program)
+                with mock.patch.object(sweep.desktop.runpy, 'run_path', return_value=program):
+                    live = run.trace()
+                    self.assertEqual(len(live.answers), len(case.callers))
+                    first = dict(live.answers[0][1])
+                    promise = ('Your home changes when Minecraft has closed.' if case.when == 'overrun'
+                               else 'Picture is now your home.')
+                    if case.variant == 'save-refused':
+                        self.assertIn('home style was not changed', first['message'])
+                        check(live, False, unsaved=True)
+                    else:
+                        self.assertIn(promise, first['message'])
+                        check(live, True)
+                    second = {}
+                    for cut, boundary in tuple(run.cuts.items()):
+                        logins = [sweep.SAME, sweep.NEXT, sweep.REBOOT]
+                        if case.join == 'shutdown':
+                            logins += [sweep.UNKNOWN, sweep.STOPPING]
+                        for login in logins:
+                            for durable in (False, True) if login.reboot else (False,):
+                                with self.subTest(cut=boundary, login=login.name, durable=durable):
+                                    facts = cut.durable_facts if durable else cut.facts
+                                    files = dict(cut.durable if durable else cut.files)
+                                    # This expectation comes from the live request and its save event.
+                                    if facts.stop_opened:
+                                        record = json.loads(files[state_file])['stop']
+                                        self.assertEqual(record['style'], 'picture')
+                                        if facts.save_marked:
+                                            self.assertEqual(record['save'], 'error' if case.variant == 'save-refused' else 'saved')
+                                        if not record['open'] and case.variant != 'save-refused':
+                                            self.assertTrue(picture_in(dict(cut.durable)))
+                                    end = replay(cut, login, durable, observe=True)
+                                    if (case.start != 'world' and not login.new and facts.accepted
+                                            and not picture_in(files)):
+                                        self.assertEqual((end.state, end.reason, end.starts), ('OFF', 'quit', 0))
+                                    if case.start != 'world' and not picture_in(files):
+                                        owes_start = login.new or (not facts.accepted and case.start != 'quit')
+                                        self.assertEqual(end.starts, int(owes_start))
+                                    counts['first'] += 1
+                                    for child, name in run.cuts.items():
+                                        second.setdefault((child, login, True, False), (boundary, name))
+                                        for old in (True, False):
+                                            second.setdefault((child, sweep.REBOOT, False, old), (boundary, name))
+                    for (child, login, context, durable), (first, name) in second.items():
+                        with self.subTest(first=first, second=name, login=login.name, durable=durable):
+                            replay(child, login, durable, observe=False, context=context)
+                            counts['second'] += 1
+        self.assertGreater(counts['second'], counts['first'])
+        print(f'World off sweep {len(cases)} cases, {counts["first"]} first and {counts["second"]} second replays.')
 
     def test_picture_crash_sweep(self):
         if os.environ.get('ARESOS_SWEEP_CASE') not in (None, '', 'picture'):
