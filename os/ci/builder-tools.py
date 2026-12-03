@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Records what the pinned mod builder image really has on its PATH (package 23).
 
-The Containerfile's `mod` stage runs `build.sh mod` and Gradle in the digest-pinned JDK image
+The Containerfile's `mod-throwaway` stage runs `mod-build.sh mod` and Gradle in the digest-pinned JDK image
 (minecraft/desktop.lock.json, "builder"). That image is minimal: no curl, no wget. This reads the image straight
 from its registry (the manifest by digest, then every layer, whiteouts applied) and writes
 minecraft/builder-tools.txt: its PATH and JAVA_HOME, and every executable in its PATH folders. The tests run the
