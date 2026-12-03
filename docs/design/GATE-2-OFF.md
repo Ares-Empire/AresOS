@@ -145,7 +145,8 @@ clearly says the system is not stopping. A session-end signal or a known labwc e
 replacement needs positive evidence of its own. A clear negative removes the block. On a timeout it has no force
 and serves only as a reminder to check on `retry` and `world on`. In either case finish an adopted shutdown as a plain stop.
 If it still needs a save, the plain stop can fail that check and leave the game running. After a confirmed close
-`rest()` usually gives *quit*. A promised Picture or a latch still counts. No timer asks again. On `retry`
+`rest()` usually gives *quit*. A promised Picture or a latch still counts. The same supervisor checks an empty
+shutdown from switched OFF in the background. On `retry`
 or `world on`, `stopping` ends admission, a clear negative permits it, and another timeout leaves the home usable and
 the world closed. Tell him why the start could not be confirmed. Under Picture only `world on` asks, since `retry`
 there tells him to pick the Minecraft world.
@@ -408,10 +409,16 @@ ready JVM and is false in OFF. Ask as the session user, as CI does in `os/ci/ove
 socket refuses a root peer before it reads the request (`:4945-4954`).
 
 On the switched image, a quit or plain stop uses the native home when its search answers from the drawing loop.
-The usual quit window covers a missing or silent home. Three failed starts or a missed Super search bring up
+The usual quit window covers a missing or silent home. Three failed starts or loss of the helper bring up
 the home-recovery window in any kind of OFF. The helper reports missed search on `home_search_missed` in its
-ack. It is separate from the keyboard watchdog. A fresh positive reply from the current watched home closes
-the window. The supervisor leaves existing world faults and their recovery window in charge.
+ack and clears a queued miss on a late search focus report. The supervisor checks a watched home before opening
+the window for a missed Super. A fresh positive reply from that home closes the window. A failed window launch
+or abnormal exit retries with growing pauses. Closing it by hand leaves it closed until a new event.
+The window's `retry` and the keyboard watchdog each ask a fresh question before they can end the watched home.
+Helper silence leaves the home alone. Existing world faults keep their recovery windows.
+
+A quit or plain stop notice says Minecraft stays closed for this sign-in. A refused save uses the recovery
+window alone when that window explains the refusal.
 
 ## 8. The waiting start, admission and the latches (rows 5, 6 and 7)
 
@@ -429,6 +436,8 @@ the window. The supervisor leaves existing world faults and their recovery windo
 - **"Start anyway" belongs to one request.** Never store the override. Death before consumption leaves a wait.
   Death after consumption owes the admitted start. It cannot grant an exception to a later start.
 - **Cancelled by world off, stop, logout or shutdown.** `closed` replaces `waits`. A new login expires both.
+  If systemd rules out a shutdown that started in OFF, the same supervisor restores its previous OFF state and
+  any wait that shutdown cancelled.
   A retry that only clears a stuck game's window leaves the choice alone.
 - **Visible through `status` in G2.** The helper gets `world: off`. Its reader accepts only `starting`, `awake`
   and `off`. On a switched image, 380b includes the effective style and boolean `waits` in state. The helper adds `"waits":"memory"` to `screens` while the start waits for memory.
@@ -591,7 +600,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home, behind the black screen for up to its own 90 s. A clear negative from systemd lets `stop` restore the home and keep the world closed, or lets `retry` request a start in the Minecraft style. |
 | 23 | A replacement adopts a working game but its pin file is unreadable | After 120 s it can show `slow_start` once because it cannot confirm the ready world. He can type `retry` to clear the window and keep playing. An update or rollback can repair the pins. |
 | 24 | The supervisor dies between recording and sending SIGTERM, the replacement cannot read pins, and the owner plays on | The replacement cannot mark the game ready. A later shutdown after the overrun can reuse the old recorded save even though there have been newer changes. Use Save and Quit inside Minecraft before shutting down, then repair the pins with an update or rollback. |
-| 25 | The session is ending with Picture as the current style | After an immediate shutdown reply from OFF, an explicit `world on` or `retry` can recheck whether the system is going down. A start still needs a clear answer that the session is staying up. In other Picture shutdown paths, `retry`, `restart` and Play in Prism can ask him to pick Minecraft. A plain `stop` can restore Picture when the system confirms it is staying up. |
+| 25 | A shutdown request finds OFF and a free game lock | The guard is answered immediately. A repeat or the session's signal gets the same answer after fresh checks for a live game and a free lock. A separate bounded systemd check runs while the login stays up. On a clear negative the previous OFF state resumes. The home and its window can recover while the check is pending. |
 | 26 | The disk is full when Picture clears this login's choice and kept window or deadline | Picture shows and discards the records in memory. The old records can survive on disk. A replacement in Picture clears them again and tries to save. |
 | 27 | A fresh save is refused after a ready game takes over an older Picture stop | The pick is called off and the older `closed` choice stays. A later crash rests in OFF (`quit`). Pick Minecraft to start it again. |
 | 28 | A shutdown joins a pending Picture end and systemd gives no clear answer | STOPPING can hold after the pick finishes. In Picture, `retry` asks him to pick Minecraft before checking systemd. Use `stop` once systemd can confirm the system is staying up. |

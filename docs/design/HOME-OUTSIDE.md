@@ -852,7 +852,7 @@ each picture is one sandboxed child (laptop home `:214-278`).
 | WAKING | thawed, still paused | the still | package 9 |
 | OFF (`asleep`) | none: a sleeping world was closed | the still | package 9 |
 | STOPPING | being stopped | black, or his apps | |
-| STOPPING from OFF, with the game lock free | none | the last OFF display until logout, power-off or system restart ends the session | package 7 |
+| STOPPING from OFF, with the game lock free | none | keep the OFF display while the session is ending. The supervisor still checks whether a requested shutdown goes ahead. | package 7 |
 
 **How OFF is entered and left** (package 7). The sleeping states' steps are in outline in section 9.
 
@@ -865,7 +865,7 @@ each picture is one sandboxed child (laptop home `:214-278`).
 | OFF (`off`), OFF (`quit`) | his request (the home menu, a search row, `world on`), admitted | Minecraft style, STARTING; from package 12, on a laptop with no home yet, SETUP |
 | the same | his request, not admitted | Minecraft style, OFF (`waits`) |
 | OFF (`waits`) | a later sample admits his start | STARTING, and the wait is used up |
-| OFF (`waits`) | world off, `stop`, `logout`, a shutdown, the login's end | the wait ends. World off gives OFF (`off`), a stop gives OFF (`quit`), and the next login follows its style. |
+| OFF (`waits`) | world off, `stop`, `logout`, a shutdown, the login's end | the wait ends. World off gives OFF (`off`), a stop gives OFF (`quit`), and the next login follows its style. If systemd rules out an empty shutdown in the same supervisor, the prior wait resumes. |
 | SETUP, on a laptop with no home yet (from package 12) | it ends without a home | OFF (`off`), and the style is Picture again; after a failed settings read, OFF (`quit`) and nothing written |
 
 **OFF starts nothing by itself.**
@@ -875,13 +875,18 @@ each picture is one sandboxed child (laptop home `:214-278`).
 - The gate every JVM passes (supervisor `:2182-2236`) refuses in OFF, also for Prism's own launch button.
 - `restart` in OFF (`off`) refuses with the home style. The usual quit or fault window's `retry` still deals with the
   world. The home-recovery window's `retry` brings forward the next home attempt in every kind of OFF, including Picture.
-  If the current watched home is unresponsive, an explicit `retry` ends it and tries once as soon as it exits.
+  An explicit `retry` asks the current watched home a fresh question. Only a fresh negative reply from the helper
+  permits ending that home and trying again once it exits. Silence from the helper leaves the process alone.
   Its `world on` asks to start Minecraft through the usual checks.
-- After three failed home starts in a row or a missed Super search, the supervisor opens the home-recovery window.
-  It keeps the existing spaced restart attempts. When the current watched home answers from its drawing loop, the
-  supervisor closes the window. Closing the window by hand leaves the next Super press available to reopen it.
+- After three failed home starts in a row or loss of the helper, the supervisor opens the home-recovery window.
+  When Super misses and a home is watched, it asks that home before opening the window. A late focus answer clears
+  the helper's queued miss. When the current watched home answers from its drawing loop, the supervisor closes the
+  window. A failed window launch or abnormal exit retries after growing pauses. Closing the window by hand leaves
+  it closed until a new event, such as a new missed Super.
 - A shutdown or system restart from OFF with a free game lock answers immediately, with no black cover or save wait.
-  Logout preserves the same display while it checks for open apps and ends the session.
+  Another shutdown request or the session's signal gets the same answer after the supervisor again finds no game
+  and a free lock. While the login stays up, a background check can restore the prior OFF state on systemd's clear
+  negative answer. Logout preserves the same display while it checks for open apps and ends the session.
 - The first start ever (SETUP, the sign-in) begins only when he picks the Minecraft world. Until package 12 a fresh
   laptop's default is still the Minecraft world, and its first boot is the first start, as today.
 - The video's player is no world. Starting or stopping it is no start in the sense of these rules.
@@ -1422,8 +1427,8 @@ ask how soon the world should sleep, with measured wake times.
 | **A normal home that dies with Minecraft's files.** | In a normal style the boot reads no pin file, makes no instance and starts no Prism. A fault there shows only when he picks the Minecraft world (gate 2, row 8). |
 | **The update that flips the default takes his home away.** | A laptop that has had a home gets `home = minecraft` written once, before the style is read, when its settings file was read cleanly and names no style; this rule never writes an unreadable file, and `aresos-settings` then reports `minecraft` to everyone; his own first `set` of another setting writes `home = minecraft` with it (section 6). Package 12's VM test shows both, the unreadable file unchanged byte for byte. His world's files are not touched either way. |
 | **A video that takes the bar and the search down with it.** | The video is not in the program that holds them. It plays in a process, a surface and a scope of its own, under a hard memory limit. A stall, a leak or a crash loses only the video, and the picture shows under it. After a second end or one missed beat the supervisor turns the video off and says so (section 6). Package 3V's tests check the bar and the search during each fault. |
-| **A home that cannot come back.** | (1) The native home restarts with a pause between attempts as long as the session lasts. (2) The world's own hotbar and search work independently. (3) In switched OFF, the third failed home start or Super with no answer opens the home-recovery window. It offers `retry` to try the home again and `world on` to start the world. It closes when the current home answers. (4) In the recovery terminal, `/usr/libexec/aresos-desktop retry --home` uses that same home-retry path while the supervisor is showing the recovery window. `/usr/libexec/aresos-desktop world on` asks to start the world. (5) If the world cannot start either, the existing fault window says why. Open apps remain reachable by Alt+Tab. |
-| **A hung search that holds the keyboard.** | Three ways out. The search sends an alive beat while it holds the keyboard; after three silent seconds the helper reports it and the supervisor kills the native home it watches, which then restarts (B366). The recovery key gets a third action, first in line, that kills `aresos-home.scope` through the user manager. It needs no supervisor and no helper, and it is what lets the terminal get the keyboard (`docs/design/COMPONENTS.md:1204-1208`). And Escape or a click outside closes a search that still answers. The program keeps no state of its own, so ending it loses nothing. |
+| **A home that cannot come back.** | (1) The native home restarts with a pause between attempts as long as the session lasts. (2) The world's own hotbar and search work independently. (3) In switched OFF, three failed home starts, loss of the helper or an unanswered Super confirmed by the supervisor's check open the home-recovery window. A failed window start or abnormal exit is retried. The window offers `retry` to try the home again and `world on` to start the world. It closes when the current home answers. (4) In the recovery terminal, `/usr/libexec/aresos-desktop retry --home` uses that same home-retry path while the supervisor is showing the recovery window. `/usr/libexec/aresos-desktop world on` asks to start the world. (5) If the world cannot start either, the existing fault window says why. Open apps remain reachable by Alt+Tab. |
+| **A hung search that holds the keyboard.** | Three ways out. The search sends an alive beat while it holds the keyboard. After three silent seconds the helper reports it and the supervisor can end the native home it watches, which then restarts (B366). In switched OFF, the report needs a fresh negative answer from the helper before it can end the home. The recovery key gets a third action, first in line, that kills `aresos-home.scope` through the user manager. It needs no supervisor and no helper, and it is what lets the terminal get the keyboard (`docs/design/COMPONENTS.md:1204-1208`). Escape or a click outside closes a search that still answers. The program keeps no state of its own, so ending it loses nothing. |
 | **A dead session because a new piece fails.** | The native home is never part of readiness, and neither is the player. Their restarts are spaced and never end the session. A click on a bare desktop already does nothing (`rc.xml:40-44`, package 329). |
 | **The helper is needed more than before.** | Its restarts never stop for good, and every new helper gets the running launch's nonce, so the world's own hotbar and search open apps again after it (section 5). While it is away the bar shows its last state and "Opening is back in a moment". |
 | **A sleeping world while the helper or the native home is gone.** | Gate 1, row 8. |
@@ -1515,7 +1520,7 @@ each piece.
 ### Details left for the package briefs (recheck 3 of revision 4, non-blocking)
 
 - **Package 6:** `view_focus` carries `"surface": "search" | "icons"` in the `search_view` row of the protocol table, and the search's close order (section 5) reports `view_focus` false for `search`.
-- **Package 7 (settled in 380b):** Section 5 gives the numbered liveness exchange and both deadlines. A missed answer refuses only this switch. The native home's existing three-second keyboard watchdog still operates independently.
+- **Package 7:** Section 5 gives the numbered liveness exchange and both deadlines. A missed answer refuses the Picture pick. The three-second keyboard watchdog reports independently. In switched OFF, it needs a fresh negative reply before it can end the home.
 - **Package 12:** its test row adds an unreadable settings file and one of another version (the file stays unchanged byte for byte, the Minecraft style runs, and the notice shows), a laptop that has had a home and has no settings file (`home = minecraft` is written), and a first `set look C` after a failed read (the new file holds `look` and `home = minecraft`, and the visible style
   doesn't change). The failed-read rows run on both laptops: one that has had a home (the boot starts the world) and a
   fresh one (the boot stays in OFF (`quit`), and a SETUP that ends without a home goes back to OFF (`quit`) with the
@@ -1576,10 +1581,11 @@ each piece.
   Package 8 hides only the game's window.
 - **A helper or supervisor restart** leaves the bar on its last state for a few seconds.
 - **During an older helper or home replacement,** existing apps and search still work. An older helper cannot
-  report unanswered Super, and an older helper or home that lacks the numbered reply cannot clear the OFF
-  window by answering it. If the helper is entirely away, Super cannot report until it returns. The recovery
-  terminal shortcut remains independent. A current helper can also lose a one-shot liveness reply under load,
-  so the OFF window can stay up through another check.
+  report unanswered Super. An older home can answer Super with a focus report while the quit window stays open
+  because it cannot send the numbered echo. The image pass should check this with mixed binaries. If the helper
+  is entirely away, Super cannot report until it returns. The recovery terminal shortcut remains independent.
+  A current helper can also lose a one-shot liveness reply under load, so the OFF window can stay up through
+  another check.
 - **A shutdown while no supervisor answers** waits the guard's own times, up to 72 s, also with a sleeping world.
   Gate 1 only keeps a false `unsaved` latch from following it.
 - **After `previous` to an older release,** its `aresos-settings set` drops the new names

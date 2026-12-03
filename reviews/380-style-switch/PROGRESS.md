@@ -488,3 +488,88 @@ under Python 3.14. No files over 500 MB remained under `.work/`.
 **What still needs the image pass.** The tests cut writes at rename and directory sync and replace
 the supervisor. What the physical SSD preserves on power loss and what the owner sees on the real
 compositor during a failed start remain unverified. Fresh review of 380a–c comes next.
+
+## 380c, after the review
+
+| C1 finding | Fix and regression |
+|---|---|
+| 1. Failed recovery window leaves a blank screen | A failed spawn or abnormal Foot exit keeps the message due, using pauses of 2, 10, 30 and then 60 seconds. A clean close stays dismissed until a new event. `test_failed_window_spawn_retries_with_growing_delays` fails two spawns, then checks the window on the third. `test_abnormal_window_exit_reopens_and_normal_close_waits_for_a_new_press` drives both exits through the loop. `test_message_shell_reports_a_deliberate_close_after_a_failed_command` checks the shell's status on Exit and HUP. |
+| 2. A missed Super and Retry can kill a home that can answer | The helper clears its queued miss on a late search focus report. The supervisor asks a watched home before opening for a miss. Retry asks a fresh numbered question of its own. Only a timely negative reply from the current helper for that watch can end it. `test_a_late_search_answer_clears_the_queued_miss` covers the late open and close. `test_missed_super_checks_a_live_home_before_opening_a_window` checks the mapped window. `test_home_that_recovered_after_a_failed_probe_survives_retry` recovers between the two questions. The hung-home retry test now answers the new question, checks one signal and waits for exit before the replacement. |
+| 3. A repeat shutdown can cover an empty home | Repeat guard requests and a later session signal use the first empty-shutdown answer after checking again for a live launch and a free lock. The reply retains the wait-cancellation line where applicable. `test_repeated_empty_shutdown_and_session_signal_keep_the_same_answer` covers both sequences in all three OFF states. `test_a_repeat_shutdown_rechecks_the_lock_and_a_live_launch` exercises both reasons to abandon the earlier result. |
+| 4. A refused shutdown can suspend home recovery | The guard reply comes before a timed systemd query. A clear negative restores the prior OFF presentation, including its memory wait in the same supervisor. Recovery can continue while the query is pending. `test_refused_shutdown_resumes_home_and_the_previous_off_state_by_itself` compares the displayed window and reason in all three OFF states. `test_refused_shutdown_with_no_window_resumes_a_home_that_exited` covers the blank-screen sequence. `test_empty_shutdown_replies_while_its_system_check_is_held` holds the stand-in system query and checks that the real event loop answers the repeat and continues serving status. |
+| 5. The save-refusal toast repeats the window | The refused Picture request keeps its `unchanged` answer. If the save-failure window opened, it carries the explanation. `test_refused_save_shows_why_picture_did_not_take_effect` checks the reply, the window and the absence of the duplicate toast. |
+| 6. The quit and plain-stop notice overpromises | Both say “for this sign-in”. The completed Picture pick still describes the saved style. `test_closure_notice_distinguishes_quit_and_plain_stop_from_picture` checks all three exits. |
+
+`test_no_world_keeps_a_display_or_a_recovery_attempt_through_one_failure` checks the common rule with no
+world running. It walks Picture, quit, memory wait and the existing setup, sign-in and fault windows. It injects
+a window failure, a home failure, a helper failure and, for the OFF states, a refused shutdown. The test checks
+the terminal the stand-in actually opened and then checks that a current home which answers clears the OFF
+window without receiving a signal. It also checks that no new world starts.
+
+Related cases came from checking these transitions. In switched OFF, a delayed keyboard-watchdog report
+can also reach a recovered home. It now asks a fresh question. Silence, malformed answers and answers arriving
+after the deadline leave the watched process alone. A shutdown can arrive while a missed-Super check is in
+flight, so its passive screen check carries on during the system query. A separate plain stop while shutdown
+is pending owns the cancellation of the memory wait even if the shutdown is called off.
+
+Foot closes its terminal by sending the shell a hangup and can return the shell's exit status. The message shell
+now exits cleanly on hangup or normal shell exit, including after a failed command. Foot's own failure still
+reaches the supervisor. [Foot's window-close handler](https://codegraph.jelmer.uk/foot/1.27.0-1/wayland.c#L973),
+[Foot's shutdown and shell-status handling](https://codegraph.jelmer.uk/foot/1.27.0-1/terminal.c#L1745).
+
+**Known limit.** With mixed binaries an older home can still open and close Super search via focus reports
+without sending the numbered echo the supervisor needs to remove the quit window. Check this in the image
+pass. The tests use stand-in windows and processes. Actual Wayland focus, Foot's close behavior under the
+compositor, and the final screen during physical shutdown remain for the image pass.
+
+### Red checks
+
+The supervisor regressions ran against the original branch tip using
+`nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian`. The run printed
+`Ran 385 tests in 5.003s` and `FAILED (failures=30)`. The failures covered the missing window retries, mapping
+before a fresh answer, signaling on Retry, the repeated shutdown cover and answer, missing OFF restoration,
+the duplicated save message and the missing sign-in wording. The helper regression ran using
+`nice -n 15 bash .work/380/run-one.sh test_aresos_shell_search` and printed
+`Ran 83 tests in 0.370s` and `FAILED (failures=2)` for the late search open and close.
+
+The guardian rerun with the supervisor from before the follow-up fixes and the original message shell printed
+`Ran 390 tests in 5.145s` and `FAILED (failures=6)`. It caught a restored wait after a plain stop, a dropped
+screen check during shutdown, two nonzero deliberate shell closes and two signals after malformed or late replies.
+The next run with that supervisor and the corrected shell printed `Ran 391 tests in 5.131s` and
+`FAILED (failures=4, errors=1)`. The new error showed a child setup failure escaping the window-launch path.
+The runner now reports that failure to the supervisor for the same spaced retry.
+
+### Verified locally
+
+The named modules ran one at a time at `nice -n 15` in the worktree's isolated runners.
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 391 in 5.942 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_stop_timelines` | 7 in 4.877 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian_loop` | 61 in 151.490 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_crash_sweep` | 12 in 130.796 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_desktop` | 240 in 273.534 s, OK (1 skipped) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_search` | 83 in 0.359 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_guardian` | 31 in 0.175 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_views` | 45 in 1.467 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_protocol` | 22 in 0.704 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_home` | 17 in 0.057 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_open_apps` | 35 in 3.203 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 62 in 33.832 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_settings` | 46 in 2.244 s, OK (2 skipped) |
+
+1,052 tests in 13 modules, with 1,049 passes and three skips. The desktop skip requires a user systemd
+manager. The settings skips require a private indicator test environment. The desktop module again printed
+its subprocess resource warning. The fixture PID had exited by the check after the module.
+
+The first crash sweep ran 12 tests in 135.262 s and hit the iteration limit in `shutdown/picture`. Its
+unchanged system reply was driving the simulated clock past the harness's cap. The harness now lets
+those repeated polls run on normal ticks. A negative answer still drives the transition and the replay
+assertions and baselines stayed in place. The rerun matched D3 (25) and R3 (31), with 3,410 second Picture
+replays, 22,579 second world-off replays and 21,584 second world-on replays.
+
+`bash -n os/config/usr/share/aresos/desktop-view.bashrc`, Python 3.12 grammar checks for the six changed
+Python sources and `git diff --check` passed. The binding update printed
+`pending: 37 bound files differ from the active bindings, 0 removed`. All 37 hashes matched.
+There were no files larger than 500 MB under `.work/`.

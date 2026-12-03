@@ -79,7 +79,8 @@
     "380a review A1 binds keeper picks to open styled launches, serializes no-game staging and supervisor startup, and reports durable home choices",
     "380b review: bind the Picture echo to the live home and its GTK catalogue, and keep the pick waiting when a stop is refused",
     "380c keeps the closed-world home visible, adds search recovery, and sends one-shot OFF notices",
-    "380a revised home picks: settle prior exits first, retire superseded keeper picks, report outstanding retries, and preserve login recovery across bounded supervisor starts and listener replacement."
+    "380a revised home picks: settle prior exits first, retire superseded keeper picks, report outstanding retries, and preserve login recovery across bounded supervisor starts and listener replacement.",
+    "380c review fixes for home recovery, empty shutdown and notices"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -156,11 +157,11 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "eb8ebe3ccc7a2a47477c7c28ccbb501b571a76d9dfecb93bd6d8fdd9c47891d4",
+      "sha256": "e34824f07131042f2f8ebee34e9351139134a40ec68100324afa330f467dc5ad",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "d3f6f65da80c7ee9615a6d81f81cbbbca21783712d9d64669195479c993d3c9f",
+      "sha256": "9bb23df951d907c1fdb3ab8679d9bcece0d34aaa680a779df383d1ec35504b91",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
