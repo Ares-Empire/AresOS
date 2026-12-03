@@ -371,3 +371,44 @@ think that his home is gone.
 **End** as before: the six modules, a mutation for each changed line, `rebind.py pending`, `PROGRESS.md`. Commit, push, stop.
 
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`.
+
+## 372d: the style, the switch and OFF (`off`)
+
+**What.** Step 4 of the note's section 12. With `home = picture` in his settings no world starts, at power-on or later, and the supervisor needs nothing of Minecraft's: no pins, no guard, no Prism
+folder, no provisioning. The native home with its black picture is what he sees. There is no way to switch yet (`world off` is 372e, `world on` 372f), so a test sets the file. **On a published image nothing changes:** without the
+switch file `/usr/share/aresos/desktop-world-switch` the supervisor doesn't read the style, knows no OFF and behaves as after 372c.
+
+**Build,** from the note:
+- **The setting.** `aresos-settings` gets `home` with `minecraft` and `picture`; the default stays `minecraft` (section 4; package 12 changes it). The supervisor reads it through that program's own reader, loaded as a module as
+  `aresos-indicator` does, never with a second parser. No file, no key, an unknown value and an unreadable file all mean `minecraft`. It is read once at the supervisor's start, after the login's identity (section 5, rule 2);
+  nobody else's write changes a running session. `get`, `set` and the usage text of the program show the new name on every image: the setting is harmless without the switch, and release 29 drops it (section 4's table).
+- **OFF (`off`).** A state of its own, `OFF`, with the reason `off`. Row 2 of `rest()`, in the place the code already marks. It comes after the session's end and before a latch.
+  Section 5's step 5, last point: a normal style voids this login's waiting window, choice and restart deadline, and keeps the latch and the accounting.
+  An adopted game keeps running with his file naming Picture, and its end gives OFF (row 26).
+- **The doors** (section 7): door 1 refuses a normal style before the guard, the lock, the pins and provisioning. Door 2 refuses every OFF reason before the pins and the guard, and the wrapper prints which home is chosen. `retry` and `restart`
+  refuse before any reset or stop and say how the world comes back; `forget-hub` refuses before it looks at a folder or a latch; `use-home` as in the table; `save` without a game, `stop`, `logout` and the shutdown guard as today with nothing running.
+  On entering OFF an unaccepted Prism launch is forgotten, in memory and in the runtime file (section 7, "On entering OFF").
+- **A latch under Picture is dormant** (section 8): on the disk, with no window, and `status` shows it. It is never reset by a style.
+- **The pins** are read by nothing under Picture: `rest()`'s kept windows (372c) come after row 2, and folder commands refuse first.
+- **`status`:** `OFF` with its reason, the same field names and types, the dormant latch. The helper gets `world: off`, which its reader knows (`aresos-shell`). Check every reader of the state: `aresos-shell`, `aresos-home`, `aresos-session`,
+  the keeper, the VM checks and `aresos-after-update`.
+- **`aresos-after-update`:** `judged()` calls `OFF` healthy with the reasons `off`, `quit` and `waits`, in the same commit as the state, with rows in `os/tests/test_after_update.py` (the OS lead's condition). An unknown reason stays unhealthy.
+- **The switch file** is made by the test image only (`os/ci/overlay/Containerfile`), never by `os/build.sh`. The image check for the published image fails if it exists.
+
+**Also in this step,** from REVIEW-C2 of 372c, all three small:
+- The repair hint for `inputs` goes into `refuse_start()`, so a file that doesn't match its pins carries it to release 29 too.
+- The `slow_start` window over an adopted game whose pins can't be read doesn't promise to close by itself, and names `retry`.
+- A test for a repeated `stop` whose signal fails when none was delivered before.
+
+**Leave out:** `world`, a style on a stop, OFF (`quit`) and OFF (`waits`) as states (a quit stays today's window in this step, also with the switch), `admit()`, anything a user can press.
+
+**Tests.** Section 11's rows "Doors and pins", "Latches" and "Settings and switch", as far as they exist without `world`:
+- Boot into Picture with no pin file, no Prism folder and no guard: the native home and the helper run, the sockets answer, nothing is written in the Minecraft folders. A test fails if the pins reader, the guard or the provisioning is called.
+- Every route of section 7's table under OFF (`off`), each with the state before and after and the words he gets.
+- Each latch of section 8 under Picture, then back to Minecraft by the file and a new supervisor: hidden, then shown, never lost.
+- The switch absent with a valid Picture in the file: exactly 372c's behaviour, shown by running the six modules once with that file present.
+- The sweep and the timelines get the style as one more starting condition (Picture at boot, Picture with an adopted game), with the judge's new rule: under Picture no Prism start, whatever dies. The old rows stay as they are.
+
+**End** as before: the modules of 372c and `test_after_update`, `test_aresos_settings`, `test_aresos_indicator`; at least twelve mutations; `rebind.py pending`; `PROGRESS.md`. Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Review (the lead):** one fresh Claude reviewer, with the published image's unchanged behaviour as the first question, then the OS lead's read of `os/config` and of `aresos-after-update`.
