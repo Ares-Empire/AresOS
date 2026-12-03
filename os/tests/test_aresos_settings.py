@@ -14,6 +14,8 @@ import json
 import os
 import pathlib
 import re
+import runpy
+import socket
 import stat
 import subprocess
 import sys
@@ -27,6 +29,7 @@ from level_sandbox import Sandbox
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROGRAM = ROOT / 'os/config/usr/libexec/aresos-settings'
+DESKTOP = PROGRAM.with_name('aresos-desktop')
 PUBLISHED = {'indicator-place': 'top', 'indicator-size': 'medium', 'look': 'B', 'home': 'minecraft'}
 DEFAULTS = dict(PUBLISHED, picture='black')
 
@@ -52,6 +55,7 @@ class SettingsCase(unittest.TestCase):
         self.file = self.config / 'aresos/settings.json'
         self.switch = self.folder / 'world-switch'
         self.program.WORLD_SWITCH = self.switch
+        self.program.DESKTOP = DESKTOP
         self.runtime = self.folder / 'run'
         self.enterContext(mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(self.config),
                                                        'XDG_RUNTIME_DIR': str(self.runtime), 'HOME': str(self.folder / 'home')}))
@@ -139,7 +143,23 @@ class DefaultsTest(SettingsCase):
         self.assertEqual(self.program.load(), dict(DEFAULTS, **{'indicator-place': 'bottom'}))
 
 
-class SetTest(SettingsCase):
+class KeeperCase(SettingsCase):
+    def setUp(self):
+        super().setUp()
+        self.desktop = runpy.run_path(DESKTOP)
+        self.paths = self.desktop['Paths'].from_environ()
+        self.note = pathlib.Path(self.paths.keeper_note)
+        self.note.parent.mkdir(parents=True)
+        self.login = dict(pid=77, ticks=123)
+        self.note.write_text(json.dumps(self.login))
+        functions = self.desktop['labwc_identity'].__globals__
+        self.enterContext(mock.patch.dict(functions, labwc_problem=lambda *args: None,
+                                          process_ticks=lambda pid: 123))
+        self.enterContext(mock.patch.dict(os.environ, LABWC_PID='77'))
+        self.enterContext(mock.patch.object(self.program.runpy, 'run_path', return_value=self.desktop))
+
+
+class SetTest(KeeperCase):
     def test_each_name_and_value_is_saved_alone_and_read_back(self):
         self.switch.touch()
         for name, values in self.program.CHOICES.items():
@@ -148,12 +168,13 @@ class SetTest(SettingsCase):
                     self.file.unlink(missing_ok=True)
                     code, out, err = self.run_main('set', name, value)
                     self.assertEqual((code, err), (0, ''))
-                    self.assertEqual(out, '')
+                    self.assertEqual(out.startswith('saved: '), name == 'home')
                     expected = {'version': 1, name: value}
                     if name == 'home' and value == 'picture':
                         expected['picture'] = 'black'
                     self.assertEqual(json.loads(self.file.read_text()), expected)
                     self.assertEqual(self.get()[0], dict(DEFAULTS, **{name: value}))
+                    self.assertFalse(pathlib.Path(self.paths.keeper_pick).exists())
 
     def test_values_accumulate_and_only_place_and_size_show_the_plate(self):
         self.assertEqual(self.run_main('set', 'look', 'A')[0], 0)
@@ -287,7 +308,7 @@ class SetTest(SettingsCase):
         with mock.patch.object(self.program, 'sync_folder', side_effect=fail_on_config):
             code, _, error = self.run_main('set', 'home', 'picture')
             self.assertEqual(code, 1)
-            self.assertIn('could not save home', error)
+            self.assertIn('could not be confirmed', error)
             self.assertEqual(self.file.read_bytes(), original)
             with self.assertRaises(OSError):
                 self.program.set_value('home', 'picture', self.file, replay=True)
@@ -309,7 +330,7 @@ class SetTest(SettingsCase):
         with mock.patch.object(self.program, 'sync_folder', side_effect=fail_after_rename):
             code, _, error = self.run_main('set', 'home', 'picture')
         self.assertEqual(code, 1)
-        self.assertIn('could not save home', error)
+        self.assertIn('could not be confirmed', error)
         self.assertEqual(self.shows(), [])
 
     def test_only_an_explicit_pick_can_replace_a_dangling_settings_link(self):
@@ -408,6 +429,143 @@ class WriterLockTest(SettingsCase):
         self.assertEqual(self.file.read_bytes(), old)
         self.program.set_value('home', 'picture', self.file, wait=0)
         self.assertEqual(json.loads(self.file.read_bytes())['look'], 'C')
+
+
+class KeeperPickTest(KeeperCase):
+    def setUp(self):
+        super().setUp()
+        self.switch.touch()
+
+    def test_absence_of_each_proof_old_login_and_reused_pid(self):
+        for case in ('no note', 'old login', 'reused pid', 'foreign labwc', 'listener', 'game', 'unknown lock'):
+            with self.subTest(case=case), contextlib.ExitStack() as stack:
+                self.note.write_text(json.dumps(self.login))
+                if case == 'no note':
+                    self.note.unlink()
+                elif case == 'old login':
+                    self.note.write_text('{"pid":76,"ticks":123}')
+                elif case == 'reused pid':
+                    self.note.write_text('{"pid":77,"ticks":122}')
+                elif case == 'foreign labwc':
+                    g = self.desktop['labwc_identity'].__globals__
+                    stack.enter_context(mock.patch.dict(g, labwc_problem=lambda *args: 'another runtime folder'))
+                elif case == 'unknown lock':
+                    lock = pathlib.Path(self.paths.jvm_lock)
+                    lock.unlink(missing_ok=True)
+                    lock.mkdir()
+                    stack.callback(lock.rmdir)
+                elif case == 'listener':
+                    # The socket appeared after the command first found no listener.
+                    sock = stack.enter_context(socket.socket(socket.AF_UNIX))
+                    sock.bind(self.paths.socket)
+                    sock.listen()
+                    stack.callback(os.unlink, self.paths.socket)
+                    stack.enter_context(mock.patch.dict(self.desktop, request=mock.Mock(
+                        side_effect=self.desktop['NoSupervisor']())))
+                else:
+                    fd = self.desktop['take_desktop_lock'](self.paths)
+                    stack.callback(os.close, fd)
+                for style in ('picture', 'minecraft'):
+                    code, _, err = self.run_main('set', 'home', style)
+                    self.assertEqual(code, 1)
+                    self.assertIn('could not be confirmed', err)
+                    self.assertFalse(self.file.exists())
+
+    def test_client_asks_without_lock_and_reports_the_pick_even_when_game_status_differs(self):
+        for style, action in [('picture', 'off'), ('minecraft', 'on')]:
+            for pick, ok, code in [('pending', False, 0), ('saved', False, 0), ('unchanged', False, 1)]:
+                with self.subTest(style=style, pick=pick):
+                    def answer(paths, message, timeout):
+                        expected = dict(op='world', action=action)
+                        if action == 'off':
+                            expected['style'] = style
+                        self.assertEqual(message, expected)
+                        with self.program.settings_lock(self.file, 0):
+                            return dict(ok=ok, pick=pick, message='Supervisor answer.')
+                    with mock.patch.dict(self.desktop, request=answer):
+                        rc, out, err = self.run_main('set', 'home', style)
+                    self.assertEqual((rc, out + err), (code, f'{pick}: Supervisor answer.\n'))
+                    self.assertFalse(self.file.exists())
+
+    def test_visible_closed_record_must_be_durable_before_the_way_out(self):
+        state = pathlib.Path(self.paths.state_file)
+        state.parent.mkdir(parents=True)
+        state.write_text('{"schema":1,"stop":{"open":false,"launch":"old-game","style":"picture","save":"saved"}}')
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        sidecar.write_text('{"launch":"old-game","home":"picture"}')
+        real_sync = os.fsync
+
+        def fail_state_sync(fd):
+            if os.readlink(f'/proc/self/fd/{fd}') == self.paths.state_dir:
+                raise OSError('close rename was never synced')
+            real_sync(fd)
+
+        with mock.patch.object(os, 'fsync', fail_state_sync):
+            self.assertEqual(self.run_main('set', 'home', 'minecraft')[0], 1)
+        self.assertFalse(self.file.exists())
+        self.assertTrue(sidecar.exists())
+        self.assertEqual(self.run_main('set', 'home', 'minecraft')[0], 0)
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+        self.assertFalse(sidecar.exists())
+
+    def test_command_sends_one_world_request_over_the_socket(self):
+        with socket.socket(socket.AF_UNIX) as server, concurrent.futures.ThreadPoolExecutor(1) as pool:
+            server.bind(self.paths.socket)
+            server.listen()
+            server.settimeout(3)
+
+            def supervisor():
+                conn, _ = server.accept()
+                with conn, conn.makefile('rb') as stream:
+                    conn.settimeout(3)
+                    message = json.loads(stream.readline())
+                    with self.program.settings_lock(self.file, 0):
+                        conn.sendall(b'{"ok":false,"pick":"pending","message":"Waiting for Minecraft."}\n')
+                    return message
+
+            received = pool.submit(supervisor)
+            self.assertEqual(self.run_main('set', 'home', 'picture'), (0, 'pending: Waiting for Minecraft.\n', ''))
+            self.assertEqual(received.result(), dict(op='world', action='off', style='picture'))
+        self.assertFalse(self.file.exists())
+
+    def test_connected_but_late_lost_or_invalid_reply_never_uses_the_note(self):
+        for answer in (TimeoutError(), ConnectionResetError(), None, {}, dict(ok=True)):
+            with self.subTest(answer=answer):
+                request = mock.Mock(side_effect=answer) if isinstance(answer, Exception) else mock.Mock(return_value=answer)
+                with mock.patch.dict(self.desktop, request=request):
+                    code, out, err = self.run_main('set', 'home', 'picture')
+                self.assertEqual((code, out), (1, ''))
+                self.assertIn('could not be confirmed', err)
+                self.assertFalse(self.file.exists())
+
+    def test_keeper_revokes_before_spawn_and_offers_both_commands_only_on_switched_images(self):
+        session = self.desktop['session']
+        g = session.__globals__
+        for switched in (True, False):
+            with self.subTest(switched=switched), contextlib.ExitStack() as stack:
+                if not switched:
+                    self.switch.unlink()
+                self.note.write_text(json.dumps(self.login))
+                starts = []
+                terminals = []
+                def spawn(command, **kwargs):
+                    if 'supervise' in command:
+                        if switched:
+                            self.assertFalse(self.note.exists())
+                        starts.append(command)
+                        return mock.Mock(wait=mock.Mock(return_value=1))
+                    terminals.append(pathlib.Path(self.paths.view_text).read_text())
+                    if switched:
+                        self.assertEqual(json.loads(self.note.read_bytes()), self.login)
+                    return mock.Mock()
+                stack.enter_context(mock.patch.dict(g, WORLD_SWITCH=self.switch, setup_logging=mock.Mock()))
+                stack.enter_context(mock.patch.object(g['subprocess'], 'Popen', spawn))
+                stack.enter_context(mock.patch.object(g['signal'], 'signal'))
+                stack.enter_context(mock.patch.object(g['time'], 'sleep'))
+                self.assertEqual(session(self.paths), 1)
+                self.assertEqual((len(starts), len(terminals)), (5, 1))
+                for style in ('picture', 'minecraft'):
+                    self.assertEqual(f'/usr/libexec/aresos-settings set home {style}' in terminals[0], switched)
 
 
 class AtomicWriteTest(SettingsCase):

@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 import pathlib
+import runpy
 import stat
 import subprocess
 import sys
@@ -30,6 +31,7 @@ CHOICES = {
 DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium', 'home': 'minecraft', 'picture': 'black'}
 # Settings whose change shows the plate once, with the current volume, at the new place and size.
 SHOWN = ('indicator-place', 'indicator-size')
+DESKTOP = '/usr/libexec/aresos-desktop'
 LOCK_WAIT = 5.0
 LEVEL = '/usr/libexec/aresos-level'
 WORLD_SWITCH = '/usr/share/aresos/desktop-world-switch'
@@ -195,6 +197,24 @@ def set_value(name, value, file=None, *, replay=False, wait=LOCK_WAIT, confirmed
     return written
 
 
+def pick_home(value):
+    desktop = runpy.run_path(DESKTOP)
+    paths = desktop['Paths'].from_environ()
+    message = dict(op='world', action='on') if value == 'minecraft' else dict(op='world', action='off', style=value)
+    try:
+        reply = desktop['request'](paths, message, timeout=desktop['COMMAND_WAIT'])
+    except desktop['NoSupervisor']:
+        file = path()
+        with desktop['keeper_recovery'](paths, settings_lock(file, LOCK_WAIT)):
+            desktop['record_keeper_pick'](paths, value)
+            merge_value('home', value, file)
+        return 'saved', f'Your home choice ({value}) was saved.'
+    if (not isinstance(reply, dict) or reply.get('pick') not in ('saved', 'pending', 'unchanged')
+            or not isinstance(reply.get('message'), str) or not reply['message'].strip()):
+        raise ValueError('incomplete supervisor reply')
+    return reply['pick'], ' '.join(reply['message'].split())
+
+
 def usage(home_enabled):
     return 'usage: aresos-settings get | set <name> <value>\n' + ''.join(
         f'  {name}: {" | ".join(values)} (default {DEFAULTS[name]})\n'
@@ -217,6 +237,15 @@ def main(argv):
         if name not in CHOICES or value not in CHOICES[name]:
             sys.stderr.write(f'aresos-settings: {name} {value} is not a setting\n{usage(home_enabled)}')
             return 2
+        if name == 'home':
+            try:
+                pick, message = pick_home(value)
+            except (OSError, ValueError, RecursionError, SystemExit) as error:
+                print(f'The home change could not be confirmed. {error}', file=sys.stderr)
+                return 1
+            accepted = pick in ('saved', 'pending')
+            print(f'{pick}: {message}', file=sys.stdout if accepted else sys.stderr)
+            return 0 if accepted else 1
         try:
             set_value(name, value)
         except OSError as error:

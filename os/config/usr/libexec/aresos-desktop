@@ -187,8 +187,10 @@ and moves nothing by itself. A world reported ready is checked before it is
 declared ready, the home and any other alike.
 """
 import argparse
+import contextlib
 import dataclasses
 import errno
+import fcntl
 import gzip
 import hashlib
 import hmac
@@ -502,6 +504,14 @@ class Paths:
         return os.path.join(self.state_dir, 'desktop.json')
 
     @property
+    def keeper_pick(self):
+        return os.path.join(self.state_dir, 'desktop-keeper-pick.json')
+
+    @property
+    def keeper_note(self):
+        return os.path.join(self.run_dir, 'keeper-gave-up.json')
+
+    @property
     def log_file(self):
         return os.path.join(self.state_dir, 'desktop.log')
 
@@ -566,6 +576,10 @@ def write_durable(path, data, mode=0o644):
     """write_atomic, and the folder's entry on the disk too, as the wrapper writes its exit record (package 25,
     2.3): what a stop recorded must still be there after the power went off."""
     write_atomic(path, data, mode)
+    sync_parent(path)
+
+
+def sync_parent(path):
     folder = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(folder)
@@ -2278,6 +2292,14 @@ class Supervisor:
         if self.world_switch:
             self.watch_session()  # identify the login before reading its style
             self.home_style = self.read_home_style()
+            # A crash can split the accounting rename from its directory sync and the keeper pick's unlink.
+            record = self.persisted.stop or {}
+            if record.get('open') is False and keeper_style(self.paths, record.get('launch')):
+                try:
+                    sync_parent(self.paths.state_file)
+                    retire_keeper_pick(self.paths)
+                except OSError as error:
+                    LOG.warning('could not confirm the close before retiring the keeper pick: %s', error)
         elif (self.persisted.choice or {}).get('what') == WAITS:
             # Returning to the published image can leave the test image's old wait on disk.
             # Ignore it now and omit it on the next ordinary state write.
@@ -4255,11 +4277,13 @@ class Supervisor:
         record = self.open_stop()
         return self.world_switch and record is not None and record.get('style') == 'picture'
 
-    def write_home(self, style, *, explicit, confirmed_home=None):
+    def write_home(self, style, *, explicit, settling=False, confirmed_home=None):
         settings = runpy.run_path(SETTINGS)
         written = settings['set_value']('home', style, settings['path'](self.environ), replay=not explicit,
                                         wait=0, confirmed_home=confirmed_home)
         self.home_style = style if written else 'minecraft'
+        if written and not settling:
+            retire_keeper_pick(self.paths)
         return written
 
     def wait_failure(self):
@@ -4360,7 +4384,8 @@ class Supervisor:
                        'Minecraft is stopping. Wait for the stop to finish.')
         elif self.open_stop() is not None:
             if (action == 'off' and style == 'picture' and self.style_end is not None
-                    and self.runner.jvm_lock_state() == 'free'):
+                    and self.runner.jvm_lock_state() == 'free'
+                    and keeper_style(self.paths, self.open_stop().get('launch')) != 'minecraft'):
                 self.style_explicit = True
                 ok, message = self.finish_pending_style()
                 pick = 'saved' if ok else 'pending' if self.styled_stop() else 'unchanged'
@@ -5272,9 +5297,10 @@ class Supervisor:
             self.persisted.stop = record
             return self.defer_style_end('The save confirmation could not be recorded.')
         launch_id = record.get('launch')
-        style = 'picture'
+        override = keeper_style(self.paths, launch_id)
+        style = override or 'picture'
         try:
-            applied = self.write_home(style, explicit=explicit)
+            applied = self.write_home(style, explicit=explicit or override is not None, settling=True)
         except (Exception, SystemExit) as error:
             LOG.error('Minecraft closed after a confirmed save, but %s could not be committed: %s', style, error)
             return self.defer_style_end(self.style_write_error(style.capitalize(), error=error))
@@ -5285,11 +5311,14 @@ class Supervisor:
         if end.failed_start and self.persisted.record_failure(self.wall())[0]:
             self.set_latch('crashes', end.failed_start)
         outcome = PICTURE_CHANGED if applied else 'The settings could not be read. The file was left alone.'
+        if applied and style == 'minecraft':
+            outcome = 'The Minecraft world is now your home.'
         close = 'overrun' if record.get('close') == 'overrun' else end.close
         if not self.record_stop(open=False, phase='ended', save=end.save, why=end.why, close=close,
                                 status=end.status, ended=self.wall()):
             self.persisted = previous
             return self.defer_style_end(outcome + ' The close could not be recorded on disk.', style_saved=applied)
+        retire_keeper_pick(self.paths)
         self.style_end = None
         self.style_error = ''
         try:
@@ -6356,6 +6385,10 @@ class Loop:
 # ---------------------------------------------------------------- command line
 
 
+class NoSupervisor(ConnectionError):
+    """Only raised when connect itself found no listener."""
+
+
 def request(paths, message, timeout=REQUEST_WAIT):
     """One request and its reply, inside one deadline for all of it: connecting, sending and waiting (package 25,
     1.5). Past it: TimeoutError (an OSError)."""
@@ -6370,7 +6403,10 @@ def request(paths, message, timeout=REQUEST_WAIT):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         sock.settimeout(left())
-        sock.connect(paths.socket)
+        try:
+            sock.connect(paths.socket)
+        except (ConnectionRefusedError, FileNotFoundError) as error:
+            raise NoSupervisor(str(error)) from error
         sock.settimeout(left())
         sock.sendall((json.dumps(message) + '\n').encode('utf-8'))
         data = b''
@@ -6380,7 +6416,9 @@ def request(paths, message, timeout=REQUEST_WAIT):
             if not chunk:
                 break
             data += chunk
-        return json.loads(data.decode('utf-8'))
+        reply = json.loads(data.decode('utf-8'))
+        left()
+        return reply
     finally:
         sock.close()
 
@@ -6403,6 +6441,108 @@ def supervise(paths):
     return 0
 
 
+def read_object(path, *, limit=None):
+    # A damaged recovery file (including a pipe) must not hang the supervisor.
+    with open(path, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError('expected a regular file')
+        raw = stream.read() if limit is None else stream.read(limit + 1)
+        if limit is not None and len(raw) > limit:
+            raise ValueError('oversized recovery record')
+        data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError('expected a JSON object')
+    return data
+
+
+def record_keeper_pick(paths, style):
+    """The keeper never edits the supervisor's accounting. Bind the newer pick to the debt it supersedes."""
+    try:
+        # The previous supervisor may have renamed a closed record and died before syncing it.
+        # Make that observation survive power loss before deciding whether there is a debt.
+        sync_parent(paths.state_file)
+    except FileNotFoundError:
+        return
+    try:
+        state = read_object(paths.state_file)
+    except (FileNotFoundError, ValueError, RecursionError):
+        state = {}  # no replayable state, as at supervisor startup
+    stop = state.get('stop') if state.get('schema') == 1 else None
+    if (isinstance(stop, dict) and stop.get('open') is True and stop.get('style') == 'picture'
+            and stop.get('save') in ('saved', 'nothing') and isinstance(stop.get('launch'), str) and stop['launch']):
+        write_durable(paths.keeper_pick, json.dumps(dict(launch=stop['launch'], home=style)), 0o600)
+    else:
+        retire_keeper_pick(paths)
+
+
+def keeper_style(paths, launch):
+    try:
+        pick = read_object(paths.keeper_pick, limit=4096)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if (isinstance(launch, str) and launch and pick.get('launch') == launch
+            and pick.get('home') in ('minecraft', 'picture')):
+        return pick['home']
+    return None
+
+
+def retire_keeper_pick(paths):
+    try:
+        os.unlink(paths.keeper_pick)
+        sync_parent(paths.keeper_pick)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        # Only called after a durable home write or a durable close. A leftover cannot match a later launch.
+        LOG.warning('could not retire the keeper pick: %s', error)
+
+
+def labwc_identity(paths):
+    try:
+        pid = int(os.environ.get('LABWC_PID', ''))
+        ticks = process_ticks(pid)
+        if pid > 0 and labwc_problem(pid, paths.runtime) is None and ticks == process_ticks(pid):
+            return dict(pid=pid, ticks=ticks)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+@contextlib.contextmanager
+def keeper_lock(paths, *, wait):
+    fd = os.open(paths.run_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_SH | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def keeper_recovery(paths, settings_lock):
+    # The next keeper must revoke the note before spawning. Exclude that hand-off until both writes finish.
+    with keeper_lock(paths, wait=False):
+        note = read_object(paths.keeper_note, limit=4096)
+        with settings_lock:
+            if note != labwc_identity(paths) or any(type(note.get(k)) is not int for k in ('pid', 'ticks')):
+                raise ValueError('The recovery terminal belongs to another login.')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.setblocking(False)
+                try:
+                    probe.connect(paths.socket)
+                except (FileNotFoundError, ConnectionRefusedError):
+                    pass
+                else:
+                    raise ValueError('The desktop supervisor is running.')
+            fd = take_desktop_lock(paths)
+            if fd is None:
+                raise ValueError('Minecraft still holds its files.')
+            try:
+                yield
+            finally:
+                os.close(fd)
+
+
 def show_failure(paths, text):
     """The keeper's last resort: a terminal with the reason, outside any supervisor."""
     write_atomic(paths.view_text, 'AresOS: recovery\n\n' + text + '\n\nLogs: ~/.local/state/aresos/desktop.log\n',
@@ -6416,6 +6556,10 @@ def show_failure(paths, text):
 def session(paths):
     """Keep the supervisor running for the session; give up into a terminal if it keeps failing."""
     setup_logging(paths, foreground=False)
+    switched = os.path.isfile(WORLD_SWITCH)
+    login = labwc_identity(paths) if switched else None
+    if switched:
+        os.makedirs(paths.run_dir, mode=0o700, exist_ok=True)
     starts = []
     child = None
     stopping = False
@@ -6432,6 +6576,12 @@ def session(paths):
     while not stopping:
         now = time.monotonic()
         starts = [t for t in starts if now - t < KEEPER_BUDGET[1]] + [now]
+        if switched:
+            with keeper_lock(paths, wait=True):
+                try:
+                    os.unlink(paths.keeper_note)
+                except FileNotFoundError:
+                    pass
         child = subprocess.Popen([SELF, 'supervise'], env=session_environment(os.environ))
         if stopping and child.poll() is None:
             child.terminate()  # the signal came before `child` named this supervisor
@@ -6441,9 +6591,18 @@ def session(paths):
             return 0
         LOG.error('the supervisor exited with %s', code)
         if len(starts) >= KEEPER_BUDGET[0]:
+            recovery = ''
+            if switched:
+                if login is not None and login == labwc_identity(paths):
+                    try:
+                        write_atomic(paths.keeper_note, json.dumps(login), 0o600)
+                    except OSError as error:
+                        LOG.error('could not record the recovery login: %s', error)
+                recovery = ('\nChoose your home with either command.\n'
+                            f'  {SETTINGS} set home picture\n  {SETTINGS} set home minecraft')
             show_failure(paths, f'The desktop supervisor failed {len(starts)} times within '
                                 f'{int(KEEPER_BUDGET[1] // 60)} minutes, so it was not started again.\n'
-                                'Log out and in again (or restart) to try once more.')
+                                'Log out and in again (or restart) to try once more.' + recovery)
             return 1
         time.sleep(2)
     return 0

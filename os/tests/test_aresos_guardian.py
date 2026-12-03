@@ -2071,6 +2071,100 @@ class WorldOffTest(StopBase):
         return dict(dict(open=True, launch='old-game', login=None, kind='stop', style='picture', save='saved',
                          sigterm=True), **fields)
 
+    def test_keeper_pick_survives_either_cut_and_closes_only_its_launch(self):
+        main = runpy.run_path(self.settings_program)['main']
+        note = pathlib.Path(self.paths.keeper_note)
+        note.parent.mkdir(parents=True, exist_ok=True)
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        for style in ('minecraft', 'picture'):
+            for cut in ('before settings rename', 'after settings sync'):
+                with self.subTest(style=style, cut=cut):
+                    previous = 'minecraft' if style == 'picture' else 'picture'
+                    self.file.write_text(json.dumps(dict(version=1, home=previous, look='C')))
+                    record = self.saved_record()
+                    desktop.Persisted(stop=record, consecutive=2, hub_seen=True).save(self.paths.state_file)
+                    note.write_text('{"pid":77,"ticks":123}')
+                    before = pathlib.Path(self.paths.state_file).read_bytes()
+                    replace, fsync = os.replace, os.fsync
+                    synced = []
+
+                    def at_sync(fd):
+                        fsync(fd)
+                        synced.append(pathlib.Path(os.readlink(f'/proc/self/fd/{fd}')))
+
+                    def at_rename(source, target):
+                        if pathlib.Path(target) == self.file:
+                            self.assertIn(sidecar.parent, synced)
+                            self.assertTrue(any(path.name.startswith('.desktop-keeper-pick.json.') for path in synced))
+                            self.assertEqual(json.loads(sidecar.read_bytes()), dict(launch='old-game', home=style))
+                            if cut == 'before settings rename':
+                                raise InterruptedError('cut before settings rename')
+                        replace(source, target)
+
+                    with mock.patch.dict(os.environ, HOME=self.paths.home, XDG_CONFIG_HOME=str(self.file.parent.parent),
+                                         XDG_RUNTIME_DIR=self.paths.runtime, LABWC_PID='77'), \
+                            mock.patch.dict(main.__globals__, DESKTOP=str(base.CONFIG / 'usr/libexec/aresos-desktop')), \
+                            mock.patch.object(runpy, 'run_path', return_value=vars(desktop)), \
+                            mock.patch.object(desktop, 'labwc_problem', return_value=None), \
+                            mock.patch.object(desktop, 'process_ticks', return_value=123), \
+                            mock.patch.object(os, 'fsync', at_sync), mock.patch.object(os, 'replace', at_rename), \
+                            contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                        rc = main(['set', 'home', style])
+                    self.assertEqual(rc, 1 if cut == 'before settings rename' else 0)
+                    self.assertEqual(json.loads(self.file.read_bytes())['home'],
+                                     previous if cut == 'before settings rename' else style)
+                    self.assertEqual(pathlib.Path(self.paths.state_file).read_bytes(), before)
+                    self.assertEqual(json.loads(sidecar.read_bytes()), dict(launch='old-game', home=style))
+                    sup = self.next_session()
+                    self.assertEqual(json.loads(self.file.read_bytes())['home'], style)
+                    self.assertEqual((self.record()['open'], self.stored()['accounted'], self.stored()['consecutive']),
+                                     (False, record['launch'], 2))
+                    self.assertEqual((sup.home_style, sup.state), (style, 'STARTING' if style == 'minecraft' else 'OFF'))
+                    self.assertFalse(sidecar.exists())
+                    self.assertEqual(json.loads(self.file.read_bytes())['look'], 'C')
+
+    def test_foreign_or_unreadable_keeper_pick_cannot_change_replay(self):
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        for body in ('{"launch":"other","home":"minecraft"}', 'not json', '{"launch":"old-game","home":"video"}'):
+            with self.subTest(body=body):
+                sidecar.write_text(body)
+                sup = self.boot('minecraft', record=self.saved_record())
+                self.assert_picture(sup)
+                self.assertFalse(sidecar.exists())
+                self.assertEqual(self.stored()['accounted'], 'old-game')
+
+    def test_crash_after_close_before_keeper_pick_removal(self):
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        sidecar.write_text('{"launch":"old-game","home":"minecraft"}')
+        with mock.patch.object(desktop, 'retire_keeper_pick'):
+            self.boot('picture', record=self.saved_record())
+        self.assertFalse(self.record()['open'])
+        self.assertTrue(sidecar.exists())
+        self.next_session()
+        self.assertEqual(self.stored()['accounted'], 'old-game')
+        self.assertFalse(sidecar.exists())
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+
+    def test_keeper_pick_remains_until_accounting_is_durable(self):
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        sidecar.write_text('{"launch":"old-game","home":"minecraft"}')
+        replace = os.replace
+        def fail_close(source, target):
+            if target == self.paths.state_file and not json.loads(pathlib.Path(source).read_bytes())['stop']['open']:
+                raise OSError('close failed')
+            replace(source, target)
+        with mock.patch.object(os, 'replace', fail_close):
+            self.boot('picture', record=self.saved_record())
+            self.assertTrue(self.record()['open'])
+            self.assertTrue(sidecar.exists())
+        self.next_session()
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+        self.assertFalse(self.record()['open'])
+        self.assertFalse(sidecar.exists())
+
     def test_busy_folder_defers_a_confirmed_pick_without_blocking_the_loop(self):
         sup, pid, answers = self.begin_close()
         self.end_game(sup, pid, 143)
@@ -3316,13 +3410,16 @@ class WorldOnTest(SessionBase):
     def test_preserve_prism_wrapper_and_live_java(self):
         self.assertTrue(self.world(anyway=True)['ok'])
         launch = self.sup.launch
+        sidecar = pathlib.Path(self.paths.keeper_pick)
 
         def repick(message):
             self.file.write_text('{"version":1,"home":"picture"}')
+            sidecar.write_text('{"launch":"older","home":"picture"}')
             reply = self.world()
             self.assertEqual(reply['pick'], 'saved')
             self.assertIn(message, reply['message'])
             self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+            self.assertFalse(sidecar.exists())
 
         with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled a running start')):
             repick('already starting')
@@ -6296,7 +6393,7 @@ class UseHomeTest(HomeBase):
         # Step 7 added one: the shutdown guard's fallback record, removed once the start has applied it.
         self.assertEqual(re.findall(r'os\.(?:unlink|remove)\((.*?)\)', source),
                          ['temporary', 'self.paths.guard_file', 'self.paths.stop_block', 'path', 'self.paths.socket',
-                          'saves'])
+                          'paths.keeper_pick', 'paths.keeper_note', 'saves'])
         for call in ('os.rmdir(', 'os.removedirs(', 'os.renames(', '.rmtree(self', '.unlink()', '.rmdir()',
                      'os.truncate(', 'os.system('):
             self.assertNotIn(call, source)
