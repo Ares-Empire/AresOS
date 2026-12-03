@@ -1642,6 +1642,86 @@ class ClosedTest(SessionBase):
 
         return mock.patch.object(desktop, 'write_atomic', write)
 
+    def test_logout_deadlines_survive_prisms_grace_and_the_other_session_timers(self):
+        for setup, reply_windows in itertools.product((False, True), repeat=2):
+            with self.subTest(setup=setup, reply_windows=reply_windows):
+                if setup:
+                    shutil.rmtree(os.path.join(self.paths.worlds, self.lock['world']), ignore_errors=True)
+                sup, _, _ = self.session(game=False)
+                sup.on_prism_exit(0)
+                self.advance(desktop.PRISM_GRACE - 1)
+                if not reply_windows:
+                    self.runner.request_windows = lambda request: True
+                replies = self.stop(sup, 'logout')
+                by = sup.stop.deadline if reply_windows else sup.stop.windows_by
+                while self.now[0] < by:
+                    self.advance(min(0.5, by - self.now[0]))
+                    sup.tick()
+                    self.assertGreater(sup.deadline(), 0)
+                self.assertEqual(replies[0]['logout'], 'stayed' if reply_windows else 'apps_unknown')
+                self.assertIsNone(sup.stop)
+
+    def test_handoff_report_cannot_undo_a_save_that_was_refused_or_still_owed(self):
+        for adopted, answered in itertools.product((False, True), repeat=2):
+            with self.subTest(adopted=adopted, answered=answered):
+                sup, pid, peer = self.session()
+                if adopted:
+                    sup = self.successor()
+                    peer = FakePeer(pid)
+                    self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+                self.runner.system = True
+                replies = self.stop(sup, 'shutdown')
+                if answered:
+                    sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                sup.on_jvm_failed(sup.launch.id, desktop.End(143, 'hand-off reply lost', (15,)))
+                self.runner.processes.pop(pid)
+                sup.on_jvm_gone()
+                sup.tick()
+                self.assertFalse(replies[0]['ok'])
+                self.assertEqual(sup.persisted.reason, 'unsaved')
+                if answered:
+                    self.assertEqual(replies[0]['save'], 'error')
+
+    def test_pidfd_requires_a_positive_tick_match_after_open(self):
+        runner = desktop.Runner(self.paths, mock.Mock())
+        with (mock.patch.object(desktop.os, 'pidfd_open', return_value=123) as opened,
+              mock.patch.object(desktop.os, 'close') as closed,
+              mock.patch.object(desktop.signal, 'pidfd_send_signal') as send):
+            def unreadable(pid):
+                opened.assert_called_once_with(pid)
+                raise PermissionError()
+            with mock.patch.object(desktop, 'process_ticks', side_effect=unreadable):
+                self.assertFalse(runner.watch_jvm(456, 789))
+            closed.assert_called_once_with(123)
+            self.assertFalse(runner.signal_jvm())
+            send.assert_not_called()
+            with mock.patch.object(desktop, 'process_ticks', return_value=789):
+                self.assertTrue(runner.watch_jvm(456, 789))
+            self.assertTrue(runner.signal_jvm())
+            send.assert_called_once_with(123, desktop.signal.SIGTERM)
+
+    def test_retry_over_signalled_java_leaves_an_independent_latch(self):
+        sup, pid, peer = self.session()
+        sup.latch('world_damaged', 'invalid saved world')
+        self.stop(sup)
+        self.confirm(sup, peer)
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual(sup.reason, 'stuck')
+        self.assertTrue(sup.retry()[0])
+        self.assertEqual(sup.state, 'STARTING')
+        self.end_game(sup, pid, 143)
+        self.assertEqual((sup.reason, self.stored()['reason']), ('world_damaged', 'world_damaged'))
+
+    def test_a_full_disk_still_shows_why_a_start_failed(self):
+        sup = self.supervisor()
+        with self.full_disk(), mock.patch.object(desktop, 'verify_inputs', return_value=['damaged input']):
+            sup.start()
+            self.assertEqual(self.shows(sup), ('RECOVERY', 'inputs'))
+            self.assertIn('damaged input', sup.view)
+            self.assertIn('could not be recorded', sup.retry()[1])
+            self.assertEqual(sup.reason, 'inputs')
+
     # -- the records
 
     def test_every_record_of_one_login_names_it(self):

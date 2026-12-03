@@ -1989,7 +1989,7 @@ class Supervisor:
 
     def latch(self, reason, detail=''):
         self.set_latch(reason, detail)
-        self.save()
+        self.keep()
         self.disarm()
         if self.live():
             self.enter(RECOVERY, reason, detail)  # over a game that runs on
@@ -2153,7 +2153,7 @@ class Supervisor:
         now = self.clock()
         self.launch = Launch(id=launch_id, nonce=runtime.get('nonce') or new_token(),
                              mode=runtime.get('mode') or 'hub', started=now, accepted=True, jvm_pid=pid,
-                             jvm_ticks=ticks, jvm_started=now, jvm_ended=now, reported=True,
+                             jvm_ticks=ticks, jvm_started=now, jvm_ended=now, reported=True, adopted=True,
                              login=runtime.get('login'))
         if self.record_facts(launch_id, pid, ticks) is None and self.runner.jvm_lock_state() == 'held':
             # Its wrapper is still there and about to say how Java ended: waited for as ever (EXIT_REPORT_WAIT).
@@ -3198,7 +3198,7 @@ class Supervisor:
             items.append((self.retry_at, self.restart_launch))
         if self.lock_at is not None:
             items.append((self.lock_at, self.begin_owed))
-        if (launch is not None and not launch.accepted and launch.prism_ended is not None
+        if (self.stop is None and launch is not None and not launch.accepted and launch.prism_ended is not None
                 and self.state in (SETUP, STARTING) and self.reason in (None, 'setup')):
             items.append((launch.prism_ended + PRISM_GRACE, self.prism_gave_up))
         if (launch is not None and launch.accepted and not launch.reported and not launch.failed
@@ -3304,6 +3304,11 @@ class Supervisor:
             return False, refusal
         if self.live() and not running:
             return False, 'Minecraft is starting or has just ended. Type retry again in a moment.'
+        record = self.open_stop()
+        closing = running and record and record.get('launch') == launch.id and record.get('sigterm') is True
+        if closing:
+            self.show_running()
+            return True, 'Minecraft is still running; the recovery state is cleared.'
         moved = ''
         if self.state == SETUP and self.reason == 'setup_unfinished' and self.unfinished_home():
             # 4.1: the window said that `retry` moves the half-made first home aside. If it is no longer that
@@ -3329,8 +3334,7 @@ class Supervisor:
         if running:
             # Only the window goes. A stop that ran out of its 60 s keeps its record, its save and his choice.
             self.save()
-            self.enter(IN_WORLD if launch.ready else (SETUP if launch.mode == 'setup' else STARTING),
-                       'setup' if launch.mode == 'setup' else None)
+            self.show_running()
             return True, 'Minecraft is still running; the recovery state is cleared.'
         LOG.info('retry requested by the owner')
         kept = self.accept_start()
@@ -3340,6 +3344,11 @@ class Supervisor:
         self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
         return True, (moved + f'State: {self.state}'
                       + ('' if kept else '. That you started it could not be recorded on the disk.'))
+
+    def show_running(self):
+        launch = self.launch
+        self.enter(IN_WORLD if launch.ready else (SETUP if launch.mode == 'setup' else STARTING),
+                   'setup' if launch.mode == 'setup' else None)
 
     def forget_hub(self):
         world, _ = check_world(self.paths, self.lock)
@@ -4106,7 +4115,7 @@ class Supervisor:
         elif stop.ended:
             due = now if stop.lock_at is None else stop.lock_at
         else:
-            due = stop.deadline if stop.sigterm or gone else now
+            due = stop.deadline if stop.sigterm or gone else launch.watch_at or now
         return min(due, stop.deadline)
 
     def step_stop(self):
@@ -4186,7 +4195,7 @@ class Supervisor:
     def step_close(self, stop, now):
         """2.5: SIGTERM to Java through its pidfd, then its real exit, then the desktop lock."""
         if not stop.ended:
-            if stop.sigterm or self.launch.jvm_ended is not None:
+            if stop.sigterm or self.launch.jvm_ended is not None or self.launch.watch_at is not None:
                 return  # waiting for the exit, or for a Java that went by itself to be concluded
             # The record says SIGTERM before it is sent: from here the stop can no longer be called off (2.3).
             if not self.record_stop(phase='close', save=stop.save, why=stop.why, sigterm=True):
@@ -4451,12 +4460,13 @@ class Supervisor:
         same write as the accounting. Returns (save, close, why). `known`: this supervisor had the launch, not only
         its record."""
         status = end.status if end is not None else None
-        if (known and save not in ('saved', 'nothing') and end is not None and end.reason is not None
-                and (status is None or save is None)):
-            # Positive evidence (2.4): the wrapper's own word for a start that did not become a game, and no game has
-            # answered for a home.
-            save, why = 'nothing', ('Java never ran.' if status is None else
-                                    'Minecraft ended before it was handed to AresOS, so no home was open.')
+        if save is None and end is not None and end.reason is not None:
+            if status is None:
+                save, why = 'nothing', 'Java never ran.'
+            elif self.no_world_folder():
+                save, why = 'nothing', 'The worlds folder holds no folder at all.'
+            elif known and not self.launch.adopted and not self.launch.ever_ready and not self.launch.reported:
+                save, why = 'nothing', 'Minecraft ended before it was handed to AresOS, so no home was open.'
         overran = self.persisted.stop.get('close') == 'overrun'
         close = 'overrun' if overran else 'exited' if status == JAVA_SIGTERM_EXIT else 'failed'
         if save not in ('saved', 'nothing'):
@@ -4476,9 +4486,13 @@ class Supervisor:
         mine = stop is not None and stop.launch == launch.id
         save, why = record.get('save'), record.get('why')
         if mine:
-            if stop.phase == 'save' and stop.answer is not None and stop.answer.saved:
-                # Answered before Java ended, read only now.
-                stop.save, stop.why, stop.result = 'saved', save_text(stop.answer), stop.answer
+            if stop.phase == 'save' and stop.answer is not None:
+                # The answer can precede Java's exit without a turn of the event loop between them.
+                stop.result = stop.answer
+                stop.save = 'saved' if stop.answer.saved else stop.answer.reason or stop.answer.result
+                stop.why = save_text(stop.answer)
+            elif stop.result is not None and stop.save is None:
+                stop.save, stop.why = stop.result.reason or stop.result.result, save_text(stop.result)
             save, why = stop.save, stop.why
         if failed_start is not None and self.persisted.record_failure(self.wall())[0]:
             self.set_latch('crashes', failed_start)
@@ -4822,7 +4836,7 @@ class Runner:
     def memory_pressure(self):
         return memory_pressure()
 
-    def alive(self, pid, ticks):
+    def alive(self, pid, ticks, *, unknown=True):
         """Whether this very process is still there. Only its absence, or another process under its PID, proves that it
         ended: an error while looking does not."""
         try:
@@ -4830,15 +4844,15 @@ class Runner:
         except (FileNotFoundError, ProcessLookupError):
             return False
         except (OSError, ValueError, IndexError) as error:
-            LOG.warning('PID %d could not be looked at (%s): taken as still there', pid, error)
-            return True
+            LOG.warning('PID %d could not be verified (%s)', pid, error)
+            return unknown
 
     def watch_jvm(self, pid, ticks):
         try:
             fd = os.pidfd_open(pid)
         except OSError:
             return False
-        if not self.alive(pid, ticks):
+        if not self.alive(pid, ticks, unknown=False):
             os.close(fd)
             return False
         if self.jvm_fd is not None:
