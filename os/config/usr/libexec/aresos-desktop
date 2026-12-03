@@ -2625,11 +2625,6 @@ class Supervisor:
         """The wrapper asks for its launch: (ok, reply fields). Every JVM passes the same gate."""
         if self.stop is not None:
             return False, {'message': 'AresOS is stopping, so Minecraft is not started now.'}
-        refusal = self.start_refusal()
-        if refusal is not None:
-            return False, {'message': refusal}
-        if self.persisted.latched:
-            return False, {'message': 'The AresOS desktop is in recovery. Type retry in its window first.'}
         if request.get('instance') != self.lock['instance']:
             return False, {'message': f'Only the {self.lock["instance"]} instance runs through this wrapper.'}
         java = request.get('java')
@@ -2641,8 +2636,24 @@ class Supervisor:
                 or os.path.realpath(cwd) != os.path.join(root, 'minecraft')):
             return False, {'message': f'Only the managed instance in {root} runs through this wrapper.'}
         launch = self.launch
-        if launch is not None and launch.jvm_pid is not None and self.runner.alive(launch.jvm_pid, launch.jvm_ticks):
+        running = (launch is not None and launch.jvm_pid is not None and launch.jvm_ended is None
+                   and self.runner.alive(launch.jvm_pid, launch.jvm_ticks))
+        # Door 2 already owns the exclusive lock. The old wrapper can leave no further exit facts.
+        if self.live() and not running:
+            if self.in_handoff():
+                self.wrapper_ended()
+            else:
+                self.finish_jvm()
+        elif self.persisted.unresolved:
+            self.check_unresolved()
+        refusal = self.start_refusal()
+        if refusal is not None:
+            return False, {'message': refusal}
+        if self.persisted.latched:
+            return False, {'message': 'The AresOS desktop is in recovery. Type retry in its window first.'}
+        if running:
             return False, {'message': 'The AresOS desktop is already running.'}
+        launch = self.launch
         if not self.guard_armed():
             return False, {'message': 'AresOS could not save your home at a shutdown right now, so Minecraft is not '
                                       'started; the AresOS window says more.'}
@@ -3984,6 +3995,11 @@ class Supervisor:
             # A session that ends under the supervisor (3.2) is never asked about: it cannot be called off.
             LOG.info('a shutdown stop was asked for, but systemd says the system is not stopping: a plain stop')
             kind = 'stop'
+        waiting = self.launch is not None and (self.launch.jvm_ended is not None
+                                               or self.in_handoff() and self.launch.wrapper_gone is not None)
+        record = self.open_stop()
+        if self.stop is None and waiting and record and record.get('launch') == self.launch.id:
+            self.resume_stop(ended=True)
         if self.stop is not None:
             self.join_stop(kind, done)
             return
@@ -4002,12 +4018,27 @@ class Supervisor:
         self.hold_lid()
         self.go_black(stop)
         self.disarm()  # nothing starts by itself (2.8); a stop that is called off has its game
+        if waiting:
+            stop.phase = 'prior'
+            return  # the exit or hand-off timer will settle it; rest() cannot start over this request
+        self.begin_stop()
+
+    def begin_stop(self):
+        stop = self.stop
+        kind = stop.kind
         running = self.live()
         lock = self.runner.jvm_lock_state() if not running else None
+        now = self.clock()
+        if lock == 'held' and now < min(self.lock_by, stop.deadline):
+            stop.phase = 'prior'
+            stop.lock_at = min(now + STOP_LOCK_CHECK, self.lock_by)
+            return
+        stop.phase, stop.before = 'save', self.persisted.choice
         if lock == 'free':
             # Positive evidence that nothing is running: no Java, none in hand-off, and the desktop lock is free.
             # Such a stop writes no record (2.9).
             if kind != 'restart':  # the start that is on its way is what a restart wants (start_again)
+                self.lock_by = float('-inf')  # the previous wrapper has let go
                 self.end_wait()
                 self.choose(CLOSED)
                 stop.recorded = self.keep(durable=True)
@@ -4049,6 +4080,13 @@ class Supervisor:
         """A request while a stop runs (2.8; GATE-2-OFF 6)."""
         stop = self.stop
         stop.callers.append((kind, done))
+        if stop.phase == 'prior':
+            # Nothing belonging to the old launch can be changed until its end is settled.
+            if stop.kind == 'restart' and kind != 'restart':
+                stop.kind, stop.restart = 'stop', 'dropped'
+            if kind == 'shutdown':
+                stop.kind = kind
+            return
         if kind == 'shutdown' and stop.kind != 'shutdown':
             self.make_final(stop)
         elif kind in ('stop', 'logout') and stop.kind == 'restart':
@@ -4111,7 +4149,9 @@ class Supervisor:
         # reading, taken before this one.
         now = stop.started
         gone = launch is not None and launch.jvm_ended is not None  # the pidfd fired; conclude() comes in a moment
-        if stop.phase == 'save':
+        if stop.phase == 'prior':
+            due = stop.deadline if self.live() else stop.lock_at or now
+        elif stop.phase == 'save':
             if self.in_handoff() or gone:
                 due = stop.deadline
             elif stop.answer is not None:
@@ -4132,6 +4172,10 @@ class Supervisor:
 
     def step_stop(self):
         stop, now = self.stop, self.clock()
+        if stop.phase == 'prior' and not self.live():
+            self.settle_left()
+            self.begin_stop()
+            return
         if stop.phase == 'windows':
             if now >= min(stop.windows_by, stop.deadline):
                 self.no_logout('apps_unknown', 'AresOS can no longer tell whether an app is open')
@@ -4541,7 +4585,7 @@ class Supervisor:
         self.close_record(self.record_facts(launch_id) if isinstance(launch_id, str) else None,
                           record.get('save'), record.get('why'))
 
-    def resume_stop(self):
+    def resume_stop(self, ended=False):
         """2.8: this supervisor replaced one in the middle of a stop and adopted its game. A stop that can be
         called off and had not sent SIGTERM is called off; any other goes on inside what is left of its deadline
         (by the record's start), and a `restart` or `logout` cut this way ends as a plain stop does."""
@@ -4552,7 +4596,7 @@ class Supervisor:
             self.close_stale_stop()
             return
         kind = record.get('kind')
-        if kind in CALLED_OFF_KINDS and record.get('sigterm') is not True:
+        if not ended and kind in CALLED_OFF_KINDS and record.get('sigterm') is not True:
             LOG.info('the stop (%s) the previous supervisor began is called off; Minecraft keeps running', kind)
             self.withdraw_stop()
             return
@@ -4562,9 +4606,9 @@ class Supervisor:
         gone = self.wall() - started if type(started) in (int, float) else STOP_BUDGET
         begun = self.clock() - min(max(gone, 0.0), STOP_BUDGET)
         stop = Stop(kind, begun, begun + STOP_BUDGET, begun + STOP_SAVE_WAIT, launch=self.launch.id)
+        stop.save, stop.why = record.get('save'), str(record.get('why') or '')
         if record.get('sigterm') is True:
             stop.phase, stop.sigterm = 'close', True
-            stop.save, stop.why = record.get('save'), str(record.get('why') or '')
         self.stop = stop
         self.hold_lid()  # the black screen went with the previous supervisor, and no helper has reported yet
         self.log_phase(stop, f'goes on after a supervisor restart ({record.get("kind")}, phase {stop.phase})')

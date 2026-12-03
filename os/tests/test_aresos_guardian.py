@@ -1848,6 +1848,98 @@ class ClosedTest(SessionBase):
                 self.assertFalse(self.record()['open'])
                 self.assertEqual(self.record()['save'], None if phase == 'called_off' else 'saved')
 
+    def test_prism_settles_the_previous_exit_before_admission(self):
+        for status, accept in ((1, True), (137, False), (None, False)):
+            for notified in (False, True):
+                with self.subTest(status=status, notified=notified):
+                    sup, pid, _ = self.session()
+                    old = sup.launch.id
+                    self.runner.processes.pop(pid)
+                    if notified:
+                        sup.on_jvm_gone()
+                    if status is not None:
+                        self.write_record(launch=old, pid=pid, ticks=pid * 7, status=status)
+                    self.runner.lock_held = True
+                    ok, _ = sup.on_jvm_start(self.jvm_request())
+                    self.assertEqual((ok, sup.persisted.accounted), (accept, old))
+                    self.assertEqual(sup.persisted.consecutive, int(status == 1))
+                    if not accept:
+                        self.assertEqual((sup.reason, sup.launch.id), ('killed', old))
+
+    def test_requests_join_a_replacements_saved_close_while_it_waits_for_the_wrapper(self):
+        for kind in ('stop', 'restart', 'logout', 'shutdown'):
+            with self.subTest(kind=kind):
+                sup, pid, peer = self.session()
+                self.stop(sup)
+                self.confirm(sup, peer)
+                saved = self.record()
+                self.runner.processes.pop(pid)
+                self.runner.lock_held = True
+                again = self.successor()
+                self.runner.system = kind == 'shutdown'
+                replies = self.stop(again, kind)
+                for key in ('launch', 'sigterm', 'save', 'why'):
+                    self.assertEqual(self.record()[key], saved[key])
+                again.on_jvm_report(pid, 143)
+                self.runner.lock_held = False
+                again.tick()
+                reply, = replies
+                self.assertEqual((reply['ok'], reply['save'], reply['close']),
+                                 (kind in ('stop', 'shutdown'), 'saved', 'exited'))
+                self.assertFalse(again.persisted.latched)
+                self.assertEqual((len(self.runner.signals), len(self.runner.prisms)), (1, 1))
+
+    def test_empty_request_after_a_crash_uses_the_remaining_budget_and_its_own_choice(self):
+        for kind in ('stop', 'restart', 'logout', 'shutdown'):
+            with self.subTest(kind=kind):
+                sup, pid, _ = self.session()
+                self.runner.system = kind == 'shutdown'
+                self.runner.processes.pop(pid)
+                self.runner.lock_held = True
+                sup.on_jvm_gone()
+                began = sup.clock()
+                replies = self.stop(sup, kind)
+                self.assertIsNone(self.record())
+                sup.on_jvm_report(pid, 1)
+                sup.tick()
+                self.assertEqual((replies, sup.persisted.consecutive), ([], 1))
+                self.advance(desktop.BACKOFF + 1)
+                sup.tick()
+                self.assertEqual((replies, len(self.runner.prisms)), ([], 1))
+                self.runner.lock_held = False
+                self.advance(desktop.STOP_LOCK_CHECK)
+                sup.tick()
+                if kind == 'logout':
+                    self.advance(began + desktop.STOP_BUDGET - sup.clock())
+                    sup.tick()
+                reply, = replies
+                self.assertEqual((reply['save'], reply['close']), ('nothing', 'none'))
+                self.assertEqual(len(self.runner.prisms), 2 if kind == 'restart' else 1)
+                self.assertEqual(sup.chosen(), None if kind == 'restart' else 'closed')
+                self.assertTrue(reply['seconds'] <= desktop.STOP_BUDGET)
+
+    def test_late_failed_handoff_after_called_off_stop_keeps_the_owners_close(self):
+        sup, _, _ = self.session(game=False)
+        _, reply = sup.on_jvm_start(self.jvm_request())
+        self.stop(sup)
+        pid = 4001
+        self.runner.processes[pid] = (4000, pid * 7, '')
+        self.assertTrue(sup.on_jvm_started(4000, pid, reply['launch'])[0])
+        again = self.successor()
+        self.assertEqual(self.record()['close'], 'called_off')
+        self.runner.processes.pop(pid)
+        self.runner.lock_held = True
+        again.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        again.tick()
+        replies = self.stop(again)
+        self.assertEqual(self.record()['launch'], reply['launch'])
+        again.on_jvm_failed(reply['launch'], desktop.End(143, 'hand-off reply lost', (15,)))
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        again.tick()
+        self.assertEqual((replies[0]['ok'], again.reason, len(self.runner.prisms)), (True, 'quit', 1))
+
     # -- the records
 
     def test_every_record_of_one_login_names_it(self):
