@@ -242,3 +242,52 @@ login and a physical power cut remain for the image-level check.
 
 **Left in order.** Fresh review of these fixes and 380b, 380c, review of the first PR, 380d, 380e, then 380g
 and its VM pass.
+
+## 380b, after the review
+
+| B1 finding | Change and test |
+|---|---|
+| Blocking. An echo can start a save after the home exits or is told to end | The question belongs to one watched home. Its exit, a termination signal from the supervisor or a new watch ends the check with `unchanged`. The echo must still match an eligible watch whose child or adopted pidfd is live when read. `test_home_exit_cancels_the_pick_before_a_queued_echo` delivers a queued answer after the exit callback. `test_echo_checks_home_exit_before_the_selector_dispatches_it` sends it ahead of that callback. `test_watchdog_cancels_the_pick_while_the_signalled_home_is_still_running` covers SIGKILL before the exit is observed, and `test_a_replacement_process_cannot_answer_the_old_homes_question` covers a new watch. Each used to start a save. |
+| Smaller. GTK can echo while the search model is offline | `test_ping_waits_for_the_first_catalogue_to_reach_the_search_model` dispatches the initial ping while the search model is offline. The old view sent a numbered echo. GTK now enables replies for a connection after delivering its first catalogue to the search. A fresh ping then answers without a frame or keyboard focus. The existing reconnect test still dispatches the old GTK callback after the socket has been replaced. |
+| Smaller. A refused logout cancels the pending Picture pick | Cancellation now follows refusal checks for a stop that proceeds. `test_refused_logout_leaves_the_picture_check_to_finish` covers open apps, an unknown window count and no watched session. The first refusal used to end the pick. Now the original echo still leads to a confirmed save and Picture on disk. A shutdown request that proceeds as a plain stop on systemd's clear negative still takes precedence. |
+| Known limit. A healthy home can miss a ping | A full status socket can drop the one-shot reply. A long paint or Wayland round trip can use up the deadline. The pick stays `unchanged` and can be retried. Gate 2 and HOME-OUTSIDE record the temporary refusal. A home can still exit after a valid answer, including during the save. |
+
+A fresh pick returns `unchanged` immediately if there is no eligible watch, including while a signalled home
+still runs. The watchdog regression also checks this repeat. A replacement gets a new identity even if the
+kernel reuses its pidfd number. On reconnect the search must receive the new connection's catalogue before
+answering for it. A ping that reaches GTK earlier expires, and a fresh pick can retry. The positive fixtures
+now provide a watched native home alongside the helper, including for no-game Picture picks. The replays of
+already accepted picks still run without a ping. The existing early Picture-style restart refusal also leaves
+the check waiting.
+
+### Red checks
+
+Before their fixes, the guardian runner printed `Ran 343 tests in 4.564s` and `FAILED (failures=8)`. Seven
+failures let a stale echo start a save across the child, adopted pidfd, watchdog and replacement cases. The
+eighth cancelled Picture on a refused logout. The home runner printed `Ran 61 tests in 32.950s` and
+`FAILED (failures=1)`. It recorded a numbered echo while the model was offline.
+
+### Verified locally
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 343 in 4.378 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 61 in 32.840 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_stop_timelines` | 7 in 4.528 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_crash_sweep` | 12 in 130.174 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_desktop` | 240 in 262.492 s, OK (1 skipped) |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian_loop` | 59 in 149.634 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_settings` | 41 in 1.962 s, OK (2 skipped) |
+
+763 tests across seven modules, with 760 passes and three skips. The desktop JVM scope test needs a user systemd
+manager. Two settings indicator integrations need the private namespace prerequisite. The crash sweep matched
+the D3 (25) and R3 (31) baseline. It covered 22,456 second world-off replays and 21,884 second world-on replays.
+The five changed Python sources parsed with the Python 3.12 grammar. `git diff --check` passed.
+The binding update printed `pending: 37 bound files differ from the active bindings, 0 removed`.
+All 37 pending source hashes verified. No files over 500 MB remained under `.work/`.
+
+**What still needs a real session check.** The fixture covers the process and status handoff. Paint and
+Wayland round-trip latency on the owner's compositor still need the later image pass.
+
+**Left in order.** Fresh review of the 380b fixes, 380c, review of the first PR, 380d, 380e, then 380g and
+its VM pass.

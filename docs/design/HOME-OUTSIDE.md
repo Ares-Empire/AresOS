@@ -412,7 +412,7 @@ A side that did not offer a capability gets none of it. The laptop home pins min
 | `notices` | 6 | event `notice` | to views that negotiated `notices` | `{"text": "The search stopped responding, so it was restarted."}`. One line for a toast, 1 to 200 characters. The supervisor sends it as a status packet; the helper passes the newest one to every view holding `notices`, and holds it 90 s for the connections that gain `notices` after it, so a home restarted within a minute still shows why (B366). Package 6's only notice is the beat's end. |
 | `view_alive` | 6 | request `view_alive` | from a view | The native search sends it once a second while it holds the keyboard; `view_focus` true for the search counts as one beat. Only the view `home` holding `view_alive` whose last `view_focus` was true for the search is judged. More than 3 s since the last beat the helper read means silent, once per connection: the helper reports it as `home_silent` on its ack, and the supervisor kills the native home's process it watches, so the end counts in `home_ended` and the restart waits apply (B366). This unnumbered request remains the keyboard beat. |
 | `search_view` | 7 (380b) | event `view_ping` | to the view `home` | `{"ping":17}`. One fresh positive integer below 2^53 for this Picture request. Only the current authenticated home holding the search receives it. |
-| `search_view` and `view_alive` | 7 (380b) | numbered request `view_alive` | from that home | `{"ping":17}`. GTK's drawing loop schedules the echo on the original connection, whatever holds the keyboard. The helper accepts it for one second after dispatch. The ordinary empty success reply completes the view request. The keyboard watchdog uses only its existing unnumbered beats and focus reports. |
+| `search_view` and `view_alive` | 7 (380b) | numbered request `view_alive` | from that home | `{"ping":17}`. GTK schedules the echo on the original connection if its first catalogue has already reached the search model. The echo requires no frame or keyboard focus. The helper accepts it for one second after dispatch. The ordinary empty success reply completes the view request. The keyboard watchdog uses only its existing unnumbered beats and focus reports. |
 | `settings` | 7 | request `set_setting` | desktop and views | The helper starts `aresos-settings set` off its loop and replies `accepted` at once. A change of style that closes the world can take a minute; the outcome shows in `screens`, and a refusal comes as a `notice`. It never carries a path: the helper refuses `picture-file` and `video-file` from every client. Those two are set only by the command, run by him or by Claude for him. |
 | `world_power` | 7, 9 | request `wake_world` | views | `{"reason": "anyway"}` from package 7: his "Start anyway" for a pending start. From package 9 also `click`, `pointer` and `home`: a wake. The helper passes it to the supervisor, which decides. |
 | `window_list` | 4 | `list_windows`, `windows_changed`, `activate_window`, `close_window`, `go_home` | views | As COMPONENTS.md 4.5 planned them for the overview. The app menu uses the first four. |
@@ -531,12 +531,13 @@ is no world change: it ends in `aresos-desktop video` alone.
 - All end in the same supervisor request. "Video" is offered only once package 3V has shipped and the lead has told
   the owner its measured cost.
 
-**A normal style needs a launcher outside.** The supervisor refuses to turn the world off unless a view `home` is
-connected that negotiated the search and answers a liveness ping at the moment of the switch: the helper sends it
-`view_ping`, and the view replies `view_alive` within one second, whether or not it holds the keyboard. A silent or
-hung view counts as absent. In 380b the refusal goes to the caller in one line. The notice comes in 380c. So he never trades the hotbar for nothing. Package 7 needs package 6 and 23c's
-Super key for the same reason (section 10). The native home is the same program in every style, so the check meets
-the program that will hold the home, also on a change to Video.
+**A normal style needs a launcher outside.** Before turning the world off, the supervisor asks its watched home
+to confirm its search. The view must hold `search_view` and answer `view_ping` with `view_alive` within one second
+of the helper's dispatch, after GTK delivers the first catalogue to its search. The supervisor checks that the
+original process is still running and that it has sent the process no termination signal. An exit, a termination signal
+or a replacement ends the check with `unchanged`. A silent or hung view also leaves the pick unchanged. In 380b
+the caller gets the refusal in one line. The notice comes in 380c. Package 7 needs package 6 and 23c's Super key
+for the launcher (section 10). The native home is the same program in every style, including on a change to Video.
 
 **Leaving the Minecraft world: the game and Prism are closed.** Not frozen, not swapped.
 
@@ -1512,7 +1513,10 @@ each piece.
 
 ### Known limits (low harm)
 
-- **A home or helper busy past the ping deadline** can leave a Picture pick unconfirmed even if it recovers a moment later. The owner can pick Picture again. An older helper or search view can keep serving its existing operations but cannot confirm the new check. A successful answer proves the drawing loop ran at that instant. The home can still exit after answering, including during the world save.
+- **A full status socket or a busy GTK loop can temporarily refuse Picture.** The socket can drop the one-shot
+  reply. A long paint or Wayland round trip can use up the deadline. The pick stays `unchanged` and the owner can
+  pick Picture again. An older helper or search view can keep serving its existing operations but cannot confirm
+  the new check. A successful answer is a point-in-time check. The home can still exit during the world save.
 
 - **Until brief 328 lands,** the world holds the pointer after a click on it. Crossing to the other screen needs Esc
   first. That is 328's job.

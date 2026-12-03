@@ -227,9 +227,15 @@ its timers. Hold the lock through staging and the settings merge. A busy reply s
 him to repeat the pick. An earlier accepted wait keeps its sampler.
 
 Only a test image with the switch accepts the operation. Refuse a competing switch while the session is ending
-or a stop is in flight. This includes `world on` while a stop still owes Picture after an overrun. Package 7 also
-checks for a live home view with search before turning the world off. Its settings command sends the request to
-the supervisor. Section 10 gives the way out if the keeper has given up.
+or a stop is in flight. This includes `world on` while a stop still owes Picture after an overrun. The settings
+command sends the request to the supervisor. Section 10 gives the way out if the keeper has given up.
+
+A fresh Picture pick asks the current watched home to confirm its search within two seconds. GTK must have
+delivered the first catalogue to the search for that connection. The supervisor accepts the echo only while the
+same watched process is running and the supervisor has sent it no termination signal. An observed exit, a termination
+signal or a replacement ends the check with `unchanged`. A stop that proceeds takes precedence over the check.
+A logout or shutdown refused before it starts leaves the check waiting. An accepted Picture stop replays without
+another check.
 
 **Off.** The style is a field on an ordinary stop. The stop takes the lid block and leaves his screen visible,
 as a plain stop does today (`:3742-3743`, `:377`, `:1788-1793`).
@@ -571,6 +577,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 34 | A Picture pick reaches the supervisor before the exit event from his own quit, or the wrapper keeps the lock past the stop deadline | `unsaved` can latch and the pick can fail. Limit 16 covers the prolonged lock. |
 | 35 | `world on` from Prism's sign-in window waits for memory, and the supervisor is replaced | The start is covered like any other, so the sign-in can be hidden for up to 25 s. The cover ends by itself. |
 | 36 | The home under Picture comes up more than about four minutes after the program that checks an update began | That start's check says "not yet", not "healthy". The next start asks again, so the result comes late and is never lost. The first login is automatic, so this needs a very slow start. |
+| 37 | The helper's status socket is full, or a paint or Wayland round trip uses up the Picture check's deadline | The pick is temporarily refused as `unchanged`. The owner can pick Picture again. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 
