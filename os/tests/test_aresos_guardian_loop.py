@@ -295,6 +295,11 @@ HELPER = textwrap.dedent('''\
                     send(dict(report, request=packet.decode().split()[1]))
                 continue
             state = json.loads(packet)
+            if state.get('op') == 'view_ping':
+                record(ping=state['ping'])
+                if not (control / 'hold-ping').exists():
+                    send(dict(event='view_alive', ping=state['ping'], alive=True))
+                continue
             if state.get('op') == 'notice':
                 record(notice=state['text'])
                 continue
@@ -1266,6 +1271,25 @@ class GuardianLoopTest(base.Base):
         self.assertEqual(self.command('retry')[0], 0)
         self.wait(self.game_ready)
         self.assertEqual(self.games(), 1)
+
+    def test_silent_home_leaves_the_supervisor_serving_other_callers(self):
+        (self.root / 'world-switch').touch()
+        (self.control / 'hold-ping').touch()
+        self.start()
+        helper = self.first_helper()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as first:
+            first.settimeout(4)
+            first.connect(self.paths.socket)
+            first.sendall(b'{"op":"world","action":"off"}\n')
+            self.wait(lambda: any('ping' in row for row in self.helper_events(helper)))
+            self.assertEqual(self.status()['state'], 'IN_WORLD')
+            second = desktop.request(self.paths, dict(op='world', action='off'))
+            self.assertEqual(second['pick'], 'unchanged')
+            self.assertIn('being checked', second['message'])
+            with first.makefile('rb') as answer:
+                self.assertEqual(json.loads(answer.readline())['pick'], 'unchanged')
+        self.assertEqual(self.asked(), [])
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
 
     def test_picture_keeper_without_minecraft_inputs_runs_home_helper_and_sockets(self):
         pathlib.Path(self.paths.share, desktop.LOCK_NAME).unlink()

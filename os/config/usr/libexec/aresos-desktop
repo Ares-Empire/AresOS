@@ -290,6 +290,7 @@ HELPER_BUDGET = (5, 60.0)
 HELPER_SLOW_RESTART = 30.0
 HELPER_HEALTHY = 60.0
 HELPER_FIRST_ACK = 30.0
+HOME_PING_WAIT = 2.0
 HELPER_BEAT = 1.0
 HELPER_SILENT = 10.0
 HELPER_KILL_WAIT = 1.0
@@ -1549,6 +1550,13 @@ class SavedClose:
     failed_start: str | None
 
 
+@dataclasses.dataclass(frozen=True)
+class HomeQuestion:
+    ping: int
+    deadline: float
+    done: object
+
+
 @dataclasses.dataclass
 class Stop:
     """One stop while it runs. What must outlive this supervisor is the stop record in desktop.json."""
@@ -1843,6 +1851,8 @@ class Supervisor:
         self.healthy_since = None
         self.last_heartbeat = None
         self.view_token = None
+        self.home_question = None
+        self.home_ping_number = 0
         self.helper_snapshot = None
         self.helper_seq = self.nonce_seq = self.helper_acked = 0
         # The highest home_silent the current helper has acked (package 366); start_helper resets it.
@@ -2575,9 +2585,14 @@ class Supervisor:
         self.helper_sent.clear()
         self.sync_helper(first=True)
 
-    def sync_helper(self, first=False):
-        snapshot = self.helper_state()
+    def sync_helper(self, first=False, beat=False):
+        style = self.home_style if self.world_switch else None
+        waits = (self.world_switch and (self.state, self.reason) == (OFF, WAITS)
+                 and self.chosen() == WAITS and self.stop is None and not self.wait_error)
+        snapshot = (*self.helper_state(), style, waits)
         if not first and snapshot == self.helper_snapshot:
+            if beat:
+                self.send_helper_state()
             return
         launch = snapshot[0]
         old_launch = self.helper_snapshot[0] if self.helper_snapshot is not None else None
@@ -2593,9 +2608,12 @@ class Supervisor:
         self.helper_beat_at = now + HELPER_BEAT
         if self.helper_waiting is None:
             self.helper_waiting = now
-        launch, world, search = self.helper_snapshot
+        launch, world, search, style, waits = self.helper_snapshot
         seq = self.helper_seq
-        packet = json.dumps(dict(op='state', seq=seq, launch=launch, world=world, search=search)).encode('utf-8')
+        state = dict(op='state', seq=seq, launch=launch, world=world, search=search)
+        if style is not None:
+            state.update(style=style, waits=waits)
+        packet = json.dumps(state).encode('utf-8')
         # In the unit rig the recipient answers inline. In the loop ack handling is a separate socket event.
         already_sent = seq in self.helper_sent
         self.helper_sent.add(seq)
@@ -2605,10 +2623,8 @@ class Supervisor:
     def beat_helper(self):
         if not self.runner.helper_running():
             self.helper_beat_at = None
-        elif self.helper_state() == self.helper_snapshot:
-            self.send_helper_state()
         else:
-            self.sync_helper()
+            self.sync_helper(beat=True)
 
     def helper_has_nonce(self):
         return self.runner.helper_running() and self.nonce_seq > 0 and self.helper_acked >= self.nonce_seq
@@ -2708,6 +2724,7 @@ class Supervisor:
         self.helper_failed(f'exited ({code})')
 
     def helper_failed(self, reason):
+        self.finish_home_question()
         now = self.clock()
         self.helper_started = self.helper_first_ack = self.helper_waiting = self.helper_beat_at = None
         self.windows = None
@@ -2732,6 +2749,13 @@ class Supervisor:
         event = status.get('event')
         if event == 'windows':
             self.on_windows(status)  # read whether or not a game runs: a logout with none needs it too
+            return
+        if event == 'view_alive':
+            # Loop reads only the current helper's socket. helper_failed cancels that helper's question.
+            question = self.home_question
+            ping = status.get('ping')
+            if question is not None and type(ping) is int and ping == question.ping:
+                self.finish_home_question(alive=status.get('alive') is True)
             return
         if event == 'ack':
             self.helper_ack(status.get('seq'))
@@ -3490,6 +3514,8 @@ class Supervisor:
         """(due time, action) for everything timed; each action ends its own condition, so nothing fires twice."""
         launch = self.launch
         items = []
+        if self.home_question is not None:
+            items.append((self.home_question.deadline, self.finish_home_question))
         if self.helper_kill_at is not None:
             items.append((self.helper_kill_at, self.kill_helper))
         if self.helper_restart_at is not None:
@@ -4369,10 +4395,31 @@ class Supervisor:
         ok, message = self.admit(anyway)
         return ok, 'saved', message
 
+    def ask_home(self, done):
+        self.home_ping_number += 1
+        self.home_question = HomeQuestion(self.home_ping_number, self.clock() + HOME_PING_WAIT, done)
+        packet = json.dumps(dict(op='view_ping', ping=self.home_ping_number)).encode()
+        if not self.runner.send_helper(packet):
+            self.finish_home_question()
+
+    def finish_home_question(self, alive=False):
+        question, self.home_question = self.home_question, None
+        if question is None:
+            return
+        if (alive and self.clock() < question.deadline and self.runner.helper_running()
+                and not self.ending() and self.stop is None and self.open_stop() is None):
+            self.style_explicit = True
+            self.request_stop('stop', question.done, style='picture')
+        else:
+            call_back(question.done, dict(ok=False, pick='unchanged',
+                                          message='Could not confirm the home search is ready. Try Picture again.'))
+
     def request_world(self, action, style, done, *, anyway=False):
         refusal = None
         if not self.world_switch:
             refusal = WORLD_UNAVAILABLE
+        elif self.home_question is not None:
+            refusal = 'The home search is being checked. Try again in a moment.'
         elif not isinstance(anyway, bool) or (anyway and action != 'on'):
             refusal = '--anyway belongs to world on.'
         elif self.ending():
@@ -4408,8 +4455,7 @@ class Supervisor:
                 reply['pick'] = 'unchanged'
             call_back(done, reply)
         else:
-            self.style_explicit = True
-            self.request_stop('stop', done, style='picture')
+            self.ask_home(done)
 
     def record_stop(self, **changes):
         """Keep the stop record true (2.3): in desktop.json, file and folder fsynced, before the stop goes on.
@@ -4553,6 +4599,7 @@ class Supervisor:
         no second stop, no second save, the deadline stays, and a `shutdown` makes it one that cannot be called
         off. His choice `closed` goes with the act that closes the world (the table in GATE-2-OFF 5): in the write that
         opens the record, or alone when nothing runs, and before a block is published or anyone is answered."""
+        self.finish_home_question()  # a newer stop takes precedence, even if it finishes before the reply
         if kind == 'restart' and self.home_style == 'picture' and not self.styled_stop():
             refusal = self.wait_error if self.chosen() == WAITS and self.wait_repick else PICK_MINECRAFT
             call_back(done, dict(ok=False, message=refusal))

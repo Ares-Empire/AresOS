@@ -1524,6 +1524,82 @@ class WorldOffTest(StopBase):
         sup.request_world(action, style, replies.append)
         return replies
 
+    def test_only_the_current_question_can_start_a_save(self):
+        sup, _, peer = self.connected()
+        self.runner.ping_reply = None
+        first = self.off(sup)
+        self.assertEqual(len(self.runner.home_pings), 1)
+        old = self.runner.home_pings[-1]
+        for action, style in [('off', 'picture'), ('on', None)]:
+            reply, = self.off(sup, action, style)
+            self.assertEqual(reply['pick'], 'unchanged')
+        self.assertEqual(self.runner.home_pings, [old])
+        self.advance(1.99)
+        sup.tick()
+        self.assertEqual(first, [])
+        self.advance(.01)
+        sup.tick()
+        self.assertEqual(first[0]['pick'], 'unchanged')
+        second = self.off(sup)
+        current = self.runner.home_pings[-1]
+        self.assertNotEqual(current, old)
+        for ping in (old, True, float(current)):
+            sup.on_helper_status(dict(event='view_alive', ping=ping, alive=True))
+        self.assertEqual((second, peer.sent, self.record(), self.file.read_bytes()),
+                         ([], [], None, self.original))
+        sup.on_helper_status(dict(event='view_alive', ping=current, alive=True))
+        self.assertEqual(self.record()['style'], 'picture')
+        self.assertEqual([msg['op'] for msg in peer.sent], ['save_world'])
+
+    def test_lost_helper_negative_and_late_answers_leave_the_world_alone(self):
+        sup, _, peer = self.connected()
+        self.runner.ping_reply = None
+        for reason in ('negative', 'malformed', 'late before tick', 'replacement', 'send failed'):
+            with self.subTest(reason=reason):
+                if reason == 'send failed':
+                    with mock.patch.object(self.runner, 'send_helper', return_value=False):
+                        replies = self.off(sup)
+                else:
+                    replies = self.off(sup)
+                    ping = self.runner.home_pings[-1]
+                    if reason == 'late before tick':
+                        self.advance(2.01)
+                    if reason == 'replacement':
+                        sup.on_helper_exit(1)
+                        sup.start_helper()
+                    alive = 1 if reason == 'malformed' else reason != 'negative'
+                    sup.on_helper_status(dict(event='view_alive', ping=ping, alive=alive))
+                    self.advance(2)
+                    sup.tick()
+                self.assertEqual(len(replies), 1)
+                self.assertEqual(replies[0]['pick'], 'unchanged')
+                self.assertEqual(len(replies[0]['message'].splitlines()), 1)
+                self.assertEqual((peer.sent, self.record(), self.file.read_bytes(), self.runner.home_signals),
+                                 ([], None, self.original, []))
+
+    def test_a_plain_stop_can_finish_while_a_picture_check_is_outstanding(self):
+        sup, _, peer = self.connected()
+        self.runner.ping_reply = None
+        picture = self.off(sup)
+        ping, = self.runner.home_pings
+        plain = self.stop(sup)
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.assertFalse(plain[0]['ok'])
+        sup.on_helper_status(dict(event='view_alive', ping=ping, alive=True))
+        self.assertEqual(picture[0]['pick'], 'unchanged')
+        self.assertIsNone(sup.stop)
+        self.assertEqual(len(peer.sent), 1)
+        self.assertEqual(self.file.read_bytes(), self.original)
+
+    def test_no_switch_keeps_packets_and_the_world_request_as_published(self):
+        self.switch.unlink()
+        sup, _, peer = self.connected()
+        self.assertEqual(self.off(sup), [dict(ok=False, message=desktop.WORLD_UNAVAILABLE)])
+        self.assertEqual((self.runner.home_pings, peer.sent), ([], []))
+        for packet in self.runner.helper_packets[-1]:
+            self.assertEqual(set(packet), {'op', 'seq', 'launch', 'world', 'search'})
+
     def begin_close(self):
         sup, pid, peer = self.connected()
         self.runner.lock_held = True
@@ -2229,6 +2305,7 @@ class WorldOffTest(StopBase):
     def test_power_minecraft_open_confirmed_stop(self):
         sup = self.boot('minecraft', record=self.saved_record(kind='shutdown'))
         self.assert_picture(sup)
+        self.assertEqual(self.runner.home_pings, [])
         self.assertEqual(self.stored()['accounted'], 'old-game')
 
     def test_power_picture_open_and_closed_confirmed_stop(self):
@@ -2949,6 +3026,33 @@ class WorldOnTest(SessionBase):
         self.assertEqual(self.stored()['choice'], dict(what='waits', login=self.sup.login))
         self.assertEqual((self.sup.state, self.sup.reason), ('OFF', 'waits'))
 
+    def test_state_reports_the_style_and_wait_on_first_send_and_at_changes(self):
+        def packet():
+            self.sup.tick()
+            state = self.runner.helper_packets[-1][-1]
+            self.assertLess(len(json.dumps(state).encode()), 4096)
+            return state['style'], state['waits'], state['seq']
+
+        self.assertEqual(self.runner.helper_packets[-1][0]['style'], 'picture')
+        style, waits, before = packet()
+        self.assertEqual((style, waits), ('picture', False))
+        self.wait()
+        style, waits, waiting = packet()
+        self.assertEqual((style, waits), ('minecraft', True))
+        self.assertGreater(waiting, before)
+        self.assertTrue(self.stop(self.sup)[0]['ok'])
+        style, waits, closed = packet()  # only waits changed
+        self.assertEqual((style, waits), ('minecraft', False))
+        self.assertGreater(closed, waiting)
+        self.world('off')
+        style, waits, picture = packet()  # only style changed
+        self.assertEqual((style, waits), ('picture', False))
+        self.assertGreater(picture, closed)
+        self.world(anyway=True)
+        style, waits, started = packet()  # also measure the packet with launch credentials
+        self.assertEqual((style, waits), ('minecraft', False))
+        self.assertGreater(started, picture)
+
     def test_repeat_during_memory_wait_saves_the_explicit_pick(self):
         self.wait()
         for stored in (None, 'picture'):
@@ -3122,6 +3226,8 @@ class WorldOnTest(SessionBase):
                         self.assertFalse(self.world(anyway=True)['ok'])
                 answers = self.stop(self.sup, 'logout')
                 self.assertEqual((self.sup.stop.phase, self.stored()['choice']['what']), ('logout', 'closed'))
+                self.sup.tick()
+                self.assertFalse(self.runner.helper_packets[-1][-1]['waits'])
                 actions = [action for _, action in self.sup.pending()]
                 self.assertNotIn(self.sup.sample_wait, actions)
                 self.assertNotIn(self.sup.retry_world_write, actions)
@@ -3383,6 +3489,8 @@ class WorldOnTest(SessionBase):
         self.wait()
         with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
             self.assertFalse(self.world(anyway=True)['ok'])
+        self.sup.tick()
+        self.assertFalse(self.runner.helper_packets[-1][-1]['waits'])
         self.assertTrue(self.stop(self.sup)[0]['ok'])
         with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled a cancelled wait')):
             self.advance(60)
