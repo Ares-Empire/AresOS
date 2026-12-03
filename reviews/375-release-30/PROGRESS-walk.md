@@ -1,11 +1,9 @@
 # B375 walk
 
-- **Done.** The sudo caller must end with install and check PASS markers and no STOP. The orphan's completed private log must meet the normal staging verdict, report `PASS update` as its last PASS, and leave the same change open and staged. The host test runs the published body against a signal relay and the tools' actual success print statements.
-- **Done.** Both routes run through the driver in the host model. Guest-answer tables name the expected STOP for each verdict, and every modeled Linux and Windows marker boot checks the active target overlay. The second cut and the sudo branch check the restored protected disk, firmware and audit state.
-- **Decisions.** The powered-off raw target backs the cut overlays, avoiding a second full target beside the ISO. The second cut's recovered branch continues after the separate sudo case. The baseline uses its own binding and preflight entry. This round leaves `current_release.py` unchanged.
-- **Verified.** The host walk passed 32 tests and bound 339 sources. All 55 deliberate breaks failed, including the 20 checked in round one, and the sources check passed 10 tests. The pending list records 63 changed bindings and 0 removals. All six historical binding files are byte-identical.
-- **Left in order.** The lead reviews, commits and pushes, then runs the fixed hosted trial and qualifies the signed R30.
-- **PLAN-GAP.** The old round treated a log as final when sudo exited. The live child can still append to it, as the guide's wait rule allows. The hosted runs still need to prove real sudo timing, overlay disk audits and space, Wayland focus, and one-shot observation. Only qualification exercises the guardian save, pre-greeter park, automatic check, second start and finish marker.
+- **Done.** The four qualifying-walk fixes and six deliberate breaks are verified. The trial model matches all 151 base events. The refreshed host receipt binds 339 sources across 32 passing tests. The 10 checkout-source tests pass. The 44-test R29 suite reproduces the base's socket failures. `FIXES-WALK-4.md` records the results.
+- **Decisions.** The mount writer supports a read-only mount and a read-only superblock. It restores the superblock mode before exit and checks both sets of mount options from outside the namespace.
+- **Left in order.** Other-family review, lead commit and push, then hosted qualification.
+- **PLAN-GAP.** Only signed R30 qualification exercises these four VM boundaries end to end.
 
 ## Guest writes and their lifetime
 
@@ -20,5 +18,5 @@
 - **The unpacked tools folder and private attempt logs in the home.** Shared across starts. The folder is rebuilt by the published line and each attempt has its own log. Neither launches anything at boot.
 - **Published bootstrap copies in `/run`.** Made by the real tools line and cleared at each restart.
 - **Installed tools, private records and public results in `/var/lib`.** Deliberately shared. The superseded-entry fixture restores the actual entry and removes its temporary link in the same R28 or R29 boot. The denials probe removes its temporary replacement on R30. The harness leaves outcome and health writes to their shipped programs.
-- **Boot-complete marker in `/boot`.** Written just before the qualifying forward reboot and consumed by the real boot-complete unit on the first R30 start. Its logged failure is checked on that start and its recorded error on the next.
+- **Boot-complete marker in `/boot`.** Written through a private mount namespace just before the qualifying forward reboot. The first R30 start must log its contents as a failure. The second must show the marker gone and the unit skipped, with the original error still recorded.
 - **Historical hostname, keyboard, registry login and update masks in `/etc`.** These are the shared route's intended guest setup and owner-tool changes. Each deployment retains or inherits its copy. The login uses the tools' root-only file in the disposable guest. The updater masks keep stock quiet and the tools manage the staging finalizers as part of the update and its clean stop.

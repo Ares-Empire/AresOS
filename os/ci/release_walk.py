@@ -425,7 +425,16 @@ class UpdateWalk:
         verify_health(self.confirmed_public, evidence, 'update', 'confirmed', self.after.digest, 'pass')
         self.reader(walk, 'stage-5', self.after.digest, 0, 'update outcome and health pass agree')
         refused = walk.capture('stage-5-daily-denials', DAILY_DENIALS)
-        verify_denials(refused)
+        stage = 'stage-5-check-unit-start'
+        r29.terminal(walk.guest, stage, self.vm)
+        # Ask systemd for the job without allowing interactive authorization or waiting for the job itself.
+        lines = {'routine': f'LC_ALL=C /usr/bin/systemctl --no-ask-password --no-block start {UNIT}'}
+        out = walk.caller(stage, ('routine',), self.candidate['commits']['announced'], lines=lines)
+        done = walk.result(stage, out, seconds=25)
+        probes.caller_in_session(walk.guest, stage, self.vm, done)
+        walk.lines_are(done, lines)
+        assert ASKPASS_WINDOWS.isdisjoint(walk.windows(stage, 'windows')), 'STOP: a password window opened for the check unit'
+        verify_denials(refused, done['routine'])
         assert walk.public('stage-5-after-denials') == self.confirmed_public, 'STOP: the denials changed a public file'
         walk.guest.command('stage-5-reader-observer-cleanup', 'rm -- ' + READER_UNIT_FILES + ' ' + READER_PROGRAM)
 
@@ -445,7 +454,10 @@ class UpdateWalk:
         assert 'Newest installed AresOS starts next ' + self.after.reference in lines, 'STOP: forward reported the wrong release'
         self.shape(walk, stage, self.new_order, self.before.digest, self.retained, queued=True)
         self.reader(walk, stage, self.before.digest, 14, 'the latest change is forward, with no current update outcome')
-        walk.capture(stage + '-inject', FINISH_MARKER)
+        injected = walk.capture(stage + '-inject', r28.program(FINISH_MARKER, content=FINISH_STAMP))
+        assert injected['before'] == injected['after'], 'STOP: the guest /boot mount options changed'
+        assert injected['content'] == FINISH_STAMP, 'STOP: the finish marker is missing or has the wrong content'
+        self.finish_marker = injected['marker']
         r29.save_gate(self.vm, walk.guest, stage)
         console.run('reboot', stage + '-reboot')
 
@@ -459,7 +471,12 @@ class UpdateWalk:
                 'STOP: the change did not record the shutdown finish error'
             self.reader(walk, 'stage-8-failed', self.after.digest, 14, 'outcome.json records a shutdown finish error')
         with self.times.stage('stage-8-second-start'), self.boot('stage-8-second-start', terminal=False) as walk:
-            evidence = after_start(walk, 'stage-8-closed')
+            evidence = after_start(walk, 'stage-8-closed', marker=self.finish_marker)
+            # With neither triggering path present, systemd skips the installed oneshot (systemd.unit(5)).
+            # RemainAfterExit=yes would leave a successfully executed unit active.
+            skipped = dict(LoadState='loaded', ActiveState='inactive', SubState='dead', Result='success')
+            assert evidence['boot_complete'] == skipped, 'STOP: boot-complete was not skipped on the second start'
+            assert evidence['marker_present'] is False, 'STOP: the finish marker remains on the second start'
             self.shape(walk, 'stage-8-closed', self.new_order, self.after.digest, self.retained)
             closed = verify_health(walk.public('stage-8-closed'), evidence, 'forward', 'confirmed-with-finish-error',
                                    self.after.digest, 'pass')
@@ -758,7 +775,8 @@ def verify_finalizer(facts, guardian):
     if guardian:
         asked = re.findall(r'^GUARDIAN_GAME save_asked id=(\d+)$', facts['game'], re.M)
         answered = re.findall(r'^GUARDIAN_GAME save_answered id=(\d+)$', facts['game'], re.M)
-        assert len(asked) == 1 and answered == asked and 'the home was saved first' in facts['guard'], \
+        assert len(asked) == 1 and answered == asked and \
+            'Stopped: the home was saved first; Minecraft closed.' in facts['guard'].splitlines(), \
             'STOP: the guardian did not save and close the fixture world'
 
 
@@ -1094,7 +1112,7 @@ print(json.dumps(snapshot(home,check_access=True)))
     return {str(pathlib.PurePosixPath('AresHub', name)): row for name, row in rows.items()}
 
 
-AFTER_START = '''import json, pathlib, subprocess, time
+AFTER_START = '''import json, os, pathlib, subprocess, time
 unit=@UNIT@
 def read(*args,timeout=15,allowed=(0,)):
     done=subprocess.run(args,capture_output=True,text=True,timeout=timeout)
@@ -1115,13 +1133,14 @@ print(json.dumps(dict(unit=values, journal=journal('-u',unit), sudo=journal('_SY
     selinux=read('/usr/sbin/getenforce'), avcs=journal('-g','avc:.*denied',allowed=(0,1)),
     boot=pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
     pending=pathlib.Path('/var/lib/ares/records/outcome-pending.json').exists(),
-    boot_complete=show('ostree-boot-complete.service','ActiveState','Result'),
+    boot_complete=show('ostree-boot-complete.service','LoadState','ActiveState','SubState','Result'),
+    marker_present=os.path.lexists(@MARKER@) if @MARKER@ else None,
     boot_complete_log=journal('-u','ostree-boot-complete.service'))))
 '''
 
 
-def after_start(walk, stage):
-    evidence = walk.capture(stage + '-one-shot', r28.program(AFTER_START, unit=UNIT))
+def after_start(walk, stage, *, marker=None):
+    evidence = walk.capture(stage + '-one-shot', r28.program(AFTER_START, unit=UNIT, marker=marker))
     verify_service(evidence)
     return evidence
 
@@ -1158,18 +1177,51 @@ def verify_health(public, evidence, word, outcome_status, digest, verdict):
 
 
 def verify_finish_error(evidence):
-    assert evidence['boot_complete'] == dict(ActiveState='failed', Result='exit-code'), 'STOP: boot-complete did not fail'
-    assert 'B375 rehearsal finish marker' in evidence['boot_complete_log'], 'STOP: boot-complete did not consume the marker'
+    assert evidence['boot_complete'] == dict(LoadState='loaded', ActiveState='failed', SubState='failed',
+                                            Result='exit-code'), 'STOP: boot-complete did not fail'
+    assert FINISH_STAMP.strip() in evidence['boot_complete_log'], 'STOP: boot-complete did not consume the marker'
 
 
-FINISH_MARKER = r'''import json,pathlib,re,os
+FINISH_STAMP = 'B375 rehearsal finish marker\n'
+FINISH_MARKER = r'''import json,pathlib,re,subprocess,sys
+def read(*argv):
+    return subprocess.check_output(argv,text=True,timeout=10).strip()
+def mount_row():
+    row,=json.loads(read('/usr/bin/findmnt','--json','--mountpoint','/boot',
+                         '--output','SOURCE,FSTYPE,VFS-OPTIONS,FS-OPTIONS'))['filesystems']
+    return row
+
+before=mount_row()
+parent=read('/usr/bin/lsblk','-dnro','PKNAME',before['source'])
+assert before['fstype']=='ext4' and parent and read('/usr/bin/lsblk','-dnro','SERIAL','/dev/'+parent)=='CRUCIAL-TARGET', \
+    'STOP: /boot is not the disposable guest boot partition'
 unit=pathlib.Path('/usr/lib/systemd/system/ostree-boot-complete.service').read_text()
 path,=re.findall(r'^ConditionPathExists=\|?(/boot/[a-zA-Z0-9_./-]+)$',unit,re.M)
 marker=pathlib.Path(path)
-assert marker.resolve().is_relative_to('/boot') and marker.parent.is_dir()
-with marker.open('x') as stream:
-    stream.write('B375 rehearsal finish marker\n'); stream.flush(); os.fsync(stream.fileno())
-print(json.dumps(dict(marker=path, injected=True)))
+boot=pathlib.Path('/boot')
+assert marker.resolve().is_relative_to(boot) and marker.parent.stat().st_dev==boot.stat().st_dev
+mount_ro='ro' in before['vfs-options'].split(',')
+fs_ro='ro' in before['fs-options'].split(',')
+assert mount_ro or not fs_ro, 'STOP: remounting would make /boot writable outside the private namespace'
+writer=r"""import os,pathlib,subprocess,sys
+marker=pathlib.Path(sys.argv[1])
+def remount(options):
+    subprocess.run(['/usr/bin/mount','--internal-only','-o',options,'/boot'],check=True,timeout=10)
+# A read-only superblock needs the same remount as OSTree. The outer mount stays read-only
+# through its VFS flag, and the original superblock mode is restored before leaving.
+if sys.argv[3]=='True': remount('remount,rw')
+elif sys.argv[4]=='True': remount('remount,bind,rw')
+try:
+    with marker.open('x') as stream:
+        stream.write(sys.argv[2]); stream.flush(); os.fsync(stream.fileno())
+finally:
+    if sys.argv[3]=='True': remount('remount,ro')
+"""
+subprocess.run(['/usr/bin/unshare','--mount','--propagation','private',sys.executable,'-c',
+                writer,path,@CONTENT@,str(fs_ro),str(mount_ro)],check=True,timeout=35)
+after=mount_row()
+assert not marker.is_symlink() and marker.is_file(), 'STOP: the finish marker is missing'
+print(json.dumps(dict(marker=path,content=marker.read_bytes().decode(),before=before,after=after)))
 '''
 
 DAILY_DENIALS = '''import json,os,pathlib,subprocess
@@ -1177,7 +1229,7 @@ root=pathlib.Path('/var/lib/aresos-change')
 fixture=root/'.walk-replacement'
 try:
     with fixture.open('x') as stream: stream.write('disposable replacement\\n')
-    probe=r"""import errno,json,os,pathlib,subprocess
+    probe=r"""import errno,json,os,pathlib
 root=pathlib.Path('/var/lib/aresos-change')
 folder=root/'.walk-replacement'
 assert os.geteuid()==1001
@@ -1190,9 +1242,7 @@ for name in ('outcome.json','health.json'):
         try: call()
         except OSError as e: out[name+' '+key]=e.errno in (errno.EACCES,errno.EPERM)
         else: raise SystemExit(name+' could '+key)
-start=subprocess.run(['/usr/bin/systemctl','--no-ask-password','start','aresos-after-update.service'],
-                     capture_output=True,text=True,timeout=15)
-print(json.dumps(dict(files=out,start=start.returncode,message=start.stderr.strip())))
+print(json.dumps(out))
 """
     done=subprocess.run(['runuser','-u','ares','--','/usr/bin/python3','-c',probe],capture_output=True,text=True,timeout=25)
     assert done.returncode==0, done.stderr
@@ -1202,10 +1252,11 @@ finally:
 '''
 
 
-def verify_denials(result):
-    assert result['files'] == {name + ' ' + operation: True for name in ('outcome.json', 'health.json')
+def verify_denials(files, start):
+    assert files == {name + ' ' + operation: True for name in ('outcome.json', 'health.json')
                                for operation in ('write', 'replace', 'rename')}, 'STOP: daily user could change the public records'
-    assert result['start'] != 0 and re.search(r'access denied|authentication|required|permission denied', result['message'], re.I), \
+    assert start['status'] != 0 and re.search(r'access denied|interactive authentication required|permission denied',
+                                               start['stderr'], re.I), \
         'STOP: daily user could start the check unit'
 
 

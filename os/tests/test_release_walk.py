@@ -2,6 +2,8 @@
 
 import ast
 import contextlib
+import errno
+import functools
 import io
 import json
 import os
@@ -24,6 +26,110 @@ import release_baseline as baseline
 import release_walk as walk
 import release_walk_read
 import tools_local
+
+
+@functools.cache
+def release29_stop_replies():
+    source = ast.parse(r28.git('show', '6731aafe:os/config/usr/libexec/aresos-desktop'))
+    nodes = [node for node in source.body if (
+        isinstance(node, ast.FunctionDef) and node.name == 'stop_text'
+        or isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == 'STOP_BUDGET'
+                                                for target in node.targets))]
+    namespace = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), '<release 29 stop_text>', 'exec'), namespace)
+    return {close: namespace['stop_text'](
+        SimpleNamespace(kind='shutdown', logout=None, save='saved', close=close, recorded=True, why=''),
+        confirmed=close == 'exited') for close in ('exited', 'failed', 'overrun')}
+
+
+def trial_session_rows():
+    # Trial 47167888787: stage-4-reboot-caller-session, stage-4-reboot-identity and
+    # stage-3-start-terminal's walk_shell. PIDs are omitted and the bus address is redacted.
+    env = dict(WAYLAND_DISPLAY='wayland-0', XDG_RUNTIME_DIR='/run/user/1001',
+               DBUS_SESSION_BUS_ADDRESS='<trial session bus>')
+    supervisor = dict(loginuid='1001', sessionid='1', cgroup='/user.slice/user-1001.slice/session-1.scope', env=env)
+    labwc = dict(supervisor, env=dict(env, WAYLAND_DISPLAY=None))
+    terminal = dict(supervisor, cgroup='/user.slice/user-1001.slice/user@1001.service/app.slice/'
+                    'app-aresos-terminal-3e08602086911af6.scope')
+    recovery = dict(loginuid='1000', sessionid='3', cgroup='/user.slice/user-1000.slice/session-3.scope',
+                    env=dict.fromkeys(env))
+    return dict(session=dict(labwc=labwc, supervisor=supervisor), terminal=terminal, caller=dict(terminal),
+                recovery=recovery)
+
+
+# Condition and service-state settings from the installed ostree-boot-complete.service.
+BOOT_COMPLETE_UNIT = '''[Unit]
+ConditionKernelCommandLine=ostree
+ConditionPathExists=|/boot/ostree/finalize-failure.stamp
+ConditionPathExists=|/run/ostree/nextroot-booted
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+'''
+BOOT_FAILURE, SOFT_BOOT = [line.split('=|', 1)[1] for line in BOOT_COMPLETE_UNIT.splitlines()
+                           if line.startswith('ConditionPathExists=|')]
+
+
+def inject_on_fixture(source, root, *, fs='ro', serial='CRUCIAL-TARGET'):
+    # R29's candidate-first-start console mounts the target ext4 partition read-only.
+    # Only the child can change its mount flags, but the ext4 superblock is shared.
+    boot = root / 'boot'
+    (boot / 'ostree').mkdir(parents=True, exist_ok=True)
+    unit = root / 'ostree-boot-complete.service'
+    unit.write_text(BOOT_COMPLETE_UNIT)
+    source = source.replace('/usr/lib/systemd/system/ostree-boot-complete.service', str(unit))
+    source = source.replace("pathlib.Path('/boot')", f'pathlib.Path({str(boot)!r})')
+    source = source.replace('marker=pathlib.Path(path)',
+                            f'marker=pathlib.Path({str(boot)!r}) / pathlib.Path(path).relative_to("/boot")')
+    vfs, private = 'ro', False
+    reads = []
+    open_path = pathlib.Path.open
+
+    def open_marker(path, mode='r', *args, **kwargs):
+        if mode == 'x' and path.is_relative_to(boot) and (not private or vfs != 'rw' or fs != 'rw'):
+            raise OSError(errno.EROFS, 'Read-only file system')
+        return open_path(path, mode, *args, **kwargs)
+
+    def read(argv, **kwargs):
+        if argv == ('/usr/bin/findmnt', '--json', '--mountpoint', '/boot',
+                    '--output', 'SOURCE,FSTYPE,VFS-OPTIONS,FS-OPTIONS'):
+            reads.append((private, (boot / pathlib.Path(BOOT_FAILURE).relative_to('/boot')).exists()))
+            return json.dumps(dict(filesystems=[{
+                'source': '/dev/vda2', 'fstype': 'ext4', 'vfs-options': f'{vfs},relatime', 'fs-options': fs,
+            }]))
+        if argv == ('/usr/bin/lsblk', '-dnro', 'PKNAME', '/dev/vda2'):
+            return 'vda'
+        assert argv == ('/usr/bin/lsblk', '-dnro', 'SERIAL', '/dev/vda'), argv
+        return serial
+
+    def command(argv, *, check, timeout):
+        nonlocal vfs, fs, private
+        if argv[:1] == ['/usr/bin/unshare']:
+            assert argv[:6] == ['/usr/bin/unshare', '--mount', '--propagation', 'private', sys.executable, '-c']
+            script, marker, *args = argv[6:]
+            private = True
+            try:
+                marker = boot / pathlib.Path(marker).relative_to('/boot')
+                with mock.patch.object(sys, 'argv', ['-c', str(marker), *args]):
+                    exec(compile(script, '<private guest writer>', 'exec'), {})
+            finally:
+                private, vfs = False, 'ro'
+        else:
+            assert private and argv[:3] == ['/usr/bin/mount', '--internal-only', '-o'] and argv[4:] == ['/boot']
+            options = argv[3].split(',')
+            assert options[0] == 'remount' and options[-1] in ('ro', 'rw')
+            vfs = options[-1]
+            if 'bind' not in options:
+                fs = vfs
+
+    stdout = io.StringIO()
+    with (mock.patch.object(subprocess, 'check_output', side_effect=read),
+          mock.patch.object(subprocess, 'run', side_effect=command),
+          mock.patch.object(pathlib.Path, 'open', open_marker), contextlib.redirect_stdout(stdout)):
+        exec(compile(source, '<guest marker probe>', 'exec'), {})
+    assert reads == [(False, False), (False, True)], 'read the guest mount before injection and after the writer exits'
+    return json.loads(stdout.getvalue())
 
 
 class CheckoutTest(unittest.TestCase):
@@ -505,13 +611,17 @@ class VerdictTest(unittest.TestCase):
                 walk.verify_sudo_term(dict(done, routine=dict(done['routine'], stdout=done['routine']['stdout'] + marker)), proof)
 
     def test_guardian_save_and_both_finalizer_lines_are_required(self):
+        stops = release29_stop_replies()
         facts = dict(finalizer='Finalized deployment\nCleanup complete',
                      game='GUARDIAN_GAME save_asked id=9\nGUARDIAN_GAME save_answered id=9',
-                     guard='the home was saved first')
+                     guard=stops['exited'])
         walk.verify_finalizer(facts, True)
         for field in facts:
             with self.subTest(field=field), self.assertRaises(AssertionError):
                 walk.verify_finalizer(dict(facts, **{field: ''}), True)
+        for close in ('failed', 'overrun'):
+            with self.subTest(close=close), self.assertRaisesRegex(AssertionError, 'guardian did not save and close'):
+                walk.verify_finalizer(dict(facts, guard=stops[close]), True)
 
     def test_read_only_probe_rejects_a_public_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -550,7 +660,7 @@ class VerdictTest(unittest.TestCase):
             walk.verify_health(public, dict(evidence, pending=True), 'update', 'confirmed', digest, 'pass')
 
     def test_finish_marker_must_have_reached_the_real_unit(self):
-        proof = dict(boot_complete=dict(ActiveState='failed', Result='exit-code'),
+        proof = dict(boot_complete=dict(LoadState='loaded', ActiveState='failed', SubState='failed', Result='exit-code'),
                      boot_complete_log='failed on previous boot: B375 rehearsal finish marker')
         walk.verify_finish_error(proof)
         with self.assertRaises(AssertionError):
@@ -560,13 +670,15 @@ class VerdictTest(unittest.TestCase):
 
     def test_daily_mutation_or_successful_start_is_rejected(self):
         files = {f'{name} {action}': True for name in ('health.json', 'outcome.json') for action in ('write', 'replace', 'rename')}
-        proof = dict(files=files, start=1, message='Interactive authentication required.')
-        walk.verify_denials(proof)
+        proof = dict(status=1, stderr='Interactive authentication required.')
+        walk.verify_denials(files, proof)
         with self.assertRaises(AssertionError):
-            walk.verify_denials(dict(proof, start=0))
+            walk.verify_denials(files, dict(proof, status=0))
+        with self.assertRaises(AssertionError):
+            walk.verify_denials(files, dict(proof, stderr='A required dependency failed.'))
         for key in files:
             with self.subTest(operation=key), mock.patch.dict(files, {key: False}), self.assertRaises(AssertionError):
-                walk.verify_denials(proof)
+                walk.verify_denials(files, proof)
 
     def test_busy_or_superseded_commands_create_no_record(self):
         previous = dict(records=['a'], entry='tools/at', tools='hash')
@@ -655,25 +767,24 @@ class BootObserverTest(unittest.TestCase):
             value = json.loads(sample.read_text())
             self.assertEqual((value['active'], value['reader']['status']), ('activating', 14))
 
-    def test_finish_marker_is_created_at_the_unit_condition_in_the_fixture(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            unit = root / 'unit'
-            unit.write_text('[Unit]\nConditionPathExists=|/boot/failure\nConditionPathExists=|/run/nextroot\n')
-            boot = root / 'boot'
-            boot.mkdir()
-            code = walk.FINISH_MARKER.replace('/usr/lib/systemd/system/ostree-boot-complete.service', str(unit))
-            # Keep the unit's real /boot condition parser and map only the filesystem operation.
-            code = code.replace('marker=pathlib.Path(path)', f'marker=pathlib.Path({str(root)!r}) / path.lstrip("/")')
-            code = code.replace("is_relative_to('/boot')", f'is_relative_to({str(boot)!r})')
-            with contextlib.redirect_stdout(io.StringIO()):
-                exec(compile(code, '<guest marker>', 'exec'), {})
-            marker = boot / 'failure'
-            self.assertEqual(marker.read_text(), 'B375 rehearsal finish marker\n')
-            marker.write_text('existing failure\n')
-            with self.assertRaises(FileExistsError), contextlib.redirect_stdout(io.StringIO()):
-                exec(compile(code, '<guest marker>', 'exec'), {})
-            self.assertEqual(marker.read_text(), 'existing failure\n')
+    def test_finish_marker_is_written_privately_on_the_verified_boot_partition(self):
+        code = r28.program(walk.FINISH_MARKER, content=walk.FINISH_STAMP)
+        for fs in ('rw', 'ro'):
+            with self.subTest(superblock=fs), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                marker = root / BOOT_FAILURE.lstrip('/')
+                with self.assertRaisesRegex(AssertionError, 'not the disposable guest boot partition'):
+                    inject_on_fixture(code, root, fs=fs, serial='MICRON-KEEP')
+                self.assertFalse(marker.exists())
+                observed = inject_on_fixture(code, root, fs=fs)
+                self.assertEqual(observed['marker'], BOOT_FAILURE)
+                self.assertEqual(observed['content'], 'B375 rehearsal finish marker\n')
+                self.assertEqual(marker.read_text(), observed['content'])
+                self.assertEqual(observed['after'], observed['before'])
+                marker.write_text('existing failure\n')
+                with self.assertRaises(FileExistsError):
+                    inject_on_fixture(code, root, fs=fs)
+                self.assertEqual(marker.read_text(), 'existing failure\n')
 
 
 class RecordingGuest:
@@ -841,11 +952,25 @@ class RecordingGuest:
         self.window_before[stage] = stage
         return stage, {'routine': entry}
 
-    def caller(self, stage, steps, commit, *, lines, private_log):
+    def caller(self, stage, steps, commit, *, lines, private_log=None):
         self.note('caller:' + stage)
         self.caller_stage = stage
-        assert '/usr/bin/systemctl --no-ask-password reboot' in lines['routine']
+        if stage == 'stage-5-check-unit-start':
+            assert 'terminal:' + stage in self.events and steps == ('routine',) and private_log is None
+            assert shlex.split(lines['routine']) == [
+                'LC_ALL=C', '/usr/bin/systemctl', '--no-ask-password', '--no-block', 'start', 'aresos-after-update.service']
+            self.check_unit_line = lines['routine']
+        else:
+            assert '/usr/bin/systemctl --no-ask-password reboot' in lines['routine']
         return stage
+
+    def caller_result(self, stage, out, **kwargs):
+        if stage == 'stage-5-check-unit-start':
+            assert stage == out == self.caller_stage
+            return self.answer('caller', stage, dict(identity=trial_session_rows()['caller'],
+                line_sha256={'routine': walk.r29.sha256(self.check_unit_line.encode())},
+                routine=self.result(1, stderr='Failed to start aresos-after-update.service: Interactive authentication required.')))
+        return {'routine': self.answer('reboot', stage, self.result(1, 'Operation inhibited'))}
 
     def session_shutdown(self, stage, reason, **kwargs):
         self.note('session-shutdown:' + stage)
@@ -887,7 +1012,29 @@ class RecordingGuest:
 
     def capture(self, stage, source):
         self.note(stage)
+        if stage == 'stage-8-forward-inject':
+            return self.answer('probe', stage, inject_on_fixture(source, self.td.WORK))
+        if stage == 'stage-5-daily-denials':
+            assert 'systemctl' not in source, 'the file probe tried to start the unit from serial'
+        if stage == 'stage-8-closed-one-shot':
+            assert f'os.path.lexists({BOOT_FAILURE!r})' in source, 'the probe did not check the injected path'
         return self.answer('probe', stage, self.probe(stage))
+
+    def boot_complete(self):
+        # A normal OSTree boot meets the kernel condition. Neither OR trigger is present
+        # after boot-complete has read and removed the injected failure stamp.
+        assert 'ConditionKernelCommandLine=ostree' in BOOT_COMPLETE_UNIT
+        assert 'Type=oneshot\nRemainAfterExit=yes' in BOOT_COMPLETE_UNIT
+        marker, nextroot = (self.td.WORK / path.lstrip('/') for path in (BOOT_FAILURE, SOFT_BOOT))
+        if marker.is_file():
+            contents = marker.read_text()
+            marker.unlink()
+            # _ostree_sysroot_boot_complete() reports the contents as a failure after unlinking.
+            log = 'ostree-finalize-staged.service failed on previous boot: ' + contents
+            return dict(LoadState='loaded', ActiveState='failed', SubState='failed', Result='exit-code'), log
+        if nextroot.is_file():
+            return dict(LoadState='loaded', ActiveState='active', SubState='exited', Result='success'), ''
+        return dict(LoadState='loaded', ActiveState='inactive', SubState='dead', Result='success'), ''
 
     def probe(self, stage):
         if stage.endswith('-keyrings'):
@@ -903,21 +1050,22 @@ class RecordingGuest:
         if stage == 'stage-4-prior-boot':
             return dict(finalizer='Finalized deployment\nCleanup complete',
                         game='GUARDIAN_GAME save_asked id=9\nGUARDIAN_GAME save_answered id=9',
-                        guard='the home was saved first')
+                        guard=release29_stop_replies()['exited'] if self.route.checks_after_start else '')
         if stage == 'stage-5-daily-denials':
-            return dict(files={f'{name} {action}': True for name in ('outcome.json', 'health.json')
-                               for action in ('write', 'replace', 'rename')}, start=1, message='Access denied')
+            return {f'{name} {action}': True for name in ('outcome.json', 'health.json')
+                    for action in ('write', 'replace', 'rename')}
         if stage.endswith('-one-shot'):
             failed = stage == 'stage-8-failed-one-shot'
+            closed = stage == 'stage-8-closed-one-shot'
+            unit, journal = self.boot_complete()
             return dict(unit=dict(Result='success', ExecMainStatus='0', ExecMainStartTimestampMonotonic='1',
-                                  ExecMainExitTimestampMonotonic='2'), boot='new', pending=failed,
-                        boot_complete=dict(ActiveState='failed', Result='exit-code') if failed else
-                        dict(ActiveState='inactive', Result='success'),
-                        boot_complete_log='B375 rehearsal finish marker' if failed else '', sudo='', selinux='Enforcing', avcs='',
+                                  ExecMainExitTimestampMonotonic='2'), boot='second' if closed else 'new', pending=failed,
+                        boot_complete=unit, boot_complete_log=journal, sudo='', selinux='Enforcing', avcs='',
+                        marker_present=(self.td.WORK / BOOT_FAILURE.lstrip('/')).exists(),
                         journal='nothing due:' if stage.startswith('stage-6') else 'check due:')
         if stage.endswith('-private-log'):
             return dict(uid=1001, mode=0o600, sha256=walk.r29.sha256(self.caller_reply.encode()))
-        if stage == 'stage-4-reboot-windows':
+        if stage in ('stage-4-reboot-windows', 'stage-5-check-unit-start-windows'):
             return ['aresos.terminal']
         return {}
 
@@ -981,13 +1129,14 @@ class RecordingGuest:
             status = 'confirmed'
         elif stage.startswith('stage-8'):
             word, status = 'forward', 'open' if stage.endswith('-failed') else 'confirmed-with-finish-error'
-        outcome = dict(word=word, status=status, digest=digest, change=self.change(stage), boot='new', made_in='old')
+        outcome = dict(word=word, status=status, digest=digest, change=self.change(stage),
+                       boot='second' if stage == 'stage-8-closed' else 'new', made_in='old')
         if word == 'forward':
             outcome['finish'] = dict(boot_complete='failed', text='fixture marker', boot='new')
         public = {'outcome.json': dict(record=outcome, uid=0, mode=0o644, mtime_ns=1)}
         if stage.startswith(('stage-5', 'stage-6', 'stage-8')):
             verdict = 'stop' if status == 'open' else 'pass'
-            health = dict(change=outcome['change'], digest=digest, boot='new', result=verdict, check=verdict,
+            health = dict(change=outcome['change'], digest=digest, boot=outcome['boot'], result=verdict, check=verdict,
                           lines=['STOP: The forward runs, but finishing it at the last shutdown reported an error: '
                                  'ostree-boot-complete.service (exit-code); get help'] if verdict == 'stop' else ['PASS check after-start'],
                           guardian='active', desktop='healthy')
@@ -1021,15 +1170,28 @@ class RecordingGuest:
 
     def run(self, mode):
         self.window_before = {}
+        real_session_check = walk.probes.caller_in_session
+
+        def verify_session(guest, stage, vm, done):
+            if stage == 'stage-5-check-unit-start':
+                self.note('verify-session:' + stage)
+                rows = trial_session_rows()
+                with mock.patch.object(walk.probes, 'capture', return_value=dict(session=rows['session'], terminal=rows['terminal'])):
+                    return real_session_check(guest, stage, vm, done)
+
+        def lines_are(done, lines):
+            if self.caller_stage == 'stage-5-check-unit-start':
+                tools_local.Walk.lines_are(window, done, lines)
+
         window = SimpleNamespace(vm=self.vm, guest=self.guest, probe_path=None, keyrings=None, before=self.window_before,
             bootstrap=SimpleNamespace(CHECKOUT='/fixture'),
             R1_SECONDS=30,
             setup=self.note, capture=self.capture, extended_capture=self.extended_capture,
             start_line=self.start_line, window=self.open,
             finished_caller=self.finished_caller, read=self.reader, public=self.public, state=self.state,
-            log=lambda stage: stage + '.log', caller=self.caller, lines_are=lambda *args: None,
+            log=lambda stage: stage + '.log', caller=self.caller, lines_are=lines_are,
             windows=lambda stage, probe: self.capture(stage + '-' + probe, '') or [],
-            result=lambda stage, *args, **kw: {'routine': self.answer('reboot', stage, self.result(1, 'Operation inhibited'))})
+            result=self.caller_result)
         window.checked_result = walk.WindowWalk.checked_result.__get__(window)
         prepared = SimpleNamespace(times=self.times, registry={})
         state = SimpleNamespace(stock=self.stock, order=self.order,
@@ -1046,10 +1208,11 @@ class RecordingGuest:
                 (baseline, 'reach', lambda *args, **kw: state),
                 (registry_auth, 'baseline_run', lambda: {}),
                 (r28, 'home', self.home),
-                (walk.r29, 'terminal', lambda *args: None),
+                (walk.r29, 'terminal', lambda _, stage, vm: self.note('terminal:' + stage)
+                 if stage == 'stage-5-check-unit-start' else None),
                 (walk.r29, 'save_gate', lambda *args: None),
                 (walk.r29, 'confirm', lambda *args: self.note('manual-confirm')),
-                (walk.probes, 'caller_in_session', lambda *args: None),
+                (walk.probes, 'caller_in_session', verify_session),
             ):
                 stack.enter_context(mock.patch.object(module, name, side_effect=implementation))
             stack.enter_context(mock.patch.object(self.td, 'save', side_effect=self.td.save))
@@ -1085,7 +1248,9 @@ class WalkRouteTest(unittest.TestCase):
                     'caller:stage-4-blocked', 'shape:stage-4-still-staged', 'stage-4-inhibitor-gone',
                     'caller:stage-4-reboot', *(['arm-guardian'] if 5 in stages else []),
                     'stage-4-reboot-windows', 'session-shutdown:stage-4-reboot', 'stage-4-prior-boot',
-                    *(['stage-5-pending', 'stage-5-one-shot', 'stage-5-reader-observer-cleanup', 'shape:candidate-first-start',
+                    *(['stage-5-pending', 'stage-5-one-shot', 'stage-5-daily-denials', 'terminal:stage-5-check-unit-start',
+                       'caller:stage-5-check-unit-start', 'verify-session:stage-5-check-unit-start',
+                       'stage-5-check-unit-start-windows', 'stage-5-reader-observer-cleanup', 'shape:candidate-first-start',
                        'stage-5-parked-home-cleanup', 'public:stage-6'] if 5 in stages else
                       ['shape:candidate-first-start', 'manual-confirm']),
                     'console:stage-7-previous', 'shape:stage-7-returned',
@@ -1155,7 +1320,10 @@ class WalkRouteTest(unittest.TestCase):
             ('password window at restart', 'probe', 'stage-4-reboot-windows', (), ['ksshaskpass'], 'password window is open at restart'),
             ('Windows boot priority', 'firmware', 'stage-4-reboot', (), False, 'Windows did not remain first'),
             ('finalizer', 'probe', 'stage-4-prior-boot', ('finalizer',), 'Finalized deployment', 'finalizer has no clean end'),
-            ('guardian', 'probe', 'stage-4-prior-boot', ('guard',), 'the home was left open', 'guardian did not save and close'),
+            ('guardian failed close', 'probe', 'stage-4-prior-boot', ('guard',), release29_stop_replies()['failed'],
+             'guardian did not save and close'),
+            ('guardian close timeout', 'probe', 'stage-4-prior-boot', ('guard',), release29_stop_replies()['overrun'],
+             'guardian did not save and close'),
             ('guardian reply', 'probe', 'stage-4-prior-boot', ('game',),
              'GUARDIAN_GAME save_asked id=9\nGUARDIAN_GAME save_answered id=8', 'guardian did not save and close'),
             ('booted shape', 'shape', 'candidate-first-start', ('bootc', 'status', 'rollback', 'pinned'), True,
@@ -1168,8 +1336,12 @@ class WalkRouteTest(unittest.TestCase):
             ('health record', 'public', 'stage-5', (*health, 'change'), 'wrong', 'health and change do not agree'),
             ('health check', 'public', 'stage-5', (*health, 'lines'), [], 'health pass lacks the check'),
             ('health journal', 'probe', 'stage-5-one-shot', ('pending',), True, 'private journal and public outcome disagree'),
-            ('daily write denial', 'probe', 'stage-5-daily-denials', ('files', 'health.json write'), False, 'daily user could change'),
-            ('daily start denial', 'probe', 'stage-5-daily-denials', ('start',), 0, 'daily user could start'),
+            ('daily write denial', 'probe', 'stage-5-daily-denials', ('health.json write',), False, 'daily user could change'),
+            ('daily start denial', 'caller', 'stage-5-check-unit-start', ('routine', 'status'), 0, 'daily user could start'),
+            ('serial instead of desktop', 'caller', 'stage-5-check-unit-start', ('identity',), trial_session_rows()['recovery'],
+             'caller did not run in his session'),
+            ('daily password window', 'probe', 'stage-5-check-unit-start-windows', (), ['ksshaskpass'],
+             'password window opened for the check unit'),
             ('denials preserved files', 'public', 'stage-5-after-denials', ('health.json', 'mtime_ns'), 2, 'denials changed a public file'),
             ('parked home bytes', 'parked', 'stage-5-parked-home', ('stdout',), '{".":{"sha256":"changed"}}', 'saved-world contents'),
             ('nothing due', 'probe', 'stage-6-one-shot', ('journal',), 'check due:', 'second start tried another check'),
@@ -1181,10 +1353,21 @@ class WalkRouteTest(unittest.TestCase):
             ('return outcome', 'public', 'stage-7-returned', (*outcome, 'digest'), 'wrong', 'unexpected public outcome'),
             ('return home', 'home', 'stage-7-home', ('worlds', 'Release28Rehearsal/level.dat', 'sha256'), 'changed', 'saved-world contents'),
             ('forward queues', 'console', 'stage-8-forward', (), [], 'forward reported the wrong release'),
+            ('outer boot remounted', 'probe', 'stage-8-forward-inject', ('after', 'vfs-options'), 'rw,relatime',
+             '/boot mount options changed'),
+            ('bad injected marker', 'probe', 'stage-8-forward-inject', ('content',), '', 'finish marker is missing or has the wrong content'),
             ('finish unit', 'probe', 'stage-8-failed-one-shot', ('boot_complete', 'Result'), 'success', 'boot-complete did not fail'),
             ('finish marker', 'probe', 'stage-8-failed-one-shot', ('boot_complete_log',), '', 'did not consume the marker'),
             ('finish error STOP', 'public', 'stage-8-failed', (*health, 'lines'), [], 'health lacks the shutdown finish STOP'),
             ('finish error record', 'public', 'stage-8-failed', (*outcome, 'finish', 'text'), '', 'did not record the shutdown finish error'),
+            ('second boot-complete failure', 'probe', 'stage-8-closed-one-shot', ('boot_complete',),
+             dict(LoadState='loaded', ActiveState='failed', SubState='failed', Result='exit-code'),
+             'boot-complete was not skipped on the second start'),
+            ('second boot-complete ran', 'probe', 'stage-8-closed-one-shot', ('boot_complete',),
+             dict(LoadState='loaded', ActiveState='active', SubState='exited', Result='success'),
+             'boot-complete was not skipped on the second start'),
+            ('second boot retained the marker', 'probe', 'stage-8-closed-one-shot', ('marker_present',), True,
+             'finish marker remains on the second start'),
             ('finish error survived', 'public', 'stage-8-closed', (*outcome, 'finish', 'text'), 'changed', 'lost the original finish error'),
         ]
         for name, probe, stage, path, value, message in cases:
