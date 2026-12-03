@@ -129,7 +129,15 @@ recorded. The next run has to show the wait.
 4. An ordinary settings write flushes the file and renames it as before. Only `home` syncs its folders, including the parents of an existing settings file and writes made by replay.
 5. After-update requires a live helper and a live, non-rotating native home at least sixty seconds old for OFF. The second boot waits for that verdict before taking the Picture snapshot. Package 366's beat detects silence only while search holds the keyboard. Process age catches restart loops. The VM's Super and Escape checks exercise the interactive home separately.
 
-The next hosted run still needs to show both switchless guardian proofs, credential import and the labelled bind mount on both Picture boots, the frozen T645 evidence and successful retry, the healthy Picture boot and search, and the memory-pressure wait. The prior run did not verify these changes.
+**Run 2 (lead, 2026-12-03, 47119042438 at `5d4ae9ec`):** green, the pass took 211.8 s. It showed what run 1 had not: both guardian
+passes without the switch, the switch by credential on both Picture boots, the frozen T645 cut and its retry, the healthy
+Picture boot and search, and the memory wait (`WORLD_OFF_PRESSURE passed: waited and started once`). One Prism process
+stayed with 66,404 KiB. No unit failed.
+
+**The regression run beside it (47119049835) failed two tests** of `test_aresos_guardian_loop`, the ones that start
+`GuardianGame.java`. The hosted machine has Java 17, and the new `world` mode used `Thread.startVirtualThread`, which came with
+Java 21. The laptop and the image have Java 25, so nothing showed here. The reporter is now a plain daemon thread.
+`javac --release 17` from the JDK 25 gave `cannot find symbol` before and no error after; both tests pass on the laptop.
 
 Local tests ran one at a time with `nice -n 15 bash .work/372/run-one.sh <module>`, using
 `sweep-runner.sh` for `test_aresos_desktop`.

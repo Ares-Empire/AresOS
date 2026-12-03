@@ -65,7 +65,10 @@ public class GuardianGame {
                 say("sigterm");
                 System.exit(143);
             });
-            Thread.startVirtualThread(() -> reportWorld(runtime, instance, nonce));
+            // A plain thread: the hosted regression run compiles this file with Java 17, which has no virtual ones.
+            Thread reporter = new Thread(() -> reportWorld(runtime, instance, nonce), "world-reporter");
+            reporter.setDaemon(true);
+            reporter.start();
         } else {
             // SIGTERM runs the JVM's shutdown hooks and ends it with 143, as it ends Minecraft.
             Runtime.getRuntime().addShutdownHook(new Thread(() -> say("closing")));
