@@ -4684,6 +4684,37 @@ class DesktopCredentialCheckTest(unittest.TestCase):
         self.assertTrue(self.checks.process_commands([helper]) == [(helper['pid'], helper['cmdline'])])
 
 
+class DesktopJvmCheckTest(unittest.TestCase):
+    def test_wait_for_the_locked_java(self):
+        paths = [str(ROOT / 'os/ci'), str(ROOT / 'os/ci/overlay')]
+        sys.path[:0] = paths
+        self.addCleanup(lambda: [sys.path.remove(path) for path in paths])
+        import checks
+
+        java = '/fixture/bin/java'
+        launcher = '/fixture/bin/systemd-run'
+        cases = [
+            ('already Java', [java], [0], None, []),
+            ('execs Java', [launcher, java], [0, 0], None, [mock.call(0.1)]),
+            ('stays systemd-run', [launcher, launcher], [0, 9.95, 10], launcher, [mock.call(10 - 9.95)]),
+            ('is gone at once', [FileNotFoundError], [0], 'ended before it became', []),
+            ('exits while waiting', [launcher, FileNotFoundError], [0, 0], 'ended before it became', [mock.call(0.1)]),
+        ]
+        for label, executables, times, error, sleeps in cases:
+            with (self.subTest(label=label), mock.patch.object(checks.os, 'readlink', side_effect=executables) as exe,
+                  mock.patch.object(checks.time, 'monotonic', side_effect=times),
+                  mock.patch.object(checks.time, 'sleep') as sleep):
+                if error:
+                    with self.assertRaisesRegex(AssertionError, error):
+                        checks.wait_for_java(42, java)
+                else:
+                    checks.wait_for_java(42, java)
+                self.assertEqual(exe.call_args_list, [mock.call('/proc/42/exe')] * len(executables))
+                self.assertEqual(sleep.call_args_list, sleeps)
+        with self.subTest(label='a real process, its program named by a link'):
+            checks.wait_for_java(os.getpid(), sys.executable)
+
+
 class PressureCheckTest(unittest.TestCase):
     """Review 2, finding 9: the VM check passes only with real, proven pressure (checks.py, run in the VM)."""
 
