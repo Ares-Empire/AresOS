@@ -2,71 +2,91 @@
 
 ## Done
 
-- `os/tests/crash_sweep.py` runs the real supervisor against the existing fake runner with separate Java, wrapper and labwc events. The live run supplies the request, save, acceptance and reply history. Replays use both fake clocks and copy the state and runtime files, lock and process identities. A quick new login gets different labwc PID and start ticks while keeping the runtime folder. A reboot gets a fresh runtime folder and tests both visible names and the last directory-fsynced names where they differ.
-- `os/tests/test_aresos_crash_sweep.py` covers the four stop operations across nine starting states, quit and crash from four starting states, and 27 joins across before the save answer, after SIGTERM and after the 60-second overrun. It includes a late exit file polled after a newer stop, a third crash, and the late Prism wrapper. The named tests reproduce each of the four defects, including T645 with and without Java and a fresh-folder control for the next login.
-- The oracle checks the resting state and reason, displayed window, home and search eligibility, starts, lock, latch, crash counts and caller answers. It checks the interval between a labwc signal and the compositor's exit separately. It checks for a start while the writer holds the lock and for a new login to inherit a restart delay.
+- The sweep judges all four groups from the second-run brief on the switchless image. It uses live request and wrapper events to set the expectations, replays both generations, and compares failure fingerprints in both directions. `open_for_lead()` is gone.
+- Added `retry` after an unconfirmed shutdown with all three systemd answers, `retry` while signalled Java is still stuck, and a click in Prism after *quit* followed by a crash and a replacement in the restart wait. Stuck-window retry keeps the open stop and choice while Java lives and settles to *quit* after its exit.
+- The fake guard makes its shutdown request one fake second after startup when an adopted game has no final stop to resume. The sweep checks the running game before the guard request, and the guard's save and close answer afterwards. A shutdown already awaiting its save is exercised through the reconnected Java peer. Tests also refuse the save and leave it silent through its deadline.
 
-## What the baseline showed
+## Findings from the four groups
+
+| Group | First replacements | Finding |
+|---|---:|---|
+| Wrapper reply lost | 92 | Before the authorization write, the attempted launch adds no count. After the write, the refusal without a report expects `killed`. After the PID request, the wrapper stops Java and explains the failed start. Today an open stop can turn that failure into `unsaved` and lose the count, and a replacement can carry an old login's backoff. R2, R3 and D4 distinguish a lost choice, hand-off accounting and inherited backoff. |
+| `stopping`, Java alive and no signal sent | 191 | The fake guard lets an adopted game close from a confirmed save. When the signal was already recorded, the oracle stops at the teardown boundary with Java alive and forbids another supervisor signal. Today's replacement can show *stuck* instead of respecting current shutdown evidence. R17 covers the evidence error. The signal-resend mutation is caught as limit 5. |
+| Shutdown before save, without confirmation from systemd | 54 | With a save answer, today's replacement can close Java and still leave a shutdown block. With a refusal or a timeout it can close Java unsaved and latch, where the plain stop should be called off, clear its choice and leave the game running. R17-save covers these paths. |
+| Reboot with a standalone exit file | 117 | Today's code ignores these files, including exit 0. No baseline failures here. The mutation that matches an exit file without a launch identity is caught under R24. |
+
+After an unconfirmed shutdown, today's replacement can hide home and search behind the inherited block. A clear negative at `retry` still refuses the start. With no answer, `retry` fails to explain the uncertainty and leaves home hidden. The named checks file the startup mismatch under R17 and the retry mismatches under R17-retry. The stuck and Prism-click checks pass on the current code.
+
+### First-run oracle correction
+
+The first run could expect *quit* in `restart/due` after the earlier deadline was retired and before Prism was called. Section 5's event table says, “An empty restart accepts or continues the requested start.” The replacement now owes the start at that cut. The old R8 rows for that expectation disappeared.
+
+## Baseline
 
 | Measure | Count |
 |---|---:|
-| Live cases | 78 |
-| Live-run boundaries observed / distinct cut images | 6,725 / 1,526 |
-| Replacement boundaries observed / distinct second cuts | 378,852 / 29,193 |
-| Replay endings judged, first and second generation | 6,178 + 29,193 = 35,371 |
-| Distinct observed endings across all runs / distinct state and reason pairs | 134 / 13 |
-| Known failing comparisons in the sweep / named reproductions | 15,687 / 5 |
+| Live sweep cases | 80 |
+| Live-run boundaries observed / distinct cut images | 6,908 / 1,558 |
+| Replacement boundaries observed / distinct second cuts | 469,055 / 37,521 |
+| Replay endings judged, first and second generation | 7,327 + 37,521 = 44,848 |
+| Distinct observed endings / distinct state and reason pairs | 156 / 13 |
+| Known failing comparisons in the sweep / named checks | 19,798 / 14 |
+| Fingerprinted baseline rows | 865 |
 
-| Defect | Sweep comparisons | Named reproductions | Observed behavior |
+| Defect or rule | Sweep mismatches | Named mismatches | What differs |
 |---|---:|---:|---|
-| 1 | 462 | 2 | The replacement used a logout block as teardown evidence. The quit window, home and search were still unavailable after 600 fake seconds. |
-| 2 | 206 | 1 | A recorded close lost the owner's choice before the quit window was published. The replacement could report `locked` during the gap or start Prism once the lock was free. |
-| 3 | 25 | 1 | The stop said “Nothing to stop.” Prism's subsequent wrapper call was accepted and Java ran. This is section 13 limit 6 on the switchless image. |
-| 4 | 3,166 | 1 | The old labwc's quit, waiting window or restart delay carried into a new login in a kept folder. The fresh-folder control started normally. |
+| D1 | 462 | 2 | An inherited logout block strands the session. |
+| D2 | 306 | 1 | A completed stop loses *quit* before it is published. |
+| D3 | 25 | 1 | The older Prism request runs Java after “Nothing to stop.” This is section 13 limit 6. |
+| D4 | 3,108 | 1 | A quit, waiting window or restart delay carries into a different login. |
+| R2 | 12 | 0 | A cancelled or unaccepted start loses the closed choice. |
+| R3 | 1,483 | 0 | Wrapper accounting differs or the game lock is still held when the ending is settled. |
+| R5 | 24 | 0 | The game is adopted but its cancellable logout's admission block remains. |
+| R8 | 521 | 0 | A close or interrupted restart loses the recorded choice. |
+| R9 | 44 | 0 | An older exit report starts the world over a newer stop. |
+| R17 | 5,384 | 3 | The resting session ignores current shutdown evidence or trusts an inherited shutdown block. |
+| R17-save | 505 | 4 | An unconfirmed shutdown is resumed as final. |
+| R17-retry | 0 | 2 | Retry ignores a clear negative or fails to explain a timeout and preserve access to home. |
+| R28 | 1,638 | 0 | Settlement of an old stop or end obstructs the new login's start. |
+| R29 | 5,257 | 0 | An overrun join loses the saved close and leaves false accounting, a false latch or a restart. |
+| R30 | 1,029 | 0 | A join keeps a restart or gives the caller the wrong outcome. |
 
-Other failures were grouped under the design rows for hand-off or lock settlement (711), a lost request (865), a late report undoing a newer stop (44), shutdown evidence (5,583), old-login settlement (1,698), joins after an overrun (1,968) and join answers (959). The late crash after an empty stop counted once and still started Prism. A join after an overrun could replace a saved close with an `unsaved` latch. A stop or logout that joined a restart could receive a reply promising another start.
-
-The in-module table groups comparisons by case, login and replay depth. It lists every failed cut number as a number or range and fingerprints the exact boundary names and field differences for that group. A new failure, a missing failure or a changed mismatch fails the test. For example, `ARESOS_SWEEP_CASE=stop/world ARESOS_SWEEP_CUT=same:1:13 bash .work/372/sweep-runner.sh test_aresos_crash_sweep` prints the detailed comparison at that cut. Equivalent observations share a replay. The report counts each judged ending once, even when several boundaries leave the same copy.
+Rows came from `ARESOS_SWEEP_BASELINE=1 bash .work/372/sweep-runner.sh test_aresos_crash_sweep`. The generation run reported baseline mismatches in three tests against the previous table. The regenerated table was compared against two full runs. To print a comparison by case, login and cut, set `ARESOS_SWEEP_CASE=stop/world ARESOS_SWEEP_CUT=same:1:13` when running the sweep module. A named check can also be selected by its case, for example `ARESOS_SWEEP_CASE=shutdown/quit/retry-unknown`.
 
 ## Verified
 
 | Command | Result |
 |---|---|
-| `.work/372/prototype/run.sh "$PWD" .work/372/prototype/sweep.py -v` | Exit 0 in 3.107 s wall time. It reported 34 bad copies with actions and events and 25 with actions alone. |
-| `bash .work/372/sweep-runner.sh test_aresos_crash_sweep` | `Ran 5 tests in 19.006s`, `OK`. Repeat `Ran 5 tests in 19.366s`, `OK`, with identical counts. |
-| `bash .work/372/run-one.sh test_aresos_guardian` | `Ran 110 tests in 6.751s`, `OK`. |
-| `bash .work/372/run-one.sh test_aresos_desktop` | `Ran 236 tests in 263.267s`, `OK (skipped=1)`. The existing real JVM scope test requires a user systemd manager, which is absent in isolation. The fake wrapper printed its expected lost-hand-off messages. |
+| `bash .work/372/sweep-runner.sh test_aresos_crash_sweep` | `Ran 9 tests in 28.295s`, `OK`. Repeat `Ran 9 tests in 28.566s`, `OK`, with identical counts. |
+| `bash .work/372/run-one.sh test_aresos_guardian` | `Ran 110 tests in 6.312s`, `OK`. |
+| `bash .work/372/run-one.sh test_aresos_desktop` | `Ran 236 tests in 274.597s`, `OK (skipped=1)`. The existing real JVM scope test requires a user systemd manager. The fake wrapper printed its expected lost-hand-off messages. |
 
-The sweep runner uses a private tmpfs for fixture I/O and the same stripped environment, disabled systemd commands and isolated network as `run-one.sh`. The committed changes are confined to tests and this report. `.work/` has no files over 500 MB.
+The tests ran serially through the isolated runners. The diff is confined to the two sweep files and this report. `.work/` contains no files over 500 MB.
 
-### Mutation check
+### Mutation checks
 
-`python3 .work/372/make-mutations.py` created seven single-change supervisor copies. `bash .work/372/check-mutations.sh` tested them serially through the isolated runner with each scratch source mounted read-only. All seven changed the baseline and failed with assertion mismatches in 3.466 s total wall time. Times per row are from unittest.
+The seven original scratch mutations and seven new ones all changed the baseline, with an assertion mismatch for each. The runs used the sweep runner with one scratch supervisor mounted per run. The two batches took 4.966 s and 4.376 s wall time. Individual times are from unittest.
 
 | Scratch mutation | Catch | Time |
 |---|---|---:|
-| Keep the logout block | `logout/world`, after the block rename, still reports admission blocked after calling off the stop. | 0.405 s |
-| Account for a crash twice | `crash/world`, at rest, has two counts instead of one. | 0.222 s |
-| Ignore the lock in `begin()` | `stop/world`, after the accounting write, starts Prism with the lock still held. | 0.318 s |
-| Clear a latch on stop | `stop/latch`, live at rest, drops `crashes`. | 0.053 s |
-| Skip adopting a verified Java | `stop/world`, at entry, latches `killed` over a live game. | 0.287 s |
-| Suppress the message window | `stop/auth`, live at rest, has no sign-in instructions visible. | 0.063 s |
-| Drop the last stop caller | `restart/world/stop/after-signal`, at the live answer boundary, omits the joining caller. | 0.352 s |
-
-## Open for the lead
-
-These first-replay combinations are outside the failure table pending an expected ending.
-
-| Case | Combinations | Question |
-|---|---:|---|
-| Death between the supervisor's write and the wrapper's receipt of authorization or PID acknowledgement, for example `quit/loading` or `stop/handoff` | 74 | What should the replacement account when the record and the wrapper disagree about whether the hand-off was accepted? |
-| Positive systemd evidence with live Java and no delivered SIGTERM, for example `shutdown/world` at entry or just after the mark | 137 | What reason and Java lifetime should the sweep require before systemd or labwc actually ends the session? |
-| Shutdown downgraded before recording its save, for example `shutdown/world` after the open record with systemd negative or silent | 72 | Is the immediate cancel-and-adopt ending sufficient, or must the replacement try the save as a plain stop and show a save-failure window? |
-| Reboot retains a standalone exit file before any durable accounting or unresolved launch identity, for example `crash/world` after the wrapper's rename | 95 | Can the reboot attribute this report without the runtime record, and should it change the crash count? |
+| Keep the logout block | `logout/world` keeps the block after the cancellable logout. | 0.545 s |
+| Account for a crash twice | `crash/world` counts two at rest. | 0.345 s |
+| Ignore the lock | `stop/world` starts Prism at the accounting write while the wrapper still holds the lock. | 0.609 s |
+| Clear a latch on stop | `stop/latch` drops `crashes`. | 0.129 s |
+| Skip adopting a verified Java | `stop/world` latches `killed` over a live game. | 0.562 s |
+| Suppress the message window | `stop/auth` loses the sign-in instructions. | 0.148 s |
+| Drop the last stop caller | `restart/world/stop/after-signal` loses the joining caller. | 0.673 s |
+| Forget the accepted wrapper | `crash/loading` starts again after the authorization rename and the lost reply instead of latching `killed`. | 0.420 s |
+| Match a standalone exit | `quit/world` latches after reboot from an exit file without a launch identity. | 0.218 s |
+| Resend recorded SIGTERM | `stop/world` sends an extra signal and loses the live-Java ending, including with systemd `stopping`. | 0.623 s |
+| Skip the resumed shutdown's save | `shutdown/world` leaves Java running after replacement despite positive shutdown evidence. | 0.515 s |
+| Admit retry during shutdown | `shutdown/quit/retry-stopping` starts Prism after systemd confirms shutdown. | 0.102 s |
+| Discard the stuck stop when retry clears its window | `restart/world/stop/overrun/retry-stuck` loses the confirmed open record. | 0.102 s |
+| Lose the deadline on replacement | `crash/quit/prism-click` starts immediately on replacement during the wait. | 0.469 s |
 
 ## Left in order
 
 1. 372b implements the login-bound records, `rest()`, joins and shutdown evidence. Remove the resolved baseline entries. Keep defect 3 as section 13 limit 6 until package 7.
 2. 372c moves the pins behind the two start doors.
 3. 372d through 372f add styles and OFF, `world off` and `world on` behind the image switch.
-4. 372g verifies the real session in a private VM. The fake sweep observes Prism launch requests and scripted wrapper events. Rendered Wayland windows, real Java hand-off, and the desktop's behavior under real session teardown still need the VM pass.
+4. 372g verifies rendered Wayland windows, real Java hand-off and real session teardown in a private VM.
