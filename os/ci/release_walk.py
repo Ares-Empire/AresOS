@@ -425,16 +425,9 @@ class UpdateWalk:
         verify_health(self.confirmed_public, evidence, 'update', 'confirmed', self.after.digest, 'pass')
         self.reader(walk, 'stage-5', self.after.digest, 0, 'update outcome and health pass agree')
         refused = walk.capture('stage-5-daily-denials', DAILY_DENIALS)
-        stage = 'stage-5-check-unit-start'
-        r29.terminal(walk.guest, stage, self.vm)
-        # Ask systemd for the job without allowing interactive authorization or waiting for the job itself.
-        lines = {'routine': f'LC_ALL=C /usr/bin/systemctl --no-ask-password --no-block start {UNIT}'}
-        out = walk.caller(stage, ('routine',), self.candidate['commits']['announced'], lines=lines)
-        done = walk.result(stage, out, seconds=25)
-        probes.caller_in_session(walk.guest, stage, self.vm, done)
-        walk.lines_are(done, lines)
-        assert ASKPASS_WINDOWS.isdisjoint(walk.windows(stage, 'windows')), 'STOP: a password window opened for the check unit'
-        verify_denials(refused, done['routine'])
+        start = daily_read(walk.guest, 'stage-5-check-unit-start', self.vm,
+                           [*SESSION_RUN, r28.program(SESSION_START, unit=UNIT)])
+        verify_denials(refused, start)
         assert walk.public('stage-5-after-denials') == self.confirmed_public, 'STOP: the denials changed a public file'
         walk.guest.command('stage-5-reader-observer-cleanup', 'rm -- ' + READER_UNIT_FILES + ' ' + READER_PROGRAM)
 
@@ -1252,9 +1245,28 @@ finally:
 '''
 
 
-def verify_denials(files, start):
+# His user manager runs the Terminal's processes too, so polkit answers for his desktop session, as it would there.
+SESSION_RUN = ('/usr/bin/systemd-run', '--user', '--wait', '--pipe', '--collect', '--quiet', '--expand-environment=no',
+               '--setenv=LC_ALL=C', '/usr/bin/python3', '-c')
+# The first question has the answer yes only for an active local session: a refusal of the start means nothing without it.
+SESSION_START = '''import json, os, subprocess
+def ask(*argv):
+    done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    return dict(status=done.returncode, stderr=done.stderr.strip())
+session = ask('/usr/bin/pkcheck', '--action-id', 'org.freedesktop.NetworkManager.enable-disable-network',
+              '--process', str(os.getpid()))
+start = ask('/usr/bin/systemctl', '--no-ask-password', '--no-block', 'start', @UNIT@)
+print(json.dumps(dict(session=session, start=start)))
+'''
+
+
+def verify_denials(files, answer):
     assert files == {name + ' ' + operation: True for name in ('outcome.json', 'health.json')
                                for operation in ('write', 'replace', 'rename')}, 'STOP: daily user could change the public records'
+    assert answer['status'] == 0, 'STOP: the start attempt did not run: ' + json.dumps(answer)
+    asked = json.loads(answer['stdout'])
+    assert asked['session']['status'] == 0, 'STOP: the start attempt did not count as his active desktop session'
+    start = asked['start']
     assert start['status'] != 0 and re.search(r'access denied|interactive authentication required|permission denied',
                                                start['stderr'], re.I), \
         'STOP: daily user could start the check unit'

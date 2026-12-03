@@ -42,19 +42,12 @@ def release29_stop_replies():
         confirmed=close == 'exited') for close in ('exited', 'failed', 'overrun')}
 
 
-def trial_session_rows():
-    # Trial 47167888787: stage-4-reboot-caller-session, stage-4-reboot-identity and
-    # stage-3-start-terminal's walk_shell. PIDs are omitted and the bus address is redacted.
-    env = dict(WAYLAND_DISPLAY='wayland-0', XDG_RUNTIME_DIR='/run/user/1001',
-               DBUS_SESSION_BUS_ADDRESS='<trial session bus>')
-    supervisor = dict(loginuid='1001', sessionid='1', cgroup='/user.slice/user-1001.slice/session-1.scope', env=env)
-    labwc = dict(supervisor, env=dict(env, WAYLAND_DISPLAY=None))
-    terminal = dict(supervisor, cgroup='/user.slice/user-1001.slice/user@1001.service/app.slice/'
-                    'app-aresos-terminal-3e08602086911af6.scope')
-    recovery = dict(loginuid='1000', sessionid='3', cgroup='/user.slice/user-1000.slice/session-3.scope',
-                    env=dict.fromkeys(env))
-    return dict(session=dict(labwc=labwc, supervisor=supervisor), terminal=terminal, caller=dict(terminal),
-                recovery=recovery)
+def session_start(session=0, status=1, stderr='Failed to start aresos-after-update.service: Access denied as the requested '
+                  'operation requires interactive authentication. However, interactive authentication has not been enabled '
+                  'by the calling program.'):
+    # pkcheck's answer from a service of his user manager on release 29, 2026-12-03; systemd 259's text for a refused start.
+    return dict(status=0, stdout=json.dumps(dict(session=dict(status=session, stderr=''),
+                                                 start=dict(status=status, stderr=stderr))), stderr='')
 
 
 # Condition and service-state settings from the installed ostree-boot-complete.service.
@@ -670,12 +663,14 @@ class VerdictTest(unittest.TestCase):
 
     def test_daily_mutation_or_successful_start_is_rejected(self):
         files = {f'{name} {action}': True for name in ('health.json', 'outcome.json') for action in ('write', 'replace', 'rename')}
-        proof = dict(status=1, stderr='Interactive authentication required.')
+        proof = session_start()
         walk.verify_denials(files, proof)
-        with self.assertRaises(AssertionError):
-            walk.verify_denials(files, dict(proof, status=0))
-        with self.assertRaises(AssertionError):
-            walk.verify_denials(files, dict(proof, stderr='A required dependency failed.'))
+        for wrong, reason in ((session_start(status=0), 'could start the check unit'),
+                              (session_start(stderr='A required dependency failed.'), 'could start the check unit'),
+                              (session_start(session=2), 'active desktop session'),
+                              (dict(status=1, stdout='', stderr='Failed to connect to bus'), 'did not run')):
+            with self.subTest(reason=reason), self.assertRaisesRegex(AssertionError, reason):
+                walk.verify_denials(files, wrong)
         for key in files:
             with self.subTest(operation=key), mock.patch.dict(files, {key: False}), self.assertRaises(AssertionError):
                 walk.verify_denials(files, proof)
@@ -952,25 +947,11 @@ class RecordingGuest:
         self.window_before[stage] = stage
         return stage, {'routine': entry}
 
-    def caller(self, stage, steps, commit, *, lines, private_log=None):
+    def caller(self, stage, steps, commit, *, lines, private_log):
         self.note('caller:' + stage)
         self.caller_stage = stage
-        if stage == 'stage-5-check-unit-start':
-            assert 'terminal:' + stage in self.events and steps == ('routine',) and private_log is None
-            assert shlex.split(lines['routine']) == [
-                'LC_ALL=C', '/usr/bin/systemctl', '--no-ask-password', '--no-block', 'start', 'aresos-after-update.service']
-            self.check_unit_line = lines['routine']
-        else:
-            assert '/usr/bin/systemctl --no-ask-password reboot' in lines['routine']
+        assert '/usr/bin/systemctl --no-ask-password reboot' in lines['routine']
         return stage
-
-    def caller_result(self, stage, out, **kwargs):
-        if stage == 'stage-5-check-unit-start':
-            assert stage == out == self.caller_stage
-            return self.answer('caller', stage, dict(identity=trial_session_rows()['caller'],
-                line_sha256={'routine': walk.r29.sha256(self.check_unit_line.encode())},
-                routine=self.result(1, stderr='Failed to start aresos-after-update.service: Interactive authentication required.')))
-        return {'routine': self.answer('reboot', stage, self.result(1, 'Operation inhibited'))}
 
     def session_shutdown(self, stage, reason, **kwargs):
         self.note('session-shutdown:' + stage)
@@ -1065,7 +1046,7 @@ class RecordingGuest:
                         journal='nothing due:' if stage.startswith('stage-6') else 'check due:')
         if stage.endswith('-private-log'):
             return dict(uid=1001, mode=0o600, sha256=walk.r29.sha256(self.caller_reply.encode()))
-        if stage in ('stage-4-reboot-windows', 'stage-5-check-unit-start-windows'):
+        if stage == 'stage-4-reboot-windows':
             return ['aresos.terminal']
         return {}
 
@@ -1161,7 +1142,11 @@ class RecordingGuest:
             worlds['AresHub'] = {'sha256': 'saved'}
         return self.answer('home', stage, dict(stable={}, mutable={}, worlds=worlds))
 
-    def parked_reply(self, guest, stage, vm, argv):
+    def daily_read(self, guest, stage, vm, argv):
+        if stage == 'stage-5-check-unit-start':
+            self.note(stage)
+            assert tuple(argv[:-1]) == walk.SESSION_RUN and repr(walk.UNIT) in argv[-1]
+            return self.answer('session', stage, session_start())
         return self.answer('parked', stage, self.result(0, json.dumps({'.': {'sha256': 'saved'}})))
 
     def state(self, stage):
@@ -1170,28 +1155,15 @@ class RecordingGuest:
 
     def run(self, mode):
         self.window_before = {}
-        real_session_check = walk.probes.caller_in_session
-
-        def verify_session(guest, stage, vm, done):
-            if stage == 'stage-5-check-unit-start':
-                self.note('verify-session:' + stage)
-                rows = trial_session_rows()
-                with mock.patch.object(walk.probes, 'capture', return_value=dict(session=rows['session'], terminal=rows['terminal'])):
-                    return real_session_check(guest, stage, vm, done)
-
-        def lines_are(done, lines):
-            if self.caller_stage == 'stage-5-check-unit-start':
-                tools_local.Walk.lines_are(window, done, lines)
-
         window = SimpleNamespace(vm=self.vm, guest=self.guest, probe_path=None, keyrings=None, before=self.window_before,
             bootstrap=SimpleNamespace(CHECKOUT='/fixture'),
             R1_SECONDS=30,
             setup=self.note, capture=self.capture, extended_capture=self.extended_capture,
             start_line=self.start_line, window=self.open,
             finished_caller=self.finished_caller, read=self.reader, public=self.public, state=self.state,
-            log=lambda stage: stage + '.log', caller=self.caller, lines_are=lines_are,
+            log=lambda stage: stage + '.log', caller=self.caller, lines_are=lambda *args: None,
             windows=lambda stage, probe: self.capture(stage + '-' + probe, '') or [],
-            result=self.caller_result)
+            result=lambda stage, *args, **kw: {'routine': self.answer('reboot', stage, self.result(1, 'Operation inhibited'))})
         window.checked_result = walk.WindowWalk.checked_result.__get__(window)
         prepared = SimpleNamespace(times=self.times, registry={})
         state = SimpleNamespace(stock=self.stock, order=self.order,
@@ -1203,16 +1175,15 @@ class RecordingGuest:
                 (walk, 'watch_update', self.watch),
                 (walk, 'target_branch', self.branch),
                 (walk, 'arm_guardian', lambda _: self.note('arm-guardian')),
-                (walk, 'daily_read', self.parked_reply),
+                (walk, 'daily_read', self.daily_read),
                 (baseline, 'console_login', self.console_login),
                 (baseline, 'reach', lambda *args, **kw: state),
                 (registry_auth, 'baseline_run', lambda: {}),
                 (r28, 'home', self.home),
-                (walk.r29, 'terminal', lambda _, stage, vm: self.note('terminal:' + stage)
-                 if stage == 'stage-5-check-unit-start' else None),
+                (walk.r29, 'terminal', lambda *args: None),
                 (walk.r29, 'save_gate', lambda *args: None),
                 (walk.r29, 'confirm', lambda *args: self.note('manual-confirm')),
-                (walk.probes, 'caller_in_session', verify_session),
+                (walk.probes, 'caller_in_session', lambda *args: None),
             ):
                 stack.enter_context(mock.patch.object(module, name, side_effect=implementation))
             stack.enter_context(mock.patch.object(self.td, 'save', side_effect=self.td.save))
@@ -1248,9 +1219,8 @@ class WalkRouteTest(unittest.TestCase):
                     'caller:stage-4-blocked', 'shape:stage-4-still-staged', 'stage-4-inhibitor-gone',
                     'caller:stage-4-reboot', *(['arm-guardian'] if 5 in stages else []),
                     'stage-4-reboot-windows', 'session-shutdown:stage-4-reboot', 'stage-4-prior-boot',
-                    *(['stage-5-pending', 'stage-5-one-shot', 'stage-5-daily-denials', 'terminal:stage-5-check-unit-start',
-                       'caller:stage-5-check-unit-start', 'verify-session:stage-5-check-unit-start',
-                       'stage-5-check-unit-start-windows', 'stage-5-reader-observer-cleanup', 'shape:candidate-first-start',
+                    *(['stage-5-pending', 'stage-5-one-shot', 'stage-5-daily-denials', 'stage-5-check-unit-start',
+                       'stage-5-reader-observer-cleanup', 'shape:candidate-first-start',
                        'stage-5-parked-home-cleanup', 'public:stage-6'] if 5 in stages else
                       ['shape:candidate-first-start', 'manual-confirm']),
                     'console:stage-7-previous', 'shape:stage-7-returned',
@@ -1337,11 +1307,9 @@ class WalkRouteTest(unittest.TestCase):
             ('health check', 'public', 'stage-5', (*health, 'lines'), [], 'health pass lacks the check'),
             ('health journal', 'probe', 'stage-5-one-shot', ('pending',), True, 'private journal and public outcome disagree'),
             ('daily write denial', 'probe', 'stage-5-daily-denials', ('health.json write',), False, 'daily user could change'),
-            ('daily start denial', 'caller', 'stage-5-check-unit-start', ('routine', 'status'), 0, 'daily user could start'),
-            ('serial instead of desktop', 'caller', 'stage-5-check-unit-start', ('identity',), trial_session_rows()['recovery'],
-             'caller did not run in his session'),
-            ('daily password window', 'probe', 'stage-5-check-unit-start-windows', (), ['ksshaskpass'],
-             'password window opened for the check unit'),
+            ('daily start denial', 'session', 'stage-5-check-unit-start', (), session_start(status=0), 'daily user could start'),
+            ('serial instead of desktop', 'session', 'stage-5-check-unit-start', (), session_start(session=2),
+             'active desktop session'),
             ('denials preserved files', 'public', 'stage-5-after-denials', ('health.json', 'mtime_ns'), 2, 'denials changed a public file'),
             ('parked home bytes', 'parked', 'stage-5-parked-home', ('stdout',), '{".":{"sha256":"changed"}}', 'saved-world contents'),
             ('nothing due', 'probe', 'stage-6-one-shot', ('journal',), 'check due:', 'second start tried another check'),
