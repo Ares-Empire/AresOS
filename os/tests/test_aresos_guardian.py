@@ -1846,6 +1846,27 @@ class ClosedTest(SessionBase):
                     self.assertEqual((len(replies), self.shows(sup)), (1, ('RECOVERY', 'quit')))
                     self.assertEqual(self.shows(self.successor()), ('RECOVERY', 'quit'))
 
+    def test_a_late_word_on_an_older_launch_changes_nothing_he_asked_for_since(self):
+        for mode in ('hub', 'setup'):
+            for status, counted in ((0, 0), (1, 1)):
+                with self.subTest(mode=mode, status=status):
+                    sup, pid, _ = self.session()
+                    sup.launch.mode = mode
+                    self.runner.processes.pop(pid)
+                    sup.on_jvm_gone()
+                    self.advance(desktop.EXIT_REPORT_WAIT)
+                    sup.tick()
+                    self.assertEqual(self.shows(sup), ('RECOVERY', 'killed'))
+                    self.stop(sup)
+                    self.assertEqual(self.shows(sup), ('RECOVERY', 'killed'))  # a stop never clears a latch
+                    self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=status, sent=[])
+                    self.advance(desktop.UNRESOLVED_CHECK)
+                    sup.tick()
+                    stored = self.stored()
+                    self.assertEqual((self.shows(sup), stored['latched'], stored['disposition'], stored['consecutive']),
+                                     (('RECOVERY', 'quit'), False, None, counted))
+                    self.assertEqual((stored['choice'], len(self.runner.prisms)), (self.closed(sup), 1))
+
     def test_a_window_that_waits_for_him_outlasts_a_stop_with_nothing_running(self):
         sup, _, _ = self.session(game=False)
         sup.prism_gave_up()
@@ -2058,12 +2079,15 @@ class ClosedTest(SessionBase):
 
     def test_what_prism_does_after_he_closed_the_world_opens_no_window(self):
         for code in (7, 1, -9):
-            sup, _, _ = self.session(game=False)
-            self.stop(sup)
-            sup.on_prism_exit(code)
-            self.advance(desktop.PRISM_GRACE)
-            sup.tick()
-            self.assertEqual((self.shows(sup), self.stored()['latched']), (('RECOVERY', 'quit'), False), code)
+            for waiting in (True, False):  # a Prism that is only a wait is ended; one he sees (setup) is his to close
+                sup, _, _ = self.session(game=False)
+                sup.launch.waiting = waiting
+                self.stop(sup)
+                self.assertEqual(len(self.runner.prisms_ended), waiting)
+                sup.on_prism_exit(code)
+                self.advance(desktop.PRISM_GRACE)
+                sup.tick()
+                self.assertEqual((self.shows(sup), self.stored()['latched']), (('RECOVERY', 'quit'), False), code)
 
     # -- a write that fails
 
@@ -2174,7 +2198,9 @@ class ClosedTest(SessionBase):
             sup.on_lifecycle_message(peer, self.refused(1, 'error'))
             sup.tick()
         self.assertEqual((sup.blocked(), self.shows(sup)), (False, ('RECOVERY', 'save_failed_logout')))
-        self.assertFalse(self.successor().blocked())  # a logout's block ends with its supervisor
+        self.assertEqual(self.block()['kind'], 'logout')
+        self.runner.system = None
+        self.assertFalse(self.successor().blocked())  # a logout's block ends with its supervisor, whatever systemd says
         self.assertFalse(os.path.exists(self.paths.stop_block))
 
     # -- settling what the last supervisor left
@@ -2268,7 +2294,11 @@ class ClosedTest(SessionBase):
         peer = FakePeer(pid)
         self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
         self.stop(again)
-        self.close_game(again, pid, peer)
+        again.on_lifecycle_message(peer, self.refused(1, 'error'))
+        again.tick()
+        self.assertEqual((self.shows(again), os.path.exists(self.paths.guard_file)), (('RECOVERY', 'save_failed'), True))
+        self.stop(again)
+        self.close_game(again, pid, peer, ident=2)
         self.assertEqual((self.shows(again), self.stored()['latched'], os.path.exists(self.paths.guard_file)),
                          (('RECOVERY', 'quit'), False, False))
 
