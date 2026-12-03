@@ -1,3 +1,30 @@
+# 372g
+
+## Plan for the VM pass
+
+The throwaway `check_build=build` adds a third fresh overlay after the guardian's
+save and hang passes. Its second boot keeps the overlay and firmware variables.
+Run 47056774965 took about 24 minutes in the build step and 27 minutes in the job.
+The existing limits are 80 and 120 minutes. Allow about six additional minutes
+for two boots, the scoped memory-pressure attempt, session teardown and the disk
+journal. Record the actual elapsed time with the evidence.
+
+| Step | Where and what is awaited | Evidence | What could give a false green |
+|---|---|---|---|
+| First boot and game | Host waits up to 180 s for the CI port. Guest waits up to 120 s for the real session, seeds the disposable world and waits up to 120 s for the wrapper's pinned JVM, its lifecycle hello and IN_WORLD. The stand-in sends authenticated ready and heartbeat reports through the real helper. | Kernel boot ID, labwc, JVM identity, held lock, status, and the fixture's own start record. | A seeded folder, a fixture process that never obtained the wrapper lock, or a fabricated status could masquerade as a running game. |
+| Pick Picture | Guest runs the CLI as the session user with a 75 s limit, then waits up to 15 s for the old JVM to be gone and the existing lock to be acquirable. | Exact success sentence, status OFF/off, required settings and desktop files, closed saved stop with exit 143, and exactly one ordered ask, matching answer and SIGTERM from that JVM in the disk journal. Record Prism process count and per-process and total RSS without a threshold. | A reply could claim success while Java lives, the lock is held, the save was skipped, or a file is missing. Require positive reads and tie the record to the game that was seen running. |
+| Reboot to Picture and search | Guest schedules a normal reboot. Host waits up to 120 s for QEMU's guest-reset exit, then 180 s for a fresh channel on the same overlay. Guest waits for the real helper and native home. Host sends Super and Escape using the existing bounded search checks. | Two different kernel boot IDs later found on disk, OFF/off, settings on disk, helper, active home scope and process, no Java or Prism and no increase in recorded launcher or JVM starts. Capture the picture home before Super. The shipped after-update code judges live OFF/off healthy and its actual boot unit completes. | Reconnecting to the old boot, defaulting on missing settings, observing a quiet moment after an unwanted start, treating a no-change unit exit as a desktop health verdict, or accepting old Super lines. |
+| Replace supervisor | Guest kills the known supervisor with SIGKILL and waits up to 60 s for a new child of the same keeper and the same labwc. Recheck Picture and start counts. | Old and new process identities, original process gone, same boot, keeper and labwc, OFF/off, live helper/home and no new starts. | Calling status before the kill landed, restarting the whole session, or overlooking a launch that already exited. |
+| Turn on, then try the wait | Guest connects the real launch route to the stand-in at the Prism executable boundary in boot two. Await each admitted JVM for up to 120 s. After another real Picture stop, attempt bounded guest PSI using the existing memory hog and a limited scope, measure the kernel's own avg10, and observe a full sample interval when it can stay high. Release the hog and allow up to 120 s for the sampler to admit the wait. | Free-memory reading and CLI reply, IN_WORLD with a new pinned JVM and held lock, one launcher command and one accepted JVM per admission, durable wait consumed. For pressure, verify OFF/waits, exact sentence and on-disk wait, no start during proven high PSI, then one start without a second request. Report a pressure source that cannot hold the threshold explicitly. | A manual launch might bypass world on, a count of one surviving PID can miss extra starts, an unmeasured hog can stand in for pressure, and a missing state file can look like a consumed wait. |
+| T645 and retry | Guest pauses the real helper so the first logout cannot get a fresh window reply. After Java exits, its close is accounted and the lock is free, SIGKILL the supervisor while its logout is still in flight. Allow 75 s for the cut and 60 s for keeper replacement, then use the real home and Super checks again. Resume the helper in cleanup if it is still there. Guest runs a second logout and awaits the old labwc and login scope ending. | First logout's game markers, evidence at the cut, same labwc after the replacement, live home/search, no unsolicited launch, a successful second CLI reply and disappearance of the original labwc and login scope. | Killing before save or after a completed or refused logout, a compositor already signalled, a new login mistaken for the old one, or a successful reply with the old session still alive. |
+| Ordinary power-off | Host sends the existing ACPI power key after the journal follower is ready (60 s) and awaits QEMU exit (120 s). Read both persistent boot journals offline from the overlay. | Guest shutdown QMP event, systemd power-off target, verified journal for both boot IDs, ordered fixture records and no failed AresOS unit. Keep status and allowlisted file fields, timing and one picture screenshot under the third pass's evidence directory. | Forced QEMU exit, reading the host or only the final boot, matching generic error text instead of failed-unit records, or accepting an empty or missing journal. |
+
+The VM stays on the hosted runner. Local tests replay the recorded protocol and
+journal shapes, perturb the host's evidence and run the guest logic with fake
+session processes, files and commands. The first boot retains real Prism for the
+RSS measurement. The launch substitution on boot two tests the supervisor's
+launch, wrapper and helper without an account or Mojang data.
+
 # 372f, after its review
 
 ## Reproduced before changing the supervisor
