@@ -75,7 +75,8 @@
     "372g: the fix check's limits and the design's status.",
     "372d to 372g on main with 375d (Chrome 158).",
     "380a serializes settings writes, routes home picks through the supervisor and preserves the keeper terminal's later pick across replay.",
-    "380b checks the native home drawing loop before a Picture pick and reports the home style and memory wait on switched images"
+    "380b checks the native home drawing loop before a Picture pick and reports the home style and memory wait on switched images",
+    "380a review A1 binds keeper picks to open styled launches, serializes no-game staging and supervisor startup, and reports durable home choices"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -152,7 +153,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "35832d72c0152d9112bdc877b5e3baf92bb17357d79d5252d80201f67263e582",
+      "sha256": "f9870d672390b69dfc619e24bbb540551f99741d9496a42efec8be65d7c59724",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {

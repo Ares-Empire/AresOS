@@ -186,3 +186,59 @@ Each row gives the last unmodified run of that named module. The runners isolate
 934 tests across 12 modules, 933 passed. The desktop JVM scope test skips without a user systemd manager. The crash sweep matched its existing D3 (25) and R3 (31) baseline, including 22,456 second world-off replays and 21,884 second world-on replays. The initial guardian red run showed the unguarded save. Early helper runs also caught a test method shadowed by a fixture attribute and a test sending the legacy state while expecting a switched one. Both test setups were corrected before the failure injections above.
 
 Local execution used Python 3.14. Parsing all ten changed Python sources and the generated stand-in helper with the Python 3.12 grammar succeeded. The requested `rebind.py pending` reported `pending: 37 bound files differ from the active bindings, 0 removed`. All 37 recorded hashes matched the worktree. `git diff --check` passed. No files over 500 MB remained under `.work/`.
+
+## 380a, after the review
+
+The fix round addresses all seven A1 findings on top of 380b. Each regression below ran against the unfixed
+branch before its implementation changed. The guardian run printed `Ran 336 tests in 4.323s` and
+`FAILED (failures=11)`. The settings run printed `Ran 41 tests in 3.698s` and `FAILED (failures=2, skipped=2)`.
+
+| A1 finding | Change and test |
+|---|---|
+| Blocking 1. An older Picture stop reverses a newer keeper pick | The way out binds the keeper pick to an open styled launch before attempting settings, including during an unconfirmed hand-off. `test_keeper_pick_wins_when_replacement_confirms_a_failed_handoff` had a successful Minecraft pick followed by Picture. It now replays Minecraft after the replacement accounts for the wrapper's report that Java never ran. |
+| Blocking 2. Busy changes a choice or its timer | No-game changes acquire the settings lock before staging or altering the wait. The reply asks for a repeat and says nothing changed. `test_busy_world_on_from_closed_does_not_start_on_replacement`, `test_busy_repeat_world_on_preserves_the_memory_sampler` and `test_busy_picture_does_not_cancel_the_memory_wait` reproduced the three effects. They now compare the saved bytes and in-memory timers, then drive a replacement or a fresh memory sample. |
+| Blocking 3. A memory-only confirmation returns `pending` | `test_unrecorded_handoff_confirmation_is_retried_without_promising_the_pick` used to get `pending` when the save confirmation write failed. It now gets `unchanged` with the minute retry. It checks both the running supervisor's retry and a simulated reboot that uses the bytes from the failed write. |
+| Blocking 4. A direct supervisor races the way out | Every supervisor takes the exclusive runtime-directory lock and removes the note before state is loaded. It holds the lock through listener creation. `test_direct_supervisor_start_waits_for_the_way_out_before_loading_state` starts the direct entry at recovery's second probe. Before the fix its stand-in loop loaded Minecraft with the note still present. Now it loads Picture after the recovery write and sees the note removed. |
+| Blocking 5. A stop with no launch reverses a keeper pick | The same eligibility rule requires a launch ID when the keeper binds a pick and when the supervisor replays a styled stop. `test_confirmed_stop_without_launch_cannot_reverse_keeper_pick` used to restore Picture after the keeper saved Minecraft. It now closes the damaged stop and preserves Minecraft. |
+| Smaller 1. A durable pick is reported as uncertain or still owed | The recovery command reports `pending` when a confirmed pick file survived a failed settings write. The supervisor reports `saved` when the settings write survived and the accounting close failed. `test_keeper_pick_survives_either_cut_and_closes_only_its_launch` failed in both directions before the settings rename, and `test_failure_at_record_close` got `pending`. `test_keeper_write_failure_before_confirmation_only_promises_a_conditional_replay` checks the `unchanged` reply when the save is still unconfirmed. |
+| Smaller 2. The write and reply use different keeper reads | The stop resolves the keeper choice once per attempt. `test_picture_repeat_uses_one_keeper_read_for_the_write_and_reply` fails the first read only. It used to write Minecraft and report the Picture request saved. It now writes Picture from the same resolution used for the reply. |
+
+Three adjacent cases came up in the fix round. An unconfirmed stop can now have a keeper file, so an unsaved
+close retires it only after accounting reaches disk. A deadline reached while the wrapper still holds the lock
+used to describe an unrecorded confirmation as pending in the text even after the status was corrected. The reply
+now says what the supervisor is waiting for. The first replay fix also let a conflicting repeat enter `rest()`
+and trigger a second read if the background check was due. A conflicting repeat now leaves the scheduled
+attempt alone. The extra guardian run printed `Ran 338 tests in 4.825s` and `FAILED (failures=2)` for the
+deadline and conflicting-repeat assertions before those fixes.
+
+The 380b liveness check still precedes a fresh Picture attempt. Replays use the accepted stop without asking the
+home again. Recovery still relies on the live labwc identity, an absent listener and a free game lock.
+
+### Verified locally
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 338 in 4.548 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_settings` | 41 in 1.764 s, OK (2 skipped) |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_stop_timelines` | 7 in 4.882 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_crash_sweep` | 12 in 144.384 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_desktop` | 240 in 284.523 s, OK (1 skipped) |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian_loop` | 59 in 149.813 s, OK |
+
+697 tests across six modules, with 694 passes and three skips. The crash sweep matched the existing D3 (25)
+and R3 (31) baseline. It covered 22,456 second world-off replays
+and 21,884 second world-on replays. The settings module skipped two indicator integrations at their private
+namespace prerequisite. The desktop module skipped the test that requires a user systemd manager. It also
+printed the same subprocess resource warning as the prior branch run. The PID named by this run was gone
+after the module finished. The four changed Python sources parsed with the Python 3.12 grammar.
+
+Gate 2 records the changed rules. The binding update printed
+`pending: 37 bound files differ from the active bindings, 0 removed`. All 37 pending hashes verified.
+No files over 500 MB remained under `.work/`.
+
+**What still needs a real session check.** The direct-start race used a simulated socket probe and a real
+file lock. The storage tests used write failures and replayed the saved bytes. The keeper terminal, a real
+login and a physical power cut remain for the image-level check.
+
+**Left in order.** Fresh review of these fixes and 380b, 380c, review of the first PR, 380d, 380e, then 380g
+and its VM pass.

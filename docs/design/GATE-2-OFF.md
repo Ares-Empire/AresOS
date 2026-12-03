@@ -222,6 +222,10 @@ file for this session. The indicator loads the module in process (`aresos-indica
 writer takes a file argument. Fsync the settings folder after rename and sync its writable ancestors every time.
 An earlier ordinary write may have made the folders without syncing them.
 
+For a no-game pick, take the settings directory lock without waiting before staging a new choice or changing
+its timers. Hold the lock through staging and the settings merge. A busy reply says `unchanged` and asks
+him to repeat the pick. An earlier accepted wait keeps its sampler.
+
 Only a test image with the switch accepts the operation. Refuse a competing switch while the session is ending
 or a stop is in flight. This includes `world on` while a stop still owes Picture after an overrun. Package 7 also
 checks for a live home view with search before turning the world off. Its settings command sends the request to
@@ -235,8 +239,8 @@ as a plain stop does today (`:3742-3743`, `:377`, `:1788-1793`).
 | 1. In one durable write open the stop with its login, launch and `style = picture`, and write `closed`. | Before the SIGTERM mark, a cancellable stop on an adopted game is called off. Close it and remove its choice together. The game runs on. |
 | 2. Confirm the save. Record its result and the SIGTERM mark durably before sending SIGTERM. | An open stop to resume in its remaining time. Keep the requested style even if a shutdown joined. |
 | 3. Prove this Java exited, then wait for a free lock. | A fired pidfd, or proof that this PID and start ticks are gone, establishes exit. After a reboot the old game is gone too. A watch error, unreadable process identity or lock still held does not finish this step. |
-| 4. With a confirmed save and both proofs, write Picture and fsync the folder. Refresh the style used by `rest()`. | An open stop still owns the pick. Repeat the durable settings step if needed. A readable file already naming Picture gives the same result. |
-| 5. Finish accounting once and durably close the stop. Drop what the normal style voids. Answer the caller. | OFF (`off`), or STOPPING with evidence while the session ends. The next boot gives him Picture. |
+| 4. Require the stop to name a valid launch. Resolve the matching keeper pick once, or take the stop's style. After durably recording the save confirmation, write that choice and fsync the folder. The write and reply use the same choice. | An open stop still owns the pick. Repeat the durable settings step if needed. |
+| 5. Finish accounting once and durably close the stop. Drop what the normal style voids. Answer the caller. | With Picture, OFF (`off`) or STOPPING while the session ends. With a keeper pick of Minecraft, follow the Minecraft policy for this login. |
 
 "Confirmed" includes proof there was nothing to save, as at `:3858-3859`, `:3878-3889`, `:4144-4147`.
 When nothing runs (no Java, no hand-off and a free lock), write `closed` alone, then write the style and answer.
@@ -251,8 +255,8 @@ exception while Prism loads on an image without the switch.
 - **Shutdown joins.** It changes the kind and can make the stop final, as at `:3783-3792`. Keep the style and
   original deadline. A confirmed stop still writes Picture, even if the next supervisor finishes it at boot.
 - **The close overruns.** At 60 s stop waiting for the caller. Never kill Java. Keep the open, confirmed pick.
-  While Java lives, say "Your home changes when Minecraft has closed." Once Java is gone, say the change is
-  pending only for a confirmed save and explain that it waits for Minecraft to let go of its files.
+  When the confirmation is durable, answer `pending` and say whether it waits for Minecraft to close or
+  let go of its files. If the confirmation is only in memory, answer `unchanged` and say what is still being tried.
   Finish steps 3 to 5 when exit and lock release are known, even without a stop caller.
 - **A request after SIGTERM was recorded,** while that record is open. Within the 60 s it joins the same close for the
   remaining time. After them the close goes on being settled, and the request is answered without another wait. Either
@@ -270,9 +274,12 @@ exception while Prism loads on an image without the switch.
   Clearing the stuck window while Java still runs changes neither the stop nor its answer.
 - **A write fails.** Say what was saved, whether Java is closed, and which change could not be confirmed. Before
   rename the old style stands. After rename a new style may be visible even if the folder fsync failed. Keep the
-  open styled stop until the write is durable. A failed record close can be replayed. Keep both start doors shut
-  while that pick is unfinished. Leave home and search available. Once the game lock is free and exit is proven,
-  replay a failed write every minute. A repeated explicit pick can try immediately.
+  open styled stop until the write is durable. Answer `pending` only when the confirmed obligation can survive power
+  loss. When the confirmation write fails, answer `unchanged` and keep trying it in memory. When the settings write
+  is durable, answer `saved` even if accounting still needs to finish, and describe that work in the reply.
+  Keep both start doors shut while the stop is unfinished. Leave home and search available. Once the game lock is free
+  and exit is proven, replay a failed write every minute. A repeated explicit pick can try immediately if it matches
+  the replay's choice. A conflicting repeat leaves the scheduled attempt in place.
 - **The settings file cannot be read** when a replay wants to write the style. Tell a failure of the whole file
   (`aresos-settings:45-59`) from one ignored entry when reading it; today both come back in the same shape. The replay
   leaves the bytes alone, logs the failure, closes the stop without its style and goes on to `rest()`. If the file is
@@ -287,16 +294,20 @@ as the default. Distinguish a saved style from a save confirmation still only in
 | Minecraft, no styled stop or a called-off stop | Usual Minecraft login policy. The old login's `closed` expired. |
 | Minecraft, open stop without a recorded confirmed save | Close it as unsaved. RECOVERY unless there is evidence of teardown. |
 | Minecraft, open stop with a recorded confirmed save | Prove the old game is gone and the lock free. Replay Picture and close. OFF (`off`). |
+| Either style, open styled stop without a valid launch ID | Account for the stop and keep the settings. |
 | Picture, open confirmed stop or successfully closed styled stop | Finish any open record. OFF (`off`). A successful style close cannot reach disk ahead of the settings fsync. |
 | Picture, unconfirmed stop from another operation | Account it, keep the unsaved latch under Picture. Rule 2 wins. |
 | No-game switch, either style, no new stop | Picture gives OFF, Minecraft gives normal login policy. The style alone survives as his pick. |
 
-**A later pick in the keeper’s terminal (380a).** If a confirmed open stop still owes Picture, the terminal
-first saves the newer style and that stop’s launch ID in `desktop-keeper-pick.json` beside `desktop.json`,
-then writes the settings. A replacement uses that pick for the matching launch even if the command died
-between writes. That matching pick carries the owner’s explicit permission to replace unreadable settings.
-The supervisor finishes the usual accounting and closes the stop durably before removing the file.
-Without a readable matching pick, the table above applies.
+**A later pick in the keeper’s terminal (380a).** For any open styled stop with a valid launch ID, the terminal
+first saves the newer style and that launch ID in `desktop-keeper-pick.json` beside `desktop.json`, then writes
+the settings. If the settings write fails after the keeper file reaches disk, the answer is `pending` when the
+stop already records a durable save confirmation. Otherwise it is `unchanged` and describes any conditional
+replay. A replacement that establishes a confirmed save, including proof that Java never ran during a failed
+hand-off, uses the matching keeper pick even if the command died between writes. That pick carries the
+owner’s explicit permission to replace unreadable settings. An unconfirmed stop still closes as unsaved.
+The supervisor closes the stop durably before retiring its keeper file. Without a readable matching pick, the
+table above applies.
 
 **On.** Stage the request before changing what starts at login. If the world already runs, or its launch is
 loading Prism or waiting for the wrapper, save his Minecraft pick and keep the same launch. A second ordinary `world on` during a memory wait
@@ -417,6 +428,7 @@ save whose world could not be checked stays unconfirmed. See limit 24 for reuse 
 | Step of today's start | Runs on a boot into OFF (`off`)? | Order, and what changes |
 |---|---|---|
 | Read pins (`:5278`) | No | Move to the first start that needs them, or the first kept window of the Minecraft style (section 7). |
+| Take the exclusive runtime-directory lock | Yes | At every supervisor entry, revoke the keeper note under this lock before loading state. Hold it until the listener is in place so the keeper's recovery command and supervisor startup cannot overlap. |
 | Load state (`:1630`), runtime instance and view token (`:1914-1928`) | Yes | Identify this login. Read the style next. |
 | Look for a running JVM (`:1929`), start the helper (`:1930`) | Yes | Preserve any live game and its origin. |
 | Log leftover homes (`:1933`, `:3396-3406`) | No | Wait until the pins are loaded at a start. |
@@ -553,7 +565,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 27 | A fresh save is refused after a ready game takes over an older Picture stop | The pick is called off and the older `closed` choice stays. A later crash rests in OFF (`quit`). Pick Minecraft to start it again. |
 | 28 | A shutdown joins a pending Picture end and systemd gives no clear answer | STOPPING can hold after the pick finishes. In Picture, `retry` asks him to pick Minecraft before checking systemd. Use `stop` once systemd can confirm the system is staying up. |
 | 29 | With no game, Picture is renamed into place but the settings folder sync fails | The file can read Picture while the supervisor still uses Minecraft. An explicit `retry` can start the world once. The next login uses Picture if that setting survived. |
-| 30 | A write for a pending Picture end keeps failing | Logout is refused until the pick finishes. The supervisor tries again every minute. The power button and reboot still work. The next boot finishes the pick when the storage is writable. |
+| 30 | A write for a Picture end keeps failing | Logout is refused until the stop finishes. The supervisor tries again every minute. The power button and reboot still work. The next boot can finish the pick when the confirmed obligation reached disk and the storage is writable. |
 | 32 | An accepted logout from a memory wait is waiting for labwc to exit | Status can still say that the world starts when there is room. The choice is already `closed` on disk and the sampler cannot start it. The switched `screens` event clears its memory wait at acceptance (380b). |
 | 33 | The first attempt to write an owed Picture pick fails, then the settings file cannot be read | The minute retry leaves the file alone and closes the pick. He can make the pick explicitly again to replace the unreadable file. |
 | 34 | A Picture pick reaches the supervisor before the exit event from his own quit, or the wrapper keeps the lock past the stop deadline | `unsaved` can latch and the pick can fail. Limit 16 covers the prolonged lock. |
