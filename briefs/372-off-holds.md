@@ -285,3 +285,89 @@ Rejected, not a limit: a save refused in a hand-off that failed (2a, first row).
 above the first). Commit, push, stop.
 
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`: small exact changes and a test module after a working model.
+
+## 372c: the pins behind the two doors
+
+**What.** Step 3 of the note's section 12, from its section 9 ("A start that needs nothing of Minecraft's"). The supervisor comes up, shows its
+native home and answers without reading the pin file. The pins (`load_lock()`, today read in the program's `main` before the loop starts)
+are read at the first start that needs them. What the owner notices on today's image: an unreadable pin file gives one recovery window over a
+working home, instead of a supervisor that dies five times and leaves a text terminal.
+
+**Build,** from the note:
+- The loop, the socket, the helper, the native home, the labwc watch and the settling of the durable records run first, with no pins loaded.
+  `Supervisor` reads them through one place, caches them for its life, and no other code touches the file.
+- Door 1 (`begin()`) and door 2 (`on_jvm_start()`) load them behind the checks that come first (a stop, the session's end, the latch,
+  `start_refusal()`). A read that fails latches `inputs` with the reason. It needs `retry`, also after an update repaired the file (known limit 10).
+- An adopted game passed the doors already. Its pins are restored when its readiness or its save needs the world's name. If that fails, the
+  game runs on, and a save that could not be checked is never called confirmed (section 9).
+- Section 7's routes that touch the pins: `forget-hub` (refuses without clearing a latch), `use-home` (refuses before it looks at or moves a
+  folder), `status` (same fields and types, an empty leftover list, a message that needs no world name; it never loads pins), `save`
+  without a game (`no_channel` without looking a world up), `note_first_home` and `log_leftovers` (wait until pins are there).
+- `message()` and every text that names the world must work without it.
+
+**Also in this step,** from REVIEW-3 of 372b:
+- `restore_unresolved()` returns while a launch is live (`if self.live(): return`). Today an old unexplained end can take an adopted game's place after a
+  full disk and one supervisor death; the sequence is in the review ("New problems of real harm"). Write it as a test first and see it fail.
+- A test for `stop.close != 'overrun'` in `finish_stop()`'s restart branch.
+- `stop_timelines.py`, `failed_handoff()`: a refused Java's wrapper first stops Java and reports, as the real one does.
+
+**Leave out:** the style, OFF, `world`, the image switch. With today's Minecraft style a start follows at once, so in the good case nothing
+changes: the same order of guard, lock and check, the same texts, the same startup cover at the same moment.
+
+**Tests.** The note's section 11, rows "Doors and pins" and "Latches", as far as they exist without a style: a missing, an unreadable and a
+malformed pin file, at power-on, with a game adopted, and between two starts; a test that fails if `status`, `save` without a game or the
+supervisor's start before its doors calls the reader; the sweep green and unchanged; at least eight mutations. `test_aresos_desktop`,
+`test_aresos_guardian`, `test_aresos_guardian_loop` and `test_aresos_prism_start` stay green.
+
+**Also:** `rebind.py pending`, and `PROGRESS.md` as before.
+
+**Review (the lead):** one fresh reviewer of the other family (a wrong pin read shows at the first start), then `linux-aresos`'s read of `os/config`.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`: a restructuring with exact rules and many tests around it. The branch is `pkg/372c-pins`, on top of 372a and 372b (#211).
+
+### 372c, after the first build
+
+The lead's read of `58cda48a`. The build follows the brief and the note. The note was wrong in one place, and it is corrected (section 7, the paragraph after the table): with cold pins the
+missing-home window loses the list of dated homes after a reboot and offers only a backup or a new hub, and the commands it names are refused until a `retry`. The owner could
+think that his home is gone.
+
+1. **A kept window reads the pins.** In `rest()`, the rows for a latch and for a kept window try `load_pins()` before they show it. A failure is logged and changes nothing else: no latch, the same
+   reason and detail. Not for *quit*, not for a session that is ending, not while a game, a stop or a hand-off is there. An `inputs` latch reads too, and stays until `retry` (known limit 10).
+2. **A folder command reads the pins itself** when they are cold (`forget-hub`, `use-home`). If that fails it refuses with the read error, changes no latch and looks at no folder. `PINS_RETRY` goes if nothing uses it.
+3. **`reset-instance` goes back to the stand-alone command** that main has, with its tests. It must work from a text terminal with no supervisor running. One addition: a pin file that can't be read prints one line and ends with 1.
+   Take `reset_instance()` and its socket op out again.
+4. **`overran()` also needs `not launch.ready`** (from the OS lead's read of 372b). Today: the supervisor dies after recording SIGTERM and before sending it; the game runs on; `stuck`; he types `retry` and plays; a later shutdown
+   then asks for no new save. A game that is still ready never got the signal, so the stop begins afresh and asks. A Java that did get it keeps today's way: joined, no second save. Check the second use, in
+   `end_session()`, as well, and what becomes of the old open record when the new stop opens its own: its exit must still be accounted once.
+5. **Tests,** each failing without its line:
+   - A reboot into `world_missing` with a dated home: the window lists it and its `use-home` line, then `use-home` and `retry` start the world, with no `retry` before. The same with an unreadable pin file: the reason stays
+     `world_missing`, the text names no home and doesn't say that none was found.
+   - A reboot into `setup_unfinished` and into `instance`: the same text as today, and the first `retry` does what the window says.
+   - The whole sequence of point 4 up to the new save, then with that save refused in a shutdown (`unsaved` window), and the variant with a Java that did get its signal.
+   - `rest()` doesn't read the pins for *quit*, for STOPPING, or under a live game.
+6. Where the two calls of `wrapper_admission_refusal()` and the `cold` and `was_stopping` branches in `on_jvm_start()` can be simpler now without changing what the tests say, make them so. Leave them when not.
+
+**End** as before: six modules green, at least eight mutations of the changed lines, `rebind.py pending`, `PROGRESS.md` (the chapter "372c" brought up to date, its table of pin readers too). Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Then:** one fresh Claude reviewer of the whole step, and the OS lead's read of `os/config`.
+
+### 372c, after the review
+
+`reviews/372-off-holds/REVIEW-C1.md` (a fresh Claude reviewer of `c729640b`): SAFE, three things to fix. All three are taken, with two of the small limits. After this round only its own diff is confirmed.
+
+1. **Who got the signal** (finding 1). The lead's sentence "a game that still reports its home ready never got the signal" is wrong: the mod's heartbeat repeats the last value from its own thread, so a close that hangs early stays ready. The supervisor
+   remembers it: `Launch.signalled`, set from `signal_jvm()`'s result in `step_close()`, and `overran()` asks `(launch.signalled or not launch.ready)`. It is not written to the disk: a replacement can't know, and
+   asks for a new save (known limit 5 says so). The tried version is `.work/372/probes/review-c1/fixed`. Every other place that sends the signal, `repeat_stop()` among them, sets it too.
+   The two fixtures that were changed to stop reporting ready after SIGTERM (`crash_sweep.py`, the `ignore-term` game of `test_aresos_guardian_loop.py`) go back to a Java that stays ready when it hangs.
+   If the sweep then has new rows, read them before you touch its table: a row is either this fault or limit 5's, and the report says which.
+2. **The `inputs` window after a repair** (finding 2). Its text ends with how to go on: once an update or a rollback has repaired them, type `retry`. `load_pins()` writes the same hint into the latch's detail, short, so that release 29 shows it after a
+   rollback. No text says it twice.
+3. **Tests** (finding 3) for the three door lines, and one table of broken pin files for `load_lock()`: each check has a file that only it refuses. A deeply nested file (`RecursionError`) and a name with a lone surrogate (refuse it as
+   invalid, in `plain_world_name()`'s callers or with one check of the whole text) are rows of it.
+4. **An adopted game's windows** (first known limit): `self.load_pins()` before the two `enter()` calls the review names (`:2133`, `:3385`), so the text is the one of today.
+5. **Known limits** for section 13: limit 5 corrected; an adopted game with an unreadable pin file shows `slow_start` once over a working game; and that same game's later shutdown can report an old save when the first supervisor died between the
+   record and the signal. Each with what he can do.
+
+**End** as before: the six modules, a mutation for each changed line, `rebind.py pending`, `PROGRESS.md`. Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`.

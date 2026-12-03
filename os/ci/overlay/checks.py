@@ -277,6 +277,24 @@ def cgroup_folder(pid):
     return '/sys/fs/cgroup' + line.split('::', 1)[1]
 
 
+def wait_for_java(pid, java):
+    """The wrapper reports systemd-run's PID once that is in the game's scope; it becomes Java there a moment later."""
+    expected = os.path.realpath(java)
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            # readlink, unlike realpath alone, fails when the process is gone.
+            found = os.path.realpath(os.readlink(f'/proc/{pid}/exe'))
+        except OSError as error:
+            raise AssertionError(f'JVM PID {pid} ended before it became {expected} ({error})') from None
+        if found == expected:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(f'JVM PID {pid} still runs {found}, expected {expected}')
+        time.sleep(min(0.1, remaining))
+
+
 def desktop_jvm():
     """Package 23 review 1 (findings 1 and 4): a real JVM through the real wrapper and supervisor, as Prism would
     start it from outside the desktop's scope. It must run in its own game scope with the 2560 MiB target (package
@@ -303,6 +321,7 @@ def desktop_jvm():
         time.sleep(0.5)
     jvm = state['jvm_pid']
     assert jvm, state
+    wait_for_java(jvm, lock['java']['path'])
     runtime = json.loads(DESKTOP_RUNTIME.read_text())
     credentials.update(desktop_credentials(runtime))
     unit = f'aresos-game-{runtime["launch"]}.scope'
@@ -310,7 +329,6 @@ def desktop_jvm():
     assert folder.endswith(f'/user@1001.service/aresos.slice/{unit}'), folder
     memory_high = pathlib.Path(folder, 'memory.high').read_text().strip()
     assert memory_high == str(2560 * MIB), memory_high
-    assert os.path.realpath(f'/proc/{jvm}/exe') == os.path.realpath(lock['java']['path'])
     environ = dict(item.split('=', 1) for item in pathlib.Path(f'/proc/{jvm}/environ').read_text().split('\0')
                    if '=' in item)
     assert environ.get('ARESOS_LAUNCH_NONCE') == runtime['nonce'], 'the JVM has the launch nonce'

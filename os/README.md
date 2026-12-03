@@ -365,8 +365,9 @@ are recorded, with these exceptions explicitly listed in the toolchain manifest.
 All container/disk/VM operations run there. It uses rootful Podman
 storage directly with the template's pinned bootc-image-builder. Only the tested
 release is pushed to private GHCR, using temporary `GITHUB_TOKEN` credentials;
-no image archive is uploaded. Only evidence smaller than
-180 MB is retained, for three days. No automatic scheduled builds run. The
+no image archive is uploaded. Publish evidence and passing walk receipts are
+retained for 30 days. Other evidence is retained for three days, within the
+job's size limit. No automatic scheduled builds run. The
 original package-06 budget was six full dispatches or about 400 runner minutes.
 Follow-up 06c permits at most two full runs, rebuilding/publishing only when
 the image changes, with checks-only preflight before full runs. Earlier budgets
@@ -389,7 +390,10 @@ The current workflow offers `checks_only`, the live ISO probes, and read-only
 release rehearsals from the branch in `ci/current-release.json`. Dispatch
 `dry_run=true` there for the build and comparison. The publish dispatch
 requires both publish caps and a reviewed cut with passing checks and full
-model. See the current release brief for the cut and acceptance steps.
+model. Immediately before upload, the job checks that the live release branch
+still points to the dispatch's SHA. A push to that branch, including one that
+closes the caps, stops a publish that has yet to pass that check. See the
+current release brief for the cut and acceptance steps.
 
 The graph audit (`ci/activation_audit.py`), activation-canary prototype and Fedora
 container preflight are preserved for the follow-up and are not run by either

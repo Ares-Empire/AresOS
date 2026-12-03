@@ -3,6 +3,7 @@
 import logging
 import os
 import random
+from unittest import mock
 
 import stop_timelines as timelines
 from test_aresos_guardian import StopBase
@@ -71,6 +72,41 @@ class StopTimelineTest(StopBase):
         previous = logging.root.manager.disable
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, previous)
+
+    def test_refused_handoff_reports_after_java_ends_and_before_the_connection_closes(self):
+        self.check_refused_handoff(batch=None)
+
+    def test_refused_handoff_keeps_the_wrapper_order_in_a_batch(self):
+        self.check_refused_handoff(batch=.1)
+
+    def check_refused_handoff(self, batch):
+        timeline = timelines.Timeline(self, dict(system=False, stop_java=.3, record=.2, unlock=.1, batch=batch))
+        timeline.start_supervisor()
+        sup = timeline.supervisor
+        game = timeline.click(spawn_after=None)
+
+        def closed(launch):
+            self.assertTrue(any(event[1] == 'exit record' for event in timeline.log))
+            self.assertIs(timeline.lock, game)
+            close(launch)
+
+        close = sup.on_wrapper_gone
+        with mock.patch.object(sup, 'on_jvm_started', return_value=(False, 'refused Java')), \
+                mock.patch.object(sup, 'on_wrapper_gone', side_effect=closed) as gone:
+            timeline.spawn(game)
+            self.assertTrue(game['alive'])
+            self.assertTrue(sup.in_handoff())
+            gone.assert_not_called()
+            started = timeline.now
+            timeline.run_until(started + .4)
+            self.assertFalse(game['alive'])
+            self.assertIs(timeline.lock, game)
+            gone.assert_not_called()
+            timeline.run_until(started + .55)
+            gone.assert_called_once_with(game['launch'])
+            self.assertIs(timeline.lock, game)
+            timeline.run_until(started + .7)
+            self.assertIsNone(timeline.lock)
 
     def check_timeline(self, seed, number, options, ending, events, example=None, answers=None):
         replay = f'{seed}:{number}'

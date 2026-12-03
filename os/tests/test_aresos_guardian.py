@@ -201,6 +201,480 @@ class GuardianBase(base.Base):
         return base.make_world(self.paths, dict(self.lock, world=name), **changes)
 
 
+class PinsTest(GuardianBase):
+    def cold(self):
+        sup = self.supervisor(environ={'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
+                                       'LABWC_PID': '77'})
+        sup.lock = None
+        return sup
+
+    @contextlib.contextmanager
+    def bad_pins(self, fault):
+        path = pathlib.Path(self.paths.share, desktop.LOCK_NAME)
+        original = path.read_bytes()
+        path.unlink()
+        if fault == 'unreadable':
+            path.mkdir()
+        elif fault == 'malformed':
+            path.write_text('{')
+        elif fault == 'wrong shape':
+            path.write_text('[]')
+        elif fault == 'incomplete':
+            path.write_text('{"schema": 1}')
+        try:
+            yield
+        finally:
+            if path.is_dir():
+                path.rmdir()
+            path.write_bytes(original)
+
+    def test_broken_pin_file_shapes_refuse_start(self):
+        cases = (
+            (None, [], 'must be a JSON object'),
+            ('schema', 2, 'unknown desktop lock schema'),
+            ('instance', '..', 'no valid instance name'),
+            ('world', 'two/parts', 'no valid world name'),
+            ('java', [], 'no valid Java path'),
+            ('java.path', 1, 'no valid Java path'),
+            ('java.path', 'bin/java', 'no valid Java path'),
+            ('java.path', '/usr/bin/java\0', 'no valid Java path'),
+            ('minecraft', 26, 'no valid Minecraft or Fabric Loader version data'),
+            ('fabric_loader', [], 'no valid Minecraft or Fabric Loader version data'),
+            ('fabric_loader.version', None, 'no valid Minecraft or Fabric Loader version data'),
+            ('fabric_loader.main_class', None, 'no valid Minecraft or Fabric Loader version data'),
+            ('fabric_loader.libraries', {}, 'invalid entries for name, url, sha256'),
+            ('fabric_loader.libraries.0', 'not an object', 'invalid entries for name, url, sha256'),
+            ('fabric_loader.libraries.0.sha256', 0, 'invalid entries for name, url, sha256'),
+            ('mods.0.file', 0, 'invalid entries for file, sha256'),
+            ('mods.0.file', '../mod.jar', 'invalid file name'),
+            ('components.0.uid', 0, 'invalid entries for file, sha256, uid, version'),
+            ('components.0.file', '../component.json', 'invalid file name'),
+            ('components.0.uid', 'example.other', 'missing Minecraft or LWJGL component pins'),
+            ('world', 'home\ud800', 'surrogates not allowed'),
+            ('fabric_loader.libraries.0.url', 'https://example.test/\ud800.jar', 'surrogates not allowed'),
+        )
+        path = pathlib.Path(self.paths.share, desktop.LOCK_NAME)
+        original = path.read_text()
+        for key, value, why in cases:
+            with self.subTest(key=key, value=value):
+                pins = json.loads(original)
+                if key is None:
+                    pins = value
+                else:
+                    parent = pins
+                    *parts, leaf = (int(part) if part.isdecimal() else part for part in key.split('.'))
+                    for part in parts:
+                        parent = parent[part]
+                    parent[leaf] = value
+                path.write_text(json.dumps(pins))
+                with self.assertRaisesRegex(ValueError, why):
+                    desktop.load_lock(self.paths.share)
+                self.assert_pin_start_refused(why)
+
+        pins = json.loads(original)
+        library = pins['fabric_loader']['libraries'][0]
+        # library_file checks the full artifact against the URL basename. A NUL can pass
+        # that check but is invalid in the resulting path component.
+        library.update(name='group:bad\0artifact:1', url='https://example.test/bad\0artifact-1.jar')
+        path.write_text(json.dumps(pins))
+        with self.assertRaisesRegex(ValueError, 'invalid library file name'):
+            desktop.load_lock(self.paths.share)
+        self.assert_pin_start_refused('invalid library file name')
+
+        # The C decoder on Python 3.14 is limited by the native stack.
+        depth = 100_000
+        path.write_text('[' * depth + '0' + ']' * depth)
+        with self.assertRaises(RecursionError):
+            desktop.load_lock(self.paths.share)
+        self.assert_pin_start_refused(f'could not read {desktop.LOCK_NAME}')
+
+        pins = json.loads(original)
+        pins['world'] = 'Home \U0001f3e0'
+        path.write_text(json.dumps(pins))
+        self.assertEqual(desktop.load_lock(self.paths.share), pins)
+
+    def assert_pin_start_refused(self, why):
+        pathlib.Path(self.paths.state_file).unlink(missing_ok=True)
+        sup = self.cold()
+        sup.begin()
+        self.assertEqual((sup.state, sup.reason, self.stored()['reason']), ('RECOVERY', 'inputs', 'inputs'))
+        self.assertIn(why, self.stored()['detail'])
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_boot_settles_and_answers_without_reading_pins_before_door_one(self):
+        sup = self.cold()
+        begin = sup.begin
+        with mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+            def at_door(**kwargs):
+                read.assert_not_called()
+                self.assertTrue(self.runner.helper_alive)
+                self.assertTrue(self.runner.labwc_watches)
+                self.assertTrue(self.runner.home_steps)
+                self.assertFalse(sup.left_open)
+                self.assertEqual(self.runner.covers, [])
+                return begin(**kwargs)
+
+            with mock.patch.object(sup, 'begin', side_effect=at_door):
+                sup.start()
+            read.assert_called_once_with(self.paths.share)
+        self.assertEqual((len(self.runner.prisms), self.runner.covers), (1, [False]))
+
+    def test_cold_status_and_save_need_no_pin_or_world_reads(self):
+        sup = self.cold()
+        sup.set_latch('world_missing')
+        sup.enter(desktop.RECOVERY, 'world_missing')
+        with mock.patch.object(desktop, 'load_lock', side_effect=AssertionError('read pins')), \
+                mock.patch.object(desktop, 'dated_homes', side_effect=AssertionError('listed worlds')):
+            status = sup.status()
+            self.assertEqual((status['state'], status['latched'], status['leftovers']), ('RECOVERY', True, []))
+            self.assertIn('home folder', status['message'])
+            self.assertNotIn(self.lock['world'], status['message'])
+            with mock.patch.object(sup, 'active_world', side_effect=AssertionError('resolved world name')):
+                self.assertEqual(self.ask(sup), [desktop.SaveResult('no_channel', None)])
+
+    def test_rest_keeps_pins_cold_for_quit_shutdown_stop_game_and_handoff(self):
+        for case in ('quit', 'shutdown', 'stop', 'game', 'handoff'):
+            with self.subTest(case=case):
+                sup = self.cold()
+                sup.choose(desktop.CLOSED)
+                if case != 'quit':
+                    sup.set_latch('world_missing')
+                if case == 'shutdown':
+                    sup.session_over = 'SIGTERM'
+                elif case == 'stop':
+                    sup.stop = object()
+                    sup.enter(desktop.STOPPING, 'stop')
+                elif case in ('game', 'handoff'):
+                    sup.launch = desktop.Launch(id='live', nonce='nonce', mode='hub', started=self.now[0],
+                                                accepted=True, reported=case == 'game',
+                                                jvm_pid=123 if case == 'game' else None)
+                with mock.patch.object(desktop, 'load_lock', side_effect=AssertionError('read pins')):
+                    sup.rest()
+                self.assertEqual(sup.reason, {'quit': 'quit', 'shutdown': 'session', 'stop': 'stop'}.get(case))
+
+    def test_cold_folder_commands_read_pins_before_any_folder_check(self):
+        for command in ('forget_hub', 'use_home'):
+            with self.subTest(command=command):
+                sup = self.cold()
+                sup.set_latch('world_missing', 'original detail')
+                sup.keep()
+                before = self.stored()
+                args = (DATED,) if command == 'use_home' else ()
+                with self.bad_pins('unreadable'), \
+                        mock.patch.object(desktop, 'dated_home', side_effect=AssertionError('checked name')), \
+                        mock.patch.object(desktop, 'dated_homes', side_effect=AssertionError('listed worlds')), \
+                        mock.patch.object(desktop, 'check_world', side_effect=AssertionError('checked world')), \
+                        mock.patch.object(desktop, 'take_desktop_lock', side_effect=AssertionError('took lock')):
+                    ok, message = getattr(sup, command)(*args)
+                self.assertFalse(ok)
+                self.assertIn(f'could not read {desktop.LOCK_NAME}', message)
+                self.assertEqual((sup.persisted.reason, sup.persisted.detail), ('world_missing', 'original detail'))
+                self.assertEqual(self.stored(), before)
+
+    def test_cold_folder_commands_work_without_retry_when_pins_can_be_read(self):
+        world = pathlib.Path(self.paths.worlds, self.lock['world'])
+        archive = self.dated_world(DATED + '_10-00-00-000')
+        shutil.rmtree(world)
+        sup = self.cold()
+        self.assertTrue(sup.use_home(archive.name)[0])
+        self.assertTrue(world.is_dir())
+        world.rename(archive)
+        sup = self.cold()
+        sup.persisted.hub_seen = True
+        sup.set_latch('world_missing')
+        self.assertTrue(sup.forget_hub()[0])
+        self.assertFalse(sup.persisted.latched)
+        self.assertTrue(archive.is_dir())
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_reboot_restores_missing_home_window_and_its_use_home_command(self):
+        world = pathlib.Path(self.paths.worlds, self.lock['world'])
+        archive = world.with_name(DATED + '_10-00-00-000')
+        world.rename(archive)
+        first = self.supervisor()
+        first.persisted.hub_seen = True
+        first.start()
+        self.assertEqual(first.reason, 'world_missing')
+        pathlib.Path(self.paths.runtime_file).unlink()
+
+        with self.bad_pins('unreadable'), mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+            broken = self.cold()
+            broken.start()
+            read.assert_called_once()
+            self.assertEqual((broken.reason, broken.detail), (first.reason, first.detail))
+            text = self.runner.views[-1]
+            self.assertNotIn(self.lock['world'], text)
+            self.assertIn('could not check for dated homes', text)
+
+        again = self.cold()
+        again.start()
+        self.assertEqual((again.reason, self.runner.prisms), ('world_missing', []))
+        self.assertEqual(self.runner.views[-1], first.message())
+        self.assertIn(f'aresos-desktop use-home {archive.name}', self.runner.views[-1])
+        self.assertTrue(again.use_home(archive.name)[0])
+        self.assertTrue(again.persisted.latched)
+        self.assertTrue(again.retry()[0])
+        self.assertEqual((again.launch.mode, len(self.runner.prisms)), ('hub', 1))
+
+    def test_reboot_restores_instance_window_and_reset_then_retry(self):
+        root = pathlib.Path(self.paths.instance(self.lock['instance']))
+        (root / 'instance.cfg').unlink()
+        first = self.supervisor()
+        first.start()
+        self.assertEqual(first.reason, 'instance')
+        pathlib.Path(self.paths.runtime_file).unlink()
+        again = self.cold()
+        again.start()
+        self.assertIsNotNone(again.lock)
+        self.assertEqual(self.runner.views[-1], first.message())
+        self.assertIn('aresos-desktop reset-instance', self.runner.views[-1])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(desktop.reset_instance(self.paths), 0)
+        self.assertTrue(again.retry()[0])
+        self.assertEqual((again.launch.mode, len(self.runner.prisms)), ('hub', 1))
+
+    def test_door_one_latches_bad_pins_and_a_repaired_file_still_needs_retry(self):
+        hint = 'Once an AresOS update or a rollback has repaired them, type retry.'
+        for fault in ('missing', 'unreadable', 'malformed', 'wrong shape', 'incomplete'):
+            with self.subTest(fault=fault):
+                pathlib.Path(self.paths.state_file).unlink(missing_ok=True)
+                pathlib.Path(self.paths.runtime_file).unlink(missing_ok=True)
+                starts, covers, views = len(self.runner.prisms), len(self.runner.covers), len(self.runner.views)
+                with self.bad_pins(fault):
+                    sup = self.cold()
+                    sup.start()
+                    self.assertEqual((sup.state, sup.reason, self.stored()['reason']),
+                                     ('RECOVERY', 'inputs', 'inputs'))
+                    self.assertIn(desktop.LOCK_NAME, sup.status()['message'])
+                    self.assertEqual(sup.status()['message'].count('retry'), 1)
+                    self.assertTrue(sup.status()['message'].rstrip().endswith(hint))
+                    self.assertTrue(r29_load(self.stored())['detail'].endswith(hint))
+                    self.assertEqual((len(self.runner.prisms), len(self.runner.covers), len(self.runner.views)),
+                                     (starts, covers, views + 1))
+                again = self.cold()
+                with mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+                    again.start()
+                    self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+                    self.assertEqual((again.reason, len(self.runner.prisms)), ('inputs', starts))
+                    message = again.status()['message']
+                    self.assertIn('at the last start attempt', message)
+                    self.assertEqual(message.count('retry'), 1)
+                    self.assertTrue(message.rstrip().endswith(hint))
+                    read.assert_called_once()
+                    self.assertTrue(again.retry()[0])
+                    read.assert_called_once()
+                    self.assertEqual(len(self.runner.prisms), starts + 1)
+
+    def test_door_one_checks_the_guard_and_free_lock_before_reading_pins(self):
+        for guard, held, ending, reason in ((False, False, False, 'guard'), (True, True, False, 'locked'),
+                                            (True, False, True, 'session')):
+            with self.subTest(reason=reason):
+                sup = self.cold()
+                self.runner.guard, self.runner.lock_held = (guard, 'fixture'), held
+                sup.labwc_gone = ending
+                with mock.patch.object(desktop, 'load_lock') as read:
+                    sup.begin()
+                    read.assert_not_called()
+                self.assertEqual(sup.reason, reason)
+
+    def test_door_two_checks_stop_shutdown_and_latch_before_a_cold_read(self):
+        sup = self.cold()
+        request = self.jvm_request()
+        with mock.patch.object(desktop, 'load_lock') as read:
+            sup.stop = object()
+            self.assertFalse(sup.on_jvm_start(request)[0])
+            sup.stop = None
+            sup.block_kind, self.runner.system = desktop.UNCONFIRMED, None
+            self.assertIn('cannot tell', sup.on_jvm_start(request)[1]['message'])
+            sup.block_kind = None
+            sup.set_latch('inputs')
+            self.assertFalse(sup.on_jvm_start(request)[0])
+            read.assert_not_called()
+
+    def test_cold_door_two_reads_pins_once_and_checks_the_wrapper(self):
+        sup = self.cold()
+        with mock.patch.object(sup, 'begin'), mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+            sup.start()
+            self.assertFalse(sup.on_jvm_start(self.jvm_request(instance='another'))[0])
+            self.assertIsNone(sup.launch)
+            pid, _ = self.run_game(sup)
+            self.assertEqual(sup.launch.jvm_pid, pid)
+            read.assert_called_once()
+
+    def test_cold_door_two_latches_a_read_error_without_accepting_java(self):
+        sup = self.cold()
+        with mock.patch.object(sup, 'begin'), self.bad_pins('missing'):
+            sup.start()
+            ok, reply = sup.on_jvm_start(self.jvm_request())
+            self.assertFalse(ok)
+            self.assertIn(desktop.LOCK_NAME, reply['message'])
+            self.assertEqual((sup.reason, sup.launch, self.stored()['reason']), ('inputs', None, 'inputs'))
+            self.assertTrue(self.stored()['detail'].endswith('type retry.'))
+
+    def test_inputs_latch_without_a_saved_hint_also_explains_retry(self):
+        sup = self.cold()
+        sup.latch('inputs', 'A pinned jar was missing.')
+        message = sup.status()['message']
+        self.assertIn('A pinned jar was missing.', message)
+        self.assertEqual(message.count('retry'), 1)
+        self.assertTrue(message.rstrip().endswith('has repaired them, type retry.'))
+
+    def test_cold_door_two_refuses_when_settling_a_java_latches_its_unexplained_end(self):
+        old, pid = self.game()
+        again = self.cold()
+        again.start()
+        self.assertIsNone(again.lock)
+        self.runner.processes.pop(pid)
+        again.on_jvm_gone()
+        self.runner.lock_held = True
+        ok, reply = again.on_jvm_start(self.jvm_request())
+        self.assertFalse(ok)
+        self.assertIn('in recovery', reply['message'])
+        self.assertEqual((again.launch.id, again.reason, self.stored()['reason']),
+                         (old.launch.id, 'killed', 'killed'))
+
+    def test_cold_door_two_with_a_wrong_wrapper_rests_after_shutdown_is_disproved(self):
+        sup = self.cold()
+        with mock.patch.object(sup, 'begin'):
+            sup.start()
+        sup.block_admission('shutdown')
+        sup.rest()
+        self.assertEqual((sup.state, sup.lock), (desktop.STOPPING, None))
+        self.runner.system = False
+        ok, reply = sup.on_jvm_start(self.jvm_request(instance='another'))
+        self.assertFalse(ok)
+        self.assertIn(f'Only the {self.lock["instance"]} instance', reply['message'])
+        self.assertEqual((sup.state, sup.block_kind, len(self.runner.prisms)), (desktop.STARTING, None, 1))
+        self.assertFalse(sup.launch.accepted)
+
+    def test_cold_door_two_accepts_after_the_late_explanation_lifts_its_latch(self):
+        old, pid = self.game()
+        launch = old.launch.id
+        self.runner.processes.pop(pid)
+        old.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        old.tick()
+        self.assertEqual(old.reason, 'killed')
+        old.block_admission('shutdown')
+        self.runner.system = True
+        again = self.cold()
+        again.start()
+        self.assertEqual((again.state, again.lock), (desktop.STOPPING, None))
+        self.write_record(launch=launch, status=1, pid=pid, ticks=pid * 7)
+        self.runner.system = False
+        self.runner.lock_held = True
+        ok, reply = again.on_jvm_start(self.jvm_request())
+        self.assertTrue(ok, reply)
+        self.assertIsNone(self.stored()['unresolved'])
+        self.assertEqual((again.status()['failures'], again.persisted.latched), (1, False))
+
+    def test_a_wrong_wrapper_cannot_end_a_hand_off_while_the_pins_are_cold(self):
+        old = self.supervisor()
+        old.start()
+        self.assertTrue(old.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        again = self.cold()
+        again.start()
+        self.assertTrue(again.in_handoff())
+        self.assertIsNone(again.lock)
+        ok, reply = again.on_jvm_start(self.jvm_request(instance='another'))
+        self.assertFalse(ok)
+        self.assertIn('Only the', reply['message'])
+        self.assertEqual(again.launch.id, old.launch.id)
+        self.assertTrue(again.in_handoff())
+
+    def test_a_second_start_keeps_the_pins_cached_until_replacement(self):
+        for fault in ('missing', 'unreadable', 'malformed'):
+            with self.subTest(fault=fault):
+                for path in (self.paths.runtime_file, self.paths.state_file):
+                    pathlib.Path(path).unlink(missing_ok=True)
+                sup = self.cold()
+                sup.start()
+                pid, _ = self.run_game(sup)
+                self.end_game(sup, pid, 0)
+                starts = len(self.runner.prisms)
+                with self.bad_pins(fault), mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+                    self.assertTrue(sup.retry()[0])
+                    read.assert_not_called()
+                    self.assertEqual(len(self.runner.prisms), starts + 1)
+                    again = self.cold()
+                    again.start()
+                    read.assert_called_once()
+                    self.assertEqual((again.reason, len(self.runner.prisms)), ('inputs', starts + 1))
+
+    def test_an_adopted_java_can_save_or_report_ready_first(self):
+        for first in ('save', 'ready'):
+            with self.subTest(first=first):
+                old, pid = self.game()
+                again = self.cold()
+                with mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+                    again.start()
+                    self.assertEqual(again.launch.id, old.launch.id)
+                    read.assert_not_called()
+                    peer = FakePeer(pid)
+                    self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+                    if first == 'ready':
+                        self.ready(again)
+                    reply = self.ask(again)
+                    again.on_lifecycle_message(peer, self.saved(1))
+                    self.assertEqual(reply, [desktop.SaveResult('saved', self.lock['world'], ms=12)])
+                    self.ready(again)
+                    self.assertTrue(again.status()['ready'])
+                    read.assert_called_once()
+
+    def test_adopted_game_latch_restores_the_home_path_before_showing(self):
+        old, pid = self.game()
+        old.latch('world_damaged', 'The world failed its checks.')
+        again = self.cold()
+        again.start()
+        self.assertEqual((again.status()['jvm_pid'], again.reason), (pid, 'world_damaged'))
+        self.assertIn('/aresos/worlds/' + self.lock['world'], self.runner.views[-1])
+
+    def test_adopted_game_slow_start_restores_minecraft_log_paths(self):
+        _, pid = self.game()
+        again = self.cold()
+        again.start()
+        self.assertIsNone(again.lock)
+        self.advance(desktop.START_TIMEOUT)
+        again.tick()
+        self.assertEqual((again.status()['jvm_pid'], again.reason), (pid, 'slow_start'))
+        self.assertIn('/logs/latest.log', self.runner.views[-1])
+        self.assertIn('/crash-reports/', self.runner.views[-1])
+
+    def test_bad_pins_leave_an_adopted_game_running_and_its_flush_unconfirmed(self):
+        for fault, first in itertools.product(('missing', 'unreadable', 'malformed'), ('ready', 'save')):
+            with self.subTest(fault=fault, first=first):
+                old, pid = self.game()
+                again = self.cold()
+                with self.bad_pins(fault), mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+                    again.start()
+                    self.assertTrue(again.launch.adopted)
+                    self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+                    read.assert_not_called()
+                    peer = FakePeer(pid)
+                    self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+                    if first == 'ready':
+                        self.ready(again)
+                    replies = self.ask(again)
+                    self.assertEqual(peer.sent[0]['op'], 'save_world')
+                    again.on_lifecycle_message(peer, self.saved(1))
+                    self.ready(again)
+                    self.assertEqual((replies[0].result, replies[0].world), ('invalid', None))
+                    self.assertIn('could not be checked', replies[0].detail)
+                    self.assertEqual((again.launch.id, again.status()['jvm_pid'], again.status()['ready']),
+                                     (old.launch.id, pid, False))
+                    self.assertEqual(self.runner.signals, [])
+                    stops = []
+                    again.request_stop('stop', stops.append)
+                    again.on_lifecycle_message(peer, self.saved(2))
+                    again.tick()
+                    self.assertEqual((stops[0]['result'], stops[0]['ok']), ('called_off', False))
+                    read.assert_called_once()
+                self.assertTrue(again.retry()[0])
+                self.ready(again)
+                self.assertTrue(again.status()['ready'])
+
+
 class GateTest(GuardianBase):
     """1.1: only the game gets ARESOS_DESKTOP_LIFECYCLE=1, and only from the supervisor."""
 
@@ -364,7 +838,7 @@ class SavedTest(GuardianBase):
     def test_without_an_accepted_hello_nothing_is_saved(self):
         sup, pid = self.game()
         self.assertEqual(self.ask(sup), [desktop.SaveResult('no_channel', 'AresHub')])
-        self.assertEqual(self.ask(self.supervisor()), [desktop.SaveResult('no_channel', 'AresHub')])
+        self.assertEqual(self.ask(self.supervisor()), [desktop.SaveResult('no_channel', None)])
 
     def test_every_answer_that_is_not_a_save(self):
         cases = {
@@ -1164,6 +1638,146 @@ class SessionTest(SessionBase):
 
     # -- 3.2: a signal
 
+    def test_a_signalled_game_that_stays_ready_keeps_its_saved_close(self):
+        for request in ('stop', 'shutdown', 'session', 'restart', 'logout'):
+            with self.subTest(request=request):
+                sup, pid, peer = self.session()
+                launch = sup.launch.id
+                first = self.stop(sup)
+                self.confirm(sup, peer)
+                for _ in range(int(desktop.STOP_BUDGET / 5)):
+                    self.advance(5)
+                    self.heartbeat(sup)
+                    sup.tick()
+                self.assertEqual((sup.reason, first[0]['save'], first[0]['close']), ('stuck', 'saved', 'overrun'))
+                self.assertTrue(sup.status()['ready'])
+
+                self.runner.system = request == 'shutdown'
+                replies = self.end(sup) if request == 'session' else self.stop(sup, request)
+                if request == 'session':
+                    self.assertEqual(replies, [None])
+                else:
+                    reply, = replies
+                    self.assertEqual((reply['save'], reply['close']), ('saved', 'overrun'))
+                self.assertEqual(len(peer.sent), 1)
+                signals = 2 if request in ('stop', 'shutdown') else 1
+                self.assertEqual(self.runner.signals, ['SIGTERM'] * signals)
+                self.end_game(sup, pid, 143)
+                self.assertEqual((self.record()['save'], self.record()['status']), ('saved', 143))
+                self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 0))
+                self.assertFalse(self.stored()['latched'])
+
+    def test_a_repeated_stop_remembers_delivery_even_if_the_next_send_fails(self):
+        old, _, peer = self.session()
+        self.stop(old)
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False):
+            self.confirm(old, peer)
+        again = self.supervisor()
+        again.start()
+        self.advance(desktop.STOP_BUDGET)
+        again.tick()
+        self.assertEqual((again.reason, self.record()['close']), ('stuck', 'overrun'))
+        self.assertFalse(again.status()['ready'])
+
+        joined, = self.stop(again)
+        self.assertEqual((joined['save'], joined['close'], self.runner.signals), ('saved', 'overrun', ['SIGTERM']))
+        self.heartbeat(again)
+        self.assertTrue(again.status()['ready'])
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False) as resend:
+            joined, = self.stop(again)
+            self.assertEqual((joined['save'], joined['close']), ('saved', 'overrun'))
+        resend.assert_called_once()
+        self.assertEqual(self.end(again), [None])
+        self.assertEqual((self.record()['save'], self.record()['close']), ('saved', 'overrun'))
+
+    def test_a_failed_signal_send_on_a_ready_game_needs_a_new_save(self):
+        sup, _, peer = self.session()
+        first = self.stop(sup)
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False):
+            self.confirm(sup, peer)
+        self.advance(desktop.STOP_BUDGET)
+        self.heartbeat(sup)
+        sup.tick()
+        self.assertEqual((first[0]['save'], first[0]['close']), ('saved', 'overrun'))
+        self.assertTrue(sup.status()['ready'])
+        self.assertEqual(self.stop(sup), [])
+        self.assertEqual([message['id'] for message in peer.sent], [1, 2])
+        self.assertEqual(self.runner.signals, [])
+
+    def test_a_ready_game_after_an_interrupted_close_gets_a_new_save(self):
+        for request in ('stop', 'shutdown', 'session', 'already_signalled', 'signalled_but_still_ready'):
+            with self.subTest(request=request):
+                old, pid, peer = self.session()
+                launch = old.launch.id
+                first = self.stop(old)
+                signalled = request in ('already_signalled', 'signalled_but_still_ready')
+                if signalled:
+                    self.confirm(old, peer)
+                    self.assertEqual(self.runner.signals, ['SIGTERM'])
+                else:
+                    with mock.patch.object(self.runner, 'signal_jvm', side_effect=InterruptedError('test cut')):
+                        with self.assertRaises(InterruptedError):
+                            self.confirm(old, peer)
+                    self.assertEqual(self.runner.signals, [])
+                self.assertEqual(first, [])
+                self.assertEqual((self.record()['launch'], self.record()['save'], self.record()['sigterm']),
+                                 (launch, 'saved', True))
+
+                sup = self.supervisor()
+                sup.lock = None
+                sup.start()
+                self.assertTrue(sup.launch.adopted)
+                self.advance(desktop.STOP_BUDGET)
+                if request != 'already_signalled':
+                    self.ready(sup)
+                sup.tick()
+                self.assertEqual((sup.reason, self.record()['open'], self.record()['close']),
+                                 ('stuck', True, 'overrun'))
+                self.assertTrue(sup.retry()[0])
+                self.assertEqual(sup.state, desktop.STARTING if request == 'already_signalled' else desktop.IN_WORLD)
+                self.assertEqual(self.stored()['choice']['what'], desktop.CLOSED)
+                peer = FakePeer(pid)
+                self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+
+                if request == 'already_signalled':
+                    joined, = self.stop(sup)
+                    self.assertEqual((joined['save'], joined['close'], peer.sent), ('saved', 'overrun', []))
+                    self.assertEqual(self.end(sup), [None])
+                    self.end_game(sup, pid, 143)
+                    self.assertEqual((self.record()['save'], self.record()['close']), ('saved', 'overrun'))
+                    continue
+
+                if request == 'shutdown':
+                    self.runner.system = True
+                replies = self.end(sup) if request == 'session' else self.stop(sup, request)
+                before = ['SIGTERM'] if signalled else []
+                self.assertEqual((replies, self.runner.signals), ([], before))
+                self.assertEqual(peer.sent, [{'op': 'save_world', 'id': 1, 'reason': 'shutdown'}])
+                fresh = self.record()
+                self.assertEqual((fresh['open'], fresh['launch'], fresh['save'], fresh['sigterm'], fresh['close']),
+                                 (True, launch, None, False, None))
+                self.assertGreater(fresh['started'], old.wall() - desktop.STOP_BUDGET)
+                if request in ('stop', 'signalled_but_still_ready'):
+                    self.confirm(sup, peer)
+                else:
+                    sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                    sup.tick()
+                self.assertEqual(self.runner.signals, before + ['SIGTERM'])
+                self.end_game(sup, pid, 143)
+                reply, = replies
+                self.assertEqual((reply['result'], reply['close']),
+                                 ('confirmed' if request in ('stop', 'signalled_but_still_ready') else 'unsaved',
+                                  'exited'))
+                self.assertEqual((self.record()['launch'], self.record()['open'], self.record()['status']),
+                                 (launch, False, 143))
+                self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 0))
+                again = self.next_session()
+                self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 0))
+                if request in ('shutdown', 'session'):
+                    self.assertEqual((again.state, again.reason, self.runner.prisms),
+                                     (desktop.RECOVERY, 'unsaved', []))
+                    self.assertIn('not saved', self.runner.views[-1].lower())
+
     def test_a_signal_runs_the_stop_routine_before_the_supervisor_exits(self):
         sup, pid, peer = self.session()
         self.runner.system = False  # a command's shutdown would be a plain stop now; the session's end is not asked
@@ -1221,8 +1835,10 @@ class SessionTest(SessionBase):
         replies = self.stop(sup, 'shutdown')
         self.confirm(sup, peer)
         self.advance(desktop.STOP_BUDGET)
+        self.heartbeat(sup)
         sup.tick()
         self.assertEqual(replies[0]['close'], 'overrun')
+        self.assertTrue(sup.status()['ready'])
         done = self.end(sup)
         self.assertEqual((done, sup.stop, sup.state, sup.reason), ([None], None, 'STOPPING', 'overrun'))
         self.assertEqual(self.runner.signals, ['SIGTERM'])  # no second SIGTERM, no second deadline
@@ -1838,6 +2454,49 @@ class ClosedTest(SessionBase):
         self.runner.lock_held = True
         self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
         self.assertEqual(sup.status()['failures'], 1)
+
+    def test_an_old_unresolved_end_cannot_replace_an_adopted_game(self):
+        sup, pid, _ = self.session()
+        old = sup.launch.id
+        self.runner.processes.pop(pid)
+        sup.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        sup.tick()
+        self.assertEqual(self.stored()['unresolved']['launch'], old)
+        self.runner.pressure = 0.0
+        sup.pressure_clear_since = self.now[0] - desktop.PRESSURE_CLEAR_FOR
+        sup.pressure_checked = self.now[0]
+        with self.full_disk():
+            self.assertTrue(sup.retry()[0])
+            pid, _ = self.run_game(sup)
+        launch = sup.launch.id
+        self.assertEqual(self.stored()['unresolved']['launch'], old)
+
+        again = self.successor()
+        self.assertTrue(again.launch.adopted)
+        again.tick()
+        self.assertEqual((again.launch.id, again.status()['jvm_pid']), (launch, pid))
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        self.stop(again)
+        self.assertEqual(peer.sent[0]['op'], 'save_world')
+
+    def test_a_restart_that_overruns_after_java_exits_does_not_start_again(self):
+        sup, pid, peer = self.session()
+        starts = len(self.runner.prisms)
+        replies = self.stop(sup, 'restart')
+        self.confirm(sup, peer)
+        self.runner.lock_held = True
+        self.end_game(sup, pid, 143)
+        self.assertFalse(sup.live())
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual(replies[0]['close'], 'overrun')
+        self.assertNotIn('restart', replies[0])
+        self.runner.lock_held = False
+        self.advance(desktop.LOST_HANDOFF_WAIT)
+        sup.tick()
+        self.assertEqual((len(self.runner.prisms), sup.chosen(), sup.reason), (starts, desktop.CLOSED, 'quit'))
 
     def test_logout_deadlines_survive_prisms_grace_and_the_other_session_timers(self):
         histories = ('hub grace', 'setup grace', 'crash deadline', 'lock wait', 'lost wrapper', 'late exit', 'save')
@@ -3334,6 +3993,33 @@ class FirstHomeTest(HomeBase):
         sup = self.next_session()
         self.assertEqual((sup.state, sup.reason, sup.persisted.latched), ('SETUP', 'setup_unfinished', False))
         return sup, half
+
+    def test_cold_reboot_shows_unfinished_home_and_first_retry_moves_it(self):
+        first, half = self.unfinished()
+        original_text = first.message()
+        inode = half.stat().st_ino
+        self.runner = StopRunner()
+        pathlib.Path(self.paths.runtime_file).unlink()
+        sup = self.supervisor()
+        sup.lock = None
+        sup.start()
+        self.assertEqual((sup.state, sup.reason, self.runner.prisms), (desktop.SETUP, 'setup_unfinished', []))
+        self.assertEqual(self.runner.views[-1], original_text)
+        self.assertTrue(sup.retry()[0])
+        aside, = self.worlds.glob('AresHub-unfinished-*')
+        self.assertEqual(aside.stat().st_ino, inode)
+        self.assertFalse(half.exists())
+        self.assertEqual((sup.launch.mode, len(self.runner.prisms)), ('setup', 1))
+
+    def test_replacement_reads_pins_for_a_kept_setup_window(self):
+        first, _ = self.died_while_made()
+        sup = self.supervisor()
+        sup.lock = None
+        with mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+            sup.start()
+            read.assert_called_once()
+        self.assertEqual((sup.state, sup.reason), (desktop.SETUP, 'setup_crashed'))
+        self.assertEqual(self.runner.views[-1], first.message())
 
     def test_a_first_home_that_died_while_it_was_made_is_moved_aside_by_retry_and_setup_starts_again(self):
         sup, half = self.died_while_made()

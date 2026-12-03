@@ -36,6 +36,17 @@ SUPERVISOR = base.CONFIG / 'usr/libexec/aresos-desktop'
 WRAPPER = base.CONFIG / 'usr/libexec/aresos-desktop-java'
 SESSION_VARIABLES = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS')
 
+# Run the real CLI against the fixture's pin file, including commands that never open the socket.
+COMMAND = textwrap.dedent('''\
+    import runpy, sys
+    program, share, *words = sys.argv[1:]
+    desktop = runpy.run_path(program)
+    paths = desktop['Paths']
+    from_environ = paths.from_environ
+    paths.from_environ = lambda: from_environ(share=share)
+    sys.exit(desktop['main'](words))
+''')
+
 # Runs the real supervisor with stand-ins for Prism, the helper, the cover and the message window. There is no user
 # systemd under `env -i`, so the wrapper starts the game directly (the scope has its own tests).
 HARNESS = textwrap.dedent('''\
@@ -114,7 +125,7 @@ PRISM = textwrap.dedent('''\
 # Stands in for Minecraft with the AresOS mod. It speaks the lifecycle channel as LifecycleClient does: only with the
 # gate, a hello first, a fresh hello after a closed connection, and one world_saved per save_world. The file
 # save-mode says what it answers: saved, renamed (another world), hang (never), or one of the mod's refusals.
-# SIGTERM ends it with 143, as it ends Java; while the file ignore-term exists it ignores SIGTERM, as a hung game.
+# SIGTERM ends it with 143. With ignore-term it hangs and the helper still reports a ready world.
 GAME = textwrap.dedent('''\
     #!/usr/bin/python3
     import hashlib, json, os, signal, socket, sys, time
@@ -309,6 +320,7 @@ HELPER = textwrap.dedent('''\
 WINDOW = textwrap.dedent('''\
     #!/bin/sh
     if [ "${ARESOS_VIEW_TOKEN+x}" ]; then touch "$(dirname "$0")/../control/token-in-view"; fi
+    echo "$$" >> "$(dirname "$0")/../control/view-starts"
     trap 'exit 0' TERM
     while :; do sleep 0.05; done
 ''')
@@ -555,7 +567,8 @@ class GuardianLoopTest(base.Base):
         """The real `aresos-desktop` command, under `env -i` too: (exit code, stdout, stderr)."""
         environment = self.environment if runtime is None else [
             self.environment[0], f'XDG_RUNTIME_DIR={runtime}', self.environment[2]]
-        done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', str(SUPERVISOR), *words],
+        done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', '-c', COMMAND,
+                               str(SUPERVISOR), self.paths.share, *words],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, cwd=self.root)
         if words == ('status',) and runtime is None:
             self.runtime()
@@ -1215,6 +1228,61 @@ class GuardianLoopTest(base.Base):
         self.assertEqual(self.games(), 1)
         self.assertIn('the shutdown guard (aresos-guardian.service) is not active (inactive)', self.log())
 
+    def test_missing_pins_keep_the_socket_helper_and_home_up_and_open_one_view(self):
+        pins = pathlib.Path(self.paths.share, desktop.LOCK_NAME)
+        original = pins.read_bytes()
+        pins.unlink()
+        shutil.rmtree(self.paths.prism_data)
+        (self.control / 'home-enabled').touch()
+        self.start(keeper=True, wait=False)
+        self.wait(lambda: self.status()['reason'] == 'inputs')
+        self.wait(self.native_homes)
+        self.first_helper()
+        views = self.control / 'view-starts'
+        self.wait(views.is_file)
+        status = self.status()
+        self.assertEqual((status['state'], status['latched'], status['helper'], status['labwc'],
+                          status['leftovers'], self.games()), ('RECOVERY', True, True, True, [], 0))
+        self.assertEqual(self.save()['result'], 'no_channel')
+        self.assertEqual(self.command('reset-instance')[0], 1)
+        self.assertFalse(pathlib.Path(self.paths.prism_data).exists())
+        self.assertFalse((self.control / 'prism.pids').exists())
+
+        pins.write_bytes(original)
+        self.assertIn('retry', self.command('explain')[1])
+        self.assertEqual(len(views.read_text().splitlines()), 1)
+        self.assertEqual(self.status()['reason'], 'inputs')
+        self.assertEqual(self.command('retry')[0], 0)
+        self.wait(self.game_ready)
+        self.assertEqual(self.games(), 1)
+
+    def test_reset_instance_works_without_a_supervisor_and_preserves_the_world(self):
+        self.assertFalse(pathlib.Path(self.paths.socket).exists())
+        root = pathlib.Path(self.paths.instance(self.lock['instance']))
+        self.assertTrue(root.is_dir())
+        fd = desktop.take_desktop_lock(self.paths)
+        self.assertIsNotNone(fd)
+        try:
+            code, out, err = self.command('reset-instance')
+            self.assertEqual((code, out, err.strip()), (1, '', 'The desktop is running. Close Minecraft first.'))
+            self.assertTrue(root.is_dir())
+        finally:
+            os.close(fd)
+        self.assertEqual(self.command('reset-instance')[0], 0)
+        aside, = root.parent.glob(root.name + '.aside-*')
+        self.assertFalse(root.exists())
+        self.assertFalse((aside / 'minecraft/saves').is_symlink())
+        self.assertTrue(pathlib.Path(self.paths.worlds, self.lock['world'], 'level.dat').is_file())
+
+    def test_reset_instance_with_unreadable_pins_reports_one_error_without_a_supervisor(self):
+        pins = pathlib.Path(self.paths.share, desktop.LOCK_NAME)
+        pins.unlink()
+        pins.mkdir()
+        code, out, err = self.command('reset-instance')
+        self.assertEqual((code, out, len(err.splitlines())), (1, '', 1))
+        self.assertIn(f'could not read {desktop.LOCK_NAME}', err)
+        self.assertTrue(pathlib.Path(self.paths.instance(self.lock['instance'])).is_dir())
+
     def test_the_guards_command_ends_at_once_when_nothing_runs_and_passes_a_stop_on(self):
         # No supervisor and nobody holds the desktop lock: nothing is running. No waiting at a shutdown.
         os.makedirs(self.paths.run_dir, exist_ok=True)
@@ -1400,6 +1468,7 @@ class GuardianLoopTest(base.Base):
         self.assertTrue(self.mine(pid))
         status = self.status()
         self.assertEqual((status['state'], status['reason'], status['jvm_pid']), ('RECOVERY', 'stuck', pid))
+        self.assertTrue(status['ready'])
         self.assertEqual((status['stop']['open'], status['stop']['close']), (True, 'overrun'))
         code, out, err = self.command('retry')
         self.assertEqual((code, out), (0, 'Minecraft is still running; the recovery state is cleared.\n'))
@@ -1414,6 +1483,7 @@ class GuardianLoopTest(base.Base):
         status = self.status()
         self.assertEqual((status['state'], status['stop']['kind'], status['stop']['close']),
                          ('STOPPING', 'shutdown', 'overrun'))
+        self.assertEqual(self.asked(), [{'op': 'save_world', 'id': 1, 'reason': 'shutdown'}])
         self.assertEqual(self.command('retry')[0], 1)  # the session is ending: nothing is started any more
         time.sleep(0.5)
         self.assertEqual((self.games(), self.mine(pid)), (1, True))

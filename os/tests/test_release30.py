@@ -24,7 +24,7 @@ import release_diff as rd
 
 R29 = rd.previous_release30()
 MAIN = rd.git('rev-parse', '063c39f2', text=True).strip()
-DRAG = rd.git('rev-parse', 'dbca7c19', text=True).strip()
+DRAG = rd.git('rev-parse', '6683c41d', text=True).strip()
 OLD = R29['source_commit']
 REVISIONS = dict(old=OLD, new=MAIN)
 GIT_BYTES = rd.git_bytes

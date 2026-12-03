@@ -5,7 +5,8 @@ umask 077
 release=$(python3 -B os/ci/current_release.py publish-number)
 python3 os/ci/rehearsal_guard.py publish-ci 0
 test "$(jq -r .status evidence/image-diff/result.json)" = passed
-python3 -B os/ci/release_gates.py prospective evidence
+env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+    python3 -B os/ci/release_gates.py prospective evidence
 image=ghcr.io/ares-empire/aresos
 tag="$release-$GITHUB_SHA"
 export DOCKER_CONFIG="$RUNNER_TEMP/aresos-$release-publish"
@@ -31,6 +32,11 @@ else
     # GHCR may answer a pull of an entirely absent package with access denied.
     # The authenticated Packages API 404 is the absence evidence in this case.
 fi
+live_head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}" --jq '.ref + " " + .object.sha')
+if [[ "$live_head" != "$GITHUB_REF $GITHUB_SHA" ]]; then
+    echo 'STOP: the live release branch head differs from the dispatch SHA' >&2
+    exit 1
+fi
 sudo skopeo copy --dest-authfile "$DOCKER_CONFIG/config.json" --digestfile evidence/published-digest.txt \
     containers-storage:localhost/aresos:ci "docker://$image:$tag"
 digest=$(cat evidence/published-digest.txt)
@@ -51,5 +57,4 @@ jq -n --arg reference "$reference" --arg tag "$tag" --arg commit "$GITHUB_SHA" \
     --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
     --slurpfile diff evidence/image-diff/result.json --slurpfile read evidence/org-job-token-read.json \
     '{reference:$reference,tag:$tag,source_commit:$commit,base:$base,visibility:"private",signature:{method:"cosign keyless",identity:$identity,issuer:"https://token.actions.githubusercontent.com"},run:$run,image_diff:$diff[0],job_token_read:$read[0]}' > evidence/release.json
-python3 -B os/ci/release_gates.py record evidence
 echo "Published private signed image: $reference"

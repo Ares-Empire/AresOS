@@ -137,22 +137,40 @@ class BuildToolsTest(unittest.TestCase):
     def test_current_publish_script_checks_the_exact_job_and_its_gates_before_credentials(self):
         definition = current_release.load()
         branch = definition['branch']
-        with tempfile.TemporaryDirectory(dir=ROOT/'os/tests') as directory:
+        with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             calls = root / 'calls'
             env = dict(GITHUB_ACTIONS='true', REHEARSAL_PACKAGE=str(definition['package']), REHEARSAL_MODE='publish', GITHUB_JOB='release-publish',
                        GITHUB_REPOSITORY='Ares-Empire/AresOS', GITHUB_REF_NAME=branch, GITHUB_REF='refs/heads/' + branch,
-                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA='a' * 40, GH_TOKEN='fixture-token', RUNNER_TEMP=str(root),
-                       PATH=str(root), FIXTURE_CALLS=str(calls))
-            # Stand-ins for every command publish.sh may reach. The guard and the gates answer as the fixture says;
-            # any other command logs itself and stops the script, so nothing past the first one runs.
+                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA='a' * 40, GITHUB_ACTOR='fixture',
+                       GH_TOKEN='fixture-token', RUNNER_TEMP=str(root),
+                       ACTIONS_ID_TOKEN_REQUEST_URL='fixture-url', ACTIONS_ID_TOKEN_REQUEST_TOKEN='fixture-oidc',
+                       PATH=f"{root}:{os.defpath}", FIXTURE_CALLS=str(calls))
+            (root / 'evidence').mkdir()
             stand_ins = {
                 'python3': 'case "$*" in\n'
-                           '  "-B os/ci/current_release.py publish-number") exec ' + sys.executable + ' "$@" ;;\n'
+                           f'  "-B os/ci/current_release.py publish-number") exec "{sys.executable}" -B "{ROOT}/os/ci/current_release.py" publish-number ;;\n'
                            '  "os/ci/rehearsal_guard.py publish-ci 0") echo FIXTURE_GUARD; exit "${FIXTURE_GUARD_EXIT:-0}" ;;\n'
-                           '  "-B os/ci/release_gates.py prospective evidence") exit "${FIXTURE_GATE_EXIT:-0}" ;;\n'
+                           '  "-B os/ci/release_gates.py prospective evidence")\n'
+                           '    [[ ! -v GH_TOKEN && ! -v ACTIONS_ID_TOKEN_REQUEST_URL && ! -v ACTIONS_ID_TOKEN_REQUEST_TOKEN ]] || exit 5\n'
+                           f'    [[ ! -e "$RUNNER_TEMP/aresos-{definition["number"]}-publish" ]] || exit 5\n'
+                           '    exit "${FIXTURE_GATE_EXIT:-0}" ;;\n'
                            'esac\nexit 2\n',
-                'jq': 'echo "${FIXTURE_DIFF:-passed}"\n',
+                'jq': 'if [[ "$2" == .visibility ]]; then echo private; else echo "${FIXTURE_DIFF:-passed}"; fi\n',
+                'mkdir': f'[[ -v FIXTURE_HEAD ]] || exit 3\nexec "{shutil.which("mkdir")}" "$@"\n',
+                'sudo': 'case "$1 $2" in\n'
+                        '  "podman login") : > "$DOCKER_CONFIG/config.json" ;;\n'
+                        '  chown*) exit 0 ;;\n'
+                        '  "skopeo copy") exit 4 ;;\n'
+                        '  *) exit 99 ;;\n'
+                        'esac\n',
+                'gh': 'case "$2" in\n'
+                      '  orgs/Ares-Empire/packages/container/aresos) echo \'{"visibility":"private"}\' ;;\n'
+                      '  "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}")\n'
+                      '    if [[ -z "$FIXTURE_HEAD" ]]; then exit 6; fi; echo "$FIXTURE_HEAD" ;;\n'
+                      '  *) exit 99 ;;\n'
+                      'esac\n',
+                'skopeo': 'echo "manifest unknown" >&2\nexit 1\n',
             }
             for name in ('python3', 'jq', 'mkdir', 'sudo', 'skopeo', 'gh', 'cosign', 'podman'):
                 stub = root / name
@@ -161,8 +179,8 @@ class BuildToolsTest(unittest.TestCase):
 
             def publish(**changes):
                 calls.write_text('')
-                result = subprocess.run(['/bin/bash', 'os/ci/publish.sh'], cwd=ROOT, capture_output=True, text=True,
-                                        env=env | changes)
+                result = subprocess.run(['/bin/bash', str(ROOT / 'os/ci/publish.sh')], cwd=root,
+                                        capture_output=True, text=True, env=env | changes, timeout=5)
                 return result, calls.read_text().splitlines()
 
             for wrong in ({'GITHUB_REF': 'refs/tags/' + branch}, {'GITHUB_REF': 'refs/heads/' + branch.upper()},
@@ -185,7 +203,22 @@ class BuildToolsTest(unittest.TestCase):
             # With every gate passing, the first command after them prepares the registry credentials.
             result, ran = publish()
             self.assertEqual(result.returncode, 3)
-            self.assertEqual(ran, [context, guard, diff, gate, f'mkdir -m 0700 {root}/aresos-30-publish'])
+            config = root / f"aresos-{definition['number']}-publish"
+            self.assertEqual(ran, [context, guard, diff, gate, f'mkdir -m 0700 {config}'])
+            ref, sha = env['GITHUB_REF'], env['GITHUB_SHA']
+            head_call = f"gh api repos/{env['GITHUB_REPOSITORY']}/git/ref/{ref.removeprefix('refs/')} --jq "
+            for head, code in ((f'{ref} {sha}', 4), (f'{ref} {"b" * 40}', 1),
+                               (f'refs/tags/{branch} {sha}', 1), ('', 6)):
+                with self.subTest(head=head):
+                    result, ran = publish(FIXTURE_HEAD=head)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertFalse(config.exists())
+                    last = -2 if code == 4 else -1
+                    self.assertTrue(ran[last].startswith(head_call), ran)
+                    if code == 4:
+                        self.assertTrue(ran[-1].startswith('sudo skopeo copy '), ran)
+                    if code == 1:
+                        self.assertIn('live release branch head differs from the dispatch SHA', result.stderr)
 
     def test_current_build_reads_only_the_pinned_predecessor_after_exact_dispatch_validation(self):
         release = current_release.load()

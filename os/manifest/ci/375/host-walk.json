@@ -10,7 +10,7 @@
       "path": ".gitattributes"
     },
     {
-      "sha256": "d31b2cedb3d12be9d8a6b163f4ac05f6f5baf556112ee68633e91fe74273c4d6",
+      "sha256": "033388cd214decc7901ee36c886de8689760d395f4292f002148063b056f9da8",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -278,7 +278,7 @@
       "path": "os/ci/rehearsal_auth.py"
     },
     {
-      "sha256": "9ea984f914687ff911a91eef0f31442b8255b190171a9ddb308a7541b7e631ca",
+      "sha256": "a6944d410d0b64de4628567fccad5feaf8e5e2a37f3d63f72fd4c0e9f9a4f550",
       "path": "os/ci/rehearsal_guard.py"
     },
     {
@@ -366,7 +366,7 @@
       "path": "os/config/usr/libexec/aresos-after-update"
     },
     {
-      "sha256": "afa0e26f0c4005c889a532b394a62413460c08df3b0d23e39e717baa28990cf4",
+      "sha256": "5ba470e97d5a33a0d6f45bf58b5f00d4111f2ee3194c73bf228c12900a2c9a7b",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
@@ -390,7 +390,7 @@
       "path": "os/config/usr/share/aresos/apps/terminal.json"
     },
     {
-      "sha256": "9e3dbd8bed744c73379acedc78475eb82d29b3914e44f13b54b853550420812f",
+      "sha256": "367cbc1f2312bc4bf94e0bcd07d888431b4971b8bafa0ec3b4288e5d86021cef",
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {
@@ -1066,7 +1066,7 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "bc7a91bea116a05e92d9081b9feccce306f3ce0089011b8ff2c092964d5fa5e8",
+      "sha256": "f2474a96f070ba8e8a1a57a670b3392fdac7f75418af2e66d580e051ab1dbcd6",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
@@ -1138,7 +1138,7 @@
       "path": "os/tests/test_owner_console.py"
     },
     {
-      "sha256": "205778ccfcf42cb2d2f93284632a4112aa7bb6019335b1de930dc3199cc32c5a",
+      "sha256": "3fd0b42ee0ce5adb9ee2bca107642b2299ae5d1bfc6f00924e7c680ca2e7f78b",
       "path": "os/tests/test_owner_counter_flush.py"
     },
     {
@@ -1290,7 +1290,7 @@
       "path": "os/tests/test_release29_rehearsal.py"
     },
     {
-      "sha256": "cddfb200bc20187784db2fc311305a0ea383c8eb3ac7e4af53817c696a786404",
+      "sha256": "02f48221b9716154c83148c2b3fdfb3b10d4559514760dc188c9b8b5efe0b25d",
       "path": "os/tests/test_release_squash_binding.py"
     },
     {

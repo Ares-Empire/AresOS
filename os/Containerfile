@@ -27,7 +27,7 @@ RUN bash /tmp/aresos-mod/mod-build.sh mod /mod-store-input /out "$ARESOS_SOURCE_
 
 FROM mod-${ARESOS_BUILD_KIND} AS mod
 
-# Packages 311 and 321: labwc holds a pointer lock on a layer-shell surface and gates bindings during capture.
+# Packages 311, 321 and 373b: layer-shell pointer locks, capture binding gates and title-bar drag handling.
 # Every input is exact (labwc/labwc.lock.json); /out holds the RPM and nothing else. The build runs on a
 # pinned fedora:44 because the base's Terra mesa has no matching mesa-libgbm-devel. That image has no Python, so the
 # pinned base downloads and checks the inputs first, and refuses a labwc stage on any Fedora but the lock's (311c).

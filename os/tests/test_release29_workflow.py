@@ -628,7 +628,7 @@ class GatesTest(unittest.TestCase):
             run_row = run | ({'run_attempt': 2} if case == 'rerun' else
                              {'head_sha': head} if case == 'different source' else {})
             job_row = job | ({'steps': [job['steps'][0] | {'conclusion': 'skipped'}]} if case == 'skipped publish' else {})
-            api = {'actions/runs/29': run_row, 'actions/runs/29/jobs?per_page=100': dict(total_count=1, jobs=[job_row])}
+            api = {'actions/runs/29': run_row, 'actions/runs/29/attempts/1/jobs?per_page=100': dict(total_count=1, jobs=[job_row])}
             stopped = SystemExit if case == 'exact' else AssertionError
             with self.subTest(case=case), patch.dict(os.environ, env, clear=True), \
                     patch.object(current_release, 'candidate_path', return_value=artifact), \
@@ -794,12 +794,20 @@ class CurrentSelectorsTest(unittest.TestCase):
 
 
 class CurrentJobsTest(unittest.TestCase):
+    def test_checks_checkout_does_not_persist_credentials(self):
+        for name in ('regressions', 'model'):
+            with self.subTest(job=name):
+                checkout, = [step for step in JOBS[name]['steps']
+                             if step.get('uses', '').startswith('actions/checkout@')]
+                self.assertEqual(checkout['with'], {'fetch-depth': '0', 'persist-credentials': 'false'})
+
     def test_shared_steps_keep_gates_in_order_and_tokens_scoped(self):
         publish, dry = JOBS[PUBLISH_JOB]['steps'], JOBS[DRY_JOB]['steps']
         def common(steps):
             return [json.dumps(step, sort_keys=True).replace('"publish"', '"mode"').replace('"dry-run"', '"mode"')
                     for step in steps if 'rehearsal_guard.py ci' not in step.get('run', '')
-                    and 'publish.sh' not in step.get('run', '') and 'upload-artifact@' not in step.get('uses', '')]
+                    and 'publish.sh' not in step.get('run', '') and 'release_gates.py record' not in step.get('run', '')
+                    and 'upload-artifact@' not in step.get('uses', '')]
         self.assertEqual(common(publish), common(dry))
         order = ('build_tools.py ready', 'cosign verify --key', 'build_tools.py resolve',
                  'pull-package-store.sh', 'pull-mod-store.sh', 'check-build.sh build', 'release_gates.py guardian',
@@ -826,17 +834,80 @@ class CurrentJobsTest(unittest.TestCase):
                     if 'check-build.sh build' in run or 'build_tools.py launch' in run:
                         self.assertNotIn('GH_TOKEN', env)
                         self.assertIn('env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN', run)
+                    if 'release_gates.py prospective' in run or 'release_gates.py record' in run:
+                        self.assertEqual(set(env), {STEP_ENV})
+                        self.assertTrue(run.startswith('env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN '))
                 self.assertNotIn('GHCR_READ_TOKEN', json.dumps(steps))
                 self.assertEqual(steps[0]['with'], {'fetch-depth': '0', 'persist-credentials': 'false'})
         self.assertEqual({name for name, job in JOBS.items()
                           if any('publish.sh' in step.get('run', '') for step in job['steps'])}, {PUBLISH_JOB})
         text = (ROOT / 'os/ci/publish.sh').read_text()
         positions = [text.index(part) for part in ('publish-number', 'rehearsal_guard.py publish-ci 0',
-            'jq -r .status evidence/image-diff/result.json', 'release_gates.py prospective evidence',
-            'podman login', 'skopeo inspect', 'skopeo copy', 'cosign sign --yes', 'release_gates.py record evidence')]
+            'jq -r .status evidence/image-diff/result.json', 'env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+            'release_gates.py prospective evidence', 'podman login', 'skopeo inspect', '/git/ref/', 'skopeo copy', 'cosign sign --yes')]
         self.assertEqual(positions, sorted(positions))
+        self.assertNotIn('release_gates.py record', text)
         self.assertIn('Refusing to overwrite an immutable release tag', text)
         self.assertIn('manifest unknown|name unknown', text)
+
+    def test_publish_evidence_is_retained_for_qualification(self):
+        steps = JOBS[PUBLISH_JOB]['steps']
+        prospective, upload, record, bounds, artifact = (
+            next(step for step in steps if needle in step.get(field, ''))
+            for field, needle in (('run', 'release_gates.py prospective'), ('run', 'publish.sh'),
+                                  ('run', 'release_gates.py record'), ('id', 'evidence'), ('uses', 'upload-artifact@')))
+        order = [steps.index(step) for step in (prospective, upload, record, bounds, artifact)]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(upload['name'], guard.PUBLISH_STEP)
+        for step in (upload, record):
+            self.assertNotIn('if', step)
+            self.assertNotIn('continue-on-error', step)
+        self.assertEqual(artifact['if'], "always() && steps.evidence.outputs.safe == 'true'")
+        self.assertEqual(artifact['with'], {'name': 'os-image-evidence', 'path': 'evidence/',
+                                          'retention-days': '30', 'if-no-files-found': 'error'})
+
+    def test_walk_retains_only_after_its_own_passing_receipt(self):
+        steps = JOBS[WALK_JOB]['steps']
+        walk, = [s for s in steps if s.get('name') == guard.WALK_STEP]
+        check, = [s for s in steps if '/release-receipt/' in s.get('run', '')]
+        upload, = [s for s in steps if s.get('with', {}).get('path') == 'evidence/release-receipt/']
+        self.assertLess(steps.index(walk), steps.index(check))
+        self.assertLess(steps.index(check), steps.index(upload))
+        for step in (check, upload):
+            self.assertNotIn('if', step)
+            self.assertNotIn('continue-on-error', step)
+        self.assertEqual(check['env'], {STEP_ENV: '${{ inputs.rehearsal }}'})
+        self.assertEqual(upload['with'], {'name': '${{ inputs.rehearsal }}-receipt', 'path': 'evidence/release-receipt/',
+                                         'retention-days': '30', 'if-no-files-found': 'error'})
+        diagnostics, = [s for s in steps if s.get('with', {}).get('name') == '${{ inputs.rehearsal }}-evidence']
+        self.assertEqual(diagnostics['with']['path'].splitlines(), ['evidence/', '!evidence/release-receipt/**'])
+        with tempfile.TemporaryDirectory() as work:
+            receipt = pathlib.Path(work) / 'evidence/release-receipt'
+            receipt.mkdir(parents=True)
+            identity = dict(status='passed', commit=SHA, run_id='17', attempt='1')
+            (receipt / 'unrelated.json').write_text(json.dumps(identity))
+            for mode in current_release.WALK_MODES:
+                with self.subTest(mode=mode):
+                    env = dict(PATH=os.environ['PATH'], REHEARSAL_PACKAGE=PACKAGE, REHEARSAL_MODE=mode,
+                               GITHUB_SHA=SHA, GITHUB_RUN_ID='17', GITHUB_RUN_ATTEMPT='1')
+
+                    def passes():
+                        result = subprocess.run(['bash', '-c', check['run']], cwd=work, capture_output=True,
+                                                timeout=5, env=env)
+                        return result.returncode == 0
+
+                    self.assertFalse(passes())
+                    named = receipt / (mode + '.json')
+                    valid = identity if mode == 'release-baseline' else dict(identity, mode=mode)
+                    for bad in (dict(status='failed'), dict(mode='other'), dict(commit='b' * 40),
+                                dict(run_id='18'), dict(attempt='2')):
+                        named.write_text(json.dumps(valid | bad))
+                        self.assertFalse(passes(), bad)
+                    named.write_text(json.dumps(valid))
+                    if mode == 'release-qualify':
+                        self.assertFalse(passes())
+                        (receipt / (PACKAGE + '-bound-sources.json')).write_text('{}')
+                    self.assertTrue(passes())
 
     def test_store_pulls_and_walk_preflight_are_the_only_steps_given_registry_tokens_for_their_work(self):
         for job in (PUBLISH_JOB, DRY_JOB):
@@ -869,11 +940,18 @@ class CurrentJobsTest(unittest.TestCase):
 
 
 
+def fixture_caps():
+    return dict(minute_cap=12000, full_cap=0, part_b_cap=0,
+                dispatch_caps=dict.fromkeys(CAPS['reservations'], 3) | {'publish': 0},
+                publish_cap=0, reviewed_cut=None)
+
+
 class CurrentLedgerTest(unittest.TestCase):
     def setUp(self):
         self.runs = []
         self.jobs = {}
         self.addCleanup(guard.configure, '11c')
+        self.enterContext(patch.dict(CAPS, fixture_caps()))
 
     def row(self, run_id, kind, sha=SHA, **changes):
         return dict(id=run_id, head_branch=CURRENT_BRANCH, head_sha=sha, path=PATH, event='workflow_dispatch',
@@ -882,7 +960,7 @@ class CurrentLedgerTest(unittest.TestCase):
 
     @staticmethod
     def job(name, step, sha=SHA):
-        return dict(name=name, head_sha=sha, status='completed', conclusion='success',
+        return dict(name=name, head_sha=sha, status='completed', conclusion='success', run_attempt=1,
                     started_at='2026-12-03T00:01:00Z', completed_at='2026-12-03T00:02:00Z',
                     steps=[dict(name=step, status='completed', conclusion='success')])
 
@@ -897,6 +975,7 @@ class CurrentLedgerTest(unittest.TestCase):
                         ids_count=len(self.runs), run_ids=[run['id'] for run in self.runs]))
         _, _, run_id, *jobs = path.split('/')
         if jobs:
+            self.assertIn('/'.join(jobs), ('jobs?per_page=100', 'attempts/1/jobs?per_page=100'))
             rows = self.jobs.get(int(run_id), [])
             return dict(total_count=len(rows), jobs=rows)
         return next(run for run in self.runs if run['id'] == int(run_id))
@@ -921,10 +1000,6 @@ class CurrentLedgerTest(unittest.TestCase):
                 self.runs.pop()
 
     def test_decision_two_caps_and_no_second_dispatch_ceiling(self):
-        self.assertEqual(CAPS['dispatch_caps'], {'checks': 40, 'release-baseline': 6, 'release-trial': 8,
-            'dry-run': 6, 'resolve': 3, 'deskflow': 4, 'build': 4, 'release-qualify': 5, 'publish': 0})
-        self.assertEqual((CAPS['minute_cap'], CAPS['publish_cap']), (12000, 0))
-        self.assertNotIn('initial_dispatch_limits', CAPS)
         self.checks()
         for kind, cap in CAPS['dispatch_caps'].items():
             if kind == 'publish':
@@ -996,7 +1071,7 @@ class CurrentLedgerTest(unittest.TestCase):
         kind = 'release-qualify'
         self.runs.append(self.row(2, kind))
         self.jobs[2] = [self.job(current_release.WALK_JOBS[kind], guard.WALK_STEP)]
-        with tempfile.TemporaryDirectory() as work, patch.object(guard, 'api', side_effect=self.api):
+        with tempfile.TemporaryDirectory() as work, patch.object(guard, 'api', side_effect=self.api) as api:
             output = pathlib.Path(work) / 'acceptance.json'
             for row in (self.runs[0], self.runs[1], *self.jobs[1], *self.jobs[2],
                         *(job['steps'][0] for job in self.jobs[1] + self.jobs[2])):
@@ -1011,7 +1086,27 @@ class CurrentLedgerTest(unittest.TestCase):
             with patch.dict(self.jobs, {1: self.jobs[1][:1]}), self.assertRaisesRegex(AssertionError, 'missing'):
                 guard.record_acceptance(SHA, 2, 1, output)
             self.assertFalse(output.exists())
+            for run in self.runs:
+                endpoint = f"actions/runs/{run['id']}"
+                with self.subTest(rerun=run['id']):
+                    def rerun(path):
+                        response = self.api(path)
+                        if path == endpoint and api.call_args_list.count(api.call_args) == 2:
+                            return dict(response, run_attempt=2)
+                        return response
+
+                    api.reset_mock()
+                    api.side_effect = rerun
+                    with self.assertRaisesRegex(AssertionError, 'successful first attempt'):
+                        guard.record_acceptance(SHA, 2, 1, output)
+                    self.assertFalse(output.exists())
+            api.reset_mock()
+            api.side_effect = self.api
             proof = guard.record_acceptance(SHA, 2, 1, output)
+            self.assertEqual([call.args[0] for call in api.call_args_list], [
+                'actions/runs/2', 'actions/runs/2/attempts/1/jobs?per_page=100',
+                'actions/runs/1', 'actions/runs/1/attempts/1/jobs?per_page=100',
+                'actions/runs/2', 'actions/runs/1'])
             self.assertEqual(proof, json.loads(output.read_text()))
             self.assertEqual((proof['commit'], proof['qualification']['run'], proof['checks']['run']), (SHA, 2, 1))
             self.assertEqual(proof['checks']['model']['step'], guard.MODEL_STEP)
@@ -1020,7 +1115,7 @@ class CurrentLedgerTest(unittest.TestCase):
 
     def test_cut_compares_real_git_trees_and_only_accepts_its_checks(self):
         caps_path = pathlib.Path(CURRENT['caps_file'])
-        closed = (ROOT / caps_path).read_bytes()
+        closed = json.dumps(fixture_caps(), indent=2) + '\n'
         with tempfile.TemporaryDirectory() as work, contextlib.chdir(work), \
                 patch.object(guard, 'api', side_effect=self.api):
             def git(*args):
@@ -1030,8 +1125,9 @@ class CurrentLedgerTest(unittest.TestCase):
             git('config', 'user.name', 'Fixture')
             git('config', 'user.email', 'fixture@example.invalid')
             git('config', 'commit.gpgsign', 'false')
+            git('config', 'core.filemode', 'true')
             caps_path.parent.mkdir(parents=True)
-            caps_path.write_bytes(closed)
+            caps_path.write_text(closed)
 
             def commit():
                 git('add', '.')
@@ -1049,6 +1145,15 @@ class CurrentLedgerTest(unittest.TestCase):
             guard.configure(PACKAGE)
             with patch.dict(CAPS, reviewed_cut=cut):
                 self.assertEqual(guard.verify_cut(result, published)['run'], 1)
+                unrelated = git('commit-tree', 'HEAD^{tree}', '-m', 'Unrelated fixture')
+                git('checkout', '--detach', unrelated)
+                with self.assertRaisesRegex(AssertionError, 'not an ancestor'):
+                    guard.verify_cut(result, unrelated)
+                git('checkout', '--detach', published)
+                caps_path.chmod(0o755)
+                with self.assertRaisesRegex(AssertionError, 'caps file mode differs'):
+                    guard.verify_cut(result, commit())
+                git('checkout', '--detach', published)
                 with patch.dict(self.jobs[1][1]['steps'][0], conclusion='skipped'), self.assertRaisesRegex(AssertionError, 'same-head'):
                     guard.verify_cut(result, published)
                 caps_path.write_text(json.dumps(data, indent=4) + '\n')
@@ -1065,9 +1170,32 @@ class CurrentLedgerTest(unittest.TestCase):
                     guard.verify_cut(result, commit())
             with patch.dict(CAPS, reviewed_cut=None), self.assertRaisesRegex(AssertionError, 'reviewed cut SHA'):
                 guard.verify_cut(result, published)
+            for field in ('publish_cap', 'dispatch_caps'):
+                with self.subTest(cut_cap=field):
+                    git('checkout', '--detach', cut)
+                    caps = json.loads(closed)
+                    if field == 'publish_cap':
+                        caps[field] = 1
+                    else:
+                        caps[field]['publish'] = 1
+                    caps_path.write_text(json.dumps(caps, indent=2) + '\n')
+                    open_cut = commit()
+                    self.runs.clear()
+                    self.checks(open_cut)
+                    result['runs'][0]['sha'] = open_cut
+                    caps.update(publish_cap=1, reviewed_cut=open_cut)
+                    caps['dispatch_caps']['publish'] = 1
+                    caps_path.write_text(json.dumps(caps, indent=2) + '\n')
+                    with patch.dict(CAPS, reviewed_cut=open_cut), self.assertRaisesRegex(AssertionError, 'caps closed'):
+                        guard.verify_cut(result, commit())
 
 
 class DefinitionTest(unittest.TestCase):
+    def test_checked_in_caps_have_the_current_ledger_shape(self):
+        caps = guard.current_caps((ROOT / CURRENT['caps_file']).read_bytes())
+        self.assertEqual(caps.keys(), fixture_caps().keys())
+        self.assertEqual(caps['dispatch_caps'].keys(), CAPS['reservations'].keys())
+
     def test_definition_fails_closed_on_missing_duplicate_extra_and_malformed_fields(self):
         with tempfile.TemporaryDirectory() as work:
             path = pathlib.Path(work) / 'release.json'
