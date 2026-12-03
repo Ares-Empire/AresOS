@@ -429,3 +429,62 @@ in-world controls, and 380g for the published-image and VM check. The brief reco
 | Open stop | Refuse a conflicting request. A matching explicit retry of a proven end can write immediately. Save refusal while running calls off the switch. Ordinary stop, logout, shutdown, takeover and overrun keep their existing save and accounting paths. |
 | Settlement | Live exit, lock-release timer, minute retry, replacement and reboot all settle the open launch. Automatic replay uses the matching keeper choice and preserves unreadable settings without explicit permission. Report pending while accepted work has a retry, including when only accounting remains. |
 | Keeper | Its terminal checks this login's labwc, an absent listener and a free game lock. Bind a pick to the open launch before writing settings. Startup excludes recovery from state load through listen. Failed starts leave the login note usable. |
+
+### Findings and regressions
+
+The first red guardian run against 92f52843 printed `Ran 371 tests in 4.984s` and
+`FAILED (failures=17)`. Settings printed `Ran 44 tests in 2.032s` and
+`FAILED (failures=7, skipped=2)`. The tests adapt the AB2 sequences to the revised answers.
+
+| Finding | What failed red | Fix and test |
+|---|---|---|
+| A1.2, contention during the previous exit | Picture wrote `closed` before the quit or crash could decide the launch. A pick during the wrapper-lock wait also cleared an armed deadline. | Defer both admission and settings locking until the previous exit is accounted for. A plain stop that joins can still choose `closed`. The two `test_busy_picture_after_*` cases, `test_busy_after_prior_lock_keeps_original_deadline` and `test_plain_stop_joining_deferred_picture_keeps_closed` cover quit, crash, replacement, and contention at release. |
+| A1.3, unreadable settings and a busy writer | The pending reply omitted what a power cut can lose. | `test_busy_unreadable_picture_pending_can_expire_at_reboot` checks the reply and reboots with the original broken bytes. Automatic replay preserves them. Every pending answer names the power-cut limit and where to read the current setting. |
+| A1.7, a later replay reverses the repeat | A failed keeper read followed by a failed accounting close returned `saved` with the old keeper choice still present. | `test_one_failed_keeper_read_cannot_reverse_accepted_repeat` now gets `pending`, finds the keeper file gone and gets Picture on reboot. A readable conflict retains its original retry. `test_unlink_failure_refuses_before_save_and_settings` and `test_failed_sync_after_keeper_unlink_continues_the_live_pick` exercise the two sides of unlink. |
+| Failed direct start disables recovery | The terminal's next command failed after either listener setup or signal-watch setup failed. The keeper also removed its note at spawn. | Both start routes preserve the note. `test_failed_start_before_or_after_listen_keeps_recovery_working` makes an actual recovery pick after each failure. The keeper spawn and direct-start serialization tests check the same note. |
+| A1.6, synced settings with an open accounting retry | The first answer claimed `saved` and the repeat got `pending`. | `test_repeat_for_synced_picture_with_open_accounting_is_pending` checks both answers and the actual settings. Accounting publishes its new state only after its write succeeds, so a failed close retries without double-counting the launch. The keeper also returns `pending` for an open styled stop, including when settings synced. |
+| Failed overrun write changes the answer | With a confirmed save on disk, a failed overrun write returned `unchanged` and reboot then applied Picture. | `test_failed_overrun_write_keeps_confirmed_pick_pending` checks the reply, the open confirmation and the reboot. The in-memory hand-off confirmation and overrun tests also require `pending` while the supervisor can still finish. The reply no longer needs a last-durable-stop flag. |
+| Unbounded startup and listener probe | The exclusive flock was blocking and a duplicate connected without setting nonblocking mode. | `test_runtime_lock_deadline_precedes_loading_supervisor_state` exhausts ten seconds of simulated contention. `test_full_listener_queue_is_occupied_under_startup_lock` checks the probe mode and lock scope, then verifies that refusal left the socket and login note intact and released the lock. |
+
+### Further paths found in the audit
+
+- A Picture request can beat dispatch of the Java pidfd after the process is already gone. The request now checks the watched process identity and waits for accounting. An already unobservable game can also hold the game lock during a memory wait. Refusing Picture there used to cancel the wait. The additional guardian red run showed both failures in `test_picture_arriving_before_pidfd_dispatch_still_accounts_quit` and `test_picture_refused_by_unseen_game_keeps_memory_wait`. Minecraft's active-launch path also checks the observed process before answering that it is already running.
+- A keeper rename can take effect before the directory sync fails. The keeper now reports the outstanding replay and leaves settings alone at this cut. `test_keeper_rename_with_failed_directory_sync_has_a_replay` previously got exit 1 despite the replayable file.
+- A no-game write may fail after staging a choice or renaming settings. It has no scheduled retry. Use the command's existing unconfirmed outcome (exit 1), with the reason and the request to repeat. The two Minecraft settings-rename cases previously claimed `unchanged`. `test_unconfirmed_write_forwards_the_reason_without_recovery` previously lost the supervisor's explanation. The settings audit run printed `Ran 46 tests in 2.229s`, `FAILED (failures=2, skipped=2)` before these last two settings fixes.
+- The reviewer's private GLib main-context case joins the existing full wire tests. An empty catalogue enables a fresh ping only on its own peer. The keeper-cut, missing-launch and hand-off cases already run in guardian with real isolated sockets. The updated keeper-cut tests check both directions, settings and replay at each cut.
+- The listener is also the proof that excludes recovery while a supervisor serves. Closing it before unlink used to let a successor bind the path, then lose the path to its predecessor's unlink. `test_a_closing_listener_cannot_unlink_its_successor` published a replacement on a real private Unix socket at that boundary. The loop run printed `Ran 60 tests in 150.766s`, `FAILED (failures=1)`; the final probe found no listener. The old supervisor now unlinks before closing. A starter also tolerates the old path disappearing during its probe.
+
+The settings lock covers the no-game read, staging and merge. During an open live-game stop the supervisor still waits for the game's confirmed save before sending its Picture SIGTERM. A real shutdown that joins has its existing independent save and close rules. Waiting-start admission still confirms its own settings directory sync before launching. The revised answers remove the separate durability flag for a stop and the need to undo a choice made during someone else's exit.
+
+Two assertions at the retry itself exposed a remaining split. After a failed first write of a hand-off confirmation, memory already contained the new save result. The next retry could skip that write. The retry now publishes the confirmation in memory only after saving it. The existing hand-off test checks the actual on-disk confirmation at the next settings rename as well as both reboot outcomes. The two Minecraft write-failure tests also check that the current home receives the unconfirmed reply as its notice. The pre-fix run printed `Ran 373 tests in 4.931s`, `FAILED (failures=1, errors=2)`.
+
+The same `saved` rule matters during an active launch. A fresh styled stop can fail its state-directory sync after renaming an open record into place. The supervisor refused that stop in memory. An explicit Minecraft pick during the hand-off then reported `saved`; a replacement learned that Java never ran, replayed the visible stop and wrote Picture. `test_saved_minecraft_handoff_supersedes_an_unconfirmed_stop_rename` reproduced this reversal. The active-launch pick now syncs the current stop state before saving Minecraft, as the no-game picks do when staging a new choice. A failed state write gives an unconfirmed answer and asks for a repeat. No durability flag or reverse settings write is needed.
+
+The prior-exit cases also check the lid inhibitor. A deferred Picture pick now takes it only upon admission. A joining plain stop takes its own block at once. The guardian run with the supervisor from b3722796 printed `Ran 374 tests in 5.062s`, `FAILED (failures=4)` for the three premature inhibitors and the saved hand-off reversal.
+
+### Verification on the final code
+
+| Command, run one at a time | Result |
+|---|---|
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 374 in 4.916 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_settings` | 46 in 2.088 s, OK (2 skipped) |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_stop_timelines` | 7 in 4.998 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_crash_sweep` | 12 in 131.851 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian_loop` | 60 in 150.384 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_desktop` | 240 in 268.908 s, OK (1 skipped) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 62 in 33.137 s, OK |
+
+798 passed and 3 skipped. The skips cover two indicator integrations that require their own private
+sandbox and the desktop JVM scope test that requires a user systemd manager. The crash sweep matched
+the recorded D3 (25) and R3 (31) baseline. It checked 22,579 second world-off replays and 21,584 second
+world-on replays. The native-home tests emitted GLib and asyncio deprecation warnings. The fixture
+process named in the desktop resource warning had exited when checked after the run.
+
+`python3 reviews/27-first-update-release/rebind.py pending` recorded the changed bindings.
+It printed `pending: 37 bound files differ from the active bindings, 0 removed`. All 37 hashes matched.
+The two programs and four changed test modules parsed with the Python 3.12 grammar. The suite ran
+under Python 3.14. No files over 500 MB remained under `.work/`.
+
+**What still needs the image pass.** The tests cut writes at rename and directory sync and replace
+the supervisor. What the physical SSD preserves on power loss and what the owner sees on the real
+compositor during a failed start remain unverified. Fresh review of 380a–c comes next.
