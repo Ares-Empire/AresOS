@@ -1,6 +1,7 @@
 #!/usr/bin/bash
 # Run from the worktree. Build the image and test package 316's client build with "image".
-# "run <empty evidence directory>" uses the image in one disposable container.
+# "run <empty evidence directory>" uses the image in one disposable container. "frame" and "drag" do the same for the
+# window frame's and the title bar's checks.
 set -euo pipefail
 
 here=$(realpath -e -- "$(dirname -- "$0")")
@@ -42,11 +43,14 @@ stage() {
     cp -r -- "$config/share/themes/AresOS" "$work/stage/"
     cp -- "$repo/os/tests/level_sandbox.py" "$work/stage/os/tests/"
     cp -- "$repo/os/labwc/"{labwc.lock.json,loaded_image.py} "$work/stage/"
+    # The Terminal as the image starts it, for the drag mode.
+    cp -- "$config/share/aresos/apps/terminal.json" "$config/share/aresos/bashrc" "$config/../etc/xdg/foot/foot.ini" \
+        "$work/stage/"
 }
 
 stage_frame() {
-    local base prefix=os/config/usr/share
-    base=$(git -C "$repo" merge-base HEAD origin/main)
+    # The baseline is main just before package 329, the last one with the Ares-Crown theme and labwc's default scrolling.
+    local base=a0b618cf88b82b3c9f213b1fcac39916eab60e0e prefix=os/config/usr/share
     printf '%s\n' "$base" > "$work/stage/merge-base.txt"
     mkdir -p "$work/stage/baseline"
     git -C "$repo" show "$base:$prefix/aresos/labwc/rc.xml" > "$work/stage/baseline/rc.xml"
@@ -85,6 +89,6 @@ run_tests() {
 
 case "$#:${1:-}" in
     1:image) build_image ;;
-    2:run|2:frame) run_tests "$2" "$1" ;;
-    *) die "usage: run.sh image | run.sh {run|frame} <empty evidence directory>" ;;
+    2:run|2:frame|2:drag) run_tests "$2" "$1" ;;
+    *) die "usage: run.sh image | run.sh {run|frame|drag} <empty evidence directory>" ;;
 esac

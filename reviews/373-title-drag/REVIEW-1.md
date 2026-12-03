@@ -1,0 +1,27 @@
+# 373 review 1 (Codex gpt-6.2-sol, high, read-only, fresh context) on `37bf062c`
+
+PR #202 at `37bf062c` needs a fix to the `rc.xml` checks. Both settings work as written, and the frame baseline preserves the existing comparison. The new image and unit checks can both pass while labwc uses the old values.
+
+### Findings
+
+- **Blocking — The XML checks can miss effective settings.** I tested two mutations in memory against the assertions in `os/ci/image-checks.sh:1431` and all three tests in `os/tests/test_aresos_labwc_rc.py`. Both passed with `<doubleClickTime>350<!-- ms --></doubleClickTime>`. ElementTree drops the comment, while labwc’s leaf check treats the element as non-leaf and leaves the default at 500. Both also passed with later `<Mouse>` and `<Snapping>` sections that restore 500 and 10. Labwc reads those names case-insensitively and the later values win. Pin the installed file’s bytes to the reviewed checkout and add both mutations as regression cases for the config validator. The pending rebind catches an unrecorded checkout edit, but it can record the hash of a semantically wrong file. `os/ci/image-checks.sh` is outside the active binding table, so correct the report’s claim that it is pending.
+
+- **Should-fix — Cover a drop near the monitor seam and make the touchpad tradeoff explicit.** The drag harness pushes past the outer edges, and frame mode tests the seam one pixel in. Both would pass if the seam contracted from 10 px to 2 px. Add a drop 5 logical pixels inside the seam that still tiles and one 5 px inside an outer side that stays floating. The same range controls the preview. On a touchpad, lifting with the pointer 5 px short of an outer edge can now leave the window floating without ever showing the preview. A deliberate double-tap in the 350–499 ms band also loses title-bar maximize, while a tap-and-hold sequence that produces two presses inside 350 ms can still maximize. Record those as limits and check the owner’s actual gestures in an isolated session. The virtual pointer runs establish neither the owner’s timing nor the feel of the narrower target.
+
+- **Should-fix — Make the drag verdicts match what they claim.** `os/tests/indicator-harness/title_drag.py:154` checks the top-left displacement and the maximized flag. A drag that moves by the expected amount and also changes the window’s width still passes. Assert the complete translated rectangle. At line 263, the same-point 250 ms cases are labelled “a real double-click,” but the second press is held through a 160 × 90 px drag. Label those as known gaps too. The separate press-and-release tests at 150–300 ms already cover deliberate maximize and restore.
+
+- **Nit — Bind the saved logs to their inputs.** The two drag `versions.txt` files record the same harness image and labwc binary, but omit the staged `rc.xml` digest and foot version. The frame log records group verdicts without the frame run’s input hashes. Save those identifiers with each run so the before/after comparison can be audited directly.
+
+### What the source and evidence establish
+
+Labwc 0.9.6 expands `range outer="2"` into the setting it reads as `outer.range.snapping`. It keeps 10 for edges with an adjacent output. The 2 px range applies to all outer edges of the **usable area**, for both preview and drop. Top-center drops maximize and corners can quarter-tile. `mouse/doubleClickTime` sets the compositor’s press-to-press cutoff. The default title binding maximizes on the second matching press. Labwc matches the button, window and decoration hit type, which explains the text-to-empty-bar result. The source also confirms the 20 px release threshold for fully maximized windows and the separate 150 px threshold for single-axis maximization.
+
+The committed logs show ten second-press failures and four top-edge release failures on the old settings, then 38 PASS lines on the fixed settings. The 250 ms known-gap traces show the reported accidental maximize, and the logs reproduce a plausible cause for the owner’s symptom. Frame mode’s pinned baseline is the parent of the package 329 merge. The staged config, theme and font are byte-identical to the files at the baseline in package 329’s original evidence, and the comparison assertions are unchanged. The eight frame-group passes come from the committed log.
+
+I ran the three config unit tests, the R29 XML audit, syntax checks and the in-memory mutations. I verified the pending `rc.xml` hash directly. The full rebind check needs writable scratch space, and the container, installed image and physical input results remain unverified here.
+
+### Proposed labwc patch
+
+**Should-fix before adopting.** `reviews/373-title-drag/proposed-labwc.patch:14` applies cleanly, and deferring the action is a reasonable way to distinguish a same-point click-then-drag. The implementation uses one global pending flag. It checks the movement budget only while processing a matching drag binding, and the release path checks `pressed_in_context` without checking that the double-click is still pending. A custom double-click binding with no drag binding can therefore fire after movement well beyond 5 px. Releasing another button also clears the pending flag for the original gesture. Scope the pending action to the original button and a lifetime-tracked target, cancel it on motion independently of drag bindings, and test that cancellation before running the action on release. This patch is outside the shipped change.
+
+CHANGES-NEEDED
