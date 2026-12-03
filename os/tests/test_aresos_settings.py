@@ -542,7 +542,8 @@ class KeeperPickTest(KeeperCase):
     def test_full_listener_queue_is_occupied_under_startup_lock(self):
         supervise = self.desktop['supervise']
         pathlib.Path(self.paths.socket).touch()
-        probe = mock.Mock()
+        probe = mock.MagicMock()
+        probe.__enter__.return_value = probe
         def full(path):
             self.assertEqual(path, self.paths.socket)
             probe.setblocking.assert_called_once_with(False)

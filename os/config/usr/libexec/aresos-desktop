@@ -451,6 +451,7 @@ STOPPING = 'STOPPING'  # a stop runs, or the session is ending: no message windo
 OFF = 'OFF'
 PICTURE_HOME = 'Picture is your home.'
 WORLD_UNAVAILABLE = 'Home styles are not part of this AresOS version yet.'
+PICK_UNCERTAIN = 'A power cut may lose this choice. Read home in aresos-settings get for the current setting.'
 WORLD_PENDING = 'A home change is still being finished.'
 HOME_LOCK_WAIT = 'Your home changes as soon as Minecraft has let go of its files.'
 WORLD_WRITE_AGAIN = 'AresOS tries again every minute.'
@@ -6329,14 +6330,9 @@ class Loop:
     def listen(self):
         path = self.paths.socket
         if os.path.lexists(path):
-            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            try:
-                probe.connect(path)
+            if supervisor_listening(path):
                 raise SystemExit('another aresos-desktop supervisor is already running')
-            except (ConnectionRefusedError, FileNotFoundError):
-                os.unlink(path)
-            finally:
-                probe.close()
+            os.unlink(path)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
         old = os.umask(0o177)
         try:
@@ -6795,7 +6791,6 @@ def setup_logging(paths, foreground):
 def supervise(paths):
     os.makedirs(paths.run_dir, mode=0o700, exist_ok=True)
     with keeper_lock(paths, wait=True):
-        revoke_keeper_note(paths)
         setup_logging(paths, foreground=True)
         loop = Loop(paths)
     # 3.2: each of these ends the session under the supervisor. The stop routine runs before it exits.
@@ -6886,17 +6881,34 @@ def labwc_identity(paths):
 def keeper_lock(paths, *, wait):
     fd = os.open(paths.run_dir, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_SH | fcntl.LOCK_NB)
+        if wait:
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise TimeoutError('Timed out waiting to start the desktop supervisor.') from None
+                    time.sleep(min(left, 0.05))
+        else:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         yield
     finally:
         os.close(fd)
 
 
-def revoke_keeper_note(paths):
-    try:
-        os.unlink(paths.keeper_note)
-    except FileNotFoundError:
-        pass
+def supervisor_listening(path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.setblocking(False)
+        try:
+            probe.connect(path)
+        except (FileNotFoundError, ConnectionRefusedError):
+            return False
+        except BlockingIOError:
+            pass  # A full listen queue is occupied.
+        return True
 
 
 @contextlib.contextmanager
@@ -6907,14 +6919,8 @@ def keeper_recovery(paths, settings_lock):
         with settings_lock:
             if note != labwc_identity(paths) or any(type(note.get(k)) is not int for k in ('pid', 'ticks')):
                 raise ValueError('The recovery terminal belongs to another login.')
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
-                probe.setblocking(False)
-                try:
-                    probe.connect(paths.socket)
-                except (FileNotFoundError, ConnectionRefusedError):
-                    pass
-                else:
-                    raise ValueError('The desktop supervisor is running.')
+            if supervisor_listening(paths.socket):
+                raise ValueError('The desktop supervisor is running.')
             fd = take_desktop_lock(paths)
             if fd is None:
                 raise ValueError('Minecraft still holds its files.')
@@ -6957,9 +6963,6 @@ def session(paths):
     while not stopping:
         now = time.monotonic()
         starts = [t for t in starts if now - t < KEEPER_BUDGET[1]] + [now]
-        if switched:
-            with keeper_lock(paths, wait=True):
-                revoke_keeper_note(paths)
         child = subprocess.Popen([SELF, 'supervise'], env=session_environment(os.environ))
         if stopping and child.poll() is None:
             child.terminate()  # the signal came before `child` named this supervisor

@@ -210,12 +210,11 @@ def pick_home(value):
             try:
                 merge_value('home', value, file)
             except OSError:
-                detail = 'The settings write could not be confirmed.'
-                if stop is not None and stop.get('save') in ('saved', 'nothing'):
-                    return 'pending', detail + ' Your choice will be applied when the supervisor replays the stop.'
-                if stop is not None:
-                    return 'unchanged', detail + ' Your choice will be tried if replay confirms the save.'
-                return 'unchanged', detail + ' Repeat the home pick.'
+                if stop is None:
+                    raise
+            if stop is not None:
+                return 'pending', ('The supervisor still has to replay the open stop. '
+                                   + desktop['PICK_UNCERTAIN'])
         return 'saved', f'Your home choice ({value}) was saved.'
     if (not isinstance(reply, dict) or reply.get('pick') not in ('saved', 'pending', 'unchanged')
             or not isinstance(reply.get('message'), str) or not reply['message'].strip()):
