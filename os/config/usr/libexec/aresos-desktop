@@ -4372,8 +4372,6 @@ class Supervisor:
                 self.lock_by = float('-inf')  # the previous wrapper has let go
                 self.end_wait()
                 self.choose(CLOSED)
-                if stop.style:
-                    self.persisted.disposition = None
                 stop.recorded = self.keep(durable=True)
             if kind in SESSION_ENDING_KINDS:
                 self.block_admission(kind)

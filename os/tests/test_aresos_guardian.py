@@ -1866,6 +1866,28 @@ class WorldOffTest(StopBase):
         self.assertTrue(self.off(sup)[0]['ok'])
         self.assert_picture(sup)
 
+    def test_no_game_stages_only_closed_and_picture_cleans_only_this_login(self):
+        for same_login in (True, False):
+            with self.subTest(same_login=same_login):
+                sup = self.supervisor()
+                sup.start()
+                login = sup.login if same_login else dict(instance='previous-login', labwc=None)
+                kept = dict(login=login, state='RECOVERY', reason='setup_unfinished')
+                sup.persisted.disposition = kept
+                sup.save()
+                stage = []
+                writer = sup.write_picture
+
+                def write(explicit):
+                    stage.append(self.stored())
+                    return writer(explicit)
+
+                with mock.patch.object(sup, 'write_picture', write):
+                    self.assertTrue(self.off(sup)[0]['ok'])
+                self.assertEqual((stage[0]['choice']['what'], stage[0]['disposition']), ('closed', kept))
+                self.assertNotIn('stop', stage[0])
+                self.assertEqual(self.stored()['disposition'], None if same_login else kept)
+
     def test_both_doors_refuse_at_boot_while_waiting_for_a_foreign_lock(self):
         desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
         self.runner.lock_held = True
