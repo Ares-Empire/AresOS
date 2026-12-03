@@ -60,6 +60,15 @@ packages are built: say so there), and `reviews/27-first-update-release/rebind.p
 
 **Cost he should know:** on one screen, a video beside the world goes away when he clicks the world to walk. On the monitor it stays.
 
+### Addendum after the review (2026-12-03)
+
+The focus alone can't tell a click on the world from a click on a slot of its hotbar, and a click on a world that already has the focus changes no focus at all. So:
+
+- **The world says it.** On a press of a mouse button that goes to the world (not to a slot that opens an app, no screen or overlay open), and only while the helper's list shows an app window that isn't minimized, the mod sends one new message, `world_picked`. The helper offers it as a capability; an older mod and an older helper stay as they are.
+  The helper puts the windows on the world's screen away at once, whether the focus changed or not. This closes the case of a small window that stayed visible after another app was closed.
+- **The focus counts only for Alt+Tab.** A focus change to the world that isn't the helper's own waits 250 ms. A request from the desktop in that time to open or show an app, to search, or a new focus elsewhere calls it off. After that it counts as his choice, as now.
+- **The helper's own return** is marked by its request and that request's answer from labwc, not by what comes first. It isn't asked for when the world already has the focus, and an unanswered mark ends after a second.
+
 ## 384c: open apps colour their slot
 
 **His words** (2026-12-03): "I literally didnt know open windows had indicators until know. I suggest maybe that the inventory slot is colored". He then saw the three states below on a page with the game's own pictures and chose white: "white is best so thats
