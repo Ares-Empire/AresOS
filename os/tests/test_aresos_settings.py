@@ -203,6 +203,20 @@ class SetTest(SettingsCase):
         self.assertEqual(self.run_main('set', 'look', 'C')[0], 0)
         self.assertEqual(sorted(path.name for path in self.file.parent.iterdir()), ['settings.json'])
 
+    def test_first_write_makes_new_config_and_settings_folders_durable(self):
+        real_sync = self.program.sync_folder
+        synced = []
+
+        def sync(folder):
+            synced.append(folder)
+            real_sync(folder)
+
+        with mock.patch.object(self.program, 'sync_folder', sync):
+            self.assertEqual(self.run_main('set', 'look', 'C')[0], 0)
+        self.assertIn(self.folder, synced[:-1])
+        self.assertIn(self.config, synced[:-1])
+        self.assertEqual(synced[-1], self.file.parent)
+
     def test_a_missing_aresos_level_still_saves(self):
         self.program.LEVEL = str(self.folder / 'missing')
         code, _, err = self.run_main('set', 'indicator-size', 'small')

@@ -46,26 +46,26 @@ def path(environ=None):
 
 
 def chosen(file=None):
-    """The values he set that are valid, and the problems found (empty when the file is fine or missing)."""
+    """Valid values and problems. None means the whole file was unreadable; a missing file is empty."""
     file = file or path()
     try:
         # Check the opened file so replacing it with a pipe cannot stall login.
         with open(file, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                return {}, [f'cannot read {file} (not a regular file)']
+                return None, [f'cannot read {file} (not a regular file)']
             data = stream.read(LIMIT + 1)
     except FileNotFoundError:
         return {}, []
     except OSError as error:
-        return {}, [f'cannot read {file} ({error.strerror})']
+        return None, [f'cannot read {file} ({error.strerror})']
     if len(data) > LIMIT:
-        return {}, [f'{file} is larger than {LIMIT} bytes']
+        return None, [f'{file} is larger than {LIMIT} bytes']
     try:
         stored = json.loads(data)
     except (ValueError, RecursionError):
-        return {}, [f'{file} is not JSON']
+        return None, [f'{file} is not JSON']
     if not isinstance(stored, dict) or stored.get('version') != VERSION or isinstance(stored.get('version'), bool):
-        return {}, [f'{file} is not a version {VERSION} settings object']
+        return None, [f'{file} is not a version {VERSION} settings object']
     values, problems = {}, []
     for name, value in stored.items():
         if name == 'version':
@@ -82,13 +82,28 @@ def load(file=None, *, report=True):
     values, problems = chosen(file)
     if problems and report:
         log('using the defaults for: ' + '; '.join(problems))
-    return {**DEFAULTS, **values}
+    return {**DEFAULTS, **(values or {})}
+
+
+def sync_folder(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def write(values, file=None):
     """Writes the whole file at once and syncs its folder after the rename."""
     file = file or path()
     file.parent.mkdir(parents=True, exist_ok=True)
+    if not file.exists():
+        # A previous writer may have died just after mkdir. Make a first settings file
+        # reachable through every directory entry we could have created, also on retry.
+        parent = file.parent
+        while not parent.is_mount() and os.access(parent.parent, os.W_OK):
+            parent = parent.parent
+            sync_folder(parent)
     fd, temporary = tempfile.mkstemp(prefix='.settings.', suffix='.tmp', dir=file.parent)
     try:
         with os.fdopen(fd, 'w') as stream:
@@ -97,11 +112,7 @@ def write(values, file=None):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, file)
-        folder = os.open(file.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(folder)
-        finally:
-            os.close(folder)
+        sync_folder(file.parent)
     except BaseException:
         try:
             os.unlink(temporary)
@@ -121,14 +132,20 @@ def show_plate():
         log(f'saved, but the plate could not be shown ({error})')
 
 
-def set_value(name, value, file=None):
+def set_value(name, value, file=None, *, replay=False):
     values, problems = chosen(file)
+    if values is None:
+        if replay:
+            log('leaving unreadable settings alone: ' + '; '.join(problems))
+            return False
+        values = {}
     if problems:
         log('replacing what is not a setting: ' + '; '.join(problems))
     values[name] = value
     write(values, file)
     if name in SHOWN:
         show_plate()
+    return True
 
 
 def usage(home_enabled):
