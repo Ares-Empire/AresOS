@@ -39,7 +39,8 @@
     "372d adds the home setting, the VM-only world switch, Picture OFF and post-update health, plus the 372c recovery and repeated-stop follow-ups.",
     "372d review fixes the image settings check, gates home writes on the shared image switch, hardens the settings fallback and restores Picture after a called-off stop without a game.",
     "372d: a switchless image never runs the settings program at the supervisor's start.",
-    "372e: carry Picture on the ordinary world-off stop through save, exit, lock release and durable settings; gate quit and replay behind the image switch"
+    "372e: carry Picture on the ordinary world-off stop through save, exit, lock release and durable settings; gate quit and replay behind the image switch",
+    "372f stages world on before committing Minecraft, consumes a memory wait durably before launch, and keeps published images on the existing start policy"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -80,7 +81,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "a7e154a46b83e9728710c69c5a6488dd403cf10dfebac397420d387b10dad2b7",
+      "sha256": "bdd63198fb04f1ad563fccbb5df0e15e2193950f3a3396bb77986cc54ab947ea",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {

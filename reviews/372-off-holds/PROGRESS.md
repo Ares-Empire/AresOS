@@ -6,11 +6,11 @@ A replacement below has the same labwc. A boot has a new login. A dead caller ma
 
 | Boundary | What the replacement finds and does | Boot immediately afterwards | What the owner heard | Test |
 |---|---|---|---|---|
-| Before staging | The previous style, choice and window still govern. Keep a live game, Prism launch or accepted wrapper. | Apply the saved style and any latch. | Already running or starting if a launch exists. Otherwise no success yet. | Sweep from off, quit and waits. Guardian launch and hand-off cases. |
+| Before staging | The previous style, choice and window still govern. Adopt a live game or settle an accepted wrapper. A start still owed before wrapper acceptance can reissue its Prism command. | Apply the saved style and any latch. | Already running or starting if a launch exists. Otherwise no success yet. | Sweep from off, quit and waits. Guardian launch and hand-off cases. |
 | Write the current login's waits and remove the superseded window/deadline together. Sync state file and directory. | Picture discards the stage. Minecraft holds the wait behind any latch. | Picture stays. Minecraft follows login policy. | No success. A staging failure identifies the unconfirmed request and leaves settings alone. | Sweep state cuts and failed stage. |
 | Merge Minecraft into settings, sync the file, rename and sync its directory and any newly created directory entries. | Before rename the old style applies. Afterwards visible Minecraft plus waits requires a fresh sample. A visible Picture drops waits. | Either surviving style applies. Missing settings default to Minecraft. | On failure report the readable style and uncertain durability. Keep waits and start nothing. | Four power-loss pairs, settings failure before rename and at directory sync. |
 | Check admission after the style commit. No write for high, old or missing pressure, or for a latch. | Minecraft with waits, or the latch's recovery window. Start with no reading after replacement. | Old waits expires. A surviving latch opens its window. | Memory is nearly full, or the existing fault. | Pressure boundaries, latch table and double replacements. |
-| Consume waits durably before door 1. | Before consumption it waits. Once consumed a start is owed. An existing accepted hand-off or live game takes precedence. | Ordinary Minecraft boot, subject to latch. | Starting or the door's reason. A failed consumption reports uncertainty and withholds the start. | Sweep before/after consume and before/after Prism. Guardian disk failures. |
+| Consume waits durably before door 1. | Before consumption it waits. Once consumed a start is owed. An existing accepted hand-off or live game takes precedence. | Ordinary Minecraft boot, subject to latch. | Starting or the door's reason. A failed consumption reports uncertainty and withholds this start. A replacement can see the consumed choice after rename even if the directory sync failed. | Sweep before/after consume and before/after Prism. Guardian disk failures. |
 
 ## Cancellation and consumption of the wait
 
@@ -18,14 +18,143 @@ A replacement below has the same labwc. A boot has a new login. A dead caller ma
 |---|---|---|---|---|
 | world off writes closed, then durably writes Picture | Closed before the style, OFF (off) after it. | Surviving style governs. | The waiting start was cancelled, plus the outcome of the pick. | Off after wait sweep and timeline. |
 | stop writes closed before its reply | OFF (quit), even past the sampler's due time. | Minecraft login policy. | The waiting start was cancelled. A disk failure reports uncertainty. | Stop-after-wait cuts. |
-| restart consumes waits before the requested launch | Wait before consumption, owed start after it. | Minecraft login policy. | Started, already starting or the reason for refusal. | Restart-after-wait cuts. |
+| restart consumes waits before the requested launch | Wait before consumption, owed start after it. | Minecraft login policy. | Started, already starting or the reason for refusal. A confirmed style lets a later restart retry a failed consumption. | Restart-after-wait cuts. |
 | retry consumes waits before the requested launch | Same as restart. Retry over a stuck live game clears only its window. | Minecraft login policy, subject to the latch. | Start result or window cleared. | Retry cuts, live stuck retry and killed latch. |
-| accepted logout writes closed before publishing the block | Replacement settles logout. Closed holds until labwc ends. A refused logout preserves waits. | Minecraft login policy. | Cancellation and whether logout happened. | Logout cuts. |
+| accepted logout writes closed before publishing the block | Replacement settles logout. Closed holds until labwc ends. A refused logout preserves waits. | Minecraft login policy. | Cancellation and whether logout happened. A failed write reports an unconfirmed cancellation. | Logout cuts. |
 | shutdown writes closed before publishing the block | Current evidence decides STOPPING or closed. The wait cannot revive. | Minecraft login policy. | Cancellation and shutdown result if the caller survives. | Shutdown cuts. |
 | Five-second sampler reads memory. Only fresh clear pressure consumes waits, before launch | Wait or owed start according to consumption. | Minecraft login policy. | Initial wait reply. Status shows the resulting state. | Sample cadence, boundaries, admission and later crash. |
 | --anyway consumes the request, never stores an override | Before consumption still waits for a new sample. Afterwards owes one start. | Minecraft login policy. | Start result or the existing latch. | Override sweep and consumption failure. |
 | Replacement in a wait writes no admission until its own first clear sample | A second replacement starts its own five-second clock. | Old wait expires. | Existing wait via status. | Successor cuts and no inherited reading. |
 | New labwc or reboot ignores the old key | Same new-login rules on a second replacement. | Picture or Minecraft login policy, including latches. | State of this login. | Four power-loss pairs and kept-runtime login change. |
+
+## Built
+
+The marked image accepts `aresos-desktop world on [--anyway]` through the existing world socket operation.
+Staging replaces the current window or deadline with a login-bound wait. The settings writer merges Minecraft
+and syncs the file and directory. Admission consumes the wait with a second durable state write. The ordinary
+start then handles pins, provisioning, the lock, the guard, and first setup.
+
+The request and the five-second timer use the same `admit()`. It dates the PSI read with the supervisor's
+monotonic clock. The read must finish within ten seconds and return a value between zero and ten percent,
+inclusive. Status, helper traffic, Play in Prism and an ordinary repeat during a wait take no sample.
+The request, sampler, retry and restart respect the app in front. Retry retains its existing clear-minute check
+after a memory kill. The helper reports the world as off and keeps search available.
+
+The guardian and socket tests exercise the owner replies, all eight latch reasons, both doors, first setup,
+a late quit, an accepted wrapper through two replacements, and failures at rename and directory sync.
+The sweep follows the writes owed by the live request and checks them against each surviving image.
+It reboots each generation and changes labwc with the runtime folder kept. Each distinct surviving
+state/settings pair also goes through the file readers and writers from the qualified release 29 image
+source at `6731aafe`, including a return with and without a settings write there.
+The timelines cancel a wait on either side of replacement and replay a crash after admission.
+The after-update test now exercises its due run for all three OFF reasons, including a dormant latch in Picture.
+
+## Recovery details found during implementation
+
+| Cut or request | What the table means in the running supervisor |
+|---|---|
+| Settings rename visible, directory sync uncertain | The writer reports the readable style, keeps waits and suspends the sampler. Repeating the pick retries the settings write. A same-login replacement seeing Minecraft completes the directory sync before admitting or acknowledging the wait. |
+| State rename visible, consumption sync failed | The caller hears that the start could not be confirmed. This supervisor keeps the wait and starts nothing. A replacement that sees the consumed choice owes a start. With working storage again, retry or restart can consume the wait if the style was confirmed. |
+| A cancellation cannot be recorded | The reply reports uncertainty. A later supervisor can still find the old wait. When a close joins a restart waiting for the old lock, both callers hear about cancellation and the dropped restart. |
+| An admitted launch has reached Prism, before a wrapper replies | Section 5 row 2 lets a replacement reissue the launcher command. One game can take the hand-off. An extra wrapper is refused over that JVM and again after its quit. The process-count distinction matters when judging duplicate starts. |
+| A live JVM or a hand-off already exists | Report the existing game or start and keep the settings. When exit has been seen and accounting is still pending, report the close and ask for the pick again afterwards. |
+| A wait from a marked image reaches a published image | Ignore it at startup and omit it on the next ordinary state write. The world command still gives the 372e refusal and B5 keeps its original pressure rule. |
+
+## Verification
+
+All runs used the supplied isolated runners, one named module at a time. Each command below was
+`nice -n 15 bash .work/372/<runner>.sh <module>`. The final sweep also ran after the published-image and
+disk-recovery changes at `f1ac6ee3`.
+
+| Module | Runner | Printed result |
+|---|---|---|
+| `test_aresos_crash_sweep` | `sweep-runner` | `Ran 12 tests in 103.682s`, `OK` |
+| `test_aresos_stop_timelines` | `sweep-runner` | `Ran 7 tests in 4.351s`, `OK` |
+| `test_aresos_guardian` | `sweep-runner` | `Ran 279 tests in 3.567s`, `OK` |
+| `test_aresos_guardian_loop` | `run-one` | `Ran 58 tests in 142.490s`, `OK` |
+| `test_aresos_desktop` | `run-one` | `Ran 237 tests in 280.558s`, `OK (skipped=1)` |
+| `test_aresos_prism_start` | `run-one` | `Ran 22 tests in 12.956s`, `OK` |
+| `test_after_update` | `run-one` | `Ran 101 tests in 14.190s`, `OK` |
+| `test_aresos_settings` | `run-one` | `Ran 26 tests in 0.342s`, `OK (skipped=2)` |
+| `test_aresos_indicator` | `run-one` | `Ran 24 tests in 0.341s`, `OK` |
+
+The nine modules ran 766 tests. There were 763 passes and three environment skips. The desktop JVM scope
+case requires a user systemd manager and the two settings command cases require their own private namespace.
+The switchless sweep retained 80 cases and 43,469 endings, including its 25 existing D3 and 31 R3 observations.
+The Picture and world-off sweeps retained 570 / 3,410 and 2,220 / 22,456 first / second replays respectively.
+World on covered 42 cases, 1,736 first replays and 21,884 second replays. Across those cases the sweep ran
+318 release 29 round trips, crossing each distinct state/settings pair in its case with read-only settings
+and a release 29 settings write. The timelines retained 1,200 seeded histories, seven examples, 80 Picture
+histories and 80 world-off histories, and added both cancellation orderings and an admitted crash in backoff.
+
+During development, the first guardian run reported 270 tests and one failure. Its old marked-image assertion
+expected on to be unavailable. It now checks the actual invalid `world on --style picture` combination.
+Intermediate guardian runs reported 275, 276 and 278 tests, all OK. The first timeline run reported 7 tests
+in 4.466s, OK. The first desktop and loop runs reported 237 tests in 357.032s, OK (skipped=1), and 58 in
+143.750s, OK. The isolated `ARESOS_SWEEP_CASE='world on'` development run reported 12 tests in 36.966s, OK,
+before the additional new-login and rollback replays. The preceding full sweeps reported 12 tests in 105.126s
+and 103.860s, both OK.
+
+`python3 reviews/27-first-update-release/rebind.py pending "372f stages world on before committing Minecraft, consumes a memory wait durably before launch, and keeps published images on the existing start policy"`
+printed `pending: 18 bound files differ from the active bindings, 0 removed`. The updated supervisor digest
+matches its checkout bytes. `git diff --check` passed. The closing size check found no file over 500 MB in
+`.work/`.
+
+## Mutation evidence
+
+Each variant replaced only the supervisor through the provided runner's read-only bind. Each ran
+`nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian` with `ARESOS_SWEEP_DESKTOP` naming the
+single variant in `.work/372`. The unchanged control passed all 279 tests. The table gives one detecting
+test per variant and the module's actual failure totals. An earlier pass caught all 22 initial variants
+with the 276-test control, including recognizing waits on an unmarked image.
+
+| Change to the supervisor | A detecting test | Module result |
+|---|---|---|
+| Write settings before staging the wait | `test_on_fails_after_settings_rename` | `FAILED (failures=2, errors=2)` |
+| Stage with rename only | `test_failed_stage_never_changes_settings` | `FAILED (failures=2)` |
+| Ignore failed staging | `test_failed_stage_never_changes_settings` | `FAILED (failures=1)` |
+| Consume before sampling | `test_consumption_failure_withholds_all_four_requested_starts` | `FAILED (failures=1, errors=17)` |
+| Enter door 1 before consumption | `test_order_and_durability_for_an_admitted_start` | `FAILED (failures=1)` |
+| Consume with rename only | `test_consumption_failure_withholds_all_four_requested_starts` | `FAILED (failures=8)` |
+| Start after failed consumption | `test_consumption_failure_withholds_all_four_requested_starts` | `FAILED (failures=2)` |
+| Start after the style write fails | `test_on_fails_after_settings_rename` | `FAILED (failures=2)` |
+| Accept a clear sample older than ten seconds | `test_sample_age_and_value_boundaries` | `FAILED (failures=1)` |
+| Reject a sample at exactly ten seconds | `test_sample_age_and_value_boundaries` | `FAILED (failures=1)` |
+| Treat missing pressure as clear | `test_sample_age_and_value_boundaries` | `FAILED (failures=1)` |
+| Admit pressure above ten percent | `test_consumption_failure_withholds_all_four_requested_starts` | `FAILED (failures=18)` |
+| Sample immediately on replacement | `test_replacement_samples_only_after_five_seconds` | `FAILED (failures=1)` |
+| Sample on an ordinary repeat | `test_status_helper_wrapper_and_repeat_do_not_take_a_sample` | `FAILED (failures=1)` |
+| Ignore the request override | `test_first_home_still_uses_setup` | `FAILED (failures=8, errors=1)` |
+| Reset the latch during staging | `test_all_latches_survive_on_and_override` | `FAILED (failures=9)` |
+| Let door 1 pass a wait | `test_status_helper_wrapper_and_repeat_do_not_take_a_sample` | `FAILED (failures=1)` |
+| Give Play the ordinary quit reply | `test_status_helper_wrapper_and_repeat_do_not_take_a_sample` | `FAILED (failures=1)` |
+| Discard a restored wait | `test_failed_wait_cancellation_makes_no_durable_promise` | `FAILED (failures=4)` |
+| Copy an inherited wait back on a published image | `test_no_switch_ignores_waits_and_refuses_override` | `FAILED (failures=1)` |
+| Keep refusing explicit retry after storage recovers | `test_explicit_start_can_retry_a_failed_consumption_after_storage_recovers` | `FAILED (failures=2)` |
+| Omit the cancellation when a stop joins a restart | `test_stop_joining_a_restart_blocked_on_the_old_lock_cancels_the_wait` | `FAILED (failures=1)` |
+| Skip the replacement settings-directory sync | `test_replacement_completes_the_visible_style_sync_before_admission` | `FAILED (errors=1)` |
+| Stage another request over running Java | `test_preserve_prism_wrapper_and_live_java` | `FAILED (failures=1)` |
+| Retain the window superseded by staging | `test_order_and_durability_for_an_admitted_start` | `FAILED (failures=1)` |
+
+## Design readings and limits
+
+Section 6 allows an explicitly stored Minecraft setting to skip a rewrite. A new pick here always goes through
+the existing durable settings writer, including when Minecraft was the previous style. An ordinary repeat during
+an established wait reports that wait. This keeps all explicit repairs on the same writer.
+
+The brief's “one start” and section 5 row 2 need different counts for launcher commands and accepted games.
+The pre-wrapper test observes two Prism commands across a supervisor death and one accepted JVM. The wait is
+consumed once. A crash of the admitted JVM then earns its own restart deadline. The 372e assertion that a marked
+image refuses turning on was specific to that intermediate step. The published-image refusal remains covered.
+
+**JUDGMENT-CALL.** Section 6 says to keep an existing launch. A pick during that launch returns its status and
+leaves the style alone, including for a game adopted under Picture. Staging another wait over that live game
+would change what its later exit means. The brief leaves the interval between a reported exit and completed
+accounting open. The request returns a closing message there and leaves a new pick to the owner.
+
+Physical power loss in the rename-to-directory-sync interval is the least certain part. The sweep models both
+surviving names and exercises the real write order with injected failures. The 372g VM pass is next for the
+boot, native home, search and real game hand-off. The helper's new screens field and toast belong to package 7.
 
 # 372e
 
