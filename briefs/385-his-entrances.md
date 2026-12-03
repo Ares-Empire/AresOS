@@ -10,60 +10,70 @@ of some of the apps to look a bit nicer. can we save that and make sure the bloc
 - He has since cleared the old places and changed **all seven entrances again** where the logos stand now. His pattern is the same everywhere: the doormat (8 blocks, the group's concrete by the mod) and the black back of the doorway
   (6 blocks, `GatePalette.BLACK` in `GatePlan.of`) get the logo's own colours. Chrome, Discord and Notepad have both; Lan Mouse, Lunar Client and Terminal have a black doormat and keep the black back; LocalSend has no doormat (grass and dirt) and a
   cyan base in its doorway. Above the ground that is 27 blocks.
-- It can happen again without a release: any change of an app's icon, name or short name redraws its logo (`TownKeeper.changed`).
+- It can happen again without a release: a logo is drawn again whenever its rendered picture, the app's name or its main short name changes (`TownKeeper.changed`).
 
-## What must be true afterwards
+Revision 2 (2026-12-03). The first plan was checked by a fresh Codex agent: NOT READY, nine findings (`reviews/385-his-entrances/PLAN-CHECK.md`). Most came from carrying his blocks around by themselves. Now the town does nothing to an entrance he changed
+except drawing around his blocks, and only a command of his moves or clears one.
 
-1. **A redraw never moves a logo.** It is drawn again where it stands, whatever he has put into it or taken out of it.
-2. **A redraw never touches what he changed.** In a logo's own space, a cell is *his* when it isn't as the mod left it: a recorded block that is another one now or is gone, or a block where the mod had placed none.
-   The redraw leaves these cells exactly as they are, air included, and draws the others. Today's record can't say it: `HubData.forget` drops a cell from `placed` the moment its block changes, so a block he took out leaves no trace.
-3. **The town knows which cells are his** and keeps that in the logo's record, so that it still knows after the next redraw, a restart and a new converter. If he puts the mod's own block back, or the new picture has that very block there, the cell is the mod's again.
-4. **Nothing comes down that can't go up again.** Everything is checked before the first block changes. If a redraw can't be done (not loaded, or something of his would fall or break), the logo stays as it was and works, and the game says why once. The town tries again later.
-5. **Where a logo does move, his changes go with it:** `/aresos app swap` and `move`, and `hub rebuild`. His cells are read before, turned with the logo, put into the new place, and the old place is left as untouched ground. A block that holds something (a chest, a written sign,
-   anything with a block entity) is never carried and never destroyed: the command is refused and names it. A redraw leaves such a block alone like any other of his.
-6. **An app that goes away** (uninstalled, or out of My apps) takes his changes with it: they are kept with its record and leave the world, and come back with it. With a block that holds something, the logo comes down as today, that block stays, and the game says so.
-7. **The ground counts too:** the floor under the logo, the doormat and the layer in front, where the mod placed or recorded something. What he builds around a logo is not part of it and is never touched, as today.
-8. **The first visit after the update changes nothing of his.** His blocks stand in logos of today's records, which know nothing of "his" cells: they are found by comparing the world with the record and with the plan it came from: a cell the old plan has (the same picture and converter, or the record's `ground` for the doormat) and the record
-   hasn't is his, and so is a block where the old plan has none. Where the old picture is no longer known (the icon changed with the update), any cell in the logo's space that isn't air and isn't recorded is his, and so is any doormat cell that `ground` has and `placed` hasn't.
-   What can't be known then is a block he only took out of the picture: say so as a known limit. His world has none. Nothing has to be prepared in his world.
-9. **Back to an older release:** release 30's mod reads the new record, ignores what it doesn't know, and his blocks stay in the world. It may then move a logo again: a known limit, said in the report.
+## The rules
 
-**Decided by the owner (2026-12-03: "Yes, for every app"):** the doormat and the back of every doorway take the logo's own colours, as he did by hand at all seven. The back carries the picture on; where the picture has nothing there, it takes
-the colour next to it. The doormat carries on the picture's lowest row. This needs a new converter number, so every logo is redrawn once. That redraw is the first real test of points 1 to 4: what he did by hand stays, block for block.
+**What belongs to an entrance.** Cells counted from the logo's own corner: the box 12 wide, 12 high and 3 deep, the layer of 12 x 12 in front of it, and the 8 cells of the doormat. Nothing else: not the way to the door, not the ring around the doormat, not the grass under
+the logo, whatever it turned into, and nothing he builds beside or behind it.
 
-**Decided by the owner (2026-12-03: "Yes, back to the front"):** his seven apps go back to the front rows, with his changes. They stood at N0L0 (Chrome), N0R0 (Discord), N1L0 (LocalSend), S0L0 (Notepad), S0R0 (Lan Mouse), S1L0 (Terminal) and
-E0L0 (Lunar Client), and stand now at N1R0, N1L1, N1R1, S1R1, S1R0, S1L1 and E0R0. A new command, `/aresos hub front`, gives every group's apps the nearest free places in the order of a first build (`Assignment` without the saved places), through point 5's move: checked as a
-whole first, all or nothing, one line at the end. He types it once after the update; nothing moves by itself. A place with something of his own that belongs to no logo is passed by, as today.
+**Which of these cells are his.** The record gets one optional list: the cells that are his (positions only; what stands there is read from the world). A cell becomes his when a recorded block changes (`HubData.forget` drops it from `placed` today and leaves no trace) and
+when something stands in a cell where the mod placed nothing. A cell that holds exactly what the mod would have there (by `Placing.still`, or air where the picture has nothing) is the mod's again at the next redraw. The mod's own writes never mark a cell:
+`HubBlockChangeMixin` sees them too, so the operation says that it is the one writing.
 
-## How
+1. **A redraw happens in place.** For a logo whose place doesn't change, `Town.remove` and then `Town.build` is replaced by one operation: the new plan is compared with the record, his cells are left as they are (air included), every other cell gets the new picture. All checks come before the first
+   change. If it can't be done (not loaded, or something of his would fall or break), the logo stays as it was and works, the game says why once, and the town tries again later. The path "came down to be renewed but cannot stand" goes. `/aresos hub rebuild` is a redraw of every logo that
+   stands in its place.
+2. **An entrance with cells of his never moves and never comes down by itself.** If its app changes its group, it stays where it is, and that place stays saved with the app. If its app is uninstalled or leaves My apps, the logo stays standing with everything in it. Walking in says that the
+   app isn't installed, and the game says once that the logo stays because he built on it, with the command that takes it down. If the app comes back, everything is as it was. An entrance without cells of his does what it does today.
+3. **His commands take his cells along.** `/aresos app swap`, `/aresos app move` and the new `/aresos hub front`: his cells are read with their full block states, turned with the logo, and stand in the new place in the same cells. Where he had taken a block out, it is out there too. The old place is left
+   as untouched ground, doormat cells included. All of it is checked first, in one tick, all or nothing. A block that holds something (any block entity), and an entity of his in the entrance, refuse the command and are named: nothing of that kind is carried or destroyed.
+4. **`/aresos hub clear <app>`** takes a logo down with his cells, by the same checks. It is the way out of rule 2. Asked for an app whose logo should stand, it builds a fresh one afterwards.
+5. **Before rules 3 and 4 change a block,** the entrances involved are written to a file of their own beside the world's other AresOS data (app, place, every cell with its full state, the time), synced to the disk; the last 20 stay. After them the world is saved completely (`saveEverything` with flush,
+   as `/sethome` does). A power cut within that save can leave blocks and records apart. The file then still has his entrance. Putting it back from there is work for the lead, not a command: a known limit.
+6. **A crash during a redraw heals itself:** cells that were already drawn equal the new plan and are the mod's again at the next redraw. No cell of his was touched.
 
-- The redraw is one operation beside `remove` and `build` in `GateBuilder` and `Town`: it takes the standing record and the new plan and works out the changes, checks all of them, then places them through `Placing`. `TownKeeper`'s pass uses it wherever it now takes a standing logo down to renew it in the same place.
-  The path "came down to be renewed but cannot stand" goes away with it. So do `refused` places that came only from there, if nothing else uses them.
-- The record: one optional field in the logo's record in `town.dat`, with each of his cells by its place in the logo. For points 5 and 6 it also holds the block. The seal (`TownSeal`) covers it like the rest.
-- The doorway keeps working: the zone, the exit and the sign stay the mod's. A sign he edited or moved is his, as today.
-- `HUB.md` 2.5, 3.2 to 3.4 and the revision notes at the top that tell the old rule are changed with the code.
+**Records of today (release 29 and 30).** They have no list. On the first visit, before anything is drawn, it is made from the world:
+- A cell with a block and no record is his.
+- The fixed cells of every gate are known without the picture: the doorway's back (6), the two lights, and the doormat (8, from `ground`). One that isn't recorded any more is his, whatever stands there, grass and dirt as well, and is never put back to grass by the redraw.
+- A block he only took out of the picture itself leaves no trace in an old record, and the redraw fills it. Known limit. There is none in his world.
+
+**Back to release 30:** its mod drops the new list when it reads the town file, so the seal no longer holds and the town freezes (`TownSeal.trusted`). That is the safe side: a frozen town draws and moves nothing. After an update forward again the town says what `/aresos hub trust` is for, and the list
+is made from the world as above. Both are tested and said in the report.
+
+## Decided by the owner (2026-12-03)
+
+- **"Yes, for every app":** the doormat and the back of every doorway take the logo's own colours, as he did by hand. `GatePicture.door` clears the six cells of the opening before the plan sees them, so the picture keeps their colours from before. The back is those six. Where one is
+  see-through, it takes the nearest coloured cell of the same row of the picture, the left one of two equally near, then the row above, and black if there is nothing. The doormat's two columns carry on the picture's lowest row of these same six. Back and doormat are part of the picture's hash, and the converter gets a new number, so
+  every logo is drawn again once. `/aresos logo` builds its gates the same way.
+- **"Yes, back to the front":** his seven apps go back to the front rows with his changes. They stood at N0L0 (Chrome), N0R0 (Discord), N1L0 (LocalSend), S0L0 (Notepad), S0R0 (Lan Mouse), S1L0 (Terminal) and E0L0 (Lunar Client), and stand now at N1R0, N1L1, N1R1, S1R1, S1R0, S1L1 and E0R0.
+  `/aresos hub front` gives every group's apps the nearest places in the order of a first build (`Assignment` without the saved places). He types it once after the update. A place with something of his that belongs to no logo is passed by, and the line names the block: in front of E0L0 there are still
+  8 blocks of his old black doormat in the ground, at 18 to 21, 63, -10 and -9.
 
 ## Tests
 
-Game tests as `TownGameTests` has them, each red without the code:
-- **The release 29 case:** seven logos of an older converter, a changed doorway back in some, one block taken out, one block added in front of nothing, the ground changed in one, then the redraw. Every logo stands where it stood, every cell of his is the same, every other cell is the new picture.
-- The same a second time with another converter, and after the world was saved and loaded in between.
-- A redraw whose new picture leaves one of his blocks standing alone in the air, one with a torch on a logo's block, one with sand, one with a chest in the doorway; and a place that is half loaded.
-- A swap and a move between two directions (the logo turns), with stairs or another block that has a facing. A refusal because of a chest changes nothing at all.
-- `hub front` with his seven places of today, changes in every entrance, two logos that take each other's place, and one place in front that is blocked.
-- An app that goes and comes back, with the same place free and with it taken.
-- A record without the new field (release 29's and 30's), and a crash between the blocks and the record: the next start must not take the mod's new blocks for his.
-- One test on a copy of the old record format from a real world, without any of his data in the repository.
+Game tests as `TownGameTests` has them, each red without the code, with the records as release 29 writes them:
+- **His world's pattern,** built in the test: the doormat and the back changed in the logo's colours, a doormat of another colour with the black back kept, no doormat at all (grass and dirt) with six blocks as a base in the doorway, one single block in the front. Then an older converter and a changed picture.
+  Every logo stands where it stood, every cell of his is the same, every other cell is the new picture, and every record has the new converter number.
+- The same again with the next converter, and with a save and a load in between. Then through `hub front`: the cells are the same counted from the logo, the old places are untouched ground.
+- A redraw that would drop a torch or sand of his; a chest and a written sign in the doorway for rules 1 to 4; a half loaded place; a light he dimmed or put water in, and the same light put back.
+- An app that changes its group, one that is uninstalled and comes back after a restart, with and without cells of his.
+- A swap and a move that turn the logo, with stairs. `hub front` with two logos that take each other's place and one blocked place. A refusal changes nothing at all.
+- A crash after some blocks of a redraw and before the record (the old record with the new blocks). The file of rule 5 is there before the first block changes.
+- Release 30's reader and back.
 
-**On his world:** the lead runs the finished jar once on a copy of his world (never the live one, and nothing from it goes into the repository) and compares every block before and after: his cells above the ground and in all seven doormats are the same, and no logo moved.
+**On his world:** the lead runs the finished jar on a copy (never the live one, and nothing of it goes into the repository) and compares every block before and after the update and before and after `hub front`.
 
 ## Steps and rules
 
 | Step | What | Builder |
 |---|---|---|
-| 385a | Points 1 to 4, 7 and 8, with the record and the tests for them | Codex Astra |
-| 385b | Points 5 and 6 | Codex Astra |
-| 385c | The doormat and the doorway's back in the logo's colours, and `/aresos hub front` | Codex Sol |
+| 385a | The list, rules 1, 2 and 6, records of today, release 30 and back | Codex Astra |
+| 385b | Rules 3 to 5 and `hub front` | Codex Astra |
+| 385c | The logo's colours in the doormat and the doorway's back | Codex Sol |
 
-A miss here stays hidden until the next update and costs him what he built by hand. So the plan gets one check by another agent before 385a, each step a fresh Codex review, and the whole of it one Opus review before the merge.
+Each step changes `docs/design/HUB.md` where it tells the old rule (2.5, 3.2 to 3.4, the revision notes at the top). A miss here stays hidden until the next update and costs him what he built by hand, so each step gets a fresh Codex review and the whole of it one Opus review before the merge.
 Rules as in `briefs/380-style-switch.md`, "Rules for every step", and `mod/README.md`: build and test only through `mod/dev/build.sh` and `mod/dev/client-test.sh`, one run at a time. No jar with a new converter number reaches a release without 385a.
