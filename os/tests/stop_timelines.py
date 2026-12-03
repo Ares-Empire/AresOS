@@ -338,7 +338,9 @@ class Timeline:
                 entry.update(reply=reply, done=self.now)
                 self.observe('answer', op, index, reply)
             try:
-                if op == 'world off':
+                if op == 'world on':
+                    self.supervisor.request_world('on', None, done)
+                elif op == 'world off':
                     self.supervisor.request_world('off', 'picture', done)
                 else:
                     self.supervisor.request_stop(op, done)
@@ -497,7 +499,7 @@ class TimelineRunner(sweep.Runner):
         return super().watch_jvm(pid, ticks)
 
     def memory_pressure(self):
-        return 0.0
+        return self.timeline.options.get('pressure', 0.0)
 
     def system_stopping(self, timeout=desktop.SYSTEM_STATE_WAIT):
         word = self.timeline.options.get('system')

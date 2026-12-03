@@ -157,6 +157,51 @@ class StopTimelineTest(StopBase):
         name, options, ending, events, answers = EXAMPLES[number - 1]
         self.check_timeline(0, number, options, ending, events, example=name, answers=answers)
 
+    def test_wait_cancelled_either_side_of_a_replacement(self):
+        (self.root / 'world-switch').touch()
+        for replace_first in (True, False):
+            with self.subTest(replace_first=replace_first):
+                timeline = timelines.Timeline(self, dict(system=False, pressure=99))
+                timeline.set_picture()
+                timeline.start_supervisor()
+                timeline.request('world on')
+                self.assertEqual(timeline.supervisor.reason, 'waits')
+                if replace_first:
+                    timeline.lose_supervisor(.1)
+                    timeline.run_until(timeline.now + .2)
+                timeline.request('world off')
+                self.assertIn('The waiting start was cancelled.', timeline.requests[-1]['reply']['message'])
+                timeline.options['pressure'] = 0
+                timeline.lose_supervisor(.1)
+                timeline.run_until(timeline.now + 12)
+                self.assertEqual((timeline.supervisor.reason, timeline.prisms, timeline.failures), ('off', [], []))
+
+    def test_crash_after_admission_restores_only_the_crash_deadline(self):
+        (self.root / 'world-switch').touch()
+        timeline = timelines.Timeline(self, dict(system=False, pressure=99))
+        timeline.set_picture()
+        timeline.start_supervisor()
+        timeline.request('world on')
+        self.assertEqual(timeline.supervisor.reason, 'waits')
+        timeline.options['pressure'] = 10
+        timeline.run_until(timeline.now + 5.1)
+        self.assertEqual(len(timeline.prisms), 1)
+        game = timeline.click()
+        timeline.run_until(timeline.now + .6)
+        self.assertTrue(game['alive'])
+        timeline.options['pressure'] = 99
+        timeline.java_ends(game, 1)
+        timeline.run_until(timeline.now + .2)
+        due = timeline.supervisor.retry_at
+        self.assertEqual(timeline.supervisor.reason, 'restarting')
+        self.assertIsNone(timeline.supervisor.chosen())
+        timeline.lose_supervisor(.1)
+        timeline.run_until(due - .01)
+        self.assertEqual((timeline.supervisor.reason, len(timeline.prisms)), ('restarting', 1))
+        timeline.run_until(due + .01)
+        self.assertAlmostEqual(timeline.prisms[1], due, places=5)
+        self.assertEqual((len(timeline.prisms), timeline.failures), (2, []))
+
     def test_world_off_timelines(self):
         (self.root / 'world-switch').touch()
         settings = Path(self.paths.home, '.config/aresos/settings.json')

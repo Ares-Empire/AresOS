@@ -80,6 +80,7 @@ class Facts:
     dropped: bool = False
     stop_kind: str | None = None
     launch_accepted: bool = False
+    on_rest: str | None = None
 
 
 @dataclass(frozen=True)

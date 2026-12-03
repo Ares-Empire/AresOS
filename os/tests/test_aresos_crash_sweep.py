@@ -6,6 +6,8 @@ import hashlib
 import json
 import logging
 import os
+import runpy
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -449,7 +451,7 @@ class CrashSweepTest(unittest.TestCase):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, old_level)
         results = Results()
-        if results.selected in NAMED_ONLY or results.selected in ('picture', 'world off'):
+        if results.selected in NAMED_ONLY or results.selected in ('picture', 'world off', 'world on'):
             return
         totals = Counter()
         resumed = Counter()
@@ -511,6 +513,174 @@ class CrashSweepTest(unittest.TestCase):
               f'Failures {dict(sorted(counts.items()))}.')
         print(f'First replacements in the four groups {dict(sorted(resumed.items()))}.')
         results.check(self, select=lambda key: key[1] != 'named')
+
+    def test_world_on_crash_sweep(self):
+        if os.environ.get('ARESOS_SWEEP_CASE') not in (None, '', 'world on'):
+            return
+        previous = logging.root.manager.disable
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, previous)
+        folder = Path(__file__).parent / 'fixtures/release29-readers'
+        self.r29_state = runpy.run_path(str(folder / 'state.py'))['Persisted']
+        self.r29_settings = runpy.run_path(str(folder / 'settings.py'))
+        counts = Counter()
+        for start in ('picture', 'quit', 'waits'):
+            for sample in (None, 99, 10):
+                for anyway in (False, True):
+                    self.check_world_on_cuts(start, sample, anyway, None, counts)
+            for follow in ('world off', 'stop', 'logout', 'shutdown', 'retry', 'restart', 'sampler', 'anyway'):
+                self.check_world_on_cuts(start, 99, False, follow, counts)
+        print(f'World on sweep {counts["cases"]} cases, {counts["first"]} first and {counts["second"]} second replays, '
+              f'{counts["rollback"]} distinct release 29 round trips.')
+
+    def check_world_on_cuts(self, start, sample, anyway, follow, counts):
+        # The oracle advances at the writes owed by the live request. It never uses the contents
+        # of desktop.json to decide whether this login owes a start.
+        with self.subTest(start=start, sample=sample, anyway=anyway, follow=follow):
+            case = sweep.Case('world on', 'picture' if start == 'waits' else start, join=follow or '')
+            run = self.run_case(case)
+            (run.fixture.root / 'world-switch').touch()
+            run.seed()
+            if start == 'waits':
+                run.sup.request_world('on', None, lambda reply: None)
+                run.files = run.read_files()
+                run.durable.update((p, data) for p, data in run.files.items() if not p.is_relative_to(run.roots[1]))
+            run.runner.pressure = sample
+            run.live = True
+            settings = run.roots[2] / 'aresos/settings.json'
+            state = Path(run.paths.state_file)
+            will_start = anyway or (start != 'waits' and sample == 10)
+            writes = []
+            if start != 'waits':
+                writes.extend([(state, 'waits'), (settings, 'minecraft')])
+            if will_start:
+                writes.append((state, 'start'))
+            elif follow in ('retry', 'restart', 'anyway', 'sampler'):
+                writes.append((state, 'start'))
+            elif follow:
+                writes.append((state, 'quit'))
+                if follow == 'world off':
+                    writes.extend([(settings, 'picture'), (state, 'picture')])
+            # A normal pick clears the remaining closed choice after the settings sync.
+            initial = 'off' if start == 'picture' else start
+            run.facts = replace(run.facts, on_rest=initial)
+            run.durable_facts = run.facts
+            budget = list(writes)
+            def milestone(filename):
+                path = Path(filename)
+                if path not in (state, settings):
+                    return
+                self.assertTrue(budget, 'unexpected extra state/settings write')
+                expected, effect = budget.pop(0)
+                self.assertEqual(path, expected)
+                if effect == 'waits' and initial == 'off':
+                    effect = 'off'
+                if path == settings:
+                    effect = 'waits' if effect == 'minecraft' else 'off'
+                if effect == 'picture':
+                    effect = 'off'
+                run.facts = replace(run.facts, on_rest=effect)
+
+            def done(index):
+                return lambda reply: run.answer(index, reply)
+            with mock.patch.object(run, 'record_milestone', milestone), run.observe():
+                run.cut('before world on')
+                run.sup.request_world('on', None, done(0), anyway=anyway)
+                # A repeat with a clear reading available still waits for the scheduled sample.
+                if start == 'waits' and not anyway:
+                    run.runner.pressure = 99
+                if follow == 'world off':
+                    run.sup.request_world('off', 'picture', done(1))
+                elif follow == 'anyway':
+                    run.sup.request_world('on', None, done(1), anyway=True)
+                elif follow == 'retry':
+                    ok, message = run.sup.retry()
+                    done(1)(dict(ok=ok, message=message))
+                elif follow == 'sampler':
+                    run.runner.pressure = 10
+                elif follow:
+                    run.sup.request_stop(follow, done(1))
+                run.run_until(run.now + 6, live=True)
+                run.cut('after answer and sampler')
+            self.assertEqual(budget, [])
+            self.assertEqual(len(run.prisms), int(will_start or follow in ('anyway', 'retry', 'restart', 'sampler')))
+            answers = [dict(reply) for _, reply in run.answers]
+            self.assertEqual(len(answers), 1 + int(bool(follow and follow != 'sampler')))
+            self.assertTrue(answers[0]['ok'])
+            if not will_start:
+                self.assertIn('when there is room', answers[0]['message'])
+            if follow in ('world off', 'stop', 'logout', 'shutdown'):
+                self.assertIn('The waiting start was cancelled.', answers[-1]['message'])
+            counts['cases'] += 1
+
+            round_trips = {}
+            def replay(cut, login, durable, first, context=False):
+                # The two power-loss images may differ at the settings rename. Reboot expires
+                # every login choice. The original process and its successors share no sample.
+                files = dict(cut.durable if durable else cut.files)
+                round_trips.setdefault((files.get(state), files.get(settings)), cut)
+                picture = json.loads(files.get(settings, b'{}')).get('home') == 'picture'
+                expected = 'off' if picture else ('start' if login.new else cut.facts.on_rest)
+                ending = run.replay(cut, login, durable=durable, observe=first, same_context=context, horizon=6)
+                if ending.state == 'STOPPING':
+                    self.assertFalse(login.new)
+                    self.assertTrue(cut.labwc_exit_at is not None or login.labwc not in dict(cut.processes))
+                    self.assertEqual(ending.starts, 0)
+                elif expected == 'start':
+                    self.assertEqual((ending.state, ending.starts), ('STARTING', 1))
+                else:
+                    self.assertEqual((ending.state, ending.reason, ending.starts), ('OFF', expected, 0))
+                self.assertEqual(ending.unsafe_starts, 0)
+                if login.new:
+                    self.assertIsNone(run.sup.chosen())
+                counts['first' if first else 'second'] += 1
+
+            children = set()
+            for cut, name in tuple(run.cuts.items()):
+                visible = dict(cut.files)
+                self.assertEqual(json.loads(visible.get(settings, b'{}')).get('home') == 'picture',
+                                 cut.facts.on_rest == 'off', name)
+                self.assertFalse(any(b'anyway' in blob for blob in visible.values()), name)
+                for login, durable in ((sweep.SAME, False), (sweep.NEXT, False),
+                                       (sweep.REBOOT, True), (sweep.REBOOT, False)):
+                    with self.subTest(cut=name, login=login.name, durable=durable):
+                        replay(cut, login, durable, True)
+                        for child in run.cuts:
+                            children.add((child, login, False, True))
+                            next_login = sweep.Login('another labwc', new=True, labwc=login.labwc + 1)
+                            children.add((child, next_login, False, False))
+                            children.add((child, sweep.REBOOT, True, False))
+                            children.add((child, sweep.REBOOT, False, False))
+            for child, login, durable, context in children:
+                with self.subTest(successor=login.name, durable=durable, context=context):
+                    replay(child, login, durable, False, context)
+
+            # Image changes happen at reboot. Identical state/settings pairs exercise the
+            # same historical reader even if the original runner calls and clocks differ.
+            scratch = run.fixture.root / 'rollback'
+            scratch.mkdir()
+            old_state, old_settings = scratch / state.name, scratch / settings.name
+            for (record, style), cut in round_trips.items():
+                for path, data in ((old_state, record), (old_settings, style)):
+                    if data is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        path.write_bytes(data)
+                self.r29_state.load(old_state).save(old_state)
+                self.assertNotIn('choice', json.loads(old_state.read_bytes()))
+                self.assertNotIn('home', self.r29_settings['load'](old_settings, report=False))
+                for rewrite in (False, True):
+                    if rewrite:
+                        self.r29_settings['set_value']('look', 'A', old_settings)
+                    files = {state: old_state.read_bytes()}
+                    if old_settings.exists():
+                        files[settings] = old_settings.read_bytes()
+                    returned = replace(cut, files=tuple(files.items()), durable=tuple(files.items()))
+                    end = run.replay(returned, sweep.REBOOT, horizon=6)
+                    picture = not rewrite and style and json.loads(style).get('home') == 'picture'
+                    self.assertEqual((end.state, end.reason, end.starts),
+                                     ('OFF', 'off', 0) if picture else ('STARTING', None, 1))
+                    counts['rollback'] += 1
 
     def test_world_off_crash_sweep(self):
         if os.environ.get('ARESOS_SWEEP_CASE') not in (None, '', 'world off'):
