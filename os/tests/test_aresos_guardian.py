@@ -1940,6 +1940,84 @@ class ClosedTest(SessionBase):
         again.tick()
         self.assertEqual((replies[0]['ok'], again.reason, len(self.runner.prisms)), (True, 'quit', 1))
 
+    def test_prism_click_consumes_the_old_window_before_the_new_game_ends(self):
+        for setup, status in itertools.product((False, True), (0, 1)):
+            with self.subTest(setup=setup, status=status):
+                if setup:
+                    shutil.rmtree(os.path.join(self.paths.worlds, self.lock['world']), ignore_errors=True)
+                sup, _, _ = self.session(game=False)
+                sup.on_prism_exit(0)
+                self.advance(desktop.PRISM_GRACE)
+                sup.tick()
+                self.assertEqual(sup.reason, 'setup_cancelled' if setup else 'auth')
+                pid, _ = self.run_game(sup)
+                self.assertIsNone(self.stored()['disposition'])
+                if setup:
+                    base.make_world(self.paths, self.lock)
+                self.ready(sup)
+                self.end_game(sup, pid, status)
+                self.assertEqual(self.successor().reason, 'quit' if status == 0 else 'restarting')
+
+    def test_called_off_unseen_stop_after_quit_keeps_quit_on_replacement(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 0)
+        self.runner.lock_held = True
+        replies = self.stop(sup)
+        self.assertEqual(replies, [])
+        self.advance(desktop.LOST_HANDOFF_WAIT)
+        sup.tick()
+        self.assertEqual(replies[0]['close'], 'called_off')
+        self.runner.lock_held = False
+        self.assertEqual((self.successor().reason, len(self.runner.prisms)), ('quit', 1))
+
+    def test_third_failed_start_during_a_stop_latches_across_replacement(self):
+        sup, pid, _ = self.session()
+        for failure in (1, 2):
+            self.end_game(sup, pid, 1)
+            self.advance(sup.retry_at - sup.clock())
+            sup.tick()
+            if failure == 1:
+                pid, _ = self.run_game(sup)
+        allowed, answer = sup.on_jvm_start(self.jvm_request())
+        self.assertTrue(allowed)
+        self.stop(sup)
+        sup.on_jvm_failed(answer['launch'], desktop.End(143, 'hand-off failed', (15,)))
+        sup.tick()
+        self.assertEqual((sup.reason, self.stored()['consecutive']), ('crashes', 3))
+        self.assertEqual((self.successor().reason, len(self.runner.prisms)), ('crashes', 3))
+
+    def test_a_replacement_caps_the_backoff_when_the_wall_clock_moves_back(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        self.wall[0] -= 3600
+        again = self.successor()
+        self.assertEqual(again.retry_at, again.clock() + desktop.MAX_BACKOFF)
+        self.advance(desktop.MAX_BACKOFF)
+        again.tick()
+        self.assertEqual(len(self.runner.prisms), 2)
+
+    def test_lifting_a_shutdown_block_with_no_choice_starts_only_once(self):
+        self.session(game=False)
+        self.runner.system = True
+        sup = self.successor()
+        self.assertEqual((sup.state, sup.chosen()), ('STOPPING', None))
+        self.runner.system = False
+        count = len(self.runner.prisms)
+        self.assertTrue(sup.retry()[0])
+        self.assertEqual(len(self.runner.prisms), count + 1)
+
+    def test_restart_keeps_the_exit_identity_when_the_final_write_fails(self):
+        sup, pid, peer = self.session()
+        replies = self.stop(sup, 'restart')
+        self.confirm(sup, peer)
+        self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=143)
+        with self.full_disk():
+            self.end_game(sup, pid, 143)
+        self.assertFalse(replies[0]['recorded'])
+        self.assertEqual((self.record()['open'], self.runtime()['jvm_pid']), (True, pid))
+        self.assertEqual((self.successor().reason, self.record()['save'], self.record()['open']),
+                         ('quit', 'saved', False))
+
     # -- the records
 
     def test_every_record_of_one_login_names_it(self):
