@@ -12,6 +12,10 @@ A desktop or view that negotiates `screens` receives the world state and up to o
 joins a launch that has started without a window, or falls through to
 `open_app`. The example includes the desktop's optional `screen` hint.
 
+A ready desktop that negotiates `world_picked` sends it for mouse presses
+delivered to the world while a catalogue app window is visible. The helper
+minimizes app windows on the world's screen and sends an empty success reply.
+
 Package 366 adds three named capabilities for views. `view_alive` and `notices` go to a 1.3 view that asks;
 `search_view` only to the view named `home` that also asks for `view_alive`.
 

@@ -124,7 +124,7 @@ class Peer:
         return self.request('hello', major=1, minor=minor, instance=INSTANCE, **fields)
 
     def desktop(self, nonce, *, focus_events=False):
-        caps = ['open_app', 'home_state', 'world_ready', 'shell_search', 'activate_app']
+        caps = ['open_app', 'home_state', 'world_ready', 'shell_search', 'activate_app', 'world_picked']
         if focus_events:
             caps.append('shell_focus')
         return self.hello(minor=3, nonce=nonce, capabilities=caps)
@@ -340,6 +340,23 @@ def main():
         with Headless.virtual_input(rig, layout='us') as device:
             device.click(x, y)
         wait_for('the clicked world to take focus', lambda: observe(lambda: windows.focused(DESKTOP)))
+        # The Foot stand-in has no mod. Send the slot request a real client would send from this click.
+        assert desktop.request('activate_app', app_id=APP_ID).get('state') == 'activated'
+        wait_for('the slot to give the app focus again', lambda: observe(lambda: windows.focused(APP_ID)))
+        wait_for('the selected app still at its original bounds', lambda: app_box(env) == before)
+        print('slot activation cancels click-induced focus on the world: PASS', flush=True)
+
+        # The world can already have focus after an automatic return, with a part-screen app still visible.
+        other = spawn(window_command(OTHER_APP))
+        wait_for('the other app to regain focus', lambda: observe(lambda: windows.focused(OTHER_APP)))
+        stop(other)
+        desktop.until(lambda message: message.get('reason') == 'app_closed'
+                      and message.get('app_id') == OTHER_APP, 'second helper return')
+        wait_for('the world to regain focus', lambda: observe(lambda: windows.focused(DESKTOP)))
+        assert not app.minimized
+        with Headless.virtual_input(rig, layout='us') as device:
+            device.click(x, y)
+        assert desktop.request('world_picked')['ok']
         wait_for('the part-screen app to minimize', lambda: observe(lambda: app.minimized))
         wait_for('the minimized app to disappear from the output', lambda: app_box(env) is None)
         assert desktop.request('activate_app', app_id=APP_ID).get('state') == 'activated'

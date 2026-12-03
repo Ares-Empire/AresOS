@@ -198,6 +198,8 @@ HELLO_TIMEOUT = 10.0
 WINDOW_TIMEOUT = 30.0
 # A close this soon after its window lost focus is the compositor handing focus on, not the owner switching.
 HANDOFF = 0.5
+WORLD_CHOICE_WAIT = 0.25
+WORLD_RETURN_TIMEOUT = 1.0
 # A restored desktop window that takes focus this soon after appearing gives it back (keep_foreground).
 KEEP_WINDOW = 3.0
 # Pause between the end of one scope check and the start of the next (one batched systemctl call each).
@@ -3191,7 +3193,14 @@ class Windows:
 class WorldFocus:
     world: Toplevel
     previous: Toplevel
-    direct: bool
+    deadline: float | None
+    barrier: object
+
+
+@dataclasses.dataclass
+class WorldReturn:
+    world: Toplevel
+    deadline: float
     barrier: object
 
 
@@ -3770,6 +3779,7 @@ class Helper:
         self.returning_until = None
         self.returning_world = None
         self.world_focus = None
+        self.world_choice_blocked_until = float("-inf")
         self.world = None
         self.last_heartbeat = None
         # When Super last asked for the search over the world (package 53d), for coalescing.
@@ -3799,6 +3809,7 @@ class Helper:
             self.search_handoff = self.search_at = None
             self.handoff = self.returning_until = None
             self.returning_world = self.world_focus = None
+            self.world_choice_blocked_until = float("-inf")
             self.cancel_returns()
             self.world = self.last_heartbeat = None
             self.kept = self.desktop_appeared = None
@@ -3973,6 +3984,7 @@ class Helper:
         if self.desktop is conn:
             self.desktop = None
             self.publishing = None
+            self.world_focus = None
         if self.views.get(conn.client) is conn:
             del self.views[conn.client]
             self.journal.view_left(conn.client)
@@ -4040,6 +4052,8 @@ class Helper:
                        'view_focus': self.view_focus, 'view_alive': self.view_alive}.get(operation)
             if activation:
                 handler = self.activate_app
+            if operation == 'world_picked' and 'world_picked' in conn.granted:
+                handler = self.world_picked
             if handler is None:
                 raise Failure('unknown_operation', f'unknown operation {operation[:64]!r}')
             if not conn.authenticated and operation != 'hello':
@@ -4227,6 +4241,8 @@ class Helper:
                 raise Failure('busy', 'all view connections are in use', close=True)
         if minor >= 3 and self.catalogue_windows is not None and self.activate_window is not None:
             offered |= APP_WINDOW_CAPABILITIES & capabilities
+        if minor >= 3 and client == DESKTOP and self.windows is not None:
+            offered |= {'world_picked'} & capabilities
         if minor >= 3 and self.windows is not None and 'screens' in capabilities:
             offered |= {'screens'}
         if minor >= 3 and client != DESKTOP:
@@ -4270,6 +4286,7 @@ class Helper:
             self.windows_pending = True
         previous, self.desktop = self.desktop, conn
         self.publishing = None
+        self.world_focus = None
         if previous is not None and previous is not conn:
             # The newest authenticated desktop wins, e.g. the mod reconnecting.
             previous.finish()
@@ -4455,6 +4472,21 @@ class Helper:
                 self.view_only_apps.add(app_id)
         self.apps = dict(retained, **self.catalogue_apps)
 
+    def cancel_world_choice(self):
+        # The socket request can be read before the focus change from the same click.
+        self.world_focus = None
+        self.world_choice_blocked_until = self.clock() + WORLD_CHOICE_WAIT
+
+    def world_picked(self, conn, request_id, message):
+        if conn is not self.desktop or not conn.world_ready:
+            raise Failure('invalid_state', 'the desktop world is not ready')
+        self.cancel_world_choice()
+        worlds = self.windows.of(Windows.SHELL)
+        if worlds:
+            world = next((world for world in reversed(worlds) if world.activated), worlds[-1])
+            self.uncover(picked_world=world)
+        return {}
+
     def open_app(self, conn, request_id, message):
         return self.open_or_activate(conn, request_id, message, bring_back=False)
 
@@ -4478,6 +4510,8 @@ class Helper:
                    'error': 'unknown_app', 'message': 'no reviewed launch definition'}
         if screen is not None:
             unknown['screen'] = screen
+        if conn is self.desktop:
+            self.cancel_world_choice()
         key = (conn.client, request_id)
         for _, waiting in self.pending_checks():
             if key not in waiting['requests']:
@@ -5032,6 +5066,7 @@ class Helper:
         if self.windows is not None and (self.discovered_closing or self.windows_pending
                                          or any(launch.closing is not None for launch in self.launch_entries())):
             self.windows_changed()
+        self.uncover_world_focus(now, after_requests=True)
         if self.prune_launches():
             self.save_launches()
         self.activations_answered(now)
@@ -5049,7 +5084,7 @@ class Helper:
         and the outcome is the same however the bytes were split.
         """
         self.follow_windows()
-        self.uncover_world_focus()
+        self.uncover_world_focus(self.clock())
         self.activations_answered(self.clock())
         # A new desktop connection missed any focus change before hello. Tell it after the reply, even when the
         # compositor has kept the same app in front throughout (including keep_foreground on a game restart).
@@ -5119,33 +5154,38 @@ class Helper:
         if targets:
             LOG.info('the desktop got the focus; minimized %d window(s) on its screen', len(targets))
 
-    def uncover_world_focus(self):
-        focus = self.world_focus
+    def expire_world_return(self, now):
         returning = self.returning_world
-        if focus is None and returning is None:
+        if returning is None:
             return
-        active = self.windows.activated()
-        if returning is not None:
-            if focus is not None and focus.world is returning:
-                focus.direct = False
-            if self.windows.toplevels.get(returning.handle) is not returning or active == {returning.handle}:
-                self.returning_world = None
+        world = returning.world
+        if (now >= returning.deadline or self.windows.toplevels.get(world.handle) is not world
+                or (self.windows.alone_active(world.handle) and (returning.barrier is None or returning.barrier()))):
+            self.returning_world = None
+
+    def uncover_world_focus(self, now, after_requests=False):
+        focus = self.world_focus
+        self.expire_world_return(now)
         if focus is None:
             return
-        if (focus.world.handle not in active or self.windows.toplevels.get(focus.world.handle) is not focus.world
+        active = self.windows.activated()
+        previous = focus.previous
+        world = focus.world
+        if (world.handle not in active or self.windows.toplevels.get(world.handle) is not world
+                or active - {world.handle, previous.handle} or previous.last_active > world.last_active
                 or self.search_handoff is not None):
             self.world_focus = None
             return
-        if active != {focus.world.handle} or (focus.barrier is not None and not focus.barrier()):
+        if active != {world.handle} or (focus.barrier is not None and not focus.barrier()):
             return
-        self.world_focus = None
-        previous = focus.previous
         closed = self.windows.toplevels.get(previous.handle) is not previous
         # A close or minimize can be delivered after the world gained focus. A surviving window of the app that
         # just closed a dialog or a sibling keeps its place, even when it fills the screen.
-        direct = focus.direct and not closed and not previous.minimized
-        self.uncover(picked_world=focus.world if direct else None,
-                     closed=previous if closed else None)
+        direct = focus.deadline is not None and not closed and not previous.minimized
+        if direct and (not after_requests or now < focus.deadline):
+            return
+        self.world_focus = None
+        self.uncover(picked_world=world if direct else None, closed=previous if closed else None)
 
     def follow_windows(self):
         opened, closed = self.windows.take()
@@ -5277,14 +5317,17 @@ class Helper:
             supers = self.search_handoff is not None
             if previous_handle is not None and previous_handle != active.handle and not kept and not supers:
                 starting = self.supervisor_world == 'starting' and self.world is None
-                direct = (not starting and active not in opened and self.returning_world is not active
+                returning = self.returning_world
+                requested = returning is not None and now < returning.deadline and returning.world is active
+                direct = (not starting and active not in opened and not requested
                           and self.windows.toplevels.get(previous_handle) is previous
                           and previous.owner != Windows.SHELL and previous.app_id not in COVER_APP_IDS
                           and not previous.minimized and not any(view.focused for view in self.views.values()))
-                # The round trip lets labwc finish sending this focus change, including a preceding window's
-                # close that can arrive after activation on the wire. The world must also be active on its own.
-                barrier = self.activation_barrier() if direct and self.activation_barrier is not None else None
-                self.world_focus = WorldFocus(active, previous, direct, barrier)
+                if not direct or now >= self.world_choice_blocked_until:
+                    # Wait for the rest of the focus change and give a hotbar shortcut time to identify itself.
+                    barrier = self.activation_barrier() if direct and self.activation_barrier is not None else None
+                    deadline = now + WORLD_CHOICE_WAIT if direct else None
+                    self.world_focus = WorldFocus(active, previous, deadline, barrier)
             # The compositor already returned us. A pending close must not later
             # steal focus from another app deliberately opened during its grace.
             self.cancel_returns()
@@ -5435,6 +5478,7 @@ class Helper:
         if self.search_at is not None and now - self.search_at < SEARCH_COALESCE:
             return
         self.search_at = now
+        self.world_focus = None
         home = self.search_view()
         if self.native_request is not None:
             # One press is in flight. It ends with the view's answer or with route 2, once: a request whose view
@@ -5523,6 +5567,7 @@ class Helper:
         helper last read can be half of a change of focus (review 2, finding 1). shell_search and the uncovering
         follow only once the world is the one active window (search_landed), at once if it is that now.
         """
+        self.world_focus = None
         why = self.search_blocked()
         if why is not None:
             LOG.info('Super ignored: %s', why)
@@ -5599,12 +5644,16 @@ class Helper:
             LOG.debug('keeping keyboard focus on the view after %s closed its last window', app)
             return
         desktop = self.windows.of(Windows.SHELL)
-        activated = bool(desktop) and self.activate_window is not None and bool(self.activate_window(desktop[-1].handle))
-        if activated:
-            # The focus-reporting grace may expire before the compositor answers. The answer still belongs to us.
-            self.returning_world = desktop[-1]
+        world = desktop[-1] if desktop else None
+        now = self.clock()
+        requested = (world is not None and not world.activated and self.activate_window is not None
+                     and self.activate_window(world.handle))
+        if requested:
+            barrier = self.activation_barrier() if self.activation_barrier is not None else None
+            self.returning_world = WorldReturn(world, now + WORLD_RETURN_TIMEOUT, barrier)
+        activated = requested or (world is not None and world.activated)
         self.shell = 'foreground'
-        self.returning_until = self.clock() + HANDOFF if activated else None
+        self.returning_until = now + HANDOFF if requested else None
         LOG.info('%s closed its last window; returning to the desktop', app)
         self.emit('shell_focus', focus='foreground', reason='app_closed', app_id=app, activated=activated)
 
@@ -5834,6 +5883,12 @@ class Server:
             self.request_windows(self.saved_windows_request)
             self.saved_windows_request = None
             self.watch_wayland()
+        focus = self.helper.world_focus
+        if focus is not None and focus.deadline is not None:
+            left = focus.deadline - self.helper.clock()
+            # Once the timer is up, any outstanding compositor acknowledgement wakes the selector itself.
+            if left > 0:
+                timeout = min(timeout, left)
         ready = self.selector.select(timeout)
         # Before this round's reads: the native search's beat is judged at this time (Helper.tick).
         read_at = self.helper.clock()
