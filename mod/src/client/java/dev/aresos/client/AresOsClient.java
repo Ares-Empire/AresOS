@@ -57,22 +57,24 @@ public final class AresOsClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(dev.aresos.mode.ModeSwitchStatePayload.TYPE,
                 (payload, context) -> ModeSwitchClient.receive(payload));
         ClientPlayNetworking.registerGlobalReceiver(ZoneLaunchPayload.TYPE, (payload, context) -> {
+            var client = context.client();
             // A remote Minecraft server must never be able to auto-launch local programs.
-            if (acceptsAppCommands(Minecraft.getInstance())
-                    && (payload.visit() == 0 || AppsScreen.active(Minecraft.getInstance())))
-                launch(payload.app(), payload.visit(), LaunchAction.BRING_BACK, null);
-            else {
-                if (ClientPlayNetworking.canSend(ZoneReturnPayload.TYPE))
-                    ClientPlayNetworking.send(new ZoneReturnPayload(payload.visit(), false));
+            if (acceptsAppCommands(client) && payload.visit() == 0) {
+                launch(payload.app(), 0, LaunchAction.BRING_BACK, null);
+            } else if (AppsScreen.active(client)) {
+                WalkInClient.enter(client, payload.app(), payload.visit());
+            } else {
+                reportZone(payload.visit(), false);
                 // A logo he walked into must open or say why (package 40). Not for a remote server's packet.
-                if (acceptsAppCommands(Minecraft.getInstance())) {
+                if (acceptsAppCommands(client)) {
                     var app = AresOs.app(payload.app());
-                    message(Minecraft.getInstance(), "Couldn't open " + (app == null ? payload.app() : app.name())
+                    message(client, "Couldn't open " + (app == null ? payload.app() : app.name())
                             + ": logos open in Live mode");
                 }
             }
         });
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            WalkInClient.leaveWorld(client);
             FOCUS_RETURN.reset(); zoneFocusToken = 0; zoneVisit = 0;
             ModeSwitchClient.reset();
         });
@@ -96,6 +98,8 @@ public final class AresOsClient implements ClientModInitializer {
                     ClientPlayNetworking.send(dev.aresos.world.HomeKeyPayload.INSTANCE);
                 }
             }
+            var visit = WalkInClient.tick(client);
+            if (visit != null) launch(visit.app(), visit.number(), LaunchAction.BRING_BACK, null);
         });
     }
 
@@ -153,9 +157,14 @@ public final class AresOsClient implements ClientModInitializer {
     }
 
     private static void finishZone(boolean returned) {
-        if (zoneVisit != 0 && ClientPlayNetworking.canSend(ZoneReturnPayload.TYPE))
-            ClientPlayNetworking.send(new ZoneReturnPayload(zoneVisit, returned));
+        if (zoneVisit != 0 && (returned || !WalkInClient.launchFailed(Minecraft.getInstance(), zoneVisit)))
+            reportZone(zoneVisit, returned);
         zoneVisit = 0; zoneFocusToken = 0;
+    }
+
+    static void reportZone(long visit, boolean returned) {
+        if (ClientPlayNetworking.canSend(ZoneReturnPayload.TYPE))
+            ClientPlayNetworking.send(new ZoneReturnPayload(visit, returned));
     }
 
     static void launchFromPointer(String id, boolean newWindow, Runnable opened) {
@@ -164,17 +173,17 @@ public final class AresOsClient implements ClientModInitializer {
 
     private static void launch(String id, long visit, LaunchAction action, Runnable opened) {
         Minecraft client = Minecraft.getInstance();
+        if (visit == 0) WalkInClient.cancelWaiting(client);
         finishZone(false);
+        zoneVisit = visit;
         var app = AresOs.app(id);
         if (app == null) {
-            if (visit != 0 && ClientPlayNetworking.canSend(ZoneReturnPayload.TYPE))
-                ClientPlayNetworking.send(new ZoneReturnPayload(visit, false));
+            finishZone(false);
             message(client, "Unknown AresOS app");
             return;
         }
         long token = FOCUS_RETURN.arm(System.nanoTime());
         zoneFocusToken = visit == 0 ? 0 : token;
-        zoneVisit = visit;
         try {
             var launch = switch (action) {
                 case BRING_BACK -> launcher.launchTracked(app);
