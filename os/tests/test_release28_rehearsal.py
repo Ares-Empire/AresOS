@@ -327,11 +327,14 @@ class AnnouncedTest(unittest.TestCase):
         commands = json.loads(self.made['files']['os/owner-tools/commands.json'])
         fingerprint = self.made['fingerprint']
         self.assertEqual(commands['install'], bootstrap.command(fingerprint))
-        for name, line in bootstrap.lines(fingerprint).items():
+        historical_lines = walk.bootstrap_of()['lines'](fingerprint)
+        current_lines = bootstrap.lines(fingerprint)
+        for name, line in historical_lines.items():
             self.assertEqual(commands[name], line)
+            self.assertEqual(current_lines[name], line)
         checkout = json.loads((ROOT / 'os/owner-tools/commands.json').read_text())
-        self.assertEqual({k: v for k, v in commands.items() if k not in ('install', *bootstrap.lines(fingerprint))},
-                         {k: v for k, v in checkout.items() if k not in ('install', *bootstrap.lines(fingerprint))})
+        self.assertEqual({k: v for k, v in commands.items() if k not in ('install', *historical_lines)},
+                         {k: v for k, v in checkout.items() if k not in ('install', *current_lines)})
         guide = self.made['files'][walk.GUIDE].decode().split('\n')
         self.assertEqual((guide[0], guide[2]), ('Owner tools version 5: ' + fingerprint[:8], fingerprint))
 

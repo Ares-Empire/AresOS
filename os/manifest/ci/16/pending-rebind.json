@@ -32,13 +32,35 @@
     "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies.",
     "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save.",
     "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save.",
-    "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept."
+    "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
+    "370 steps 2 to 4: the record of a change, the two guards, check after-start (tools version 8)",
+    "370 step 5: the one-password lines and the reader",
+    "370 step 5 fixes: the reader and the line's last words",
+    "370 step 6: the guides for one password per update",
+    "370 step 6 fixes: the guides after their review",
+    "375: the release branch starts from main through cbc0279d and owner tools version 8; both sides' notes kept."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
       "sha256": "4859115f1e79e0d712f536476cf1c51ece7a87e40cb4ef36e0a426d6f706e5f2",
       "path": ".github/workflows/os-image.yml"
+    },
+    {
+      "sha256": "ea8a3f14fa4de07a7e670b0d506847838553e7a2fe4f6e68d29bc3058a60ba1c",
+      "path": "docs/EMERGENCY.md"
+    },
+    {
+      "sha256": "d1f6982ed0f9f7fdcf6c4b9cf2a3bb22fb38aa97f79c794f78579b97fc780d9c",
+      "path": "docs/INSTALL-PROCEDURES.md"
+    },
+    {
+      "sha256": "fb0431f82526d39ae3ec5feac94a4a24030e85df3eaeefe70678956c2d4c7c1f",
+      "path": "docs/INSTALL-REFERENCE.md"
+    },
+    {
+      "sha256": "3ebc42ef52f5eaebe64934fc5029fb96d6e8d1e6eb3f3479907ea4eab73afeee",
+      "path": "docs/INSTALL.md"
     },
     {
       "sha256": "aea075aed89449fa6192fdf162d0df0fe4ebcef503b262e9a5eeb9ab0d16ef53",
@@ -49,7 +71,7 @@
       "path": "os/ci/install-tools.sh"
     },
     {
-      "sha256": "d257a8e39e745c9ffde2235712e102d299473ee2a0ca5877807204508d31f4a8",
+      "sha256": "a5553e8f8aa5fce73f1388c5cd371594e31ed5e172e78ce7f2af274249ea0274",
       "path": "os/ci/owner_vm.py"
     },
     {
@@ -85,6 +107,54 @@
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {
+      "sha256": "0b9f63421fbb059dfd561780381264e8f324f4234a0ebbe2e4663dbc5c1d838c",
+      "path": "os/owner-tools/at"
+    },
+    {
+      "sha256": "b7afa2453a607fcdd3e7575543e1bcfa5cb2fcd88513bc30fb73cd322bde694c",
+      "path": "os/owner-tools/bootstrap.py"
+    },
+    {
+      "sha256": "18a27b66f0dddfecb97ef50dfb27e04ca254e7500423dfcea76d5b59e43c9251",
+      "path": "os/owner-tools/commands.json"
+    },
+    {
+      "sha256": "2af1ee4905d8f751a9ef7fa6dffe651587a939ac3bfd28d3e17d2b20c1e1cfb4",
+      "path": "os/owner-tools/history.json"
+    },
+    {
+      "sha256": "198a7293dd3ed6f536e1a7ce60a2280ad45459a21daafe87908ece7a4ce78356",
+      "path": "os/owner-tools/media.py"
+    },
+    {
+      "sha256": "e2db830be99e0d896d862d0af613a2323d3a4b60ce791e6041f4c6b00eaabb5e",
+      "path": "os/owner-tools/owner.py"
+    },
+    {
+      "sha256": "b55070594efc2e70d0b6e40cc956d988187c26503842c6787111bdddc36c3e30",
+      "path": "os/owner-tools/payload/SHA256.json"
+    },
+    {
+      "sha256": "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82",
+      "path": "os/owner-tools/payload/SHA256SUMS"
+    },
+    {
+      "sha256": "0b9f63421fbb059dfd561780381264e8f324f4234a0ebbe2e4663dbc5c1d838c",
+      "path": "os/owner-tools/payload/at"
+    },
+    {
+      "sha256": "2af1ee4905d8f751a9ef7fa6dffe651587a939ac3bfd28d3e17d2b20c1e1cfb4",
+      "path": "os/owner-tools/payload/history.json"
+    },
+    {
+      "sha256": "198a7293dd3ed6f536e1a7ce60a2280ad45459a21daafe87908ece7a4ce78356",
+      "path": "os/owner-tools/payload/media.py"
+    },
+    {
+      "sha256": "e2db830be99e0d896d862d0af613a2323d3a4b60ce791e6041f4c6b00eaabb5e",
+      "path": "os/owner-tools/payload/owner.py"
+    },
+    {
       "sha256": "60e2a025fc89b57f49dd8873f79738aa9de21001946b4e82976e642b20dab8db",
       "path": "os/tests/test_checkout_sources.py"
     },
@@ -93,11 +163,19 @@
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
-      "sha256": "96a92e20e68a4a033f05574585d11884cb3db2bd4dbdbc8b92d7e6e067969d4a",
+      "sha256": "b9a691bd50d62e60dfbda79fc3de3c58c554ba107874c45035b188853bae08d7",
+      "path": "os/tests/test_owner_bootstrap.py"
+    },
+    {
+      "sha256": "2e626c734d1116accb2a1c53d52c13c23eb6a3fa331e2b87e2bf29ebdcb85145",
+      "path": "os/tests/test_owner_entry.py"
+    },
+    {
+      "sha256": "21dd0b4d43d14b1d98f3e9514173e53aff593f26279d706c5a989fc6eba8aeff",
       "path": "os/tests/test_owner_equality.py"
     },
     {
-      "sha256": "4261f99d6a7030beef45723c9441c8e848e2e8037c1b89775929e4b3c98828d7",
+      "sha256": "d9e5f966f5703bfbcc159b7f104fb578b1ca7f2f92591cf06e2c0df98b0a0efa",
       "path": "os/tests/test_owner_path.py"
     },
     {
@@ -105,11 +183,31 @@
       "path": "os/tests/test_owner_staged_release.py"
     },
     {
-      "sha256": "a21164fccf3ab47d22eea4c5fbae2e0d5a062e0670f9fca68a625cabc9c5516d",
+      "sha256": "6068b3f077fc1c10bc51e15ce6ae3fb7ec2283fa2e5ef1a220ec602cacdb75e5",
+      "path": "os/tests/test_owner_update.py"
+    },
+    {
+      "sha256": "72d5bc139f5f3c12c7c852d3233b211894ef2f245bdd26331afd5afa72813f2f",
       "path": "os/tests/test_owner_walk.py"
+    },
+    {
+      "sha256": "c14f19d4a2ae91673d0af2b3a39ee15f0a2c94add1bf7286b5fbc99e0df65a5a",
+      "path": "os/tests/test_release28_rehearsal.py"
+    },
+    {
+      "sha256": "c493d785f3219b34232f51613886f87ddde7d976b31d08bbabc6900e2f7858f5",
+      "path": "os/tests/test_ways_back.py"
+    },
+    {
+      "sha256": "21f1d952979e02c130ea314c7308040469db62bf16c36c46d2bfbc1d335c8351",
+      "path": "os/tests/test_ways_back_probe.py"
     }
   ],
-  "unwalked_commands": [],
+  "unwalked_commands": [
+    "update-routine",
+    "update-again-routine",
+    "check-routine"
+  ],
   "unwalked_rule": "Commands added by package 22 are typed by the local walk of package 27's update rehearsal (os/tests/test_owner_walk.py, route update). Package 22c's forward (briefs/22c-forward-command.md) is typed by the local walk of package 22c's rehearsal (route ways-back: from plain Bazzite, after previous, and on the newer AresOS taken in the boot menu) and left this list in stage 2. Package 22d's generated lines (Claude's folder line, the tools-only routine line and the routine export line) are typed by no one: 22d's rehearsal (run 43737933979) ran them through its caller in the desktop session without a terminal, each taken by name from the announced commit's commands.json, and they left this list in 22d's step 7b. test_owner_equality counts a command as walked when a rehearsal's walk types it or, on 22d's route, its caller runs it, and refuses a listed command once it is walked.",
   "rebound": [
     {

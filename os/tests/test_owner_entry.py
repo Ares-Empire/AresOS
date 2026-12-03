@@ -6,6 +6,7 @@ the final stdout PASS line execute unchanged. No sudo command is executed.
 """
 import contextlib
 import functools
+import hashlib
 import io
 import json
 import pathlib
@@ -36,13 +37,14 @@ def entry_stdout():
     check=unittest.TestCase()
     captured={}
     commands=json.loads((ROOT/'os/owner-tools/commands.json').read_text())
-    # Brief 22d's generated lines start no dispatcher of their own: Claude's folder line runs
-    # none, and the routine lines run install, check, title and export as the entries below
-    # do (test_owner_bootstrap holds their scripts).
+    # Most generated lines call the same dispatcher as the console commands.
+    # Help's repeat has its own argv and printed PASS line.
     generated=set(common.module('bootstrap').lines('0'*64))
-    for name,command in commands.items():
-        if name in generated:
-            continue
+    cases = {name: arguments(command) for name, command in commands.items() if name not in generated}
+    repeat_entry, *repeat_argv = shlex.split(shlex.split(commands['update-again-routine'])[-1].splitlines()[-1])
+    check.assertEqual((repeat_entry, repeat_argv), ('$t', ['update', 'again']))
+    cases['update-again-routine'] = repeat_argv
+    for name, argv in cases.items():
         with tempfile.TemporaryDirectory(dir=ROOT/'os/tests') as temporary, contextlib.ExitStack() as stack:
             root=pathlib.Path(temporary); home=root/'home'; home.mkdir()
             payload=home/'tools'; common.fixture_bundle(payload)
@@ -70,7 +72,6 @@ def entry_stdout():
                       for method in ('prepare','records','title','login','verify','switch','recover','export',
                                      'check','reboot','logs','layout','update','forward','previous')}
             handlers['install']=stack.enter_context(patch.object(owner,'install',return_value=['SYNTHETIC install complete']))
-            argv=arguments(command)
             stack.enter_context(patch.object(owner.sys,'argv',['at',*argv]))
             out=io.StringIO()
             with contextlib.redirect_stdout(out), common.kept_umask(): owner.main()
@@ -81,7 +82,12 @@ def entry_stdout():
             method={'rollback':'recover','keep-stock':'recover'}.get(argv[0],argv[0])
             # Through the installed entry no mount m lies beside the toolset: install follows
             # the folder rules (brief 22d, decision 7).
-            expected=([payload,host,'folder'] if method=='install' else [True] if argv[0]=='keep-stock' else argv[1:])
+            if method == 'install':
+                expected = [payload, host, 'folder']
+            elif argv == ['keep-stock'] or argv == ['update', 'again']:
+                expected = [True]
+            else:
+                expected = argv[1:]
             handlers[method].assert_called_once_with(*expected)
             for key,handler in handlers.items():
                 if key!=method: handler.assert_not_called()
@@ -117,6 +123,18 @@ def check_documented_pass_lines(documents):
 class EntryTest(unittest.TestCase):
     def test_every_real_entry_pass_line_equals_the_guide(self):
         check_documented_pass_lines({name:(ROOT/'docs'/name).read_text() for name in OWNER_PAGES})
+
+    def test_step_four_pins_the_windows_result_and_stick_bootstrap_fingerprints(self):
+        guide = (ROOT / 'docs/INSTALL.md').read_text()
+        step_four = guide.split('## 4. Install and prepare corrected stock\n', 1)[1].split('\n## 5.', 1)[0]
+        sums = ROOT / 'os/owner-tools/payload/SHA256SUMS'
+        fingerprint = hashlib.sha256(sums.read_bytes()).hexdigest()
+        self.assertIn(f'Require `PASS tools manifest SHA256 {fingerprint}` and '
+                      '`PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.`',
+                      step_four)
+        bootstrap, = [block for block in re.findall(r'^```bash\n(.*?)^```$', step_four, re.M | re.S)
+                      if 'STOP bootstrap:' in block]
+        self.assertIn(f'echo "{fingerprint}  SHA256SUMS" | sha256sum -c --strict', bootstrap.splitlines())
 
     def test_short_or_wrong_layout_pass_mutation_is_rejected_in_every_owner_page(self):
         documents={name:(ROOT/'docs'/name).read_text() for name in OWNER_PAGES}

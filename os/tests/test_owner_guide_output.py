@@ -3,10 +3,12 @@ import ast
 import itertools
 import json
 import re
+import shlex
 import subprocess
 import unittest
 
 from test_owner_path import ROOT, documents, section
+from test_owner_entry import pass_line
 
 TOOLS = ROOT / 'os/owner-tools'
 GUIDES = ('INSTALL.md', 'EMERGENCY.md', 'INSTALL-PROCEDURES.md', 'INSTALL-REFERENCE.md', 'INSTALL-STATUS.md')
@@ -17,7 +19,7 @@ CUE = re.compile(
 )
 # Other programs produce these results. Their own tests check the bootstrap and Windows helper.
 OTHER_OUTPUT = ('SHA256SUMS: OK', 'PASS tools manifest SHA256 ', 'PASS ARESTOOLS ready;',
-                'PASS: ', 'PASS → ', 'sudo: no password was provided', 'updated successfully',
+                'PASS: ', 'PASS → ', 'updated successfully',
                 'AresOS owner tools ')
 # Bold text also marks screen labels, physical gates and route names.
 LABELS = {
@@ -53,6 +55,10 @@ def output_templates(source, values):
     def strings(node):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             return [node.value]
+        if isinstance(node, ast.JoinedStr):
+            return [''.join(parts) for parts in itertools.product(*(strings(value) for value in node.values))]
+        if isinstance(node, ast.FormattedValue):
+            return values.get(ast.unparse(node.value), ['…'])
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             if ast.unparse(node) == 'label[0].upper() + label[1:]':
                 return [label[:1].upper() + label[1:] for label in values.get('label', ['…'])]
@@ -79,7 +85,7 @@ def output_templates(source, values):
     for node in ast.walk(tree):
         if isinstance(node, ast.Return):
             candidates.update(strings(node.value))
-        elif isinstance(node, ast.Assign) and any(word(target) == 'lines' for target in node.targets):
+        elif isinstance(node, ast.Assign) and any(word(target) in ('lines', 'reason') for target in node.targets):
             candidates.update(strings(node.value))
         elif isinstance(node, ast.Call):
             func = word(node.func)
@@ -144,18 +150,30 @@ class OwnerGuideOutputTest(unittest.TestCase):
         labels.append(owner.role(dict(shape, ares=[newer]), newer) + ' …')
         changes = [owner.Tools.change(dict(word=word, reference='…'), capital=True)
                    for word in ('update', 'previous', 'forward', 'rollback', 'keep-stock')]
-        values = dict(change=changes, label=labels, profile=['de', 'us', 'us-intl'], LOCAL=[str(media.LOCAL)])
+        reader = module('result')
+        statuses = [owner.Tools.confirmation({'finish': {'boot_complete': 'failed'}})]
+        values = dict(change=changes, label=labels, profile=['de', 'us', 'us-intl'], LOCAL=[str(media.LOCAL)],
+                      status=statuses)
         for name in ('FORWARD_FIRST', 'RELEASE_INSTALLED', 'LOGIN_REFUSAL', 'BAZZITE_WAITING'):
             values[name] = [getattr(owner, name)]
         candidates = output_templates(source, values) | output_templates((TOOLS / 'media.py').read_text(), values)
         candidates |= {'STOP: ' + line for line in candidates}
+        candidates |= set(reader.ANSWERS.values())
+        candidates |= output_templates((TOOLS / 'result.py').read_text(), {"health['result']": ['stop']})
+        # These are sudo's messages, recorded during the checked password-window trial.
+        sudo_trial = (ROOT / 'reviews/22d-tools-without-stick/STEP-0.md').read_text()
+        candidates |= {quote for quote in re.findall(r'`([^`\n]+)`', sudo_trial)
+                       if quote.startswith('sudo: ') or quote == 'Sorry, try again.'}
         for filename in ('owner.py', 'media.py'):
             # A failed bootstrap can leave version 2 installed. The guide names its older output.
             archived = subprocess.check_output(
                 ['git', 'show', f'41b06513:os/owner-tools/payload/{filename}'], cwd=ROOT, text=True)
             candidates |= output_templates(archived, {})
         commands = json.loads((TOOLS / 'commands.json').read_text())
+        repeat = shlex.split(commands['update-again-routine'])
+        candidates.add(repeat[repeat.index('-p') + 1])
         self.assertIn("print('PASS ' + ' '.join(sys.argv[1:]))", source)
+        candidates.add(pass_line('update-again-routine'))
         known = next(node.value for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Assign)
                      and any(word(target) == 'known' for target in node.targets) and isinstance(node.value, ast.Set))
         candidates |= {'PASS ' + verb for verb in ast.literal_eval(known) - {'layout'}}
@@ -167,6 +185,24 @@ class OwnerGuideOutputTest(unittest.TestCase):
         invented = 'Forward to … verified after the restart'
         self.assertEqual(list(quoted_results('INSTALL.md', f'Require **{invented}**.')), [(1, invented)])
         self.assertFalse(matches_output(invented, candidates))
+
+    def test_routine_guide_uses_the_reader_answers_and_window_labels(self):
+        from test_owner_tools import module
+
+        pages = documents()
+        route = section(pages['INSTALL.md'], 'update-aresos-to-a-new-release')
+        card = section(pages['EMERGENCY.md'], 'failed-or-bad-update')
+        reader = module('result')
+        wording = re.findall(r'Exit (\d+) means `([^`]+)`', route)
+        for code, answer in reader.ANSWERS.items():
+            self.assertIn((str(code), answer), wording)
+            self.assertIn('`' + answer + '`', card)
+        wrong_release = re.search(r'with the reason `([^`]+)`', route).group(1)
+        self.assertIn(wrong_release, output_templates((TOOLS / 'result.py').read_text(), {}))
+        commands = json.loads((TOOLS / 'commands.json').read_text())
+        for name in ('update-routine', 'update-again-routine', 'check-routine', 'export-routine', 'tools-routine'):
+            words = shlex.split(commands[name])
+            self.assertIn('**' + words[words.index('-p') + 1] + '**', route)
 
     def test_previous_and_forward_require_their_own_confirmation(self):
         guide = documents()['INSTALL.md']

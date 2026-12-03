@@ -1924,6 +1924,14 @@ def cut_wait(condition, seconds):
             'else: raise SystemExit("The cut watcher did not answer")\n')
 
 
+def nothing_confirmed(lines, last):
+    """No line confirms anything. Tools from version 8 on say again, with its date, how the last change
+    ended while none is open (B370): that exact line about `last` is the only one that may hold the word."""
+    again = 'Last change: ' + re.escape(last) + r': confirmed, written \d{4}-\d\d-\d\d \d\d:\d\d UTC'
+    said = [line for line in lines if 'confirmed' in line.lower() and not re.fullmatch(again, line)]
+    assert not said, 'STOP: expected no confirmation: ' + repr(said)
+
+
 class WaysBack:
     """The rehearsal's record: every typed owner command with the lines it printed, and each
     stage's three deployments by identity (reorder_probe.Probe: nothing created, nothing removed,
@@ -2255,7 +2263,8 @@ def ways_back_rehearsal(audit, media, password, hashed, ares_password, version_2
         menu = walk.restart(console, 'forward-27d', take='S')
     with walk.boot('menu-stock', 'S', 'the plain Bazzite row taken in the boot menu', menu=menu) as (guest, console):
         # Rule 8's neutral line, and no cause named.
-        walk.check(console, 'menu-stock', never=('confirmed', 'in place', 'not finished', 'was not applied', 'interrupted'))
+        for lines in walk.check(console, 'menu-stock', never=('in place', 'not finished', 'was not applied', 'interrupted')):
+            nothing_confirmed(lines, 'forward to ' + new)
         walk.move(console, 'keep-stock', 'owner-keep-stock', settled='applied')
         walk.restart(console, 'menu-stock')
     with walk.boot('stock-2', 'S', 'restart with no choice') as (guest, console):

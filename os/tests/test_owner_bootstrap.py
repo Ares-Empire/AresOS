@@ -214,7 +214,7 @@ class BootstrapTest(unittest.TestCase):
                                        env=dict(env,**caller),check=True,timeout=15)
                         got=json.loads(seen.read_text())
                         self.assertEqual((got['prompt'],got['askpass']),('','/usr/bin/ksshaskpass'))
-                        self.assertEqual(got['argv'],['-k','-A','-p',bootstrap.label(fingerprint,bootstrap.ACTIONS[name]),
+                        self.assertEqual(got['argv'],['-k','-A','-p',shlex.split(line)[6],
                                                       '/usr/bin/bash','-c',shlex.split(line)[9]])
 
     def test_no_label_matches_a_prompt_ksshaskpass_remembers(self):
@@ -231,7 +231,7 @@ class BootstrapTest(unittest.TestCase):
                        "This key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? "):
             self.assertTrue(any(re.search(pattern,prompt) for pattern in KSSHASKPASS_PROMPTS),prompt)
         fingerprint=common.bundle.check(common.ROOT/'os/owner-tools/payload')
-        labels=[bootstrap.label(fingerprint,action) for action in bootstrap.ACTIONS.values()]
+        labels=[shlex.split(line)[6] for name,line in bootstrap.lines(fingerprint).items() if name.endswith('-routine')]
         labels+=[bootstrap.label(digits*64,'install these tools, then check and title') for digits in '0123456789abcdef']
         # Step 0's label, which the laptop's helper logged as "Unable to parse phrase".
         labels.append('AresOS owner tools test: password for ares')
@@ -281,6 +281,34 @@ class BootstrapTest(unittest.TestCase):
                 self.assertEqual(result.stdout.splitlines()[-2:],['STOP '+fails+' refused','STOP after install: check or title refused'])
                 self.assertNotIn('STOP bootstrap',result.stdout)
 
+    def test_the_published_tools_line_accepts_exactly_this_payload(self):
+        """The line in commands.json itself, over the payload in this tree. Only the laptop's three paths and the
+        install are stand-ins: sudo, the password window and the real install are a rehearsal's."""
+        line=json.loads((common.ROOT/'os/owner-tools/commands.json').read_text())['tools-routine']
+        for change in (None,'owner.py','history.json'):
+            with self.subTest(change=change),tempfile.TemporaryDirectory(dir=common.ROOT/'os/tests') as temporary:
+                root=pathlib.Path(temporary); private=root/'private'; private.mkdir()
+                fingerprint=common.fixture_bundle(root/'ares-tools')
+                self.assertEqual(line,bootstrap.tools_routine(fingerprint))
+                if change:(root/'ares-tools'/change).write_bytes((root/'ares-tools'/change).read_bytes()+b'\n')
+                script=shlex.split(line)[9]
+                for old,new in (('/run/ares-bootstrap.XXXXXX',str(private/'ares-bootstrap.XXXXXX')),(bootstrap.FOLDER,shlex.quote(str(root/'ares-tools'))),
+                                ('bash ./at install','echo "install in $PWD"')):
+                    self.assertEqual(script.count(old),1,old)
+                    script=script.replace(old,new)
+                script=script.replace(bootstrap.INSTALLED,'echo installed')
+                result=subprocess.run(['/bin/bash','-c',script],text=True,capture_output=True,timeout=15)
+                if change:
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn('STOP bootstrap: verification or install refused',result.stdout)
+                    self.assertNotIn('install',result.stdout.replace('STOP bootstrap: verification or install refused',''))
+                    continue
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                copy,=private.iterdir()
+                self.assertEqual(result.stdout.splitlines()[-3:],['install in '+str(copy/'ares-tools'),'installed check','installed title'])
+                files=lambda folder:{name:state for name,state in self.snapshot(folder).items() if state[0]=='file'}
+                self.assertEqual(files(copy/'ares-tools'),files(root/'ares-tools'))
+
     def test_claudes_folder_line_takes_only_a_commit_on_origin_main_from_a_matching_checkout(self):
         """Decision 5: fetch, the commit on origin/main, this checkout's os/owner-tools equal to it,
         git archive into a fresh folder, the payload's fingerprint; any failure stops first."""
@@ -305,6 +333,8 @@ class BootstrapTest(unittest.TestCase):
             git('add','side',cwd=work); git('commit','--quiet','-m','S',cwd=work); git('push','--quiet','origin','side',cwd=work)
             side=git('rev-parse','HEAD',cwd=work)
             fingerprint=hashlib.sha256((work/'os/owner-tools/payload/SHA256SUMS').read_bytes()).hexdigest()
+            # This payload's own line, as it is published.
+            self.assertEqual(json.loads((common.ROOT/'os/owner-tools/commands.json').read_text())['tools-folder'],bootstrap.tools_folder(fingerprint))
             folder=root/'home/ares-tools'; folder.mkdir(parents=True); (folder/'old').write_text('an earlier folder')
             def run(commit,pinned=fingerprint):
                 words=shlex.split(bootstrap.tools_folder(pinned))
@@ -357,5 +387,134 @@ class BootstrapTest(unittest.TestCase):
             self.assertIn('STOP tools folder: refused, nothing was installed',result.stdout)
             self.assertEqual(self.snapshot(folder.parent),before)
             self.assertNotEqual(first,announced)
+
+class UpdateRoutineTest(unittest.TestCase):
+    PREFIX = 'SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p '
+    ACTIONS = {'update-routine': 'update to AresOS', 'update-again-routine': 'repeat the update to AresOS',
+               'check-routine': 'check the system'}
+    CHECK_STOP = 'STOP after install: check refused, no update was begun'
+    UPDATE_STOP = 'STOP in update: read the line above'
+    CHECK_ONLY_STOP = 'STOP in check: read the STOP above'
+    RETIRED = 'STOP: These tools are not the installed entry'
+
+    def test_exact_published_lines_and_labels(self):
+        payload = common.ROOT / 'os/owner-tools/payload'
+        fingerprint = common.bundle.check(payload)
+        version = json.loads((payload / 'release.json').read_text())['tag'].split('-')[0]
+        commands = json.loads((payload.parent / 'commands.json').read_text())
+
+        def trap(stop):
+            return r'trap "test -x \"\$t\" || echo ' + self.RETIRED + '; echo ' + stop + '" ERR'
+
+        entry = 't=/var/lib/ares/tools-' + fingerprint + '/at'
+        folder = shlex.split(bootstrap.command(fingerprint, 'folder'))[3]
+        check = [entry, trap(self.CHECK_STOP), '"$t" check']
+        scripts = {
+            'update-routine': [folder, *check, trap(self.UPDATE_STOP), '"$t" update'],
+            'update-again-routine': ['set -euo pipefail', *check, trap(self.UPDATE_STOP), '"$t" update again'],
+            'check-routine': ['set -euo pipefail', entry, trap(self.CHECK_ONLY_STOP), '"$t" check'],
+        }
+        for name, script in scripts.items():
+            action = self.ACTIONS[name] + (' ' + version if name.startswith('update') else '')
+            label = 'AresOS owner tools ' + fingerprint[:8] + ': ' + action
+            expected = self.PREFIX + "'" + label + "' /usr/bin/bash -c '" + '\n'.join(script) + "'"
+            with self.subTest(name=name):
+                self.assertEqual(commands[name], expected)
+                self.assertLessEqual(len(label), 64)
+
+    def test_only_the_release_number_can_enter_a_label(self):
+        tag = '30-' + 'b' * 40
+        fingerprint = 'a' * 64
+        lines = bootstrap.lines(fingerprint, tag)
+        for name in ('update-routine', 'update-again-routine'):
+            self.assertEqual(shlex.split(lines[name])[6], 'AresOS owner tools aaaaaaaa: ' + self.ACTIONS[name] + ' 30')
+        for bad in (' ' + tag, tag + ' ', tag + "'oops", "30' 31-" + 'b' * 40, '30 31-' + 'b' * 40, '30'):
+            with self.subTest(tag=bad), self.assertRaises(ValueError):
+                bootstrap.lines(fingerprint, bad)
+
+    def run_body(self, name, fails='', switches='', tamper=False, refusal=''):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            payload = root / 'ares-tools'
+            payload.mkdir()
+            payload_at = payload / 'at'
+            payload_at.write_text('#!/bin/bash\n'
+                                  'echo "$*" >> "$CALLS"\n'
+                                  'if [[ $FAILS == "$*" ]]; then echo "STOP install refused"; exit 41; fi\n'
+                                  'echo "PASS $*"\n')
+            sums = hashlib.sha256(payload_at.read_bytes()).hexdigest() + '  at\n'
+            (payload / 'SHA256SUMS').write_text(sums)
+            fingerprint = hashlib.sha256(sums.encode()).hexdigest()
+            if tamper:
+                payload_at.write_text('exit 99\n')
+            pinned = root / ('tools-' + fingerprint)
+            newer = root / ('tools-' + '0' * 64)
+            pinned.mkdir()
+            newer.mkdir()
+            (root / 'at').symlink_to(pinned / 'at')
+            (pinned / 'at').write_text(
+                '#!/bin/bash\n'
+                'if [[ $(readlink "$ROOT/at") != "$0" ]]; then\n'
+                '  echo "STOP: These tools are not the installed entry"; exit 1\n'
+                'fi\n'
+                'echo "$*" >> "$CALLS"\n'
+                'if [[ $FAILS == "$*" ]]; then echo "${REFUSAL:-STOP $* refused}"; exit 41; fi\n'
+                'if [[ $1 == check && -n $SWITCHES ]]; then\n'
+                '  ln -sfn "$NEWER/at" "$ROOT/at"\n'
+                '  if [[ $SWITCHES == retired ]]; then mv "$PINNED" "$ROOT/retired"; fi\n'
+                'fi\n'
+                'echo "PASS $*"\n')
+            (newer / 'at').write_text('#!/bin/bash\necho "NEWER $*" >> "$CALLS"\n')
+            (pinned / 'at').chmod(0o700)
+            (newer / 'at').chmod(0o700)
+            line = bootstrap.lines(fingerprint, '30-' + 'a' * 40)[name]
+            script = (shlex.split(line)[9].replace('/run/ares-bootstrap.XXXXXX', str(root / 'bootstrap.XXXXXX'))
+                      .replace(bootstrap.FOLDER, str(payload))
+                      .replace('/var/lib/ares/', str(root) + '/'))
+            calls = root / 'calls'
+            ran = subprocess.run(['/bin/bash', '-c', script], text=True, capture_output=True, timeout=15,
+                                 env=dict(os.environ, ROOT=str(root), CALLS=str(calls), FAILS=fails, REFUSAL=refusal,
+                                          NEWER=str(newer), PINNED=str(pinned), SWITCHES=switches))
+            return ran, calls.read_text().splitlines() if calls.exists() else []
+
+    def test_each_body_stops_at_each_word_and_preserves_its_status(self):
+        for name, steps in (
+            ('update-routine', [('install', 'STOP bootstrap: verification or install refused'),
+                                ('check', self.CHECK_STOP), ('update', self.UPDATE_STOP)]),
+            ('update-again-routine', [('check', self.CHECK_STOP), ('update again', self.UPDATE_STOP)]),
+            ('check-routine', [('check', self.CHECK_ONLY_STOP)]),
+        ):
+            words = [word for word, _ in steps]
+            with self.subTest(name=name, fails=None):
+                ran, calls = self.run_body(name)
+                self.assertEqual((ran.returncode, calls), (0, words), ran.stderr)
+            for index, (word, message) in enumerate(steps):
+                with self.subTest(name=name, fails=word):
+                    ran, calls = self.run_body(name, fails=word)
+                    self.assertEqual((ran.returncode, calls), (41, words[:index + 1]), ran.stderr)
+                    self.assertEqual(ran.stdout.splitlines()[-2:], ['STOP ' + word + ' refused', message])
+
+    def test_verification_stops_before_install(self):
+        ran, calls = self.run_body('update-routine', tamper=True)
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(calls, [])
+        self.assertTrue(ran.stdout.endswith('STOP bootstrap: verification or install refused\n'))
+
+    def test_update_trap_preserves_the_instruction_when_an_update_is_already_ready(self):
+        ready = 'STOP: The update waits for the restart: restart first, then run this command again; nothing changed'
+        for name, word in (('update-routine', 'update'), ('update-again-routine', 'update again')):
+            with self.subTest(name=name):
+                ran, calls = self.run_body(name, fails=word, refusal=ready)
+                self.assertEqual((ran.returncode, calls[-1]), (41, word), ran.stderr)
+                self.assertEqual(ran.stdout.splitlines()[-2:], [ready, self.UPDATE_STOP])
+
+    def test_newer_current_tools_never_take_over_the_line(self):
+        for name, words in (('update-routine', ['install', 'check']), ('update-again-routine', ['check'])):
+            for switches, status in (('published', 1), ('retired', 127)):
+                with self.subTest(name=name, switches=switches):
+                    ran, calls = self.run_body(name, switches=switches)
+                    self.assertEqual((ran.returncode, calls), (status, words), ran.stderr)
+                    self.assertEqual(ran.stdout.splitlines()[-2:], [self.RETIRED, self.UPDATE_STOP])
+
 
 if __name__=='__main__': unittest.main()

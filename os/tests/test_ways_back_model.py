@@ -44,6 +44,9 @@ WAYS_BACK = RUNS / 'ways-back-rehearsal-43597505549'
 # Stage 2's rehearsal runs, each replayed by CaptureTest.rehearsal.
 REHEARSALS = (WAYS_BACK,)
 REFS = {'13': base.R13, '27': base.R21, '28': base.R30}
+ID = 'c' * 32  # the change id of every journal the driver installs
+UNANSWERED = 'a' * 32
+FAILED_ARCHIVE = '20261202T120000.000000Z-' + UNANSWERED + '-outcome-not-applied'
 
 
 class MemoryPath:
@@ -53,6 +56,15 @@ class MemoryPath:
 
     def __truediv__(self, name):
         return MemoryPath(self.files, name.removesuffix('.json'), self.observe)
+
+    @property
+    def stem(self):
+        return self.name
+
+    def glob(self, pattern):
+        assert pattern == '*-outcome-*.json'
+        self.observe('load:outcome-archives')
+        return [self / name for name in self.files if '-outcome-' in name]
 
     def exists(self):
         self.observe('exists:' + self.name)
@@ -66,6 +78,11 @@ class MemoryPath:
     def unlink(self):
         self.observe('load:' + self.name)
         del self.files[self.name]
+
+    def replace(self, target):
+        self.observe('load:' + self.name)
+        self.observe('load:outcome-archives')
+        self.files[target.name] = self.files.pop(self.name)
 
 
 class Driver:
@@ -107,6 +124,9 @@ class Driver:
             return mutate(*command, **kwargs)
         host.mutate = observed_mutate
         tools.save = self.save
+        # last-change.json and its readable copy (B370) are no state: no word decides by them. Both are
+        # missing before every step, so step() can judge what the tools publish on every executed edge.
+        tools.show = lambda value: setattr(self, 'copy', value)
         tools.keyboard = host.keyboard
         tools.session = self.get_session
         self.saved = dict(state=dict(rpm=copy.deepcopy(base.VALUES['after-pin rpm-ostree-status']),
@@ -117,7 +137,7 @@ class Driver:
         self.saved['state']['rpm']['deployments'] = [dict(host.templates['S'], booted=True, staged=False)]
 
     def observe(self, name):
-        if ':' in name and name.split(':', 1)[1] not in ('outcome-pending', 'layout-pending', 'layout-repair'):
+        if ':' in name and name.split(':', 1)[1] not in ('outcome-pending', 'outcome-archives', 'layout-pending', 'layout-repair'):
             return  # fixed inputs and archive timestamps are outside the state
         if self.dependencies is not None and name not in self.dependencies:
             self.dependencies.append(name)
@@ -135,9 +155,13 @@ class Driver:
 
     def save(self, name, value):
         self.observe('load:' + name)
+        prior = self.files.get(name)
         self.files[name] = copy.deepcopy(value)
-        if name == 'outcome-pending' and self.phase == ('intent' if value['status'] == 'intent' else 'record'):
-            raise PowerCut('after journal ' + value['status'])
+        # The save that closes a change (B370, K1) is no cut point here: test_owner_change cuts every write of a close.
+        if name == 'outcome-pending' and 'closed' not in value:
+            evidence_only = 'finish' in value and prior and prior['status'] == value['status']
+            if not evidence_only and self.phase == ('intent' if value['status'] == 'intent' else 'record'):
+                raise PowerCut('after journal ' + value['status'])
         if name == 'layout-pending' and value.get('finishing') and self.phase == 'intent' and self.word == 'finish':
             raise PowerCut('after layout finishing intent')
 
@@ -146,7 +170,7 @@ class Driver:
             return None
         staged_intent = j.mode == 'staging' and j.phase == 'intent'
         reference = REFS.get(j.target, self.host.templates['S']['container-image-reference'].split('docker://')[-1])
-        record = dict(schema='change1', mode=j.mode, word=j.word, status=j.phase,
+        record = dict(schema='change1', change=ID, mode=j.mode, word=j.word, status=j.phase,
                       boot='boot-2' if j.same_boot else 'boot-1', reference=reference,
                       digest=self.host.templates[j.target]['container-image-reference-digest'],
                       target=None if staged_intent else self.ids[j.target], running=self.ids[j.running],
@@ -176,7 +200,7 @@ class Driver:
         h.reset_disk(rows)
         h.settings = {tuple(self.ids[r]): dict(PROFILES[x], VConsoleKeymap=PROFILES[c]['VConsoleKeymap']) for r, c, x in s.settings}
         h.loaded, h.changes, h.trace, h.cut_keyboard, h.cut = s.loaded, [], [], False, ''
-        tools.boot[0], tools.notes = 'boot-2', []
+        tools.boot[0], tools.notes, self.copy = 'boot-2', [], None
         tools.release['reference'] = REFS[s.bundle]
         tools.release['signature']['identity'] = base.IDENTITY
         tools._lineage = dict(tools_version=3, releases=base.H21 if s.bundle == '27' else base.H30)
@@ -185,6 +209,9 @@ class Driver:
                           'title': dict(state=copy.deepcopy(h.state), bls=h.entries())})
         if s.journal:
             self.files['outcome-pending'] = self.journal_record(s.journal)
+        if s.unanswered:
+            record = self.journal_record(Journal('update', 'staging', 'intent', s.bundle, s.running, s.rows, False))
+            self.files[FAILED_ARCHIVE] = dict(record, change=UNANSWERED, closed={'status': 'not-applied'})
         if s.trial:
             self.files['layout-pending'] = self.trial_record(s.trial)
         if s.repairs:
@@ -218,12 +245,18 @@ class Driver:
         records = ([t] if t else []) + self.files.get('layout-repair', {}).get('notes', [])
         restoring = tuple(sorted((self.by_id[tuple(n['deployment_identity'])], n['restoring']['VConsoleKeymap'], profile(n['restoring']))
                                  for n in records if n.get('restoring')))
-        return Ledger(bundle, roles, running, stage, journal, trial, repairs, settings, h.loaded, restoring)
+        attempts = [v for k, v in self.files.items() if (k == 'outcome-pending' or '-outcome-' in k)
+                    and v['word'] == 'update' and v['digest'] == REFS[bundle].split('@')[1]]
+        answers = {change for v in attempts for change in v.get('again', [])}
+        unanswered = any(v.get('closed', {}).get('status') == 'not-applied' and v['change'] not in answers for v in attempts)
+        return Ledger(bundle, roles, running, stage, journal, trial, repairs, settings, h.loaded, restoring, unanswered)
 
     def step(self, s, event, expected):
         self.install(s)
         tools, host = self.tools, self.host
         word, self.phase = event
+        if word == 'check after-start':
+            word = 'check'
         self.word = word
         self.restored = set()
         host.cut = self.phase
@@ -254,7 +287,8 @@ class Driver:
                     else:
                         lines = tools.layout(word, self.phase if word == 'begin' else None)
                 else:
-                    method = {'update': tools.update, 'forward': tools.forward, 'previous': tools.previous, 'rollback': tools.recover,
+                    method = {'update': tools.update, 'update again': lambda: tools.update(True), 'forward': tools.forward,
+                              'previous': tools.previous, 'rollback': tools.recover,
                               'keep-stock': lambda: tools.recover(True), 'check': tools.check, 'title': tools.title,
                               'records': tools.records, 'reboot': tools.reboot}[word]
                     lines = method()
@@ -269,7 +303,7 @@ class Driver:
         # as before, in their order), and forward never stages and never changes the set of
         # deployments (the same rows with the same flags and pins; nothing but the reorder).
         after_rows = host.state['rpm']['deployments']
-        if word == 'update':
+        if word in ('update', 'update again'):
             assert (not any(isinstance(c, str) and c.startswith('ostree admin set-default ') for c in host.changes)
                     and [r for r in after_rows if not r.get('staged')] == [r for r in before_rows if not r.get('staged')]), \
                 ('update selected an installed system', event, host.changes)
@@ -317,9 +351,19 @@ class Driver:
         if raw:
             encoded = self.journal_record(expected.state.journal)
             # Ignore literal boot ids; their relationship to this boot is checked above.
-            assert {k: v for k, v in raw.items() if k != 'boot'} == {k: v for k, v in encoded.items() if k != 'boot'}, ('journal fields', raw, encoded)
-        archives = tuple(name.split('-outcome-')[1] for name in self.files if '-outcome-' in name)
+            ignored = ('boot', 'change', 'again', 'finish')
+            assert {k: v for k, v in raw.items() if k not in ignored} == {k: v for k, v in encoded.items() if k not in ignored}, ('journal fields', raw, encoded)
+            # One id per change (B370): an open change keeps it, also when its staging goes on; a new change has a new one.
+            assert re.fullmatch('[0-9a-f]{32}', raw['change']) and (raw['change'] == ID) == (s.journal is not None and not expected.archives), \
+                ('change id', event, raw['change'])
+        archives = tuple(name.split('-outcome-')[1] for name in self.files if '-outcome-' in name and name != FAILED_ARCHIVE)
         assert archives == expected.archives, ('archives', event, expected.archives, archives)
+        if self.copy is not None and not cut:
+            # What ares reads is the journal as it is now, or how the last one closed.
+            assert self.copy['status'] == ('open' if raw else archives[-1]) and (not raw or self.copy['change'] == raw['change']), \
+                ('readable copy', event, self.copy)
+        assert self.copy is not None or not archives, ('closed without a readable copy', event)
+        assert self.copy == self.files.get('last-change'), ('the copy is not the private record', event, self.copy)
         text = '\n'.join(lines + tools.notes) + output.getvalue()
         self.observed = found, error, cut, archives, text
         assert ('confirmed after the restart' in text) == (expected.confirmation and not cut), ('premature/missing confirmation', event, text)
@@ -330,7 +374,7 @@ class Driver:
         if expected.announcement:
             assert (REFS[expected.announcement] + ' is removed when the update finishes at shutdown' in text or
                     'At shutdown, this update removes ' in text and REFS[expected.announcement] in text), ('unannounced removal', event, expected.announcement, text)
-        if expected.announcement and word == 'update' and self.phase == 'full':
+        if expected.announcement and word in ('update', 'update again') and self.phase == 'full':
             assert REFS[expected.announcement] + ' is removed when the update finishes at shutdown' in text
             if s.running < expected.announcement:
                 assert "The new release starts with this system's settings (Wi-Fi, passwords, layout), not " in text, text
@@ -517,7 +561,7 @@ class CaptureTest(unittest.TestCase):
                 if last == self.CUT:
                     # The tools' own journal holds the intent, as the harness read it before the reset.
                     proof, intent = self.captured(stage, 'proof'), json.loads((store / (owner.OUTCOME + '.json')).read_text())
-                    self.assertEqual(set(proof['journal']), set(intent) - {'boot'}, stage + ': the journal fields')
+                    self.assertEqual(set(proof['journal']), set(intent) - {'boot', 'change'}, stage + ': the journal fields')  # change: since version 8
                     self.assertEqual({k: intent[k] for k in proof['journal']}, proof['journal'], stage + ': the journal holds the intent')
                     self.assertEqual((proof['order'], proof['running']), (order(), roles[identity(h.running())]), stage + ': the cut')
                 capture = self.AFTER.get(stage, stage)
@@ -772,8 +816,8 @@ class RevertTest(unittest.TestCase):
 
     def test_requiring_target_to_run_fails_a_boot_menu_start(self):
         real = owner.Tools.outcome
-        def must_run(tools, state, retry=None):
-            result = real(tools, state, retry)
+        def must_run(tools, state, retry=None, *, finish=None):
+            result = real(tools, state, retry, finish=finish)
             if result == 'elsewhere':
                 raise owner.Stop('Recorded target did not run')
             return result
@@ -797,6 +841,20 @@ class RevertTest(unittest.TestCase):
 
 
 class EquivalenceTest(unittest.TestCase):
+    def test_check_after_start_has_the_same_transition_and_effect_as_check(self):
+        check, after = ('check', 'full'), ('check after-start', 'full')
+        start = starts()[-1]
+        staged = transition(start, ('update', 'full')).state
+        with driver() as d, patch.object(owner, 'utc_now', return_value='2026-12-03T00:00:00Z'):
+            for state in (start, staged, transition(staged, ('restart', 'default')).state,
+                          transition(staged, ('power-off', 'default')).state):
+                expected = transition(state, check)
+                self.assertEqual(transition(state, after), expected)
+                d.step(state, check, expected)
+                observed = d.observed
+                d.step(state, after, expected)
+                self.assertEqual(d.observed, observed)
+
     def restoration_variants(self):
         for old in PROFILES:
             for new in PROFILES:
@@ -931,8 +989,8 @@ class ModelTest(unittest.TestCase):
             self.assertEqual((found.discovered, found.edges), SLICE_COUNTS)
         else:
             self.assertEqual(found.processed, found.discovered)
-            self.assertEqual(found.discovered, 967215)
-            self.assertEqual(found.edges, 26519328)
+            self.assertEqual(found.discovered, 1_211_655)
+            self.assertEqual(found.edges, 33_498_522)
 
 
 # The full model by default; the hosted checks-only job sets `slice` and its model
@@ -943,7 +1001,7 @@ SCOPE = os.environ.get('ARESOS_MODEL_SCOPE', 'full')
 # The order is fixed (starts() and steps() enumerate in code order), so the same
 # states are explored every time; the counts below pin that.
 SLICE = 120000
-SLICE_COUNTS = (173130, 3185862)  # discovered states, executed edges
+SLICE_COUNTS = (176600, 3190670)  # discovered states, executed edges
 
 
 def explore(budget=None):

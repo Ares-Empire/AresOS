@@ -30,6 +30,10 @@ STICK_EXPORT = 'SAFE TO REMOVE ARESTOOLS; unplug before every shutdown/restart'
 LOCAL_EXPORT = 'Tools stick absent: records copied to /run/ares-records with SHA256 readback'
 UPDATE_GATE = ('**Update gate: require STEP 5 COMPLETE and a checked running AresOS '
                'before authentication or updating.**')
+CONSOLE_UPDATE = 'sudo /var/lib/ares/at update'
+WINDOW_UPDATE = re.compile(
+    r"^SUDO_ASKPASS=.* -p 'AresOS owner tools [0-9a-f]{8}: (?:update|repeat the update) to AresOS "
+)
 SENSITIVE = re.compile(r'^sudo /var/lib/ares/at (?:login|switch|update)$')
 LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(([^\s)]+)\)')
 # Packages 27b and 22d: the laptop's update records in INSTALL-STATUS. Each
@@ -182,7 +186,7 @@ def walk(texts):
     if not gate_exits or any(t is None or t[0] == 'INSTALL.md' and sections[UPDATE] <= t[1] < route_end for t in gate_exits):
         raise AssertionError('Update gate must STOP outside the update route')
     for i, line in enumerate(guide):
-        if line == 'sudo /var/lib/ares/at update' and not update_gate < i < route_end:
+        if (line == CONSOLE_UPDATE or WINDOW_UPDATE.match(line)) and not update_gate < i < route_end:
             raise AssertionError('Update command outside the gated update route')
 
     edges = {}
@@ -211,7 +215,7 @@ def walk(texts):
         page, i = node
         line = lines[page][i]
         route = (*route[-10:], f'{page}:{i + 1}')
-        if SENSITIVE.search(line):
+        if SENSITIVE.search(line) or WINDOW_UPDATE.match(line):
             if not proof:
                 raise AssertionError('Authentication/switch bypasses step 5: ' + ' -> '.join(route))
             sensitive.add(line)
@@ -226,8 +230,8 @@ def walk(texts):
         for destination in outgoing:
             traversed.add((node, destination))
             queue.append((destination, proof, route))
-    if len(sensitive) != 3:
-        raise AssertionError('Authentication, switch and update must all remain reachable after proof')
+    if len(sensitive) != 5:
+        raise AssertionError('Authentication, switch and all three update lines must remain reachable after proof')
     for source, destinations in edges.items():
         for destination in destinations:
             if (source, destination) not in traversed:
@@ -237,8 +241,8 @@ def walk(texts):
 
 def destination_space(ledger):
     """Every state of the reference ledger that update, forward, previous, rollback, keep-stock, title,
-    each restart and each lost finish reach from the model's starts (758 states; no cut, no layout
-    trial). Since update only stages, forward is what reaches most returns (427 states without it)."""
+    each restart and each lost finish reach from the model's starts (968 states; no cut, no layout
+    trial). These are the words in the current guide; the ways-back model also explores update again."""
     reached, todo = set(), list(ledger.starts())
     while todo:
         state = todo.pop()
@@ -250,7 +254,7 @@ def destination_space(ledger):
         events += [('restart', row) for row in ('default', *restarts)]
         events += [('power-off', row) for row in ('default', *state.rows[1:])] if state.stage else []
         todo += [result.state for result in (ledger.transition(state, e) for e in events) if not result.stop and not result.cut]
-    assert len(reached) == 758, len(reached)
+    assert len(reached) == 968, len(reached)
     return reached
 
 
@@ -933,8 +937,10 @@ class OwnerPathTest(unittest.TestCase):
         self.assertIn(run_link, signed_update)
         self.assertIn('VM REHEARSAL PASSED; ON THE LAPTOP SINCE 2026-12-02**', signed_update)
         self.assertNotIn('The laptop still runs R28', text)
-        fingerprint = hashlib.sha256((ROOT/'os/owner-tools/payload/SHA256SUMS').read_bytes()).hexdigest()
-        self.assertIn(f'Tools fingerprint `{fingerprint}`', signed_update)
+        # The tools that rehearsal ran, from its own bindings: the payload here has moved on (version 8).
+        fingerprint, = {row['sha256'] for table in bindings['tables'] for row in table['sources']
+                        if row['path'] == 'os/owner-tools/payload/SHA256SUMS'}
+        self.assertIn(f'Tools fingerprint `{fingerprint}` (version 7)', signed_update)
         announced, = [line for line in text.splitlines() if line.startswith('- **R28 ')]
         self.assertTrue(announced.endswith('Published privately on 2026-11-19 and rehearsed in the VM on 2026-11-21 (signed-update row below). '
                                            'The laptop ran it from 2026-11-21 to 2026-12-02 after the step 8 update. '
@@ -985,7 +991,7 @@ class OwnerPathTest(unittest.TestCase):
                     'A tools command stopped', 'Text covers the prompt after stick hotplug or removal',
                     'Forgotten tools stick at power-on', 'Battery warning sign',
                     'Windows missing or not starting', 'Leaving AresOS permanently')
-        self.assertNotIn('## ', card[:card.index('## ' + symptoms[0])])
+        self.assertEqual(re.search(r'^## (.+)$', card, re.M).group(1), 'Failed or bad update')
         for symptom in symptoms:
             heading = '## ' + symptom + '\n'
             start = card.index(heading)
@@ -1057,7 +1063,8 @@ class OwnerPathTest(unittest.TestCase):
                  '**With ARESTOOLS:** `' + STICK_EXPORT + '`', 'Unplug the stick.',
                  '**Without ARESTOOLS:** `' + LOCAL_EXPORT + '`', 'Save the new title off the laptop as **provisional**',
                  '**Boot menu after the update finishes at shutdown (expected):**', commands['reboot'], pass_line('reboot'),
-                 '10-minute rule', '**F12** (or **Fn+F12**) → **Bazzite**', '(#run-at-check)', pass_line('check'), '**Update to … confirmed after the restart**',
+                 '10-minute rule', '**F12** (or **Fn+F12**) → **Bazzite**', 'Leave GRUB alone',
+                 '(#run-at-check)', pass_line('check'), '**Update to … confirmed after the restart**',
                  '**Update to … was not applied: the deployments are as before it, and nothing is waiting**',
                  '**Update to … is in place and has not started yet**', '**did not finish as recorded**',
                  'sudo passwd ares', '(#return-to-the-older-aresos)',
@@ -1079,11 +1086,10 @@ class OwnerPathTest(unittest.TestCase):
             self.assertGreaterEqual(found, 0, value)
             position = found + len(value)
         boxes = [line for line in route.splitlines() if line.startswith('- [ ]')]
-        # 22d: the routine box first; then Windows, tools, tools only (the stick route), stage, title and export,
-        # restart, check, password, misbehaves, forward again.
+        # B370 puts the one-password route before the existing console boxes.
         self.assertEqual(len(boxes), 11)
-        self.assertTrue(boxes[0].startswith("- [ ] **New tools from Claude's terminal**"))
-        self.assertTrue(boxes[1].startswith('- [ ] **Windows side** (the stick route for new tools, second after the routine box'))
+        self.assertTrue(boxes[0].startswith('- [ ] **One password (the usual way)**'))
+        self.assertTrue(boxes[1].startswith('- [ ] **Windows side** (new tools on the stick)'))
         self.assertTrue(boxes[3].startswith('- [ ] **Tools only**') and boxes[-1].startswith('- [ ] **Forward again'))
         self.assertGreaterEqual(route.count('STOP →'), 4)
         self.assertGreaterEqual(route.count('Return to this update route'), 4)
@@ -1103,13 +1109,10 @@ class OwnerPathTest(unittest.TestCase):
             self.assertIn(value, password)
         # 22c: the paragraph on three deployments says what works now, and what the old tools' STOP means.
         intro = route.split('- [ ]', 1)[0]
-        for value in ('current AresOS as rollback', 'corrected stock pinned', 'three systems are installed',
-                      '**newer AresOS**', '**older AresOS**', '**plain Bazzite**', 'works from every installed system',
-                      'never creates or deletes one', '**forward** the newest installed AresOS (forward again after **previous**, '
-                      'back from plain Bazzite)', 'A new release comes only through **update** (the stage box)', '**rollback** (on an AresOS)',
-                      '**keep-stock** (on plain Bazzite)', 'Layout trials work', "boot menu's rows",
-                      '**Expected exact stock/AresOS pair**', '**install the current tools first**', 'the routine box below',
-                      "or the stick's Windows box, tools box and tools-only box after it",
+        for value in ('keeps the AresOS you are using as the way back and keeps plain Bazzite',
+                      '**forward** for the newest AresOS', '**previous** for the older one',
+                      '**rollback** or **keep-stock** for plain Bazzite', 'keep all installed systems',
+                      '**Expected exact stock/AresOS pair**', '**install the current tools first**',
                       '(INSTALL-PROCEDURES.md#recovery-menu)', '(INSTALL-PROCEDURES.md#what-you-notice-on-each-system)',
                       '**Another owner command is running**'):
             self.assertIn(value, intro)
@@ -1117,7 +1120,7 @@ class OwnerPathTest(unittest.TestCase):
                       'leave GRUB alone', 'Never repeat the update without Help',
                       '**interrupted before its result was recorded; do not reboot**',
                       '**was stopped safely**, the deployment list stayed as it was',
-                      'run the same update once to continue it', 'STOPs while anything uses the installed tools',
+                      'get Help before continuing at the console', 'STOPs while anything uses the installed tools',
                       'a STOP always leaves working tools in place', '**Newest installed AresOS starts next**'):
             self.assertIn(value, route)
         # Rule 5 replaced these; the guide never quotes them again (PLAN-GAP 4 of stage 1b, step 1).
@@ -1162,21 +1165,21 @@ class OwnerPathTest(unittest.TestCase):
         texts = documents()
         commands = json.loads((ROOT/'os/owner-tools/commands.json').read_text())
         card = section(texts['EMERGENCY.md'], 'failed-or-bad-update')
-        order = ('Restart normally once.', '**Bazzite**, then leave GRUB alone',
-                 '**Check whichever system started.**', commands['check'],
-                 '**Require `PASS check` before acting on any deployment result.**',
-                 '- **Update to … is in place and has not started yet**', '(INSTALL.md#return-to-the-older-aresos)',
-                 '**Return to … confirmed after the restart**', '- **Update to … confirmed after the restart**',
-                 '- **Update to … was not applied**', 'Do **not** run previous',
-                 'then leave GRUB alone',
-                 'Get Help before repeating the update.')
-        position = 0
-        for value in order:
-            position = card.index(value, position) + len(value)
-        for value in ('**did not finish as recorded**', '**interrupted before its result was recorded**',
-                      '(INSTALL-PROCEDURES.md#rollback-from-running-aresos)',
-                      '**Windows Boot Manager**', '10-minute wait', '(INSTALL.md#8-everyday-boot-and-recovery)'):
-            self.assertIn(value, card)
+        self.assertTrue(card.splitlines()[2].startswith("**Can't open Claude on the laptop"))
+        order = ('Wait 5 minutes.', 'Restart normally once.', '**F12** (or **Fn+F12**) → **Bazzite**',
+                 'Leave GRUB alone.', '**F12** → **Windows Boot Manager**', 'from your phone',
+                 'Windows opened?', '**Open Claude and say “check the update”.**',
+                 'Reading the result needs no password', '`did not finish`', 'one release too far',
+                 '`runs, but the finish reported an error`', '`not confirmed yet`',
+                 'Claude says the check stopped', '`confirmed`, but', '(INSTALL.md#return-to-the-older-aresos)',
+                 '`linux-aresos`', '`outcome.json`', 'If Help approves a repeat', '**repeat the update to AresOS**',
+                 '(INSTALL.md#check-the-update-at-the-console)')
+        positions = [card.index(value) for value in order]
+        self.assertEqual(positions, sorted(positions))
+        for line in card.splitlines():
+            if line.startswith(('- **`did not finish`', '- **`not confirmed yet`', '- **`runs, but the finish')):
+                self.assertNotIn('return-to-the-older-aresos', line)
+        self.assertNotIn(commands['check'], card)
         self.assertNotIn(commands['previous'], card)
         self.assertNotIn(commands['update'], card)
         returned = section(texts['INSTALL.md'], 'return-to-the-older-aresos')
@@ -1195,7 +1198,9 @@ class OwnerPathTest(unittest.TestCase):
         route = section(texts['INSTALL.md'], UPDATE)
         applied = next(line for line in route.splitlines() if line.startswith('  - **Update to … was not applied'))
         self.assertIn('Do **not** run previous (it would go one release further back)', applied)
-        self.assertIn("(EMERGENCY.md#failed-or-bad-update) with this check's result (it shows only once)", applied)
+        self.assertIn('Keep the check result', applied)
+        self.assertIn('Get [Help](INSTALL-REFERENCE.md#help) before repeating', applied)
+        self.assertIn('Tools version 8 can repeat the ending in **Last change:**', applied)
         misbehaves = next(line for line in route.splitlines() if line.startswith('- [ ] **If the new release misbehaves**'))
         for value in ('(#run-at-check) first', '`PASS check`',
                       '**Update to … confirmed after the restart**', '**newer AresOS … runs and starts next**',
@@ -1211,7 +1216,7 @@ class OwnerPathTest(unittest.TestCase):
                       'Install the current tools first', 'A failed **first** switch boot', '**Windows → Help**',
                       'After a boot-menu choice, [run the boot check](INSTALL.md#run-at-check) before acting', '**Update to … was not applied**',
                       'previous would then go one release further back',
-                      "(EMERGENCY.md#failed-or-bad-update) with that check's result (it shows only once)"):
+                      "keep that check's result and follow the [failed-update card]"):
             self.assertIn(value, menu)
         for text in (card, route, menu):
             self.assertNotIn('first line says', text)
@@ -1230,22 +1235,26 @@ class OwnerPathTest(unittest.TestCase):
         hang = section(texts['INSTALL-REFERENCE.md'], 'hung-shutdown-or-restart')
         self.assertIn('[update route](INSTALL.md#update-aresos-to-a-new-release)', hang)
 
-    def test_release29_route_keeps_the_terminal_open_and_restarts_out_of_release28_wait_for_minecraft(self):
+    def test_terminal_and_manual_minecraft_close_stay_with_the_older_routes(self):
         texts = documents()
         guide = texts['INSTALL.md']
         route = section(guide, UPDATE)
         save = section(guide, SAVE_HOME)
         card = section(texts['EMERGENCY.md'], 'failed-or-bad-update')
         procedures = texts['INSTALL-PROCEDURES.md']
-        for text in (section(guide, 'run-at-check'),
-                     route.split('- [ ] **Forward again', 1)[1], card,
-                     section(procedures, 'layout-completion'), section(procedures, 'abandon-completion'),
-                     section(procedures, 'recovery-menu'), texts['INSTALL-REFERENCE.md']):
-            self.assertIn('**Terminal** app', text)
-            self.assertRegex(text, r'open until the PASS lines')
-        for text in (section(guide, 'return-to-the-older-aresos'), card):
-            self.assertIn('the older AresOS is release 28.', text)
-            self.assertIn('It opens the Minecraft desktop with your home files.', text)
+        usual = route.split('- [ ] **One password', 1)[1].split('#### For Claude', 1)[0]
+        self.assertIn('On release 29 and later, AresOS handles saving and closing the Minecraft home', usual)
+        for value in ('terminal-for-at-check', SAVE_HOME, 'yz-/!ü'):
+            self.assertNotIn(value, usual)
+        terminal = section(texts['INSTALL-REFERENCE.md'], 'terminal-for-at-check')
+        for value in ('release 28 or 29 with tools version 7 or earlier', 'tools version 8 and newer check the desktop itself',
+                      '**Super+Ctrl+Esc (Ctrl = Strg)**', 'Keep it open until the PASS lines appear'):
+            self.assertIn(value, terminal)
+        self.assertIn('With older tools on release 28 or 29, [open Terminal for the check]',
+                      section(guide, 'run-at-check'))
+        records = section(guide, 'save-the-checked-title-and-records')
+        self.assertIn('For the release 28 route with older tools, prove console and terminal typing', records)
+        self.assertIn('first install or a layout change', records)
         self.assertIn('**Alt+F4**', save)
         self.assertIn('**Alt+Fn+F4**', save)
         self.assertIn('**Minecraft was closed. Nothing is wrong.**', save)
@@ -1257,14 +1266,10 @@ class OwnerPathTest(unittest.TestCase):
         self.assertLess(returned.index(f'(#{SAVE_HOME})'), returned.index('sudo /var/lib/ares/at reboot'))
         layout = section(procedures, 'layout-completion')
         self.assertLess(layout.index(f'(INSTALL.md#{SAVE_HOME})'), layout.index('sudo /var/lib/ares/at reboot'))
-        self.assertIn('save and close Minecraft again before that second restart', layout)
-        terminal = section(texts['INSTALL-REFERENCE.md'], 'terminal-for-at-check')
-        shortcut = '**Super+Ctrl+Esc (Ctrl = Strg)**'
-        self.assertIn(shortcut, terminal)
-        self.assertLess(card.index(shortcut), card.index('sudo /var/lib/ares/at check'))
-        for text in (section(procedures, 'rollback-from-running-aresos'),
-                     *(line for line in card.splitlines() if 'sudo /var/lib/ares/at reboot' in line)):
-            self.assertLess(text.index(f'(INSTALL.md#{SAVE_HOME})'), text.index('sudo /var/lib/ares/at reboot'))
+        self.assertIn('On release 28, save and close Minecraft again before that second restart', layout)
+        rollback = section(procedures, 'rollback-from-running-aresos')
+        self.assertLess(rollback.index(f'(INSTALL.md#{SAVE_HOME})'), rollback.index('sudo /var/lib/ares/at reboot'))
+        self.assertIn(f'If release 28 needs a restart, [save and close Minecraft](INSTALL.md#{SAVE_HOME})', card)
 
     def test_release27_keymap_recovery_requires_a_passing_check_on_the_same_boot(self):
         texts = documents()
@@ -1275,10 +1280,10 @@ class OwnerPathTest(unittest.TestCase):
         positions = [recovery.index(value) for value in order]
         self.assertEqual(positions, sorted(positions))
         for page, anchor in (('INSTALL.md', 'return-to-the-older-aresos'),
-                             ('EMERGENCY.md', 'failed-or-bad-update')):
+                             ('INSTALL.md', 'run-at-check')):
             route = section(texts[page], anchor)
             self.assertIn('(INSTALL-REFERENCE.md#release-27-console-keys)', route)
-            self.assertIn('before acting on any', route)
+            self.assertRegex(route, r'Require `PASS check` before acting on (?:any|a deployment result)')
 
     def test_install_hold_covers_direct_writer_restore_and_erasure_routes(self):
         texts = documents()
@@ -1297,32 +1302,34 @@ class OwnerPathTest(unittest.TestCase):
         status = section(texts['INSTALL-STATUS.md'], 'current-gates')
         self.assertIn('before writing or restoring the installer stick, installing, reinstalling, or erasing Crucial', status)
 
-    def test_failed_update_card_routes_every_traced_case_to_the_aresos_from_before_the_update(self):
+    def test_console_update_check_routes_every_traced_case_to_the_aresos_from_before_the_update(self):
         """Review 4, finding 1, traced as the reviewer did: in the reference ledger (ways_back_ledger, which
         the model test holds to the tools on every reachable edge), every update the model stages, both
         ends of its shutdown (finished, or lost with the staged release discarded) and every boot-menu row,
         including the row the provisional title named for the AresOS before the update and no choice.
-        The card's branch for what check shows ends on the AresOS from before the update, or on the new
+        The console branch for what check shows ends on the AresOS from before the update, or on the new
         release when it runs and works; the stage 1b card (previous straight after the boot) does not."""
         import ways_back_ledger as ledger
         commands = json.loads((ROOT/'os/owner-tools/commands.json').read_text())
-        card = section(documents()['EMERGENCY.md'], 'failed-or-bad-update')
-        quotes = {'in-place-not-started': '- **Update to … is in place and has not started yet**',
-                  'target-boot-confirmed': '- **Update to … confirmed after the restart**',
-                  'not-applied': '- **Update to … was not applied**'}
-        branch = {outcome: next(line for line in card.splitlines() if line.startswith(quote)) for outcome, quote in quotes.items()}
-        return_link = '(INSTALL.md#return-to-the-older-aresos)'
+        guide = documents()['INSTALL.md']
+        checks = section(guide, 'check-the-update-at-the-console')
+        quotes = {'in-place-not-started': '  - **Update to … is in place and has not started yet**',
+                  'target-boot-confirmed': '  - **Update to … confirmed after the restart**',
+                  'not-applied': '  - **Update to … was not applied'}
+        branch = {outcome: next(line for line in checks.splitlines() if line.startswith(quote)) for outcome, quote in quotes.items()}
+        return_link = '(#return-to-the-older-aresos)'
         self.assertIn(return_link, branch['in-place-not-started'])
-        self.assertIn(return_link, branch['target-boot-confirmed'])
-        returned = section(documents()['INSTALL.md'], 'return-to-the-older-aresos')
+        self.assertIn(return_link, checks.split('**If the new release misbehaves**', 1)[1].split('- [ ]', 1)[0])
+        returned = section(guide, 'return-to-the-older-aresos')
         order = (commands['previous'], pass_line('previous'), '**Previous AresOS queued for the next start**',
                  commands['reboot'], 'leave GRUB alone', '`PASS check`', '**Return to … confirmed after the restart**')
         positions = [returned.index(value) for value in order]
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn(return_link, branch['not-applied'])
-        restart = branch['not-applied'].index(commands['reboot'])
-        self.assertLess(branch['not-applied'].index('**this start was not the default**'), restart)
-        self.assertLess(restart, branch['not-applied'].index('leave GRUB alone'))
+        self.assertLess(branch['not-applied'].index('**this start was not the default**'),
+                        branch['not-applied'].index('use the restart box above'))
+        restart = section(guide, 'update-without-claude').split('**Restart into the new release:**', 1)[1]
+        self.assertLess(restart.index(commands['reboot']), restart.index('Leave GRUB alone'))
 
         def run(state, events):
             confirmed = False
@@ -1376,28 +1383,21 @@ class OwnerPathTest(unittest.TestCase):
         # The revert: review 4's case, an update from three installed systems whose finish was lost.
         self.assertEqual(wrong_before, [(('27', '13', 'S'), '28', 'power-off', '13')])
 
-    def test_failed_update_card_keeps_the_result_of_a_check_just_run(self):
-        """Review 5, finding 2: the update route's check box and misbehaves box and the boot menu run check,
-        then link to the card. That check shows "Update to … was not applied" once (rule 5 archives the
-        journal); a second check shows no update line. The card uses the check just run and sends any result
-        it does not name to Help, never previous. Traced for every staged update, both ends of its shutdown
-        and every boot-menu row, review 5's sequence (finish lost, the titled row boots 13) among them."""
+    def test_console_update_check_keeps_the_result_of_a_check_just_run(self):
+        """Keep the old tools' one-time outcome and the newer tools' retained result."""
         import ways_back_ledger as ledger
-        commands = json.loads((ROOT/'os/owner-tools/commands.json').read_text())
-        card = section(documents()['EMERGENCY.md'], 'failed-or-bad-update')
-        entry = card[:card.index('\n- ')]
-        positions = [entry.index(value) for value in ('If you just ran a check', 'keep that result',
-                     '**was not applied** shows only once', 'Otherwise', '`' + commands['check'] + '`',
-                     'Require `PASS check` before acting on any deployment result', '(INSTALL-REFERENCE.md#release-27-console-keys)')]
+        texts = documents()
+        card = section(texts['EMERGENCY.md'], 'failed-or-bad-update')
+        self.assertIn('keep any check result you already have', card)
+        self.assertIn('(INSTALL.md#check-the-update-at-the-console)', card)
+        check = section(texts['INSTALL.md'], 'check-the-update-at-the-console')
+        order = ("if you already have this boot's passing check, use it", 'Otherwise [run the boot check]',
+                 '`PASS check`', '**Update to … was not applied', 'Do **not** run previous',
+                 'Keep the check result', 'Tools version 8 can repeat the ending in **Last change:**',
+                 'A STOP containing', 'or any other STOP → [Help](INSTALL-REFERENCE.md#help)',
+                 'Wait for Help', '[Failed or bad update](EMERGENCY.md#failed-or-bad-update)')
+        positions = [check.index(value) for value in order]
         self.assertEqual(positions, sorted(positions))
-        quotes = {'in-place-not-started': '- **Update to … is in place and has not started yet**',
-                  'target-boot-confirmed': '- **Update to … confirmed after the restart**',
-                  'not-applied': '- **Update to … was not applied**', 'none': '- A STOP containing'}
-        branch = {outcome: next(line for line in card.splitlines() if line.startswith(quote)) for outcome, quote in quotes.items()}
-        for outcome in ('not-applied', 'none'):
-            self.assertNotIn('return-to-the-older-aresos', branch[outcome])
-        self.assertIn('**STOP → go to [Help](INSTALL-REFERENCE.md#help)**', branch['none'])
-        self.assertLess(card.index(branch['not-applied']), card.index(branch['none']))
 
         traced = collections.Counter()
         for start in ledger.starts():
@@ -1515,16 +1515,16 @@ class OwnerPathTest(unittest.TestCase):
             if state.running == 'S':
                 self.assertFalse(ledger.transition(state, ('previous', 'full')).state.stage)
         self.assertEqual(traced, collections.Counter({
-            'changed from plain Bazzite, first': 88, 'changed from plain Bazzite, not first': 58,
-            'changed from older AresOS, first': 74, 'changed from older AresOS, not first': 56,
-            'changed from newest AresOS, not first': 126, 'nothing changed, It runs now': 100,
-            'nothing changed, It does not run yet': 181, 'STOP → Help': 68, 'update here would stage': 55}))
+            'changed from plain Bazzite, first': 118, 'changed from plain Bazzite, not first': 72,
+            'changed from older AresOS, first': 92, 'changed from older AresOS, not first': 70,
+            'changed from newest AresOS, not first': 163, 'nothing changed, It runs now': 130,
+            'nothing changed, It does not run yet': 229, 'STOP → Help': 87, 'update here would stage': 48}))
 
     def test_stage_box_names_forward_and_the_last_box_leads_back_to_it(self):
         """One word per meaning: where update may not stage it changes nothing and names forward. The stage
         box sends both lines to the last box: after it the newest installed AresOS runs and starts next,
-        where update stages the release it could not stage before, or (its release installed already)
-        has nothing to do. Traced from every resting state of the destination commands."""
+        where update stages an eligible release, has nothing to do for an installed release, or
+        asks for Help with a repeat. Traced from every resting state of the destination commands."""
         import ways_back_ledger as ledger
         commands = json.loads((ROOT/'os/owner-tools/commands.json').read_text())
         route = section(documents()['INSTALL.md'], UPDATE)
@@ -1547,7 +1547,11 @@ class OwnerPathTest(unittest.TestCase):
                 continue
             update = ledger.transition(state, ('update', 'full'))
             if update.stop != 'at forward':
-                traced['update ' + ('stages' if update.state.stage else 'has nothing to do')] += 1
+                if update.stop:
+                    self.assertEqual((update.stop, update.state.unanswered), ('Help decides a repeat', True))
+                    traced['update needs Help'] += 1
+                else:
+                    traced['update ' + ('stages' if update.state.stage else 'has nothing to do')] += 1
                 continue
             with self.subTest(state=state):
                 # The last box: forward, title, a restart with no choice unless that AresOS runs and starts next.
@@ -1556,23 +1560,29 @@ class OwnerPathTest(unittest.TestCase):
                     after = ledger.transition(ledger.transition(after, ('title', 'full')).state, ('restart', 'default')).state
                 after = ledger.transition(after, ('check', 'full')).state
                 again = ledger.transition(after, ('update', 'full'))
-                self.assertFalse(again.stop)
+                if again.stop:
+                    self.assertEqual((again.stop, again.state.unanswered), ('Help decides a repeat', True))
+                    repeat = ledger.transition(after, ('update again', 'full'))
+                    self.assertEqual((repeat.stop, repeat.state.stage), ('', state.bundle))
+                    traced['may not stage here: after the last box update needs Help'] += 1
+                    continue
                 if state.bundle in state.rows:
                     self.assertEqual((after.running, after.rows[0], again.state.stage), (state.bundle, state.bundle, ''))
                     traced['installed already: the last box ends on it'] += 1
                 else:
                     self.assertEqual(again.state.stage, state.bundle)
                     traced['may not stage here: after the last box update stages'] += 1
-        self.assertEqual(traced, collections.Counter({'update stages': 55, 'update has nothing to do': 65,
-                                                      'may not stage here: after the last box update stages': 143,
+        self.assertEqual(traced, collections.Counter({'update stages': 48, 'update has nothing to do': 65, 'update needs Help': 55,
+                                                      'may not stage here: after the last box update stages': 132,
+                                                      'may not stage here: after the last box update needs Help': 143,
                                                       'installed already: the last box ends on it': 384}))
 
     def test_forward_again_after_a_failed_update_a_stock_return_and_previous_never_stages(self):
         """Review 5, finding 1, the connected sequence, now with forward: tools of release 28 installed, its
         update's finish lost (27, 13 and plain Bazzite stay); rollback to plain Bazzite and back with forward
         (confirmed as "Forward to …", so the record can no longer read it as an update); later previous to
-        13. Forward again: 27 runs and starts next, confirmed, 28 is not staged. update on 13 would stage
-        28 and its shutdown would remove 27: the box never runs it."""
+        13. Forward again: 27 runs and starts next, confirmed, 28 is not staged. An authorized repeat
+        on 13 would stage 28 and its shutdown would remove 27: the box never runs it."""
         import ways_back_ledger as ledger
         box, _ = self.forward_box(documents())
         self.assertIn('This box runs **forward**', box)
@@ -1595,8 +1605,10 @@ class OwnerPathTest(unittest.TestCase):
         self.assertTrue(ledger.transition(state, ('title', 'full')).confirmation)  # "Forward to … confirmed"
         state = run(state, ('check', 'full'), ('previous', 'full'), ('title', 'full'), ('restart', 'default'), ('check', 'full'))
         self.assertEqual((state.rows, state.running), (('13', '27', 'S'), '13'))
-        # update here stages 28, and the shutdown keeps 28, 13 and plain Bazzite: 27 is gone.
-        staged = ledger.transition(state, ('update', 'full')).state
+        # Forward and previous preserve the unanswered update. A repeat keeps 28, 13 and plain Bazzite.
+        plain = ledger.transition(state, ('update', 'full'))
+        self.assertEqual((plain.stop, plain.state.stage), ('Help decides a repeat', ''))
+        staged = ledger.transition(state, ('update again', 'full')).state
         self.assertEqual((staged.stage, ledger.transition(staged, ('restart', 'default')).state.rows), ('28', ('28', '13', 'S')))
         # The box: forward, title, restart with no choice, check.
         forward = ledger.transition(state, ('forward', 'full'))
@@ -1604,6 +1616,7 @@ class OwnerPathTest(unittest.TestCase):
         state = run(forward.state, ('title', 'full'), ('restart', 'default'))
         titled = ledger.transition(state, ('title', 'full'))
         self.assertTrue(titled.confirmation)
+        self.assertTrue(titled.state.unanswered)
         self.assertEqual((state.rows, state.running, state.stage), (('27', '13', 'S'), '27', ''))
 
     def test_a_return_that_changes_nothing_completes_without_a_confirmation(self):
@@ -1736,109 +1749,146 @@ class OwnerPathTest(unittest.TestCase):
                       "\"This system's half-written layout is restored to the settings before its trial\""):
             self.assertIn(value, source)
 
-    def test_routine_box_for_new_tools_comes_first_with_his_rule_its_limit_and_the_stop_card(self):
-        """Brief 22d: the routine box first, the window as it looks, his rule with the limit in plain words,
-        the 8-character compare, the announced commit, the board note, the 10-minute rule and the STOP card;
-        with the decisions after review 2 (R1 to R6, N2, N6 to N10)."""
+    def test_one_password_box_names_the_window_and_the_exact_phone_item(self):
         import test_owner_tools as common
+
         texts = documents()
-        commands = json.loads((ROOT/'os/owner-tools/commands.json').read_text())
-        fingerprint = hashlib.sha256((ROOT/'os/owner-tools/payload/SHA256SUMS').read_bytes()).hexdigest()
-        bootstrap = common.module('bootstrap')
         route = section(texts['INSTALL.md'], UPDATE)
-        box = route.split("- [ ] **New tools from Claude's terminal**", 1)[1].split('- [ ] **Windows side**', 1)[0]
-        gate = route.splitlines()[2]
-        for value in ("the maintainer's board note for you with the full commit hash and the tools fingerprint",
-                      '**announced commit**', 'never the newest one on GitHub by itself'):
-            self.assertIn(value, gate)
-        stale = 'The stick holds tools this laptop installed before (SHA256 …), not the installed ones'
-        order = ("Only this box's install line and its export line run this way for now",
-                 'every other owner command stays at the console (the boxes below) until a later release brings it here',
-                 "as `ares` (no window yet)", 'only by a fast-forward pull',
-                 "(never a reset, and never a checkout over other sessions' work)", "the commit's full hash added at the end",
-                 'From here until the last PASS line no other Claude session runs an owner command',
-                 '```bash\n' + commands['tools-folder'] + '\n```', "the commit's tools have this guide's fingerprint",
-                 'Require `SHA256SUMS: OK`',
-                 '**STOP tools folder** installed nothing and opened no window: Claude tells you', 'with no export',
-                 'waits for your go', 'never from its working copy: `' + bootstrap.FROM_COMMIT + '`', 'entry **tools-routine**',
-                 'entry **export-routine**', '```bash\n' + commands['tools-routine'] + '\n```',
-                 'Its title bar says **Enter SSH Credentials**', 'it cannot be changed',
-                 'Inside it says **' + bootstrap.label(fingerprint, bootstrap.ACTIONS['tools-routine']) + '**',
-                 '**Password:**', '**OK** and **Cancel**', '**Your rule:**', 'you told Claude to go just now',
-                 'starts with **AresOS owner tools**', '`' + fingerprint[:8] + '`',
-                 'line 1 of `github.com/Ares-Empire/AresOS/blob/main/docs/OWNER-TOOLS.md`', 'on your phone (not on the laptop)',
-                 'from your own bookmark of that address',
-                 "(type it once into your phone's browser and save it as a bookmark; open it from there)",
-                 'check that it says `main`',
-                 'never use a link Claude sends you at that moment',
-                 'press **Cancel**: nothing runs and nothing changes', '**What the window cannot do:**',
-                 'it stops accidents and a Claude that acts without asking',
-                 'It does not stop a Claude that has been tricked into showing you one thing and running another',
-                 'can do anything as administrator, now and later, without asking again', 'use the stick boxes for new tools instead',
-                 'One password runs all three', pass_line('install'), '**Tools updated from version**', pass_line('check'),
-                 pass_line('title'), 'older titles are INVALID', 'no disk serials', 'to the board under topic `aresos`',
-                 'after every later command that changes what starts next', 'within 10 minutes',
-                 'stopping the password helper it opened, never the administrator command itself',
-                 'sudo then ends with **sudo: no password was provided**, which shows that nothing ran',
-                 'If you have already answered, Claude stops nothing and waits for the result',
-                 '**A STOP**', 'Claude copies every STOP line to you word for word and asks for your go',
-                 'only on your go it runs the export line below', 'tries nothing else',
-                 '(EMERGENCY.md#a-routine-tools-command-stopped)',
-                 "After a **STOP tools folder** (Claude's own line; no administrator command ran) there is no export and no window",
-                 '**' + bootstrap.label(fingerprint, bootstrap.ACTIONS['export-routine']) + '**',
-                 '```bash\n' + commands['export-routine'] + '\n```',
-                 '**Without ARESTOOLS**', '`' + LOCAL_EXPORT + '`', 'a restart deletes it',
-                 '`Tools stick absent; full records remain internal`', '**With ARESTOOLS**', '`' + STICK_EXPORT + '`',
-                 'then unplug. The copy is on the stick.', 'The stick can still take records with older tools on it.',
-                 'Claude rewrites it from Windows before it can bring the current tools.',
-                 'Keep them out of the repository, pull requests and the board.',
-                 'Record the announced commit, the fingerprint and the three PASS lines.', 'go on with the stage box',
-                 'The title and export box after staging works with or without a stick.',
-                 '[return to step 8](#8-everyday-boot-and-recovery)')
-        position = 0
-        for value in order:
-            found = box.find(value, position)
-            self.assertGreaterEqual(found, 0, value)
-            position = found + len(value)
-        # Decision 10 and the old ways are gone: no signal to sudo, no line from the working tree, no relative link.
-        for value in ('process number', 'stops that sudo', 'the STOP line', 'copied from `os/owner-tools/commands.json`',
-                      '[OWNER-TOOLS.md](OWNER-TOOLS.md)', 'changed nothing:', 'a refusal that names its reason'):
-            self.assertNotIn(value, box)
-        # The words he compares and reads come from the tools themselves.
-        media = (ROOT/'os/owner-tools/media.py').read_text()
-        for value in ("'Tools stick absent: records copied to '", "readers = 'only root can read it'",
-                      "readers = 'uid ' + str(reader) + ' can read it'",
-                      "'This copy is on this laptop, not off it; ' + readers + ', and a restart deletes it'",
-                      "'For a copy off the laptop plug in the tools stick and run export again'", repr(STICK_EXPORT),
-                      "'" + stale.replace('…', "' + found + '") + "'"):
-            self.assertIn(value, media)
-        owner_text = (ROOT/'os/owner-tools/owner.py').read_text()
-        self.assertIn("'Keep the current administrator session open. Preserve diagnostics; do not reboot ", owner_text)
+        box = route.split('- [ ] **One password (the usual way)**', 1)[1].split('#### For Claude', 1)[0]
+        tools = ROOT / 'os/owner-tools'
+        tag = json.loads((tools / 'payload/release.json').read_text())['tag']
+        release = tag.split('-')[0]
+        fingerprint = hashlib.sha256((tools / 'payload/SHA256SUMS').read_bytes()).hexdigest()
+        bootstrap = common.module('bootstrap')
+        label = bootstrap.label(fingerprint, f'update to AresOS {release}')
+        phone = (f'AresOS {release} is not confirmed yet. Windows opened? Restart normally. Press F12, choose Bazzite. '
+                 "Old AresOS? Open Claude and say 'check the update'. Black or broken screen? Wait 5 minutes. "
+                 'Restart normally once. F12 (or Fn+F12), Bazzite. Leave GRUB alone. Still bad? Restart normally. '
+                 'F12, Windows Boot Manager. Get Help from your phone.')
+        closing = ('Claude closes the phone item only when the reader says confirmed, you have seen a failure, '
+                   'or you pressed Cancel in the update window.')
+        self.assertEqual(re.findall(r'^     > (.+)$', box, re.M), [phone])
+        self.assertLessEqual(len(phone.split()), 60)
+        self.assertEqual(re.findall(r'[*][*](Claude closes the phone item[^*]+)[*][*]', box), [closing])
+        order = ('Before you say go', 'which AresOS will go and which will stay', 'ordinary shutdown tries to finish it',
+                 'Plug in the laptop', 'up to 10 minutes', 'when your registry token expires', 'Say go.',
+                 'Before the password window opens', phone, '**Enter SSH Credentials**', '**' + label + '**',
+                 '**Password:**', '**OK** and **Cancel**', 'you just told Claude to go', '**AresOS owner tools**',
+                 'its 8 characters match line 1', '`github.com/Ares-Empire/AresOS/blob/main/docs/OWNER-TOOLS.md`',
+                 'the page says `main`', 'your own bookmark', 'press **Cancel**',
+                 'An unanswered window closes after 10 minutes. The update never started.',
+                 'Your password gives the program administrator access', 'The label cannot verify the command',
+                 'Keep using the laptop', 'the exact STOP', f'AresOS {release} is ready. Restart now?',
+                 'Save any open documents', '**later**', 'restart from the menu', '**F12**', '**Bazzite**',
+                 'The new release checks itself', 'Open Claude and say “check the update”', 'without a password', closing,
+                 'Silence leaves it open')
+        positions = [box.index(value) for value in order]
+        self.assertEqual(positions, sorted(positions))
+        status = next(line for line in texts['INSTALL-STATUS.md'].splitlines() if line.startswith('| One password per update'))
+        self.assertIn('**WAIT for the release announcement and rehearsal**', status)
+
+    def test_one_password_restart_steps_keep_the_wait_and_boot_choice(self):
+        texts = documents()
+        route = section(texts['INSTALL.md'], UPDATE)
+        restart = next(line for line in route.splitlines() if line.startswith('  5. When the update is ready'))
+        self.assertIn('That question is your record that the update was ready.', restart)
+        self.assertIn('If the restart hangs, use the [10-minute rule](INSTALL-REFERENCE.md#hung-shutdown-or-restart).',
+                      restart)
+        card = section(texts['EMERGENCY.md'], 'failed-or-bad-update')
+        black_screen = card.splitlines()[2]
+        self.assertIn('Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone.', black_screen)
+        wrong_release = next(line for line in card.splitlines() if 'earlier release is running' in line)
+        self.assertIn('Say yes if you\'re ready for a normal restart. Press **F12** (or **Fn+F12**) → **Bazzite**. '
+                      'Leave GRUB alone.', wrong_release)
+        for page in ('EMERGENCY.md', 'INSTALL-REFERENCE.md'):
+            anchor = 'shutdown-or-restart-hangs' if page == 'EMERGENCY.md' else 'hung-shutdown-or-restart'
+            self.assertIn('“AresOS … is ready. Restart now?” is ', section(texts[page], anchor))
+
+    def test_claude_has_one_rule_for_closing_the_phone_item(self):
+        rules = section(documents()['INSTALL.md'], 'for-claude')
+        closing = ('- **Use `board done` to close the phone item only on reader exit 0, after the owner has seen a failure, '
+                   'or after the owner has pressed Cancel in the update window.** '
+                   "Ignore the board's reminder to close this item after answering.")
+        mentions_closing = re.compile(
+            r'\bboard\s+done\b|\b(?:close|resolve|complete)\w*\s+(?:the |this |that )?(?:phone |board )?(?:item|it)\b|'
+            r'\bmark\w*\b[^.!?\n]*\b(?:item|it) (?:as )?(?:done|closed|resolved|complete)\b|'
+            r'\b(?:phone|board) item\b[^.!?\n]*\b(?:closes?|closed|resolved|done|completed)\b',
+            re.I)
+        # Check the whole section so a later rule cannot silently add a reason to close it.
+        self.assertEqual([line for line in rules.splitlines() if mentions_closing.search(line)], [closing])
+
+    def test_claude_uses_the_log_and_installed_tools_for_update_recovery(self):
+        import test_owner_tools as common
+
+        texts = documents()
+        rules = section(texts['INSTALL.md'], 'for-claude')
+        tools = ROOT / 'os/owner-tools'
+        commands = json.loads((tools / 'commands.json').read_text())
+        release = json.loads((tools / 'payload/release.json').read_text())['tag'].split('-')[0]
+        for name in ('tools-folder', 'update-routine', 'update-again-routine', 'check-routine',
+                     'export-routine', 'tools-routine'):
+            self.assertEqual(rules.count('```bash\n' + commands[name] + '\n```'), 1, name)
+        for value in ('fast-forward only', "that commit's `os/owner-tools/commands.json`",
+                      'full announced hash for the folder line', "On the owner's go, post the single phone item",
+                      '`board ask` under `aresos` before the window opens', 'Keep the restart question in chat',
+                      'Leave a note for the next Claude session', 'Create `~/.local/state/aresos` first',
+                      f'`~/.local/state/aresos/update-{release}.log`', 'redirect stdout and stderr to the file',
+                      'without a pipe to Claude', 'Require `SHA256SUMS: OK` before the window line',
+                      '`STOP tools folder` opens no window and needs no export',
+                      'Cancel and an unanswered window both give `sudo: no password was provided` and exit 1',
+                      'After 10 minutes with no answer, stop only the password helper you opened',
+                      'If the owner already answered or you cannot identify that one helper',
+                      'A wrong password prints `Sorry, try again.`',
+                      'If the first-start check (`aresos-after-update.service`) is queued or running, '
+                      'wait for it to finish before starting a new go.',
+                      'Use readiness from this boot only.',
+                      "the last PASS marker must be `PASS update` (or `PASS update again` for Help's repeat), "
+                      'with the announced release staged and its saved title.',
+                      '`… already starts next; nothing changed` and `It runs now`', 'There is no restart to ask for',
+                      'neither a final update PASS nor a STOP',
+                      'Check for a `sudo` process with **AresOS owner tools** in its label, its password window, '
+                      'or an `owner.py` process. Wait while any of them runs, then read the log again.',
+                      "Then, on the owner's go, use **check-routine**",
+                      'If the check shows the announced release staged, save its title. On a new go, run the update line again.',
+                      'For any STOP, copy every STOP line exactly', 'Use only **export-routine** on a separate go',
+                      'After a rerun, a STOP that says `waits for the restart: restart first` means ready only '
+                      'in this boot, when it names this update and the saved title shows the announced release staged.',
+                      'For any other STOP, do not ask for a restart',
+                      'Save the lines in chat and with `board leave aresos`.', '400 characters per note',
+                      'no other Claude session is in the middle of work', '`lsblk -o LABEL` shows no ARESTOOLS',
+                      '`/usr/bin/systemctl --no-ask-password reboot`',
+                      'Read the result only when no owner command is running',
+                      'Report confirmation only on exit 0, when the running release and matching outcome and health pass agree.',
+                      'exit 11 can describe a change still under way',
+                      'Ask for a normal restart and wait for yes. This restart needs no readiness signal.',
+                      '`lines` in `/var/lib/aresos-change/health.json`',
+                      '`finish` in `/var/lib/aresos-change/outcome.json`',
+                      '15 minutes after start', 'Its PASS cannot stand in for the reader',
+                      'Take **check-routine** and **update-again-routine** from the commit whose tools are actually installed',
+                      'Use the full `manifest SHA256` from the last successful tools install in the log',
+                      'or use the session note that records the installed commit and fingerprint',
+                      "A failed attempt after a restart needs Help's approval for each repeat",
+                      'The session that ran the update cannot approve its own repeat.',
+                      "The owner's yes is the approval."):
+            self.assertIn(value, rules)
+        bootstrap = common.module('bootstrap')
+        fingerprint = hashlib.sha256((tools / 'payload/SHA256SUMS').read_bytes()).hexdigest()
         card = section(texts['EMERGENCY.md'], 'a-routine-tools-command-stopped')
-        # Review 4, S1: the card never sets the whole last line aside; its do-not-reboot half is his.
-        self.assertNotIn('is for the console:', card)
-        for value in ('**Action:**', 'Claude copies every STOP line to you word for word and asks for your go',
-                      "only on your go it runs the routine box's export line", 'tries nothing else',
-                      'no other line, no second try, no restart',
-                      "After a **STOP tools folder** (Claude's own line; no administrator command ran) there is no export and no window",
-                      "The tools' last line begins **Keep the current administrator session open**: that part is for the console",
-                      '(on this route there is none to keep, and nothing is lost); its **do not reboot** holds here too',
-                      'Claude reads `/run/ares-records` to help you and never copies it into the repository, a pull request or the board',
-                      'it holds disk serials and firmware entries',
+        for value in ('Claude copies every STOP line to you', 'On a separate go', 'while Help looks at the cause',
+                      '**No second try. Do not restart.**',
+                      '`STOP tools folder` opens no window and needs no export',
+                      '**Keep the current administrator session open**', '**do not reboot**',
                       '**' + bootstrap.label(fingerprint, bootstrap.ACTIONS['export-routine']) + '**',
-                      '**Cancel** is not a STOP: nothing ran', '**STOP tools folder** installed nothing',
-                      'the installed tools still work', '`/run/ares-records`', '**SAFE TO REMOVE ARESTOOLS**',
-                      '**STOP → go to [Help](INSTALL-REFERENCE.md#help)**', '(INSTALL.md#update-aresos-to-a-new-release)'):
+                      '`/run/ares-records`', '**SAFE TO REMOVE ARESTOOLS**', 'Claude keeps the records private',
+                      '(INSTALL-REFERENCE.md#help)', '(INSTALL.md#update-aresos-to-a-new-release)'):
             self.assertIn(value, card)
-        self.assertNotIn('the STOP line', card)
         stick = section(texts['EMERGENCY.md'], 'a-tools-command-stopped')
-        self.assertIn('**This copy is on this laptop, not off it**', stick)
-        # R6: the stick falls behind after the routine box, in both places, with the tools' own line.
-        for value in ("After new tools from Claude's terminal the stick still holds older tools", '`' + stale + '`',
+        for value in ('**This copy is on this laptop, not off it**',
+                      '`The stick holds tools this laptop installed before (SHA256 …), not the installed ones`',
                       'cannot bring the current tools until Claude writes it again'):
             self.assertIn(value, stick)
-        emergency = texts['EMERGENCY.md']
-        self.assertLess(emergency.index('## A tools command stopped'), emergency.index('## A routine tools command stopped'))
+        self.assertLess(texts['EMERGENCY.md'].index('## A tools command stopped'),
+                        texts['EMERGENCY.md'].index('## A routine tools command stopped'))
 
     def test_status_names_22c_and_22d_on_the_laptop_with_calm_test_open(self):
         import release28_walk
@@ -1917,6 +1967,10 @@ class OwnerPathTest(unittest.TestCase):
         texts['INSTALL.md'] = texts['INSTALL.md'].replace(
             '- [ ] **Stage the new release:**', '#### Fast update\n\n- [ ] **Stage the new release:**', 1)
         texts['EMERGENCY.md'] = texts['EMERGENCY.md'].replace('(INSTALL-REFERENCE.md#help)', '(INSTALL.md#fast-update)', 1)
+        with self.assertRaisesRegex(AssertionError, 'bypasses step 5'):
+            walk(texts)
+        texts = documents()
+        texts['EMERGENCY.md'] += '\n[Direct update](INSTALL.md#for-claude)\n'
         with self.assertRaisesRegex(AssertionError, 'bypasses step 5'):
             walk(texts)
         texts = documents()

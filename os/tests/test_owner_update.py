@@ -174,6 +174,20 @@ def history(rows, version=3):
 VERSION = json.loads((PAYLOAD / 'history.json').read_text())['tools_version']
 
 
+BOOT_COMPLETE = ('systemctl', 'show', 'ostree-boot-complete.service',
+                 '--property=LoadState,ActiveState,Result', '--no-pager')
+SKIPPED = 'LoadState=loaded\nActiveState=inactive\nResult=success\n'
+
+
+def finish_read(command):
+    if command == BOOT_COMPLETE:
+        return SKIPPED
+    if command[:2] == ('journalctl', '-b') and command[3:] == (
+            '-u', owner.FINALIZERS[0], '-u', owner.FINALIZERS[1], '--no-pager', '--output=cat'):
+        return ''
+    return None
+
+
 class Machine(owner.Host):
     """Host adapter over an ordinary JSON machine; mutations only change that model."""
 
@@ -196,6 +210,9 @@ class Machine(owner.Host):
             return json.loads((ROOT / 'os/tests/fixtures/owner-tools/dumpkeys-de.json').read_text())
         if command == ('efibootmgr', '-v'):
             return 'BootCurrent: 0001\n'
+        finish = finish_read(command)
+        if finish is not None:
+            return finish
         raise AssertionError('Unmodelled read: ' + repr(command))
 
     def json(self, *command):
@@ -340,6 +357,8 @@ def route(state, bundle_history=H21, target=None, wheel=False, signed=None, logi
         tools.save('network-verified', {})
         tools.boot = ['boot-1']
         stack.enter_context(patch.object(owner, 'boot_id', side_effect=lambda: tools.boot[0]))
+        # The readable copy of the latest change goes beside the fixture's home, never to this host's /var/lib.
+        stack.enter_context(patch.object(owner, 'CHANGES', root / 'aresos-change'))
         auth = root / 'auth.json'
         if login:
             encoded = base64.b64encode(b'synthetic:fixture-only').decode()
@@ -459,7 +478,7 @@ class ShapeTest(unittest.TestCase):
 class HistoryTest(unittest.TestCase):
     def test_reviewed_history_ends_with_the_pinned_release_and_r13_is_not_wheel(self):
         value = owner.lineage(PAYLOAD)
-        self.assertEqual(value['tools_version'], 7)
+        self.assertEqual(value['tools_version'], 8)
         self.assertEqual(value['releases'][:1], H13)
         release_27 = json.loads(R27_RECORD.read_text())
         self.assertEqual(value['releases'][1], dict(reference=release_27['reference'],
@@ -735,9 +754,13 @@ class OutcomeTest(unittest.TestCase):
             self.assertFalse((store / (owner.OUTCOME + '.json')).exists())
             receipt, = store.glob('*-outcome-confirmed.json')
             self.assertEqual(json.loads(receipt.read_text())['confirmed_state'], host.state)
-            self.assertNotIn('confirmed', ' '.join(tools.check()))
+            # A later check says it again from last-change.json, as a fact with its date, not as a new confirmation.
+            again = tools.check()
+            self.assertNotIn('confirmed after the restart', ' '.join(again))
+            line, = [line for line in again if line.startswith('Last change: ')]
+            self.assertRegex(line, '^Last change: update to ' + R21 + r': confirmed, written \d{4}-\d\d-\d\d \d\d:\d\d UTC$')
 
-    def test_lost_finalization_is_archived_and_commands_continue_without_help(self):
+    def test_lost_finalization_is_archived_and_only_update_requires_help(self):
         for command in ('check', 'title', 'records', 'reboot', 'layout', 'rollback', 'previous', 'keep-stock', 'update'):
             with self.subTest(command=command), route(pair()) as (tools, host, store):
                 tools.update()
@@ -755,14 +778,16 @@ class OutcomeTest(unittest.TestCase):
                             patch.object(tools, 'trial_keyboard'):
                         tools.layout('begin', 'us')
                     self.assertTrue((store / 'layout-pending.json').exists())
+                elif command == 'update':
+                    with self.assertRaisesRegex(owner.Stop, 'Help decides a repeat'):
+                        tools.update()
                 else:
                     method = tools.recover if command == 'rollback' else getattr(tools, command)
                     method()
                 archived, = store.glob('*-outcome-not-applied.json')
                 self.assertEqual(json.loads(archived.read_text())['found_state'], pair())
                 self.assertTrue(any('was not applied' in line for line in tools.notes))
-                self.assertEqual(sum(c == 'bootc switch --retain ' + R21 for c in host.changes),
-                                 2 if command == 'update' else 1)
+                self.assertEqual(host.changes.count('bootc switch --retain ' + R21), 1)
 
     def test_still_staged_after_the_restart_or_changed_before_it_stops(self):
         with route(pair()) as (tools, host, store):
@@ -809,10 +834,10 @@ class IntentTest(unittest.TestCase):
         with route(start, wheel=kind != 'update') as (tools, host, store), patch.object(owner, 'finalizer_masks', return_value=[]):
             command = tools.update if kind == 'update' else tools.previous
             real_save = owner.Tools.save
-            def save(obj, name, value):
+            def save(obj, name, value, *mode):
                 if point == 'record' and name == owner.OUTCOME and value.get('status') == 'recorded':
                     raise OSError('injected failure writing the record')
-                return real_save(obj, name, value)
+                return real_save(obj, name, value, *mode)
             if point != 'record':
                 host.interrupt = ('update' if kind == 'update' else 'start-next', point)
             with patch.object(owner.Tools, 'save', new=save), self.assertRaises((owner.Stop, OSError)):
@@ -903,7 +928,12 @@ class IntentTest(unittest.TestCase):
                 host.state, tools.boot[0] = copy.deepcopy(start), 'boot-2'
                 tools.check()
                 self.assertEqual(len(list(store.glob('*-outcome-not-applied.json'))), 1)
-                command()
+                if kind == 'update':
+                    with self.assertRaisesRegex(owner.Stop, 'Help decides a repeat'):
+                        command()
+                    tools.update(True)
+                else:
+                    command()
                 primitive = 'bootc switch --retain ' + R21 if kind == 'update' else 'ostree admin set-default 1'
                 self.assertEqual(host.changes.count(primitive), 2)
                 self.assertEqual(tools.load(owner.OUTCOME)['status'], 'recorded')
@@ -936,11 +966,17 @@ class LockTest(unittest.TestCase):
             real_stat = pathlib.Path.stat
             stack.enter_context(patch.object(pathlib.Path, 'stat', lambda p, *a, **kw:
                 SimpleNamespace(st_uid=0, st_mode=0o40700) if p == home else real_stat(p, *a, **kw)))
+            # The readable copy's folder and file are this process's, as root's are on the laptop; their modes are real.
+            real_lstat, changes = pathlib.Path.lstat, owner.CHANGES
+            stack.enter_context(patch.object(pathlib.Path, 'lstat', lambda p:
+                SimpleNamespace(st_uid=0, st_mode=real_lstat(p).st_mode) if p in (changes, changes / 'outcome.json') else real_lstat(p)))
 
-            def run(*argv):
+            def run(*argv, cli=False):
                 out = io.StringIO()
                 with patch.object(owner.sys, 'argv', ['at', *argv]), contextlib.redirect_stdout(out), common.kept_umask():
-                    owner.main()
+                    status = owner.cli() if cli else owner.main()
+                if cli:
+                    return status, out.getvalue()
                 return out.getvalue()
             yield tools, host, store, run
 
@@ -997,6 +1033,10 @@ class ToolsHost(FixtureHost):
     def __init__(self, tree, usb, state):
         super().__init__(tree, usb)
         self.state = state
+
+    def read(self, *command, **kwargs):
+        finish = finish_read(command)
+        return super().read(*command, **kwargs) if finish is None else finish
 
     def json(self, *command):
         if command == ('rpm-ostree', 'status', '--json'):
@@ -1060,6 +1100,7 @@ class ToolsUpdateTest(unittest.TestCase):
             writer.save('prepared', prepared())
             host = ToolsHost(fixture(), usb, state or pair())
             stack.enter_context(patch.object(owner, 'HOME', home))
+            stack.enter_context(patch.object(owner, 'CHANGES', root / 'aresos-change'))
             stack.enter_context(patch.object(owner.sys.stdin, 'isatty', return_value=True))
             stack.enter_context(patch.object(owner.Tools, 'processes', lambda self: []))
             self.private = stack.enter_context(patch.object(owner, 'private_tree'))
@@ -1212,7 +1253,7 @@ class ToolsUpdateTest(unittest.TestCase):
         steps = []
         with self.installation() as (home, run, fingerprint, old, host):
             original = owner.Tools.save
-            with patch.object(owner.Tools, 'save', new=lambda obj, name, value: (steps.append(name), original(obj, name, value))[1]):
+            with patch.object(owner.Tools, 'save', new=lambda obj, name, value, *mode: (steps.append(name), original(obj, name, value, *mode))[1]):
                 run()
         self.assertEqual(steps, ['tools-update-intent'] * 4 + [steps[4], 'tools-update-intent'])
         # Every file copy, every rename (six journal and record writes, the new
@@ -1235,7 +1276,7 @@ class ToolsUpdateTest(unittest.TestCase):
                     hook = patch.object(pathlib.Path, 'replace', new=lambda p, t: (real(p, t), hit())[0])
                 else:
                     real = owner.Tools.save
-                    hook = patch.object(owner.Tools, 'save', new=lambda obj, name, value: (real(obj, name, value), hit())[0])
+                    hook = patch.object(owner.Tools, 'save', new=lambda obj, name, value, *mode: (real(obj, name, value, *mode), hit())[0])
                 with hook, self.assertRaises(OSError):
                     run()
                 run()
@@ -1575,10 +1616,14 @@ class ToolsUpdateTest(unittest.TestCase):
             with patch.object(pathlib.Path, 'replace', new=record), self.power_cut_after(4), self.assertRaises(OSError):
                 run()  # cut right after the entry switch, before publication
             self.assertEqual(os.readlink(home / 'at'), 'tools-' + fingerprint + '/at')
-            # Run through their own directory, the old tools settle the state: before
-            # publication they are current, so the entry is theirs again and they answer.
-            self.assertEqual(self.reached(self.entry_run(home, 'check', path='tools-' + old + '/at')), 'new')
+            # The pinned old tools refuse without settling. Through the entry, the new
+            # tools can still settle the cut and send the command back to the old ones.
+            before = self.snapshot(home)
+            self.refused(self.entry_run(home, 'check', path='tools-' + old + '/at'), self.BOUNCE)
+            self.assertEqual(self.snapshot(home), before)
+            self.refused(self.entry_run(home, 'check'), self.BOUNCE)
             self.assertEqual(os.readlink(home / 'at'), 'tools-' + old + '/at')
+            self.assertEqual(self.reached(self.entry_run(home, 'check')), 'new')
             self.assertEqual(json.loads((home / 'tools-update-intent.json').read_text())['phase'], 'publish')
             with patch.object(pathlib.Path, 'replace', new=record), self.power_cut_after(2), self.assertRaises(OSError):
                 run()  # resumed: entry switch, checks, then the journal to retire: published
@@ -1692,7 +1737,7 @@ class ToolsUpdateTest(unittest.TestCase):
                     seen.append(('scan', self.legacy_attempts(home)))
                 return scan(where)
             real = owner.Tools.save
-            def save(obj, name, value):
+            def save(obj, name, value, *mode):
                 if name == 'tools-update-intent' and value.get('phase') == 'retire':
                     seen.append(('publish', self.legacy_attempts(home)))
                 return real(obj, name, value)
