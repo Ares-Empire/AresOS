@@ -113,9 +113,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r'secrets\.(\w+)', json.dumps(job))), {'GITHUB_TOKEN'})
         writers = {name for name, other in WORKFLOW['jobs'].items()
                    if 'write' in (other.get('permissions') or {}).values()}
-        # The historical release jobs keep their own write permissions; no other R29 job has any. Package 368b's store
+        # The historical release jobs keep their own write permissions; no other R29 job has any. The two store jobs
         # job is the one other writer. It never runs on this branch (test_package_store).
-        self.assertEqual(writers, {'image', 'release-27', 'release-28', 'release-29', 'package-store'})
+        self.assertEqual(writers, {'image', 'release-27', 'release-28', 'release-29', 'package-store', 'mod-store'})
         for status in ('success', 'failure', 'cancelled', 'skipped'):
             with self.subTest(status=status):
                 flags = {'inputs.release_29': True, f'needs.{PUBLISH_AUTH}.result': status}
