@@ -34,7 +34,8 @@
     "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save.",
     "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
     "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read.",
-    "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close."
+    "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close.",
+    "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -75,7 +76,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "8261ea4f68b660d88af6b86219df6975a745c4b54de88a76c6a3fcde5536f483",
+      "sha256": "5ba470e97d5a33a0d6f45bf58b5f00d4111f2ee3194c73bf228c12900a2c9a7b",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
