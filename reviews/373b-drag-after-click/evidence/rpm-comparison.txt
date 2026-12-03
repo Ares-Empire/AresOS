@@ -1,6 +1,8 @@
-available: 10802 MiB
+available: 10994 MiB
+available: 10982 MiB
     Packaging Metadata: {"type":"rpm","name":"labwc","version":"0.9.6-1.fc44.aresos2","architecture":"x86_64","osCpe":"cpe:/o:fedoraproject:fedora:44"}
-available: 10802 MiB
+available: 11002 MiB
+available: 11009 MiB
     Packaging Metadata: {"type":"rpm","name":"labwc","version":"0.9.6-1.fc44.aresos3","architecture":"x86_64","osCpe":"cpe:/o:fedoraproject:fedora:44"}
 Matching RPM file list after normalizing build-id paths: 64
 labnag section bytes that differ: .gnu_debugdata, .gnu_debuglink, .note.gnu.build-id, .note.package

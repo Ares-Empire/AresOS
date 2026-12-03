@@ -1,4 +1,4 @@
-available: 10785 MiB
+available: 11009 MiB
 LABWC labwc-0.9.6-1.fc44.aresos3.x86_64
 MODE layer
 PASS the compositor activated the pointer lock
