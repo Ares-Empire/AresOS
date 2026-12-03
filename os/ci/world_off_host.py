@@ -8,6 +8,8 @@ from guardian_host import stamp, text
 
 GAME_ID = 'aresos-ci-world-game'
 UNIT_FAILED = 'd9b373ed55a64feb8242e02dbe79a49c'
+SESSION_UID = '1001'
+SESSION_UNITS = ('greetd.service', f'user@{SESSION_UID}.service')
 OFF_REPLY = 'Stopped: the home was saved first; Minecraft closed. Picture is now your home.'
 ON_REPLY = 'Minecraft is starting.'
 WAIT_REPLY = 'Memory is nearly full. The world starts when there is room.'
@@ -50,7 +52,7 @@ def failed_units(rows):
     failures = []
     for row in rows:
         unit = row.get('UNIT') or row.get('USER_UNIT') or ''
-        if unit.startswith('aresos-') and row.get('_COMM') == 'systemd' and (
+        if (unit.startswith('aresos-') or unit in SESSION_UNITS) and row.get('_COMM') == 'systemd' and (
                 row.get('MESSAGE_ID') == UNIT_FAILED
                 or row.get('JOB_RESULT') in ('failed', 'dependency', 'timeout', 'start-limit-hit', 'invalid', 'assert')
                 or row.get('UNIT_RESULT', 'success') != 'success'):
@@ -61,7 +63,7 @@ def failed_units(rows):
 def game_events(rows, jvm):
     prefix = f'GUARDIAN_GAME pid={jvm[0]} '
     game = [(row, text(row).removeprefix(prefix)) for row in rows
-            if row.get('SYSLOG_IDENTIFIER') == GAME_ID and row.get('_UID') == '1001' and text(row).startswith(prefix)]
+            if row.get('SYSLOG_IDENTIFIER') == GAME_ID and row.get('_UID') == SESSION_UID and text(row).startswith(prefix)]
     streams = {row.get('_STREAM_ID') for row, _ in game}
     assert len(streams) == 1 and all(streams), ('expected one journal stream from the known fixture JVM', jvm)
     starts = [(stamp(row), message) for row, message in game if message.startswith('started ')]
@@ -78,7 +80,7 @@ def game_events(rows, jvm):
 def game_starts(rows):
     pids = []
     for row in rows:
-        if row.get('SYSLOG_IDENTIFIER') == GAME_ID and row.get('_UID') == '1001':
+        if row.get('SYSLOG_IDENTIFIER') == GAME_ID and row.get('_UID') == SESSION_UID:
             match = re.fullmatch(r'GUARDIAN_GAME pid=([0-9]+) started mode=world', text(row))
             if match:
                 pids.append(int(match[1]))
@@ -87,7 +89,7 @@ def game_starts(rows):
 
 def launcher_entries(rows):
     return [stamp(row) for row in rows if row.get('SYSLOG_IDENTIFIER') == 'aresos-ci-world-launch'
-            and row.get('_UID') == '1001' and text(row) == 'WORLD_OFF_LAUNCH settings=minecraft choice=consumed']
+            and row.get('_UID') == SESSION_UID and text(row) == 'WORLD_OFF_LAUNCH settings=minecraft choice=consumed']
 
 
 def command(result, said):

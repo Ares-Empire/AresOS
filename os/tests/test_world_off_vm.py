@@ -234,6 +234,17 @@ class HostWalkTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'exactly two launcher entries'):
             self.drive()
 
+    def test_failed_greeter_and_session_user_manager_fail_in_either_boot(self):
+        for boot, rows in ((BOOT1, self.first), (BOOT2, self.second)):
+            for unit in ('greetd.service', 'user@1001.service'):
+                rows.append(dict(_BOOT_ID=boot, _COMM='systemd', UNIT=unit, MESSAGE_ID=host.UNIT_FAILED,
+                                 UNIT_RESULT='exit-code', __MONOTONIC_TIMESTAMP='100'))
+                with self.subTest(boot=boot, unit=unit):
+                    with self.assertRaisesRegex(AssertionError, 'failed AresOS units') as failure:
+                        self.drive()
+                    self.assertIn((unit, 'exit-code'), failure.exception.args[0][1])
+                rows.pop()
+
 
 class JournalTest(unittest.TestCase):
     def test_guest_reset_requires_qmp_guest_reset(self):
@@ -275,8 +286,9 @@ class JournalTest(unittest.TestCase):
     def test_failed_system_and_user_units_use_the_recorded_systemd_fields(self):
         result = dict(_COMM='systemd', MESSAGE_ID=host.UNIT_FAILED, UNIT_RESULT='exit-code')
         unrelated = dict(result, UNIT='nvidia-cdi-refresh.service')
+        other_manager = dict(result, UNIT='user@42.service')
         fixture_log = dict(result, _COMM='python3', UNIT='aresos-home.scope')
-        self.assertEqual(host.failed_units([unrelated, fixture_log]), [])
+        self.assertEqual(host.failed_units([unrelated, other_manager, fixture_log]), [])
         self.assertEqual(host.failed_units([dict(result, UNIT='aresos-guardian.service'),
                                            dict(result, USER_UNIT='aresos-home.scope', UNIT_RESULT='oom-kill'),
                                            dict(_COMM='systemd', USER_UNIT='aresos-test.scope', JOB_RESULT='dependency')]),
