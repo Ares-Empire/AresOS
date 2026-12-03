@@ -39,8 +39,9 @@ SESSION_VARIABLES = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS')
 # Run the real CLI against the fixture's pin file, including commands that never open the socket.
 COMMAND = textwrap.dedent('''\
     import runpy, sys
-    program, share, *words = sys.argv[1:]
+    program, share, switch, *words = sys.argv[1:]
     desktop = runpy.run_path(program)
+    desktop['main'].__globals__['WORLD_SWITCH'] = switch
     paths = desktop['Paths']
     from_environ = paths.from_environ
     paths.from_environ = lambda: from_environ(share=share)
@@ -576,7 +577,7 @@ class GuardianLoopTest(base.Base):
         environment = self.environment if runtime is None else [
             self.environment[0], f'XDG_RUNTIME_DIR={runtime}', self.environment[2]]
         done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', '-c', COMMAND,
-                               str(SUPERVISOR), self.paths.share, *words],
+                               str(SUPERVISOR), self.paths.share, str(self.root / 'world-switch'), *words],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, cwd=self.root)
         if words == ('status',) and runtime is None:
             self.runtime()
@@ -1297,12 +1298,14 @@ class GuardianLoopTest(base.Base):
                 self.assertEqual(code, 1)
                 self.assertIn(words, out + err)
                 self.assertEqual(self.status(), before)
-        for op, words in (('wake', ()), ('world', ('on',)), ('world', ('off',))):
-            reply = desktop.request(self.paths, {'op': op, 'args': words})
-            self.assertEqual((reply['ok'], reply['error']), (False, 'unknown_operation'))
-        code, out, err = self.command('world', 'on')
-        self.assertEqual(code, 2)
-        self.assertIn('invalid choice', err)
+        reply = desktop.request(self.paths, {'op': 'wake'})
+        self.assertEqual((reply['ok'], reply['error']), (False, 'unknown_operation'))
+        self.assertEqual(self.command('world', 'on'), (1, '', 'Starting the world from home is not available yet.\n'))
+        self.assertEqual(self.command('world', 'off', '--style', 'video'),
+                         (1, '', 'The available home style is picture.\n'))
+        code, out, err = self.command('world', 'off', '--style', 'picture')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('Picture is now your home.', out)
 
         instance = self.paths.instance('AresDesktop')
         wrapper_run = subprocess.run([sys.executable, '-B', str(WRAPPER), str(self.bin / 'java')],

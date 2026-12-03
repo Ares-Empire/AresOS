@@ -1507,6 +1507,387 @@ class StopBase(GuardianBase):
         return sup
 
 
+class WorldOffTest(StopBase):
+    def setUp(self):
+        super().setUp()
+        self.switch = self.root / 'world-switch'
+        self.switch.touch()
+        self.file = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        self.file.parent.mkdir(parents=True)
+        self.original = b'{"version":1,"look":"C","home":"minecraft"}'
+        self.file.write_bytes(self.original)
+
+    def off(self, sup, action='off', style='picture'):
+        replies = []
+        sup.request_world(action, style, replies.append)
+        return replies
+
+    def begin_close(self):
+        sup, pid, peer = self.connected()
+        self.runner.lock_held = True
+        answers = self.off(sup)
+        self.assertEqual(answers, [])
+        self.assertEqual((self.record()['style'], self.record()['kind'], self.stored()['choice']['what']),
+                         ('picture', 'stop', 'closed'))
+        self.assertFalse(self.record()['sigterm'])
+        self.confirm(sup, peer)
+        self.assertEqual((self.record()['sigterm'], self.record()['save'], self.runner.signals),
+                         (True, 'saved', ['SIGTERM']))
+        return sup, pid, answers
+
+    def unlock(self, sup):
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+
+    def assert_picture(self, sup):
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'picture')
+        self.assertEqual((sup.state, sup.reason, sup.view, sup.open_stop()), ('OFF', 'off', None, None))
+
+    def test_write_order_through_exit_lock_style_sync_accounting_and_reply(self):
+        sup, pid, peer = self.connected()
+        self.runner.lock_held = True
+        events = []
+        replace, fsync = os.replace, os.fsync
+
+        def rename(source, target):
+            result = replace(source, target)
+            if pathlib.Path(target) == self.file:
+                events.append('picture')
+                self.assertNotIn(pid, self.runner.processes)
+                self.assertFalse(self.runner.lock_held)
+                self.assertTrue(self.record()['open'])
+                self.assertNotEqual(self.stored()['accounted'], sup.launch.id)
+            elif target == self.paths.state_file:
+                record = self.record()
+                if not record and self.stored().get('choice'):
+                    events.append('closed without the stop')
+                if record and record['open']:
+                    self.assertEqual((record['style'], self.stored()['choice']['what']), ('picture', 'closed'))
+                    events.append('mark' if record['sigterm'] else 'open')
+                elif record and not record['open'] and 'close' not in events:
+                    self.assertEqual(sup.home_style, 'picture')
+                    events.append('close')
+            return result
+
+        def sync(fd):
+            folder = pathlib.Path(os.readlink(f'/proc/self/fd/{fd}'))
+            result = fsync(fd)
+            if folder == self.file.parent:
+                events.append('settings synced')
+            if folder == pathlib.Path(self.paths.state_dir):
+                events.append('state synced')
+            return result
+
+        send = peer.send
+        def ask(packet):
+            events.append('ask for save')
+            return send(packet)
+
+        signal = self.runner.signal_jvm
+        def term():
+            events.append('signal')
+            return signal()
+
+        with mock.patch.object(os, 'replace', rename), mock.patch.object(os, 'fsync', sync), \
+                mock.patch.object(self.runner, 'signal_jvm', term), mock.patch.object(peer, 'send', ask):
+            sup.request_world('off', 'picture', lambda reply: events.append(reply['message']))
+            self.assertEqual(events, ['open', 'state synced', 'ask for save'])
+            self.assertEqual(peer.sent[0]['op'], 'save_world')
+            self.confirm(sup, peer)
+            self.end_game(sup, pid, 143)
+            self.assertEqual(events, ['open', 'state synced', 'ask for save', 'mark', 'state synced', 'signal'])
+            self.assertEqual(sup.read_runtime()['jvm_pid'], pid)
+            self.unlock(sup)
+        self.assertEqual(events[:-1], ['open', 'state synced', 'ask for save', 'mark', 'state synced', 'signal',
+                                       'picture', 'settings synced', 'close', 'state synced', 'state synced'])
+        self.assertIn('Picture is now your home.', events[-1])
+        self.assert_picture(sup)
+        self.assertEqual(json.loads(self.file.read_bytes())['look'], 'C')
+        self.assertEqual(self.stored()['accounted'], sup.launch.id)
+
+    def test_lock_overrun_keeps_both_doors_shut_and_finishes_without_a_caller(self):
+        sup, pid, answers = self.begin_close()
+        self.end_game(sup, pid, 143)
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual(answers[0]['close'], 'overrun')
+        self.assertIn('Your home changes when Minecraft has closed.', answers[0]['message'])
+        self.assertEqual((self.file.read_bytes(), self.record()['open']), (self.original, True))
+        self.assertFalse(self.off(sup)[0]['ok'])
+        for kind in ('restart', 'stop', 'logout'):
+            self.assertFalse(self.stop(sup, kind)[0]['ok'])
+        with mock.patch.object(sup, 'guard_armed', side_effect=AssertionError('door 1')), \
+                mock.patch.object(sup, 'load_pins', side_effect=AssertionError('door 2')):
+            sup.begin()
+            self.assertFalse(sup.on_jvm_start({})[0])
+            self.assertFalse(sup.retry()[0])
+        with mock.patch.object(self.runner, 'jvm_lock_state', return_value='unknown'):
+            self.unlock(sup)
+            self.assertEqual(self.file.read_bytes(), self.original)
+        self.unlock(sup)
+        self.assert_picture(sup)
+        self.assertEqual(len(answers), 1)
+
+    def test_stop_with_unwatchable_live_pid_cannot_apply_picture(self):
+        sup, pid, answers = self.begin_close()
+        self.runner.lock_held = False
+        again = self.supervisor()
+        with mock.patch.object(self.runner, 'watch_jvm', return_value=False):
+            again.start()
+            for delay in (desktop.JVM_WATCH_AGAIN, desktop.STOP_BUDGET):
+                self.advance(delay)
+                again.tick()
+        self.assertIn(pid, self.runner.processes)
+        self.assertEqual(self.file.read_bytes(), self.original)
+        self.assertTrue(self.record()['open'])
+        self.assertEqual(self.runner.signals, ['SIGTERM'])
+        self.assertEqual(answers, [])
+
+    def test_save_refusal_and_competing_requests(self):
+        sup, _, peer = self.connected()
+        for action, style, word in [('off', 'video', 'picture'), ('on', 'picture', 'not available')]:
+            self.assertIn(word, self.off(sup, action, style)[0]['message'])
+        answers = self.off(sup)
+        self.assertIn('stopping', self.off(sup)[0]['message'])
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.assertEqual((answers[0]['ok'], sup.chosen(), self.runner.signals), (False, None, []))
+        self.assertIn('home style was not changed', answers[0]['message'])
+        self.assertEqual(self.file.read_bytes(), self.original)
+        sup.session_over = 'end'
+        self.assertIn('session is ending', self.off(sup)[0]['message'])
+
+    def test_ready_adopted_game_fresh_save_takes_over_style(self):
+        sup, pid, _ = self.begin_close()
+        again = self.supervisor()
+        again.start()
+        self.advance(desktop.STOP_BUDGET)
+        self.heartbeat(again)
+        again.tick()
+        self.assertFalse(again.overran())
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        answers = self.stop(again, 'restart')
+        self.assertEqual((self.record()['style'], self.record()['save'], self.record()['sigterm']),
+                         ('picture', None, False))
+        self.assertEqual(len(peer.sent), 1)
+        self.confirm(again, peer)
+        self.end_game(again, pid, 143)
+        self.unlock(again)
+        self.assert_picture(again)
+        self.assertIn('not started again', answers[0]['message'])
+
+    def test_off_quit_closes_wrapper_and_accepts_explicit_starts(self):
+        for kind in ('retry', 'restart'):
+            with self.subTest(kind=kind):
+                sup, pid, _ = self.connected()
+                self.end_game(sup, pid, 0)
+                again = self.supervisor()
+                again.start()
+                self.assertEqual((again.state, again.reason, again.view), ('OFF', 'quit', None))
+                self.assertEqual(again.on_jvm_start({}), (False, {'message': 'Start the Minecraft world from home.'}))
+                starts = len(self.runner.prisms)
+                again.begin()
+                self.assertEqual(len(self.runner.prisms), starts)
+                self.assertTrue(again.retry()[0] if kind == 'retry' else self.stop(again, kind)[0]['ok'])
+                self.assertEqual(len(self.runner.prisms), starts + 1)
+
+    def interrupted_write(self, fault):
+        sup, pid, answers = self.begin_close()
+        self.end_game(sup, pid, 143)
+        replace, fsync = os.replace, os.fsync
+
+        def rename(source, target):
+            if fault == 'rename' and pathlib.Path(target) == self.file:
+                raise OSError('settings rename failed')
+            if fault == 'close' and target == self.paths.state_file and not json.loads(pathlib.Path(source).read_bytes())['stop']['open']:
+                raise OSError('close failed')
+            return replace(source, target)
+
+        def sync(fd):
+            if fault == 'sync' and pathlib.Path(os.readlink(f'/proc/self/fd/{fd}')) == self.file.parent:
+                raise OSError('settings sync failed')
+            return fsync(fd)
+
+        with mock.patch.object(os, 'replace', rename), mock.patch.object(os, 'fsync', sync):
+            self.unlock(sup)
+        reply, = answers
+        visible = 'minecraft' if fault == 'rename' else 'picture'
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], visible)
+        self.assertFalse(reply['ok'])
+        self.assertIn('the home was saved first; Minecraft closed', reply['message'])
+        self.assertIn('close could not be recorded' if fault == 'close' else f'reads {visible}', reply['message'])
+        self.assertTrue(self.record()['open'])
+        self.assertEqual((sup.reason, sup.helper_state()[2]), ('quit', 'view'))
+        self.assertEqual(sup.read_runtime()['jvm_pid'], pid)
+        self.assertTrue(self.off(sup)[0]['ok'])
+        self.assert_picture(sup)
+
+    def test_failure_before_settings_rename(self):
+        self.interrupted_write('rename')
+
+    def test_failure_at_settings_directory_sync(self):
+        self.interrupted_write('sync')
+
+    def test_failure_at_record_close(self):
+        self.interrupted_write('close')
+
+    def boot(self, style, *, record=None):
+        self.file.write_text(json.dumps({'version': 1, 'home': style}))
+        desktop.Persisted(choice={'login': None, 'what': 'closed'}, stop=record, hub_seen=True).save(self.paths.state_file)
+        sup = self.next_session()
+        sup.tick()
+        return sup
+
+    def saved_record(self, **fields):
+        return dict(dict(open=True, launch='old-game', login=None, kind='stop', style='picture', save='saved',
+                         sigterm=True), **fields)
+
+    def test_power_minecraft_without_open_styled_stop(self):
+        sup = self.boot('minecraft', record=self.saved_record(open=False, close='called_off'))
+        self.assertEqual(sup.state, 'STARTING')
+
+    def test_power_minecraft_open_unconfirmed_stop(self):
+        facts, _ = wrapper.end_report('old-game', 'old-login', 'failed hand-off', None, None, None, [])
+        wrapper.write_exit(self.paths.exit_file, facts)
+        sup = self.boot('minecraft', record=self.saved_record(save=None, sigterm=False))
+        self.assertEqual((sup.state, sup.reason, self.record()['open']), ('RECOVERY', 'unsaved', False))
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+
+    def test_power_minecraft_open_confirmed_stop(self):
+        sup = self.boot('minecraft', record=self.saved_record(kind='shutdown'))
+        self.assert_picture(sup)
+        self.assertEqual(self.stored()['accounted'], 'old-game')
+
+    def test_power_picture_open_and_closed_confirmed_stop(self):
+        for opened in (True, False):
+            with self.subTest(open=opened):
+                self.assert_picture(self.boot('picture', record=self.saved_record(open=opened)))
+                self.assertFalse(self.runner.prisms)
+
+    def test_power_picture_with_unconfirmed_other_stop(self):
+        record = self.saved_record(save=None)
+        del record['style']
+        sup = self.boot('picture', record=record)
+        self.assert_picture(sup)
+        self.assertEqual(self.stored()['reason'], 'unsaved')
+
+    def test_power_no_game_either_style_without_a_record(self):
+        for style, state in [('minecraft', 'STARTING'), ('picture', 'OFF')]:
+            with self.subTest(style=style):
+                self.assertEqual(self.boot(style).state, state)
+                self.assertIsNone(self.record())
+
+    def test_replay_preserves_broken_bytes_then_explicit_pick_replaces_them(self):
+        self.file.write_bytes(b'broken settings')
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        sup = self.next_session()
+        sup.tick()
+        self.assertEqual(self.file.read_bytes(), b'broken settings')
+        self.assertFalse(self.record()['open'])
+        self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+        self.assertTrue(self.off(sup)[0]['ok'])
+        self.assert_picture(sup)
+
+    def test_replay_merges_valid_settings_past_one_bad_entry(self):
+        self.file.write_bytes(b'{"version":1,"extra":[],"look":"A"}')
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        sup = self.next_session()
+        sup.tick()
+        self.assert_picture(sup)
+        self.assertEqual(json.loads(self.file.read_bytes())['look'], 'A')
+
+    def test_save_refused_in_joined_shutdown_leaves_unsaved_after_exit(self):
+        sup, pid, peer = self.connected()
+        self.runner.system = True
+        answers = self.off(sup)
+        deadline = sup.stop.deadline
+        self.advance(1)
+        guard = self.stop(sup, 'shutdown')
+        self.assertEqual((self.record()['style'], sup.stop.deadline, len(peer.sent)), ('picture', deadline, 1))
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.end_game(sup, pid, 143)
+        self.unlock(sup)
+        self.assertEqual((sup.state, self.stored()['reason'], self.file.read_bytes()), ('STOPPING', 'unsaved', self.original))
+        for reply, in (answers, guard):
+            self.assertFalse(reply['ok'])
+            self.assertIn('home style was not changed', reply['message'])
+        self.assertEqual(self.next_session().reason, 'unsaved')
+
+    def test_accepted_handoff_settles_its_own_stop_before_switching(self):
+        sup = self.supervisor()
+        sup.start()
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        answers = self.off(sup)
+        launch = sup.launch.id
+        self.assertEqual((self.record()['launch'], self.record()['save'], answers), (launch, None, []))
+        again = self.supervisor()
+        again.start()
+        self.assertTrue(again.in_handoff())
+        again.on_jvm_failed(launch, desktop.End(None, 'Java never ran'))
+        self.assertEqual(self.file.read_bytes(), self.original)
+        self.unlock(again)
+        self.assert_picture(again)
+        self.assertEqual((self.record()['save'], self.stored()['accounted']), ('nothing', launch))
+
+    def test_exit_report_alone_cannot_commit_style_over_live_java(self):
+        sup, pid, answers = self.begin_close()
+        sup.on_jvm_report(pid, 143)
+        self.runner.lock_held = False
+        self.stop(sup)
+        sup.tick()
+        self.assertIsNone(sup.launch.jvm_ended)
+        self.assertEqual((answers, self.file.read_bytes()), ([], self.original))
+        self.end_game(sup, pid, 143)
+        self.assert_picture(sup)
+
+    def test_next_wrapper_settles_a_quit_before_its_own_admission(self):
+        sup, pid, _ = self.connected()
+        sup.on_jvm_report(pid, 0)
+        self.runner.processes.pop(pid)
+        # Play reached the socket before the old pidfd callback. Owning the wrapper
+        # lock settles that JVM and exposes its quit during this very request.
+        self.assertEqual(sup.on_jvm_start(self.jvm_request()),
+                         (False, {'message': 'Start the Minecraft world from home.'}))
+        self.assertEqual((sup.state, sup.reason, sup.chosen()), ('OFF', 'quit', 'closed'))
+
+    def test_no_game_must_stage_closed_before_writing_picture(self):
+        sup = self.supervisor()
+        sup.start()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            reply, = self.off(sup)
+        self.assertFalse(reply['ok'])
+        self.assertIn('could not be recorded', reply['message'])
+        self.assertEqual(self.file.read_bytes(), self.original)
+        self.assertIsNone(sup.open_stop())
+        self.assertTrue(self.off(sup)[0]['ok'])
+        self.assert_picture(sup)
+
+    def test_both_doors_refuse_at_boot_while_waiting_for_a_foreign_lock(self):
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        self.runner.lock_held = True
+        sup = self.supervisor()
+        sup.start()
+        self.assertEqual((sup.chosen(), sup.reason), (None, 'quit'))
+        self.assertIn('home change', sup.on_jvm_start({})[1]['message'])
+        with mock.patch.object(sup, 'guard_armed', side_effect=AssertionError('guard before style')):
+            sup.begin()
+        self.assertFalse(self.runner.prisms)
+        self.unlock(sup)
+        self.assert_picture(sup)
+
+    def test_published_image_settles_record_and_refuses_world(self):
+        self.switch.unlink()
+        sup = self.boot('minecraft', record=self.saved_record())
+        self.assertEqual((sup.state, self.record()['open'], sup.home_style), ('STARTING', False, 'minecraft'))
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+        for action in ('off', 'on'):
+            self.assertEqual(self.off(sup, action)[0]['message'], 'Home styles are not part of this AresOS version yet.')
+
+
 class StopTest(StopBase):
     def test_an_unknown_writer_lock_never_confirms_a_shutdown(self):
         sup, pid = self.game()
