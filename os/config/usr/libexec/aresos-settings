@@ -54,7 +54,10 @@ def chosen(file=None):
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 return None, [f'cannot read {file} (not a regular file)']
             data = stream.read(LIMIT + 1)
-    except FileNotFoundError:
+    except FileNotFoundError as error:
+        # A dangling settings link is an unreadable entry. A replay must leave it in place.
+        if os.path.lexists(file):
+            return None, [f'cannot read {file} ({error.strerror})']
         return {}, []
     except OSError as error:
         return None, [f'cannot read {file} ({error.strerror})']

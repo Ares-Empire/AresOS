@@ -217,6 +217,16 @@ class SetTest(SettingsCase):
         self.assertIn(self.config, synced[:-1])
         self.assertEqual(synced[-1], self.file.parent)
 
+    def test_only_an_explicit_pick_can_replace_a_dangling_settings_link(self):
+        self.file.parent.mkdir(parents=True)
+        self.file.symlink_to('absent')
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(self.program.set_value('home', 'picture', self.file, replay=True))
+            self.assertEqual(self.file.readlink(), pathlib.Path('absent'))
+            self.assertTrue(self.program.set_value('home', 'picture', self.file))
+        self.assertFalse(self.file.is_symlink())
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'picture')
+
     def test_a_missing_aresos_level_still_saves(self):
         self.program.LEVEL = str(self.folder / 'missing')
         code, _, err = self.run_main('set', 'indicator-size', 'small')
