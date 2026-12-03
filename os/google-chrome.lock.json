@@ -1,7 +1,7 @@
 {
-  "nevra": "google-chrome-stable-157.0.8103.50-1.x86_64",
-  "url": "https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome-stable-157.0.8103.50-1.x86_64.rpm",
-  "sha256": "e378bf27152d5b0ae612b36aa30d0175509d38ce4115a09e2234bbab0b9bd3e5",
+  "nevra": "google-chrome-stable-158.0.8127.107-1.x86_64",
+  "url": "https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome-stable-158.0.8127.107-1.x86_64.rpm",
+  "sha256": "064db0770a166e392d4b4d545b7651aeaf213d14a51105b3d777671b5d84816d",
   "signing_key": {
     "file": "keys/google-linux-signing-key.pub",
     "source": "https://dl.google.com/linux/linux_signing_key.pub",
