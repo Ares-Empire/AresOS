@@ -392,7 +392,7 @@ socket refuses a root peer before it reads the request (`:4945-4954`).
 - **Cancelled by world off, stop, logout or shutdown.** `closed` replaces `waits`. A new login expires both.
   A retry that only clears a stuck game's window leaves the choice alone.
 - **Visible through `status` in G2.** The helper gets `world: off`. Its reader accepts only `starting`, `awake`
-  and `off` today (`aresos-shell:518-520`). Package 7 adds `waits` to `screens`.
+  and `off`. On a switched image, 380b includes the effective style and boolean `waits` in state. The helper adds `"waits":"memory"` to `screens` while the start waits for memory.
 
 Turning on never clears a latch. A normal style keeps it on disk with no fault window. Picking Minecraft shows
 the window, even over `closed` or `waits`. Preserve the existing clear-minute check after a kill (`:3110-3122`).
@@ -554,7 +554,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 28 | A shutdown joins a pending Picture end and systemd gives no clear answer | STOPPING can hold after the pick finishes. In Picture, `retry` asks him to pick Minecraft before checking systemd. Use `stop` once systemd can confirm the system is staying up. |
 | 29 | With no game, Picture is renamed into place but the settings folder sync fails | The file can read Picture while the supervisor still uses Minecraft. An explicit `retry` can start the world once. The next login uses Picture if that setting survived. |
 | 30 | A write for a pending Picture end keeps failing | Logout is refused until the pick finishes. The supervisor tries again every minute. The power button and reboot still work. The next boot finishes the pick when the storage is writable. |
-| 32 | An accepted logout from a memory wait is waiting for labwc to exit | Status can still say that the world starts when there is room. The choice is already `closed` on disk and the sampler cannot start it. |
+| 32 | An accepted logout from a memory wait is waiting for labwc to exit | Status can still say that the world starts when there is room. The choice is already `closed` on disk and the sampler cannot start it. The switched `screens` event clears its memory wait at acceptance (380b). |
 | 33 | The first attempt to write an owed Picture pick fails, then the settings file cannot be read | The minute retry leaves the file alone and closes the pick. He can make the pick explicitly again to replace the unreadable file. |
 | 34 | A Picture pick reaches the supervisor before the exit event from his own quit, or the wrapper keeps the lock past the stop deadline | `unsaved` can latch and the pick can fail. Limit 16 covers the prolonged lock. |
 | 35 | `world on` from Prism's sign-in window waits for memory, and the supervisor is replaced | The start is covered like any other, so the sign-in can be hidden for up to 25 s. The cover ends by itself. |

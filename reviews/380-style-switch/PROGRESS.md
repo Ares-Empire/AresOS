@@ -124,3 +124,65 @@ Gate 2 limit 12 documents the two-way recovery. Limit 31 is retired. The request
 | Supervisor to helper to screens subscribers | With the image switch, add effective `style` and boolean `waits` to each state snapshot, including the first. Change the state sequence when either changes. Carry style to `screens` and include `"waits":"memory"` only during a waiting start. Without the switch both packets keep their existing fields. |
 
 A recent beat, focus, pid, status ack, old number, duplicate answer, replacement view or replacement helper cannot prove that the current drawing loop ran. A helper can still read sockets while GTK is stuck. Conversely, an idle but healthy home need not hold the keyboard or have any search surface open. An old peer, full socket, busy loop or late delivery can cost a healthy home this attempt. It can try again. A process can die immediately after a valid answer. This is a point-in-time check. No timer for this question signals the home, changes focus or keeps GTK busy. The one-second view budget in HOME-OUTSIDE fits inside the brief's two seconds for the whole exchange.
+
+### Implementation
+
+**Done.** The supervisor asks on its private nonblocking helper socket before the first write or save of a fresh Picture request. Its ordinary event deadlines still run. The caller gets one reply, including when a competing stop or helper failure cancels the check. The helper matches the number and the exact search connection. The native home's socket reader posts a one-shot GTK callback, which can answer only on its original connection. A later drawing turn cannot send an old answer through a replacement helper. An unnumbered beat still follows the existing keyboard watchdog.
+
+The switched state includes the effective style and the memory wait at startup, on change and on heartbeat. The wait follows a live waiting choice. It clears when a stop takes over or a storage error prevents admission, even if the state still reads OFF with reason `waits`. A `screens` subscriber gets style even with no named outputs. The two shell 1.3 examples and the HOME-OUTSIDE protocol tables give the wire shapes.
+
+**Design decisions.** Section 5 said “any view” could answer. Such an answer could trade the owner's hotbar for a home with no search. The brief and section 6 require the current authenticated home with `search_view`. Section 6's one-second view deadline fits within the brief's two seconds for the entire exchange. Section 6's notice belongs to 380c. The caller gets the refusal here. Two simultaneous style picks keep the first check and immediately refuse the second. An independent stop or teardown takes precedence over an outstanding check. An already accepted stop can finish after the view disappears.
+
+**Left in order.** Fresh 380b review alongside 380a's review fixes, 380c, review of the first PR, 380d, 380e, then 380g and its VM pass. The brief records 380f as studied.
+
+**What the code does not show.** A drawing turn proves responsiveness at the instant of the answer. A busy but working home can miss a deadline, and a home can exit during the subsequent save. The end-to-end wire test pauses and releases the drawing callback and uses a stand-in game. The owner's actual compositor, game and memory pressure during a switch remain for the later image pass.
+
+### Red checks
+
+Each change below was exercised in an isolated named module, then removed from the production source.
+
+| Rule | What made its test red |
+|---|---|
+| A fresh pick asks before touching the world | Against the original supervisor the guardian test saw a save request and an open stop before any home ping. |
+| No home, or a home without the search | Reporting success on absence changed both expected negative status replies to true in the helper's absence and missing-grant test. |
+| A hung home or an old view that ignores the event | Treating expiry as success changed the hung-home test's answers to true, including the late reply read before the timer tick. |
+| The current number at both ends | Removing the number comparisons let an older answer authorize the new save in guardian and acknowledge the new question in shell search. |
+| The view that received the question | Removing the connection comparison let the replacement view answer its predecessor's question. |
+| The same live helper, within two seconds | Keeping the pending check across helper failure allowed the replaced helper's answer. Removing the supervisor's deadline check accepted a reply delivered after two seconds before its next tick. Both failed the guardian test. |
+| Only one style request waits | Removing the busy refusal left the second caller waiting when the test expected its immediate unchanged reply. |
+| Ordinary stops still work | Removing cancellation at ordinary stop entry let the later ping start a second save after the plain stop had finished. |
+| The ping and the keyboard watchdog are independent | Counting a numbered echo as a beat changed the keyboard timestamp. Counting a missed ping as silence incremented `home_silent`. Treating an unnumbered beat as the echo accepted a question just by opening the search. Each change failed the shell search tests. |
+| One drawing turn, even without keyboard focus | Answering directly on the socket worker made the end-to-end test time out waiting for the drawing callback. With the callback, the unfocused home carried the request through a confirmed save to Picture on disk. |
+| An accepted replay never asks again | Adding a ping before committing a replayed pick produced one question in the power-cut test where it required zero. |
+| Published-image packets | Emitting style and waits unconditionally added two keys to the switchless state. Emitting style without a switched state changed the existing screens wire example. |
+| Style and memory wait reach subscribers | The original supervisor lacked the switched fields. Removing the helper's memory field suppressed the wait-only screens event. Reporting every OFF (`waits`) as a memory wait failed the storage-error and accepted-logout cases. |
+| The state packet fits | Padding the switched state by 4096 bytes made the packet-size assertion measure 4222 bytes. |
+| Drawing stays responsive | Returning the worker-post result from the GTK callback returned true. The wire test failed its check that GLib removes the idle source after one turn. |
+| A queued GTK answer stays on its original connection | Sending on whichever peer was current put the old ping number on the replacement socket and failed the reconnect test. |
+| The supervisor keeps serving while it waits | Sleeping for two seconds after the socket send made the second socket caller miss the in-flight check and broke the existing successful Picture command. |
+| A home can answer without the keyboard | Requiring focus before dispatch left the unlocked home's ping event list empty. |
+| The helper gets a new sequence for style and wait changes | Comparing only the older snapshot fields left the preceding Picture state on the wire when Minecraft started waiting for memory. |
+| Old helper protocol before a style arrives | Dispatching a ping in legacy state added an event. Interpreting an unknown extra field on a legacy keyboard beat rejected a formerly accepted request. Both failed the switchless helper test. |
+
+### Verified locally
+
+Each row gives the last unmodified run of that named module. The runners isolated the session and ran one module at a time.
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 328 in 4.245 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian_loop` | 59 in 147.997 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_stop_timelines` | 7 in 5.801 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_crash_sweep` | 12 in 132.209 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_desktop` | 240 in 261.743 s, OK (skipped=1) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_guardian` | 31 in 0.152 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_search` | 78 in 0.364 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_open_apps` | 35 in 3.311 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 60 in 33.919 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_home` | 17 in 0.046 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_views` | 45 in 1.590 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_protocol` | 22 in 0.745 s, OK |
+
+934 tests across 12 modules, 933 passed. The desktop JVM scope test skips without a user systemd manager. The crash sweep matched its existing D3 (25) and R3 (31) baseline, including 22,456 second world-off replays and 21,884 second world-on replays. The initial guardian red run showed the unguarded save. Early helper runs also caught a test method shadowed by a fixture attribute and a test sending the legacy state while expecting a switched one. Both test setups were corrected before the failure injections above.
+
+Local execution used Python 3.14. Parsing all ten changed Python sources and the generated stand-in helper with the Python 3.12 grammar succeeded. The requested `rebind.py pending` reported `pending: 37 bound files differ from the active bindings, 0 removed`. All 37 recorded hashes matched the worktree. `git diff --check` passed. No files over 500 MB remained under `.work/`.
