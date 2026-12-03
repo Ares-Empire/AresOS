@@ -202,7 +202,7 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
         last = request('world-on', label='world-on-after-pressure-attempt', limit=265)
         command(last, ON_REPLY)
     if pressure['outcome'] == 'passed':
-        assert pressure['allocated_mib'] >= 128 and pressure['hold_seconds'] >= 5 and min(pressure['hold_samples']) > 10, (
+        assert type(pressure['allocated_mib']) is int and pressure['hold_seconds'] >= 5 and min(pressure['hold_samples']) > 10, (
             'pressure did not cover a sample')
     else:
         assert pressure['why']

@@ -396,6 +396,7 @@ class GuestTest(unittest.TestCase):
 
     def test_pressure_allocator_requires_the_scope_and_records_real_allocations(self):
         with tempfile.TemporaryFile(dir=self.root) as file:
+            self.assertIsNone(guest.pressure_allocation(file))
             file.write(b'SCOPE 101 0::/user.slice/aresos.slice/aresos-ci-pressure.scope\nALLOCATED 64\nALLOCATED 128\n')
             file.flush()
             self.assertEqual(guest.pressure_allocation(file), 128)
@@ -424,7 +425,7 @@ class GuestTest(unittest.TestCase):
 
         game_receipt = game(BOOT1, JVMS[0], 2, 2)
         with mock.patch.object(guest, 'pressure_source', pressure), \
-                mock.patch.object(guest, 'pressure_allocation', return_value=256), \
+                mock.patch.object(guest, 'pressure_allocation', return_value=0), \
                 mock.patch.object(guest, 'psi', return_value=18), \
                 mock.patch.object(guest, 'clear_pressure', side_effect=lambda _: order.append('PSI clear') or 0), \
                 mock.patch.object(guest, 'cli', side_effect=lambda *a: order.append(a) or command(host.WAIT_REPLY)), \

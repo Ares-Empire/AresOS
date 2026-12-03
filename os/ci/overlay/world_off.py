@@ -343,24 +343,26 @@ def pressure_allocation(output):
     lines = os.pread(output.fileno(), 65536, 0).decode(errors='replace').splitlines()
     scope = [line.split(' ', 2) for line in lines if line.startswith('SCOPE ')]
     if not scope:
-        return 0
+        return None  # not in its scope yet
     assert scope[0][2].endswith(f'/aresos.slice/{checks.PRESSURE_UNIT}'), 'the memory hog ran outside its scope'
     return max((int(line.split()[1]) for line in lines if line.startswith('ALLOCATED ')), default=0)
 
 
 def pressure_wait():
-    before, samples = starts(), []
+    before, samples, allocated = starts(), [], None
     with pressure_source() as (hog, output):
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and hog.poll() is None:
             samples.append(psi())
             allocated = pressure_allocation(output)
-            if allocated >= 128 and len(samples) >= 3 and min(samples[-3:]) > 10:
+            # Not a size: MemoryHigh holds the source back so hard that it may never finish its second chunk.
+            if allocated is not None and len(samples) >= 3 and min(samples[-3:]) > 10:
                 break
             time.sleep(0.5)
         else:
             assert starts() == before, 'the game started without world on during the pressure attempt'
-            return dict(outcome='unavailable', why='the source did not establish PSI avg10 above 10', samples=samples)
+            return dict(outcome='unavailable', why='the source did not establish PSI avg10 above 10', samples=samples,
+                        allocated_mib=allocated)
 
         result = cli('world', 'on')
         said = require_command(result, 'world on under pressure')

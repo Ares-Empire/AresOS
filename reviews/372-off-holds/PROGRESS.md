@@ -114,7 +114,14 @@ It observes the saved exit and free lock while the logout is still in flight
 and checks that it neither finished nor signalled labwc before replacement.
 The host pass makes no change to the supervisor or helper executables.
 
-The VM run remains with the lead. It will supply the actual elapsed time,
+**Run 1 (lead, 2026-12-03, 47105411802 at `780263e1`):** green, the pass took 187 s. Off, the reboot, the keeper's
+new supervisor, on, T645 and the power-off all held at the first try. One Prism process stayed after `world off`
+with 67,176 KiB RSS. That is its sign-in window in a VM without an account, so package 7 still has to measure it on
+the laptop. The memory wait came out as `unavailable`, and its reason was wrong: PSI `avg10` had climbed from 0 to 92
+in 30 s, but the source was also asked for 128 MiB, and `MemoryHigh` held it below that. The size is now only
+recorded. The next run has to show the wait.
+
+Before the first run: the VM run remains with the lead. It will supply the actual elapsed time,
 Picture screenshot, Prism census and RSS, and both disk journals. The bounded
 hog's ability to sustain guest PSI is the least certain part. The other
 runner-sensitive point is observing the T645 cut before the two-second
