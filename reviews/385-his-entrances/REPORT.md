@@ -49,3 +49,58 @@ The brief refers to `briefs/380-style-switch.md`, which is absent from this chec
 ## Open questions
 
 The copy-world check is the remaining acceptance evidence for the actual seven builds.
+
+
+# 385b — carrying and clearing entrances
+
+## Done
+
+- Swap, move and front carry the full states of entrance edits, including holes. Stair facing rotates with the entrance. Front uses pinned-first catalogue order per group and names unowned blocks that block vacant places. An absent app's standing entrance keeps its reservation.
+- Clear accepts the ID of an absent app's standing entrance. A wanted app gets a fresh entrance in its current place. Block entities, entities in the entrance and unsafe states refuse the commands with their names.
+- One synced NBT snapshot records the source logos and full states of the source and destination cells before the first block write. The latest 20 stay under `data/aresos/entrance-snapshots/`. Prepared blocks and signs are applied together, the saved places and doorway records follow, and the world gets a full flushed save. Failed staged changes restore the old blocks and signs.
+- HUB.md documents the checked writes, assignment order and recovery. The tests use legacy records and cover seven hand-edited entrances after redraw and load, an exchange, rotated stairs, a missing mat, vacancies and refusals.
+
+## Verified
+
+Each build used `nice -n 15 mod/dev/build.sh`. A filter was passed through `JAVA_TOOL_OPTIONS=-Dfabric-api.gametest.filter=<selection>`.
+
+| Build run | Selection | Result |
+|---|---|---|
+| 1–2 | Command tests | The memory guard returned 75 before Gradle. |
+| 3 | Command tests, baseline | The test fixture used concrete constants these mappings expose through the registry. Fixed the fixture before measuring the baseline. |
+| 4 | Command tests, baseline | Four selected. The server stopped at the missing front entry point. |
+| 5 | Carry, baseline | The server refused the edited swap with “You built on this entrance. Its edits must move with it.” |
+| 6 | Clear, baseline | The server stopped at the missing clear entry point. |
+| 7 | Backup, baseline | The swap succeeded with an unwritable snapshot directory. |
+| 8 | Command tests | Compilation caught a package-private loaded-chunk check. |
+| 9 | Command tests | All 4 required tests passed. Build successful in 1m 38s. |
+| 10 | Town tests | All 15 required tests passed. Build successful in 2m 43s. |
+| 11 | Getting-around tests | The server test host fixture had registered only the app command tree. Added its hub command tree. |
+| 12–13 | Getting-around tests | A reused game-test save held checkpointed logos from the earlier fixture. The fresh fixture's first build refused the previous town file. |
+| 14 | Getting-around tests, fresh generated world | All 4 required tests passed. Build successful in 1m 41s. |
+| 15 | Full build, fresh generated world | All 114 required server game tests passed. Build successful in 2m 46s. The unit results contain 360 passing cases and six skipped Windows catalogue cases. |
+
+Client run 1 used `nice -n 15 mod/dev/client-test.sh` and exited 0 after 14 min 40 s on the RTX 4060. Gradle printed `BUILD SUCCESSFUL in 14m 38s`. The client exchanged two logos across groups and then named the torch that refused a second swap.
+
+Client run 2 reached the same swap and refusal checks. The script reported exit 0 after 9 min 58 s, while the log ended during the home tests without Gradle's completion line. It is an incomplete run. Attempts 3–18 returned 75 because the owner's game was running. They were checked every three minutes across the 45-minute retry window, ending at 00:17 Berlin time. One complete client pass is confirmed.
+
+Restored 67 tracked screenshots and removed 25 generated untracked images after the client runs. Two generated game-test saves were moved aside under `.work/` (431 MiB and 29 MiB). `find .work -type f -size +500M -print` printed no paths.
+
+## Not verified
+
+A second complete headless client run and the lead's check against a copy of the owner's seven real entrances remain. A real power cut during block writes or the flushed save was outside the test runs. The backup test forces an unwritable snapshot path, compares records, then checks that a successful command retains the newest 20. The front test reads the old full states from the snapshots and reopens the sealed town records.
+
+## JUDGMENT-CALL
+
+- An explicit command leaves grass or dirt outside the eight mat cells as found. The existing grass record cannot distinguish natural decay from a later hand replacement. Restoring it could change landscaping that the brief places outside an entrance. An originally unlaid mat with an unknown substrate refuses if a different block now stands there.
+- Move and clear refuse unstable or unfamiliar states, including waterlogged blocks. Dry stairs, slabs, pillars and ordinary non-reactive blocks can carry their full states. Wider support needs a check that those blocks and neighbouring builds survive in the destination.
+- A wanted clear rebuilds at the actual standing place. If the assigned group had changed while edits held it there, the clear saves the actual place and its group so the fresh entrance stays there. The owner can move it later with the existing command.
+- Linux forces both the snapshot file and its directory entries. The file is forced and atomically renamed on the non-POSIX path. Filesystem durability on that path has no test evidence.
+
+## PLAN-GAP
+
+The brief gives E0L0 as Lunar Client's original front place and also identifies an old black mat there. Front follows the instruction to preserve foreign blocks and uses the next available place. The regression uses that obstruction and expects E0R0.
+
+## Open questions
+
+The copy-world check can establish how the owner's current landscaping and loaded chunks interact with the checks before moving his actual entrances.

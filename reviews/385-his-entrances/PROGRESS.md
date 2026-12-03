@@ -47,12 +47,16 @@ The tests reconstruct a partial redraw and a release 30 save. They do not measur
 
 ### Done
 
-Plan recorded before editing tests or implementation.
+Swap, move, front and clear use the same checked change. Both sides of an exchange are captured before either is drawn. Stairs keep their full state and turn with the logo. The checked write set restores the vacated mat ground and leaves the surrounding terrain as found. Active fluids, block entities, occupants and unsupported states refuse with a name. The catalogue lock keeps the production app list stable through the places write. A test also simulates a late catalogue change and checks that blocks and records return to their original state.
+
+The sync precedes the first block write. The snapshot contains the pre-command entrances and original destination cells. An unexpected block, sign or apps-file failure rolls back the staged world changes. Success commits the town and doorways, then flushes the complete world. HUB.md describes the command paths and recovery files.
+
+Build 9 passed the four focused command tests. Build 10 passed all 15 town tests, including the seven older entrance patterns moved to the front after two redraws and reloads. Build 14 passed all four getting-around tests on a fresh generated test world. Runs 12–13 found a previous forced save with fixture logos still on disk. The command fixtures now flush their teardown as well. Full build 15 passed all 114 required server tests. Client run 1 passed in 14m 38s.
 
 ### Left, in order
 
-Run the new regressions against 385a, implement the commands and snapshots, update HUB.md, then run narrow checks and the final full build.
+A second complete headless client pass is pending. Run 2 reached the swap and refusal checks, then ended mid-suite without Gradle's completion line. Attempts 3–18 returned 75 while the owner was playing, through the end of the 45-minute retry window. The lead can compare the seven entrances in a copy of the owner's world.
 
 ### What the code cannot show
 
-The lead's check on a copy of the owner's world and recovery after an actual power cut remain separate.
+A real power cut can leave the saved chunks and records from different points. The recovery file contains the original states, and applying it is manual. The lead's copy-world comparison is still pending. The brief's front-place list includes E0L0 for Lunar Client, where it also reports an old black mat. The blocked-place rule takes priority, so front keeps that mat and chooses the next available place.
