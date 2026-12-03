@@ -10,7 +10,7 @@ pass. Today they answer only with the switch file `/usr/share/aresos/desktop-wor
 **Design.** `docs/design/GATE-2-OFF.md` (sections 6, 7, 8, 10, 13, 15) and `docs/design/HOME-OUTSIDE.md` (section 5's
 protocol table, section 6 "Home styles", "Details left for the package briefs"). They say what to build. This brief says
 in which pieces, and settles what they left open. Where a builder finds the two against each other, or wrong, he writes the
-sequence in `reviews/380-style-switch/PROGRESS.md` and stops.
+sequence in `reviews/380-style-switch/PROGRESS.md`. If one reading is plainly the safer one for the owner's world, his pick and his way back, he takes it, says so there and goes on. He stops only when every reading could cost the owner something.
 
 **Lead:** `linux-hub`. `linux-aresos` reads every diff in `os/config` and `os/ci` before a merge.
 
@@ -86,11 +86,15 @@ become known limits.
   no supervisor that accepts a connection, and the game lock free, tested without waiting. The keeper writes the note when it opens
   its terminal and removes it before it starts a supervisor again. An old login's note counts for nothing. The terminal's text
   names both commands.
+- **The way out wins over an older stop** (found by the first builder, `reviews/380-style-switch/PROGRESS.md`). `desktop.json` may hold an open, confirmed stop that still owes Picture, and the next supervisor replays it. So the way out first writes a pick of its own beside `desktop.json`, synced like it:
+  the value he chose and the launch ID of that open stop (read-only from `desktop.json`; without one there is no such file). Then it writes the settings. A replay for exactly that launch takes this value instead of Picture, also when the settings write never happened, does all its accounting as before, closes the record and
+  then removes the file. Any later durable write of `home` by the supervisor removes it too. A file that names another launch, or can't be read, counts for nothing.
 - **`picture`** as in "Settled here", 2. A durable `home` write carries both values in one file.
 - `get` is unchanged apart from `picture`.
 - *Tests:* two writers at once from a clean read and from a missing file, both values land; a held lock; each of the three proofs
   missing, one at a time; a crash between the temporary file and the rename; an unreadable file; the three results, with a latched
-  fault, a close that overran after a confirmed save, and a world that runs while the file says Picture.
+  fault, a close that overran after a confirmed save, and a world that runs while the file says Picture; the way out beside an open Picture stop in both directions, with a crash
+  before and after the settings write, and the same stop without a way out, which still replays Picture.
 
 ## 380b: the home is alive, and knows the style
 
@@ -125,10 +129,11 @@ become known limits.
 
 ## 380d: outside
 
-- **`set_setting`** (`home` only, in this package) for the views and the desktop, and **`wake_world`** with `{"reason": "anyway"}` for the
+- **`set_setting`** (`home` and `open-apps`, in this package) for the views and the desktop, and **`wake_world`** with `{"reason": "anyway"}` for the
   views. The helper starts the fixed command `aresos-settings set home <value>` or asks the supervisor, off its loop, and replies
   `accepted` at once. It refuses every other name, every path and a second
   change while one runs. Only a connection that has passed today's hello may ask.
+- **`open-apps`** = `white` (default), `green`, `diamond` or `gold`: the colour of the slots of open apps (the owner, 2026-12-03; B384c draws them). An ordinary setting of `aresos-settings`. The helper tells the desktop and the views its value with the capability `settings`, after the hello and when it changes.
 - **The outcome goes back to whoever asked,** as the event `setting_result`: the name, `saved`, `pending` or `unchanged`, and one line of
   text. The mod gets no notices and no `screens`, so it has no other way to learn that the world stays open. It gets its row in the protocol table and its
   examples. If the asker is gone by then, the line goes out as a notice.
@@ -151,7 +156,8 @@ become known limits.
   line under it: "Your world is saved and closed. Pick Minecraft world again to come back." Picture sends `set_setting`. The screen then
   says "Saving your world…" until the world closes, or shows the line from `setting_result` when it stayed. With no result after
   90 s it says that the change could not be confirmed. Esc goes back and cancels nothing.
-- Without a helper that offers `settings`, the row is not there.
+- A second row, "Open apps: White", steps through the four colours with each click and sends `set_setting`. The hotbar's slots change when the helper reports the new value.
+- Without a helper that offers `settings`, neither row is there.
 - **The world's search** finds "Home style: Picture" by the same words as outside.
 - The mod never runs a program and never writes the settings file.
 - Build and test through `mod/dev/build.sh` and `mod/dev/client-test.sh` only, one run at a time. Restore the tracked screenshots afterwards.
