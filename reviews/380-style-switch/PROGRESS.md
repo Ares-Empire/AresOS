@@ -110,3 +110,17 @@ Each row gives the last unmodified run of that module.
 621 tests across five modules, 618 passed. Two indicator integrations require their private namespace. The JVM scope test requires a user systemd manager. The fake-runner crash sweep matched its existing baseline (D3 25, R3 31). It reported 22,456 second world-off replays and 21,884 second world-on replays. An early guardian run caught the PID-less hand-off being described as running. It now reports starting through that hand-off.
 
 Gate 2 limit 12 documents the two-way recovery. Limit 31 is retired. The requested `rebind.py pending` reported `pending: 37 bound files differ from the active bindings, 0 removed`. `git diff --check` passed. No files over 500 MB remained under `.work/`.
+
+## 380b
+
+### Plan before implementation
+
+| Sender and receiver | Message and timing |
+|---|---|
+| Supervisor to its current helper, private status socket | A fresh switched `world off --style picture` sends `{"op":"view_ping","ping":N}`. One increasing positive integer per question in this supervisor's lifetime. Keep one caller and a monotonic two-second deadline in the selector loop. A concurrent style request gets its own unchanged answer. An ordinary stop or teardown can still run. |
+| Helper to the current authenticated 1.3 home holding `search_view` | Event `view_ping` with `ping:N`, once. Bind the question to this connection for one second from dispatch. No search grant or no connection gives a negative answer. |
+| That home to the same helper | Request `view_alive` with `ping:N` and an ordinary request ID. Schedule one callback on GTK's drawing loop, then post the write back to the original socket worker without waiting. A replaced peer gets nothing. The existing unnumbered keyboard beat and focus messages cannot answer a question. A numbered reply never refreshes the beat. |
+| Helper to supervisor | Status event `view_alive` with `ping:N, alive:true/false`. A positive must match the pending question, current helper socket and both deadlines. On timeout, failed send, loss or replacement, finish unchanged. Clear the question before invoking the caller. Only a fresh successful answer starts the existing styled stop. An accepted open stop, including a retry of its owed write, uses its existing replay path. |
+| Supervisor to helper to screens subscribers | With the image switch, add effective `style` and boolean `waits` to each state snapshot, including the first. Change the state sequence when either changes. Carry style to `screens` and include `"waits":"memory"` only during a waiting start. Without the switch both packets keep their existing fields. |
+
+A recent beat, focus, pid, status ack, old number, duplicate answer, replacement view or replacement helper cannot prove that the current drawing loop ran. A helper can still read sockets while GTK is stuck. Conversely, an idle but healthy home need not hold the keyboard or have any search surface open. An old peer, full socket, busy loop or late delivery can cost a healthy home this attempt. It can try again. A process can die immediately after a valid answer. This is a point-in-time check. No timer for this question signals the home, changes focus or keeps GTK busy. The one-second view budget in HOME-OUTSIDE fits inside the brief's two seconds for the whole exchange.
