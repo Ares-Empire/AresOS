@@ -1,3 +1,125 @@
+# 372e and 372f, after the review
+
+## Reproduced before changing the supervisor
+
+On the reviewed branch, `nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian`
+ran 286 tests in 3.674s and printed `FAILED (failures=8)`. The reproduction commit
+is `fdbdba17`.
+
+| Finding | What failed |
+|---|---|
+| S1 | The first settings rename failed and the fake clock advanced a minute. There was still only one attempt. |
+| S2 | An exit-0 JVM left a stop record before its report, in the original supervisor and after replacement. |
+| S3 | The confirmed lock overrun said to wait for Minecraft to close. The unconfirmed shutdown also claimed a pick was pending after closing the record. |
+| K1 | A failed takeover kept the old record and later applied Picture, despite saying the style was not changed. |
+| K2 | A logout taken over by a plain stop said only “Not logged out.” |
+| K3 | A stop over an earlier login's pending end left the current login with no durable `closed` choice. |
+
+## Done
+
+- A proven exit with a pending Picture pick checks the lock and retries a failed write every minute. The
+  next automatic attempt is a replay. The pending messages follow the lock, the failed write or the unrecorded
+  close. A durable Picture setting is reported as saved even if closing its stop record fails.
+- A pick arriving before the owner's quit report settles that report first and then takes the empty-game path.
+  An overrun distinguishes a confirmed pick waiting for the lock from an unconfirmed close. A failed
+  takeover describes the older pending pick, a converted logout explains why to ask again, and a stop writes
+  this login's `closed` when an earlier login still owns the pending pick.
+- The settings writer stops the first-write ancestor sync at a directory the caller cannot open for
+  reading. The replay logs discarded invalid entries after the settings write succeeds.
+- The same minute timer retries a failed wait consumption or a replacement's failed settings-directory
+  sync. It uses a fresh PSI sample and respects cancellation, latches and session teardown. The attempt that
+  failed to save a new Minecraft pick asks the owner to repeat the pick. That explicit write can repair
+  unreadable settings. A replacement follows the style it reads.
+- A replacement can see consumed `waits` between rename and directory sync. It durably writes the recovered
+  state before admitting an owed start. The test keeps storage failing across replacement and tries both
+  doors and explicit requests, then checks the owed launch after recovery. The world switch gates these
+  supervisor changes.
+- Section 13 records K4, K5, K6 and the temporary logout refusal. Limits 22 and 25 give `stop` as the way
+  back when systemd confirms that the session is staying up.
+
+## Verified
+
+Each module ran alone with `nice -n 15 bash .work/372/<runner>.sh <module>`.
+
+| Module | Runner | Printed result |
+|---|---|---|
+| `test_aresos_crash_sweep` | `sweep-runner` | `Ran 12 tests in 104.111s`, `OK` |
+| `test_aresos_stop_timelines` | `sweep-runner` | `Ran 7 tests in 4.377s`, `OK` |
+| `test_aresos_guardian` | `sweep-runner` | `Ran 299 tests in 3.689s`, `OK` |
+| `test_aresos_guardian_loop` | `run-one` | `Ran 58 tests in 145.550s`, `OK` |
+| `test_aresos_desktop` | `run-one` | `Ran 237 tests in 281.477s`, `OK (skipped=1)` |
+| `test_aresos_prism_start` | `run-one` | `Ran 22 tests in 12.907s`, `OK` |
+| `test_after_update` | `run-one` | `Ran 101 tests in 14.493s`, `OK` |
+| `test_aresos_settings` | `run-one` | `Ran 27 tests in 0.374s`, `OK (skipped=2)` |
+| `test_aresos_indicator` | `run-one` | `Ran 24 tests in 0.369s`, `OK` |
+
+The nine modules ran 787 tests with 784 passes and 3 skips.
+
+The switchless sweep retained 80 cases and 43,469 endings including 25 D3 and 31 R3 observations.
+The Picture sweep ran 14 cases and 570 first and 3,410 second replays. The world-off sweep ran
+17 cases with 2,220 first and 22,429 second replays. The world-on sweep ran 42 cases with
+1,736 first and 21,348 second replays and 318 release 29 round trips.
+
+The three environment skips require a user systemd manager or a private namespace for settings
+integration. Python parsing and `git diff --check` passed. The pending release command reported
+`pending: 18 bound files differ from the active bindings, 0 removed`. All 18 digests matched the checkout.
+The closing size check found no file over 500 MB in `.work/`.
+
+## Mutations
+
+Each variant used the same isolated runner as the control, with one replacement file at a time in `.work/372`.
+The table follows the order of the review's fifteen survivors. For S2 the variant restores the reviewed
+condition so it tests the regression in the fixed code.
+
+| Variant | Detecting test or reason for removal | Printed result |
+|---|---|---|
+| m2 Plain close keeps `unresolved` | `test_published_plain_close_clears_unresolved_for_a_known_launch` | `FAILED (failures=1)` |
+| m4 Styled close omits a failed hand-off | `test_failed_handoff_in_a_styled_stop_is_counted_once` | `FAILED (failures=1)` |
+| m5 Style commit keeps the accounted `unresolved` | `test_style_close_clears_the_accounted_unresolved_end` | `FAILED (failures=1)` |
+| m8 Shutdown over a pending end records no kind or block | `test_shutdown_over_a_pending_end_keeps_kind_and_publishes_block` | `FAILED (failures=1)` |
+| m9 Overrun omits its duplicate lock timer | Removed. `close_record()` already makes the lock check due, and the active stop defers it until the caller is answered. `finish_pending_style()` rearms only while the lock is unavailable. | No variant needed |
+| m10 Failed takeover loses the older pick | `test_failed_takeover_keeps_older_pick_and_says_it_is_pending` | `FAILED (failures=1)` |
+| m11 Session end over an overrun keeps the old kind | `test_a_session_end_updates_an_overrun_kind_before_blocking` | `FAILED (failures=1)` |
+| m12 Resumed stop forgets its style | `test_resumed_stop_tells_joining_caller_that_picture_is_home` | `FAILED (failures=1)` |
+| m13 Takeover retains restart or logout | `test_ready_adopted_game_fresh_save_takes_over_style` | `FAILED (failures=2)` |
+| m14 Inherited confirmation skips the new durable write | `test_replacement_syncs_the_open_confirmation_before_publishing_picture` | `FAILED (failures=1)` |
+| m15 Confirmation learned at exit reaches Picture before reaching disk | `test_confirmation_first_learned_at_exit_is_on_disk_before_picture` | `FAILED (failures=1)` |
+| m18 Adoption clears records under an open pick | `test_adopting_under_picture_preserves_records_while_the_pick_is_open` | `FAILED (failures=1)` |
+| m22 OFF quit keeps the unaccepted Prism launch | `test_off_quit_retires_prism_before_its_wrapper_has_been_accepted` | `FAILED (failures=1)` |
+| m25 Pick races the old quit report | `test_pick_during_own_quit_waits_for_the_report` | `FAILED (failures=2)` |
+| m26 Boot settlement proceeds through a pending end | `test_guard_record_waits_for_the_pending_style_end_at_boot` | `FAILED (failures=1)` |
+
+Additional variants exercised this round’s retry and first-write changes.
+
+| Variant | Detecting test or reason for removal | Printed result |
+|---|---|---|
+| off-no-retry Failed Picture write never retries | `test_failed_end_style_retries_by_itself_once_per_minute` | `FAILED (failures=2)` |
+| on-no-state-confirmation Replacement starts before confirming consumed waits | `test_state_directory_sync_failure_after_consumption_owes_start_only_on_replacement` | `FAILED (failures=1)` |
+| on-forget-retry Failed wait consumption stops sampling forever | `test_consumption_error_retries_with_a_fresh_sample_and_no_inherited_override` | `FAILED (failures=2)` |
+| on-reuse-override Retry inherits the failed request’s override | `test_consumption_error_retries_with_a_fresh_sample_and_no_inherited_override` | `FAILED (failures=1)` |
+| settings-sync-write-only First write tries to sync a write-only ancestor | `test_first_write_skips_sync_of_a_write_only_ancestor` | `FAILED (failures=1, skipped=2)` |
+
+Removing only the direct wait callback left the overdue normal sampler active after the timer released it, so that variant passed all 299 guardian tests.
+
+## Design readings, limits and what remains
+
+Section 6's overrun sentence assumed Java was still present. The lock sentence covers the interval after
+exit. Section 6 and the earlier progress chapter treated a visible removal of `waits` as enough for a
+successor to start. The successor now confirms that state durably before launch. The relevant prior state
+can be indistinguishable from an ordinary owed start, so the confirmation also applies to a marked-image
+replacement with no choice when it would accept such a start. Its clock only retries an owed start while
+that state still applies.
+
+The minute replay completes a pending end or retries a safe admission step. The initial setting write for
+a new Minecraft pick stays an explicit repair. For a failed stop-record close after the Picture setting
+was synced, the reply names the recorded style and the remaining close write separately.
+K7 preserves first writes through a write-only ancestor. The entry in that ancestor
+cannot be synced by this writer, so section 6’s ancestor sync assumes read access.
+
+The least certain part is actual power loss between rename and directory sync. File fault injection and
+successor boots exercise the two surviving images. Real storage and the native home still need the VM pass.
+Next are the fresh review of 372f with these fixes, then the 372g VM pass.
+
 # 372f
 
 ## Durable writes for world on
