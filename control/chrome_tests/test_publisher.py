@@ -396,7 +396,11 @@ class Publisher(unittest.TestCase):
             with self.subTest(channels=channels), patch.object(sys,'argv',['qualify.py','plan','--root',str(ROOT),'--channels',channels]), patch.object(qualify.urllib.request,'urlopen',return_value=io.BytesIO(gzip.compress(metadata.encode()))), patch.object(qualify,'git',side_effect=git), patch.object(qualify,'build_hash',return_value='a'*64), patch('sys.stdout',new_callable=io.StringIO) as stdout:
                 qualify.main()
             rows=json.loads(stdout.getvalue())['include']
-            self.assertEqual({row['channel'] for row in rows},expected);self.assertEqual(len(rows),2*len(expected))
+            # The plan qualifies the three newest shipped builds beside the current one. A release adds its build.
+            shipped=sorted(json.loads((ROOT/'control/chrome/builds.json').read_text())['builds'],key=lambda row:row['shipped_at'],reverse=True)
+            builds={'a'*64}|{row['build'] for row in shipped[:3]}
+            pairs=[(row['build'],row['channel']) for row in rows]
+            self.assertEqual(sorted(pairs),sorted(2*[(build,channel) for build in builds for channel in expected]))
         for channels in ['dev','stable,stable','','stable,beta,dev']:
             with self.subTest(channels=channels), patch.object(sys,'argv',['qualify.py','plan','--root',str(ROOT),'--channels',channels]), patch.object(qualify.urllib.request,'urlopen',side_effect=AssertionError('No fetch for an invalid channel list')):
                 with self.assertRaises(ValueError):qualify.main()
