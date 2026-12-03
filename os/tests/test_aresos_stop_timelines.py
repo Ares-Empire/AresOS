@@ -14,6 +14,9 @@ OFFSETS = (-.01, 0, 0, .01, .04, .06, .3, .5, 1, 1.5, 1.99, 2, 2.01, 2.3, 2.5, 3
            4.1, 5, 6, 8, 12, 20, 25, 40, 61, 62, 64)
 ENDINGS = ('quit', 'crash', 'crash', 'kill', 'lost hand-off', 'lost hand-off', 'failed hand-off',
            'stop', 'restart', 'logout', 'shutdown', 'none', 'external SIGTERM')
+# seed: whether its timelines also get a new login, changing systemd answers, a full disk and events in one batch. The fixed
+# sets are clean. Other seeds of the second kind trip the judge in about 2 of 1,000 timelines, none of them a fault of the
+# supervisor (reviews/372-off-holds/REVIEW-3.md names the classes): read the example before you change the supervisor.
 PROFILES = {1: False, 61: True}
 TIMELINES_PER_SEED = 600
 EXAMPLES = (
