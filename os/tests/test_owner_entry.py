@@ -36,13 +36,14 @@ def entry_stdout():
     check=unittest.TestCase()
     captured={}
     commands=json.loads((ROOT/'os/owner-tools/commands.json').read_text())
-    # Brief 22d's generated lines start no dispatcher of their own: Claude's folder line runs
-    # none, and the routine lines run install, check, title and export as the entries below
-    # do (test_owner_bootstrap holds their scripts).
+    # Most generated lines call the same dispatcher as the console commands.
+    # Help's repeat has its own argv and printed PASS line.
     generated=set(common.module('bootstrap').lines('0'*64))
-    for name,command in commands.items():
-        if name in generated:
-            continue
+    cases = {name: arguments(command) for name, command in commands.items() if name not in generated}
+    repeat_entry, *repeat_argv = shlex.split(shlex.split(commands['update-again-routine'])[-1].splitlines()[-1])
+    check.assertEqual((repeat_entry, repeat_argv), ('$t', ['update', 'again']))
+    cases['update-again-routine'] = repeat_argv
+    for name, argv in cases.items():
         with tempfile.TemporaryDirectory(dir=ROOT/'os/tests') as temporary, contextlib.ExitStack() as stack:
             root=pathlib.Path(temporary); home=root/'home'; home.mkdir()
             payload=home/'tools'; common.fixture_bundle(payload)
@@ -70,7 +71,6 @@ def entry_stdout():
                       for method in ('prepare','records','title','login','verify','switch','recover','export',
                                      'check','reboot','logs','layout','update','forward','previous')}
             handlers['install']=stack.enter_context(patch.object(owner,'install',return_value=['SYNTHETIC install complete']))
-            argv=arguments(command)
             stack.enter_context(patch.object(owner.sys,'argv',['at',*argv]))
             out=io.StringIO()
             with contextlib.redirect_stdout(out), common.kept_umask(): owner.main()
@@ -81,7 +81,12 @@ def entry_stdout():
             method={'rollback':'recover','keep-stock':'recover'}.get(argv[0],argv[0])
             # Through the installed entry no mount m lies beside the toolset: install follows
             # the folder rules (brief 22d, decision 7).
-            expected=([payload,host,'folder'] if method=='install' else [True] if argv[0]=='keep-stock' else argv[1:])
+            if method == 'install':
+                expected = [payload, host, 'folder']
+            elif argv == ['keep-stock'] or argv == ['update', 'again']:
+                expected = [True]
+            else:
+                expected = argv[1:]
             handlers[method].assert_called_once_with(*expected)
             for key,handler in handlers.items():
                 if key!=method: handler.assert_not_called()

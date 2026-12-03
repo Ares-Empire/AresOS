@@ -1,5 +1,15 @@
 # B370 owner tools progress
 
+## Step 6 — One password guide
+
+- Step 8 opens with the phone item, password window, restart and automatic check. Claude's rules sit with the byte-equal command blocks. The console and stick route stays below. The emergency card starts with the password-free result reader. The status table holds the new route for the release announcement and rehearsal.
+- **PLAN-GAP.** A signature, network or time failure before the update journal leaves no outcome for that attempt. A clean stop during staging can record `stopped-not-applied`. If cleanup fails, the journal remains open. Section 7 now says so. The guide uses the current log when the reader still describes an earlier attempt.
+- **PLAN-GAP.** Help's repeat prints `PASS update again`. The update PASS is the last PASS marker, followed by title and diagnostics. The reader's open result and a manual check PASS cannot establish readiness or replace the automatic health result. The guide uses the update log and the specific staged-rerun refusal to decide readiness.
+- The release 28 and 29 source revisions both ship the desktop supervisor and their older tools still require Terminal. Only release 29 ships the shutdown guardian of those two releases. The guide keeps manual Minecraft closing for release 28 and keeps physical typing checks for first installs, layout trials and the older release 28 update route.
+- Ran `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s os/tests -p '<module>.py'` one module at a time. Fifteen modules printed `OK` with 329 tests total. Owner path (52), guide output (3), step limits (4), walk (41), bootstrap (20), result (12), entry (3), checkout sources (10), release 28 rehearsal (44), release 29 (46), GRUB BLS (6), system keyboard (7), stock prepare (7), owner session (16), ways-back probe (58).
+- Owner equality ran 12 tests with one failure. Release 29 rehearsal ran 44 tests and reported 36 failures and nine errors, including subtests. Both reproduced the historical Chrome or Hub fixture's sandbox `PermissionError: [Errno 1] Operation not permitted`. The real dispatcher fixture passed with `PASS update again`. The standalone inline command check passed for all seven guide pages.
+- Rebinding reported 40 differing bound files and zero removals. `git diff --check` passed. No files in `.work/` exceed 500 MB. The expectation that a killed caller leaves a complete log still needs the Step 7 rehearsal, as do the real phone item, password window, restart and automatic first-start check.
+
 ## Step 5 fix round
 
 - The reader follows active boot entries to installed deployments, reports a matching post-start health result while the update is open, and carries shutdown finish evidence into the reason. Confirmation exits 0 and the other answers use 10–14.
