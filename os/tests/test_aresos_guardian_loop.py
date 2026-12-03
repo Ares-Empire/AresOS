@@ -1403,12 +1403,14 @@ class GuardianLoopTest(base.Base):
         self.assertEqual((status['stop']['open'], status['stop']['close']), (True, 'overrun'))
         code, out, err = self.command('retry')
         self.assertEqual((code, out), (0, 'Minecraft is still running; the recovery state is cleared.\n'))
-        # A stop that cannot be called off ends at the deadline too: the supervisor answers and keeps running.
+        # One that cannot be called off is answered at once: that Java had its whole deadline (GATE-2-OFF 6). The
+        # supervisor keeps running.
         began = time.monotonic()
         code, out, err = self.command('stop', '--reason', 'shutdown')
         took = time.monotonic() - began
         self.assertEqual(code, 1, err)
-        self.assertTrue(2.5 < took < 6, took)
+        self.assertIn('the home was saved first; Minecraft did not close within 3 seconds', err)
+        self.assertLess(took, 2.5)
         status = self.status()
         self.assertEqual((status['state'], status['stop']['kind'], status['stop']['close']),
                          ('STOPPING', 'shutdown', 'overrun'))
