@@ -392,8 +392,11 @@ release rehearsals from the branch in `ci/current-release.json`. Dispatch
 requires both publish caps and a reviewed cut with passing checks and full
 model. Immediately before upload, the job checks that the live release branch
 still points to the dispatch's SHA. A push to that branch, including one that
-closes the caps, stops a publish that has yet to pass that check. See the
-current release brief for the cut and acceptance steps.
+closes the caps, stops a publish that has yet to pass that check. It also spends
+the package's only publish, because the stopped step counts as an attempt. So push
+nothing to the release branch while a publish runs. To withdraw one, cancel the run
+before its publish step starts. See the current release brief for the cut and
+acceptance steps.
 
 The graph audit (`ci/activation_audit.py`), activation-canary prototype and Fedora
 container preflight are preserved for the follow-up and are not run by either
