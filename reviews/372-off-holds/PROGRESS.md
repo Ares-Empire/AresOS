@@ -1,3 +1,148 @@
+# 372b, first fix round
+
+## Result
+
+The supervisor fixes and the guardian regressions are on this branch. The five-module acceptance remains open.
+The unchanged sweep expects a confirmed outcome in four hand-off cases where Java ran and the save is unknown.
+The two cuts below show exactly what a replacement can observe. The lead needs to settle that expectation.
+
+## Review findings
+
+| Finding | Reproduction on the reviewed supervisor | Result |
+|---|---|---|
+| A1 | A reconnecting guard joined the replacement's plain stop, the save was refused and Java received SIGTERM. | Confirmed as intended. A new guard request is judged afresh. A code comment records the distinction from adopting an old shutdown. |
+| A2 | A ready world refused its save, then a lost hand-off report produced `save=nothing` and success. | Fixed. Account the pending save answer, including a refusal or a lost channel. A wrapper reporting Java's exit cannot establish that its world was empty. |
+| A3 | The real Runner with mocked kernel calls installed and signalled fd 123 after a start-tick read error. | Fixed. Read the ticks after opening the fd. Close an unverified fd, retain the launch and retry the watch. A close waits for the watch before marking or signalling. |
+| A4, B4 | A clear systemd negative followed by memory-pressure refusal left home hidden. A Prism click returned before consulting systemd. | Fixed. Both start doors consult the existing block. Lifting it restores the latch/window before the next check. A retry that owes the default start launches once. A refused wrapper leaves the resulting lock window visible and home usable. |
+| A5, C-F5 | A repeated stop replaced a called-off record or reported an unseen game while only the previous wrapper held the lock. The late report could then start a second Prism. | Fixed. Wait for the previous end and the wrapper's lock grace within the original request budget. The empty request then makes its own choice. |
+| A6, C-F2 | Stop or shutdown during a replacement's exit wait erased a recorded save. A stop after an ordinary exit attached to the dead Java. | Fixed. Join the matching open record with its save, explanation and signal mark. Without one, account the exit before opening anything. The four request kinds are covered. |
+| A7, B2 | After a cut before the shutdown block, a second replacement accepted retry on systemd silence. A preceding logout block or a later failed logout also lost the reminder. | Fixed. The shutdown record or block suffices to keep the login-bound reminder. The later logout can fail without consuming it. |
+| A8 | A saved restart followed by exit 137 returned a failed close and started Prism. | Accepted limit. |
+| A9, B5 | A new wrapper took the lock during the two-second exit wait. The old crash count stayed zero. | Fixed. Door 2 settles the prior launch from the matching report or record before admitting a wrapper. A resulting latch refuses admission. A queued old pidfd event cannot end the newly admitted game or close a replaced descriptor. |
+| A10 | With a fresh runtime folder, the first supervisor launched Prism during system teardown. | Accepted limit for teardown before the first runtime record. |
+| A11, B9, C-F3 | Cancelled setup returned “already starting” with no live Prism. A restart that armed the lock wait returned failure and then started. | Fixed. Report a live pending Prism or an armed lock wait as starting. Start a new Prism after cancelled setup. |
+| A12 | Retry over an overrun erased an earlier world-damage latch. | Fixed. Dismiss the window over the signalled Java. Its record, choice and independent latch survive the late exit. |
+| A13 | A late crash after the guard's latch or an accepted retry left the count at zero. | Accepted limit. |
+| A14, B8 | A failed final durable write returned `recorded=True` while the disk record was open. A Prism click also accepted a choice it could not persist without a warning. | Fixed for record close, overrun and withdrawal. Replies report the failed write. A failed close retains the runtime PID for replay, including during restart. The direct Prism click warning is the accepted half of B8. |
+| A15, B7 | A dropped restart received success from a joined logout. A plain stop received failure when the logout's labwc stayed alive. | Fixed. Each caller gets the common save/close result and the outcome of its own requested restart or logout. |
+| A16, A17 | The wrapper alone outlasted the 60 s stop or the lock became unreadable after an exit. The window still described a running game. | Accepted limits. Another stop can refresh the window once the lock is free/readable. |
+| B1 | Systemd went from stopping to running between entry and save refusal. Java received SIGTERM. | Accepted limit for the reversal during that interval. |
+| B3 | The same live compositor went from unreadable ticks to readable ticks, or back. The next supervisor started Prism. | Accepted limit for unreadable identity on the watched labwc. |
+| B6 | Two bus timeouts moved the guard reply to 64 s against its 62 s wait. A second question just before the deadline could also overrun the first caller. | Fixed. Charge the entry query to the stop, retain that start time on disk and bound a joining query by the remaining time. Skip the finish query when it cannot fit. Both fake-clock regressions answer at 60 s. |
+| C-F1 | Prism's expired grace timer stayed due across a logout. The helper stopped getting packets and the logout had no answer after ten fake minutes. | Fixed. Grace is ineligible while a stop runs. The test drives logout through the helper wait and the labwc wait for seven launch histories, with helper heartbeats going unanswered. |
+| C-F4 | A full state disk raised during a start-check latch at login or retry. | Fixed. Keep the fault in memory, log the write failure and show the recovery window. |
+
+The stop uses its existing phase, callbacks, deadlines and lock-check time for the wait on the previous launch.
+The supervisor grew by 90 lines net and uses the existing record and in-memory fields. The timer audit covered helper and home retries, covers, JVM/hand-off
+and save timeouts, pressure, unresolved exits and stop phases. A timer either consumes its event, advances its next
+check, or becomes ineligible. In particular a logout waiting on labwc has no live Java left to watch.
+
+The five extra checks cover a Prism click from both sign-in and setup through quit and crash, a called-off stop
+after quit followed by replacement, a missing shutdown block through retry and two replacements, the third failed
+start during a stop with a verified empty worlds folder, and a wall-clock rollback across a restart deadline.
+
+## Verification
+
+All test invocations ran serially from the worktree root at `nice -n 15`. The process and socket checks used the
+runners' private folders and session. The changes to the older desktop test fixture only let its system-state
+stand-in accept the real Runner's timeout argument. The guardian module gained 27 tests.
+
+On the untouched supervisor from `c8accaee`, `bash .work/372/run-one.sh <module>` ran the copied review probes.
+`test_zz_review_states` ran 26, `test_zz_372_review` ran 12 (12 reported failures, including subtests),
+`test_zz_spin` ran 3, `test_zz_disk` ran 1, and `test_zz_more` ran 4. Four modules print observations even when
+their diagnostic unittest passes. The observations are in the finding table above. A preliminary invocation
+before the copies existed discovered zero tests and provided no evidence.
+
+The final regression cases were also run against a read-only mount of the reviewed supervisor with
+`ARESOS_SWEEP_DESKTOP` and `bash .work/372/sweep-runner.sh test_zz_fix_mutant`. Of 25 named cases, 21 failed
+on the old bytes (40 assertion failures and 6 errors, including subtests). A separate two-case run on the
+old supervisor reproduced the stale pidfd event and the refused wrapper leaving STOPPING visible. Three existing
+behaviours and the single-start check passed the 25-case run. The latter caught a duplicate start in the first version of this round's fix.
+
+| Module | Runner | Final result |
+|---|---|---|
+| `test_aresos_crash_sweep` | `bash .work/372/sweep-runner.sh` | 9 run in 28.359 s, 1 failure in `test_sweep`. |
+| `test_aresos_guardian` | `bash .work/372/run-one.sh` | 165 run in 11.552 s, OK. |
+| `test_aresos_guardian_loop` | `bash .work/372/run-one.sh` | 53 run in 135.765 s, OK. |
+| `test_aresos_prism_start` | `bash .work/372/run-one.sh` | 22 run in 12.907 s, OK. |
+| `test_aresos_desktop` | `bash .work/372/run-one.sh` | 236 run in 276.877 s, OK (1 skipped). The JVM scope test needs a user systemd manager. |
+
+The closing command was
+`python3 reviews/27-first-update-release/rebind.py pending "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies."`.
+It printed `pending: 17 bound files differ from the active bindings, 0 removed`. The round changed one bound
+file, the supervisor. The other waiting files were already on the list. The pending digest matches the tested bytes.
+
+## Where the sweep and the rule disagree
+
+The sweep exercised 80 cases, 1,526 distinct first cuts, 43,496 endings and 197 distinct endings across 12
+states/reasons. The existing 25 D3 and 35 R3 differences still match its table for known limit 6. All 24 changed rows are R3.
+Selecting each case with `ARESOS_SWEEP_CASE` gave 29 differing endings for stop, 29 for restart, 61 for logout
+and 147 for shutdown. Those 266 additional differences plus the 35 already accepted account for all 301 R3 observations.
+
+- At `wrapper reports Java PID#1` Java exists and its PID reply is still outstanding. With an open stop, no
+  save and a populated worlds folder, the wrapper reports exit 143 after losing the hand-off. A new supervisor
+  has no observation that excludes an open world. The same-login replay of each operation expects quit and no
+  latch. The supervisor records an unconfirmed save and keeps the unsaved latch.
+- At `shutdown/handoff`, `rename after desktop-runtime.json#1`, the replacement actually adopted the PID.
+  The sweep sent a ready heartbeat, its worlds folder was populated and its last save result was `no_channel`.
+  Java then exited with 143. The same-login expectation was again quit with no latch. The temporary
+  `test_zz_evidence_cut` probe read those facts from live replay, without changing its inputs.
+- Section 6 requires proof for “nothing to save” and an unsaved latch when Java dies without a confirmed save.
+  The sweep's lost-PID-reply branch counts a failed start but assumes no unsaved fault. The older progress note
+  inferred “nothing to save” from the lack of an answer. Neither the wrapper's exit status nor an unanswered save
+  establishes that fact. A diff against the branch tip at the start of the round confirms that both tracked sweep files are byte-for-byte identical.
+
+## Mutations
+
+Each scratch copy was mounted with `ARESOS_SWEEP_DESKTOP` via
+`nice -n 15 bash .work/372/sweep-runner.sh test_zz_fix_mutant`. The fixture ran the named guardian test against
+that copy. All 28 were caught by their assigned test. Test names below omit the common `test_` prefix.
+
+| Mutation | Test that caught it |
+|---|---|
+| 01. Keep Prism grace due during logout | `logout_deadlines_survive_prisms_grace_and_the_other_session_timers` |
+| 02. Install the pidfd after an unreadable tick sample | `pidfd_requires_a_positive_tick_match_after_open` |
+| 03. Let a full disk raise while storing a latch | `a_full_disk_still_shows_why_a_start_failed` |
+| 04. Reset the earlier latch when dismissing stuck | `retry_over_signalled_java_leaves_an_independent_latch` |
+| 05. Report nothing for a pending save answer | `handoff_report_cannot_undo_a_save_that_was_refused_or_still_owed` |
+| 06. Ignore the matching record on a replacement | `requests_join_a_replacements_saved_close_while_it_waits_for_the_wrapper` |
+| 07. Open a stop before an unrelated exit is settled | `empty_request_after_a_crash_uses_the_remaining_budget_and_its_own_choice` |
+| 08. Skip the old wrapper’s lock wait | `late_failed_handoff_after_called_off_stop_keeps_the_owners_close` |
+| 09. Skip accounting for a reported PID at door 2 | `prism_settles_the_previous_exit_before_admission` |
+| 10. Refuse a block before the evidence check | `prism_rechecks_a_shutdown_block_at_its_own_door` |
+| 11. Skip publishing the missing shutdown reminder | `a_shutdown_record_outlasts_a_missing_or_logout_block_and_a_failed_logout` |
+| 12. Leave STOPPING after a clear negative | `a_clear_no_restores_the_latch_before_retry_can_refuse_for_pressure` |
+| 13. Start the 60 s clock after the entry query | `shutdown_answers_inside_one_budget_including_systemds_silence` |
+| 14. Ask systemd after the budget runs out | `shutdown_answers_inside_one_budget_including_systemds_silence` |
+| 15. Give every caller the logout outcome | `joined_callers_get_their_own_exit_status` |
+| 16. Count an exited setup Prism as starting | `restart_after_cancelled_setup_starts_prism_again` |
+| 17. Report failure for an armed lock wait | `restart_that_waits_for_the_wrapper_reports_starting` |
+| 18. Return recorded after a durable write failed | `failed_last_stop_writes_are_reported_and_replayable` |
+| 19. Clear the runtime identity after a failed close write | `restart_keeps_the_exit_identity_when_the_final_write_fails` |
+| 20. Launch the default start during an explicit retry | `lifting_a_shutdown_block_with_no_choice_starts_only_once` |
+| 21. Keep the old window when Prism is accepted | `prism_click_consumes_the_old_window_before_the_new_game_ends` |
+| 22. Drop the choice from before a called-off stop | `called_off_unseen_stop_after_quit_keeps_quit_on_replacement` |
+| 23. Omit the third failed-start latch during a stop | `third_failed_start_during_a_stop_latches_across_replacement` |
+| 24. Restore the full wall-clock delay without a cap | `a_replacement_caps_the_backoff_when_the_wall_clock_moves_back` |
+| 25. Leave a refused wrapper responsible for the owed default start | `refused_prism_click_still_settles_a_disproved_shutdown` |
+| 26. Dispatch an exit from an already replaced pidfd | `old_pidfd_event_after_prism_admission_belongs_only_to_the_old_launch` |
+| 27. Mark the new hand-off ended before it has a JVM | `old_pidfd_event_after_prism_admission_belongs_only_to_the_old_launch` |
+| 28. Treat the missing PID reply as proof Java never ran | `a_missing_pid_reply_cannot_prove_that_java_never_opened_a_world` |
+
+## Least certain and left in order
+
+The least certain case is what Java actually did between spawning and the PID acknowledgement. The wrapper can
+prove that the child ran and how it exited. That interval can have no world observation at all. The tests prove
+what the supervisor reports from the available evidence. They cannot establish what an unobserved world saved.
+The 60 s measurements also use a fake clock and a bounded system-bus stand-in.
+
+1. The lead decides the hand-off expectation against section 6 and fix-round rule 5 before marking 372b safe.
+2. The independent re-review, hosted checks and VM save/timeout proofs remain with the lead. This run used the
+   isolated runners only.
+3. The next package remains 372c. This round added no user-facing operation.
+
+The closing inventory found no files over 500 MB in `.work/`.
+
 # 372b his closed world stays closed
 
 Built in `os/config/usr/libexec/aresos-desktop`, from `docs/design/GATE-2-OFF.md`. Nothing he can see is added, and no part of
