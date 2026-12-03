@@ -27,14 +27,17 @@ case ${1-} in
         python3 -I -B os/mod_store.py identity "$revision" > "$work/checkout.json"
         cp -- "$jar" "$work/files/aresos.jar"
         printf 'FROM scratch\nCOPY aresos.jar /aresos.jar\n' > "$work/Containerfile"
-        sudo podman build --format=oci --network=none --tag "$image" --file "$work/Containerfile" "$work/files"
+        hash=$(sha256sum "$jar")
+        hash=${hash%% *}
+        metadata=$(jq -c --arg sha256 "$hash" '. + {sha256: $sha256}' "$work/checkout.json")
+        sudo podman build --format=oci --network=none --label "io.aresos.mod=$metadata" \
+            --tag "$image" --file "$work/Containerfile" "$work/files"
         mounted=$(sudo podman image mount "$image")
         trap 'sudo podman image unmount "$image" >/dev/null' EXIT
-        digest=$(sha256sum "$jar")
-        sudo python3 -I -B os/mod_store.py verify "$mounted" "${digest%% *}"
+        sudo python3 -I -B os/mod_store.py verify "$mounted" "$hash"
         sudo skopeo copy "containers-storage:$image" "oci:$work/image:store"
         built=$(manifest_digest "oci:$work/image:store")
-        printf '%s %s\n' "$built" "${digest%% *}" > "$work/qualified"
+        printf '%s %s\n' "$built" "$hash" > "$work/qualified"
         echo "MOD_STORE_BUILT $built"
         ;;
     push)
@@ -61,7 +64,7 @@ case ${1-} in
         push_new_image "$work/image" "$tag" "$digest"
         echo "MOD_STORE_PUSHED $store@$digest"
         echo "MOD_STORE_TAG $tag"
-        jq -n --arg hash "$hash" --arg image "$store@$digest" --arg run "$run" --argjson checkout "$checkout" \
+        jq -cn --arg hash "$hash" --arg image "$store@$digest" --arg run "$run" --argjson checkout "$checkout" \
             '{sha256: $hash, prebuilt: {image: $image, revision: $checkout.revision, run: $run, identity: $checkout.identity}}'
         ;;
     sign-out)

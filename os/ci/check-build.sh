@@ -80,6 +80,7 @@ case $mode in
             grep -E "^MOD_JAR_BUILT [0-9a-f]{64} from $revision\$" evidence/build.log
             unpinned=$(grep -E '^MOD_JAR_UNPINNED pin [0-9a-f]{64}, built [0-9a-f]{64} ' evidence/build.log || true)
             if [[ -n $unpinned ]]; then
+                python3 -I -B os/mod_store.py check-source "$revision"
                 echo "::warning title=Mod jar is not its pin::$unpinned"
             else
                 grep -Ex 'MOD_JAR_PINNED [0-9a-f]{64}' evidence/build.log

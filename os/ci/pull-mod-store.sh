@@ -34,6 +34,8 @@ trap 'rm -rf -- "$tmp"' EXIT
     actual=$(sudo podman image inspect --format '{{.Digest}}' "$pinned")
     [[ $actual == "${pinned#*@}" ]] || refuse "Podman has digest $actual, expected $pinned. Renew the mod store pin."
 )
+metadata=$(sudo podman image inspect --format '{{ index .Config.Labels "io.aresos.mod" }}' "$pinned")
+python3 -I -B os/mod_store.py verify-label "$metadata"
 mounted=$(sudo podman image mount "$pinned")
 trap 'sudo podman image unmount "$pinned" >/dev/null; rm -rf -- "$tmp"' EXIT
 sudo python3 -I -B os/mod_store.py verify "$mounted" "$expected"

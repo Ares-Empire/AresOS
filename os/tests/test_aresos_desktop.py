@@ -4379,8 +4379,7 @@ class ModJarPinTest(unittest.TestCase):
     LOCK_CHECK = 'python3 - "$out/manifest" "$kind" <<\'PY\'\n'
     PIN = next(mod['sha256'] for mod in LOCK['mods'] if mod['file'] == 'aresos.jar')
     REVISION = 'ab' * 20
-    UNPINNED = 'MOD_JAR_UNPINNED pin {pin}, built {built} from {revision}: allowed in a throwaway build; ' \
-               'a release build stops here'
+    UNPINNED = 'MOD_JAR_UNPINNED pin {pin}, built {built} from {revision}: throwaway mod jar differs from the desktop lock'
 
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
@@ -4423,7 +4422,7 @@ class ModJarPinTest(unittest.TestCase):
         for env in ({}, {'ARESOS_BUILD_KIND': 'release'}):
             result, share, _ = self.configure(b'other bytes', **env)
             self.assertNotEqual(result.returncode, 0, env)
-            self.assertIn(f'The AresOS mod jar built from this commit is {built}; desktop.lock.json pins {self.PIN}',
+            self.assertIn(f'The AresOS mod jar is {built}; desktop.lock.json pins {self.PIN}',
                           result.stderr)
             self.assertNotIn('MOD_JAR', result.stdout)
             self.assertEqual(os.listdir(share / 'minecraft/mods'), [])
@@ -4867,7 +4866,7 @@ class SessionFilesTest(unittest.TestCase):
         script = (ROOT / 'os/build.sh').read_text()
         lines = script.splitlines()
         self.assertEqual(lines.count('fc-cache --system-only --really-force'), 1)
-        configure = script.index('\n# Package 23: the mod jar the `mod` stage built')
+        configure = script.index('\n' + ModJarPinTest.CONFIGURE)
         self.assertGreater(script.index('\nfc-cache --system-only --really-force\n'), configure)
         containerfile = (ROOT / 'os/Containerfile').read_text()
         self.assertLess(containerfile.index('cp -a /tmp/aresos/config/. /'), containerfile.index('build.sh configure'))

@@ -555,15 +555,11 @@ PY
     exit 0
 fi
 
-# Package 23: the mod jar the `mod` stage built from this commit. A release
-# build (ARESOS_BUILD_KIND=release, the Containerfile's default) accepts it only
-# with its pinned SHA-256; without it, or with other bytes, it stops here. A
-# throwaway check build (ARESOS_BUILD_KIND=throwaway: only os/ci/check-build.sh
-# sets it, in the workflow's check-build job, which cannot push, sign or
-# publish) says in one line that the jar is not its pin and goes on; the
-# image's copy of the desktop lock then names the jar it carries, which the
-# desktop checks before every start. Both record the jar the image carries in
-# /usr/share/aresos/manifest/aresos-mod.json (os/ci/image-checks.sh checks it).
+# Install the jar from the mod stage. Release takes it from the pinned store
+# and checks its SHA-256 again here. Throwaway builds it from source and logs
+# mismatched bytes for check-build.sh to qualify against the current identity.
+# The desktop checks the image's copy of the lock before every start, and
+# os/ci/image-checks.sh checks the jar and its manifest record.
 python3 - /tmp/aresos /usr/share/aresos <<'PY'
 import hashlib, json, os, pathlib, re, shutil, sys
 source, share = (pathlib.Path(arg) for arg in sys.argv[1:])
@@ -575,12 +571,12 @@ lock = json.loads((source / 'minecraft/desktop.lock.json').read_text())
 mod = next(mod for mod in lock['mods'] if mod['file'] == 'aresos.jar' and 'url' not in mod)
 pin = mod['sha256']
 jar = source / 'minecraft/aresos.jar'
-assert jar.is_file(), 'The AresOS mod jar is missing: the Containerfile mod stage builds it'
+assert jar.is_file(), 'The AresOS mod jar is missing from the Containerfile mod stage'
 digest = hashlib.sha256(jar.read_bytes()).hexdigest()
 if digest != pin:
-    assert kind == 'throwaway', f'The AresOS mod jar built from this commit is {digest}; desktop.lock.json pins {pin}'
+    assert kind == 'throwaway', f'The AresOS mod jar is {digest}; desktop.lock.json pins {pin}'
     print(f'MOD_JAR_UNPINNED pin {pin}, built {digest} from {revision}: '
-          'allowed in a throwaway build; a release build stops here')
+          'throwaway mod jar differs from the desktop lock')
     mod['sha256'] = digest
     (share / 'minecraft/desktop.lock.json').write_text(json.dumps(lock, indent=2) + '\n')
 target = share / 'minecraft/mods/aresos.jar'
