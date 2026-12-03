@@ -2769,6 +2769,70 @@ class WorldOnTest(SessionBase):
         self.assertEqual(self.stored()['choice'], dict(what='waits', login=self.sup.login))
         self.assertEqual((self.sup.state, self.sup.reason), ('OFF', 'waits'))
 
+    def test_repeat_after_failed_consumption_samples_now_and_keeps_sampling(self):
+        self.wait()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            self.assertFalse(self.world(anyway=True)['ok'])
+        with mock.patch.object(self.runner, 'memory_pressure', return_value=70) as sample:
+            self.assertEqual(self.world(), dict(ok=True, message=desktop.MEMORY_WAIT))
+            sample.assert_called_once_with()
+            self.assertEqual((self.stored()['choice']['what'], self.runner.prisms), ('waits', []))
+            sample.return_value = 0
+            self.advance(desktop.PRESSURE_SAMPLE)
+            self.sup.tick()
+            self.assertEqual(sample.call_count, 2)
+        self.assertNotIn('choice', self.stored())
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_world_on_rechecks_an_unconfirmed_shutdown_under_picture(self):
+        self.sup.block_admission('shutdown')
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.home_style, again.block_kind), ('picture', desktop.UNCONFIRMED))
+        with mock.patch.object(self.runner, 'system_stopping', return_value=None) as system:
+            reply = self.world(sup=again)
+            system.assert_called_once()
+            self.assertEqual(reply, dict(ok=False, message='Shutdown could not be confirmed. Repeat world on to ask again.'))
+        self.assertEqual((again.home_style, again.chosen(), self.runner.prisms), ('picture', None, []))
+        self.runner.system = False
+        self.assertTrue(self.world(sup=again, anyway=True)['ok'])
+        self.assertIsNone(again.block_kind)
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_called_off_stop_keeps_a_wait_cancelled_after_replacement(self):
+        self.wait()
+        self.runner.lock_held = True
+        reply, = self.stop(self.sup)
+        self.assertEqual(reply['close'], 'called_off')
+        self.assertEqual(self.stored()['choice']['what'], 'closed')
+        self.assertIn('The waiting start was cancelled.', reply['message'])
+        self.runner.lock_held = False
+        self.runner.pressure = 0
+        again = self.supervisor()
+        again.start()
+        self.advance(desktop.PRESSURE_SAMPLE)
+        again.tick()
+        self.assertEqual((again.state, again.reason, self.runner.prisms), ('OFF', 'quit', []))
+
+    def test_unreadable_pressure_explains_the_wait_and_override(self):
+        expected = ('AresOS cannot read the memory pressure (' + str(desktop.PRESSURE_FILE)
+                    + '), so it cannot tell that memory is free. Use world on --anyway to start now.')
+        self.runner.pressure = None
+        self.assertEqual(self.world(), dict(ok=True, message=expected))
+        self.assertEqual(self.world(), dict(ok=True, message=expected))
+        self.assertEqual(self.sup.status()['message'].strip(), expected)
+        self.assertEqual(self.stored()['choice']['what'], 'waits')
+        self.assertEqual(self.runner.prisms, [])
+        self.assertTrue(self.world(anyway=True)['ok'])
+
+    def test_world_on_from_prism_sign_in_leaves_the_cover_off(self):
+        self.assertTrue(self.world(anyway=True)['ok'])
+        self.sup.prism_gave_up()
+        self.assertEqual(self.sup.state, 'AUTH_REQUIRED')
+        self.assertTrue(self.world(anyway=True)['ok'])
+        self.assertEqual(len(self.runner.prisms), 2)
+        self.assertFalse(self.sup.cover)
+
     def test_order_and_durability_for_an_admitted_start(self):
         seen = []
         sync, rename = os.fsync, os.replace
