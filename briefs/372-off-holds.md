@@ -285,3 +285,42 @@ Rejected, not a limit: a save refused in a hand-off that failed (2a, first row).
 above the first). Commit, push, stop.
 
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`: small exact changes and a test module after a working model.
+
+## 372c: the pins behind the two doors
+
+**What.** Step 3 of the note's section 12, from its section 9 ("A start that needs nothing of Minecraft's"). The supervisor comes up, shows its
+native home and answers without reading the pin file. The pins (`load_lock()`, today read in the program's `main` before the loop starts)
+are read at the first start that needs them. What the owner notices on today's image: an unreadable pin file gives one recovery window over a
+working home, instead of a supervisor that dies five times and leaves a text terminal.
+
+**Build,** from the note:
+- The loop, the socket, the helper, the native home, the labwc watch and the settling of the durable records run first, with no pins loaded.
+  `Supervisor` reads them through one place, caches them for its life, and no other code touches the file.
+- Door 1 (`begin()`) and door 2 (`on_jvm_start()`) load them behind the checks that come first (a stop, the session's end, the latch,
+  `start_refusal()`). A read that fails latches `inputs` with the reason. It needs `retry`, also after an update repaired the file (known limit 10).
+- An adopted game passed the doors already. Its pins are restored when its readiness or its save needs the world's name. If that fails, the
+  game runs on, and a save that could not be checked is never called confirmed (section 9).
+- Section 7's routes that touch the pins: `forget-hub` (refuses without clearing a latch), `use-home` (refuses before it looks at or moves a
+  folder), `status` (same fields and types, an empty leftover list, a message that needs no world name; it never loads pins), `save`
+  without a game (`no_channel` without looking a world up), `note_first_home` and `log_leftovers` (wait until pins are there).
+- `message()` and every text that names the world must work without it.
+
+**Also in this step,** from REVIEW-3 of 372b:
+- `restore_unresolved()` returns while a launch is live (`if self.live(): return`). Today an old unexplained end can take an adopted game's place after a
+  full disk and one supervisor death; the sequence is in the review ("New problems of real harm"). Write it as a test first and see it fail.
+- A test for `stop.close != 'overrun'` in `finish_stop()`'s restart branch.
+- `stop_timelines.py`, `failed_handoff()`: a refused Java's wrapper first stops Java and reports, as the real one does.
+
+**Leave out:** the style, OFF, `world`, the image switch. With today's Minecraft style a start follows at once, so in the good case nothing
+changes: the same order of guard, lock and check, the same texts, the same startup cover at the same moment.
+
+**Tests.** The note's section 11, rows "Doors and pins" and "Latches", as far as they exist without a style: a missing, an unreadable and a
+malformed pin file, at power-on, with a game adopted, and between two starts; a test that fails if `status`, `save` without a game or the
+supervisor's start before its doors calls the reader; the sweep green and unchanged; at least eight mutations. `test_aresos_desktop`,
+`test_aresos_guardian`, `test_aresos_guardian_loop` and `test_aresos_prism_start` stay green.
+
+**Also:** `rebind.py pending`, and `PROGRESS.md` as before.
+
+**Review (the lead):** one fresh reviewer of the other family (a wrong pin read shows at the first start), then `linux-aresos`'s read of `os/config`.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`: a restructuring with exact rules and many tests around it. The branch is `pkg/372c-pins`, on top of 372a and 372b (#211).
