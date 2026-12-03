@@ -20,7 +20,8 @@
     "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks",
     "371: a stop, logout or shutdown while the start waits for the internet ends that start, and a retry replaces it (aresos-desktop end_wait)",
     "371: that end leaves a launch alone that a game already took, and a full disk does not stop the stop",
-    "371 merges main through 8c229b54 (the takeover tests and R29's record); both sides' notes kept."
+    "371 merges main through 8c229b54 (the takeover tests and R29's record); both sides' notes kept.",
+    "372b: his closed world stays closed whatever process dies in between: the login on every record, his choice, one rest() for every ending, and evidence before a shutdown's block is inherited (aresos-desktop)"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -61,7 +62,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "eb6fd4ef0f4a2c565a21e977b86151fded0ca6d426c7217e79121be255d4cc6a",
+      "sha256": "5a9aa1710208449d4dcab4021e3d7d2f9416a24fedaf3a940c66786689e6a7be",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
