@@ -68,7 +68,7 @@ with no login key at all belongs to no current login. Never give it the reader's
 
 | Record | What matters here | Who writes it, and how | Absent | Old, torn or unknown |
 |---|---|---|---|---|
-| `settings.json` | `home` is `minecraft` or `picture`. | The supervisor uses the settings writer for a world switch. It merges the setting, fsyncs the file, renames, then fsyncs the folder. Today's writer stops at rename (`aresos-settings:79-96,110-117`). Package 7 adds the folder lock for all writers. | No file or no value means `minecraft` until package 12. | An unknown value uses the default. An unreadable file means Minecraft for all readers. A replay leaves its bytes alone (`aresos-settings:42-76` gives the read result). |
+| `settings.json` | `home` is `minecraft` or `picture`. | The supervisor uses the settings writer for a world switch. The writer merges the setting, fsyncs the file and renames it. A write of `home` also fsyncs the parent folders and the settings folder. Package 7 adds the folder lock for all writers. | No file or no value means `minecraft` until package 12. | An unknown value uses the default. An unreadable file means Minecraft for all readers. A replay leaves its bytes alone (`aresos-settings:42-76` gives the read result). |
 | `desktop.json` | Schema 1. Optional top-level `choice` holds the login key and one value, `closed` or `waits`. | The supervisor. Write it with the act that made it (section 5). A durable write fsyncs the file and its folder (`:491-519`, `:1233-1241`). | No choice. | An unknown choice or another key gives no choice. A whole state file that cannot be read or has another schema latches `state` (`:1211-1222`). |
 | In the same file | `disposition` keeps a window with no deadline, or a restart deadline, each with its login. `unresolved` keeps the ended launch's login with its facts. | The supervisor keeps these with the accounting (`:1191-1200`, `:1876-1888`, `:2661-2667`). | No window, deadline or late facts. | Another login's end can change the counts and leave a latch. It supplies no choice, window or deadline for this login. |
 | In the same file | `stop` keeps its own login, launch, kind, save, phase and outcome. Optional `style` names his normal home. | The supervisor opens and updates it durably (`:1201-1205`, `:3629-3638`). The kind is `stop`, `restart`, `logout` or `shutdown`. | No stop to finish. | Settle an open stop, including its style, even across a reboot. A closed record is history. |
@@ -218,8 +218,8 @@ Section 13 gives the limits when records are missing or two launches cannot be t
 The command is `aresos-desktop world off [--style picture]` or `aresos-desktop world on [--anyway]`. Both use
 one socket operation, `world`. Validate the style in the supervisor. Use the settings module with the settings
 file for this session. The indicator loads the module in process (`aresos-indicator:402`), and the settings
-writer takes a file argument (`aresos-settings:110-117`). Fsync the settings folder after rename. If the writer
-had to create a folder (`aresos-settings:82`), also make its entry durable in its parent.
+writer takes a file argument. Fsync the settings folder after rename and sync its writable ancestors every time.
+An earlier ordinary write may have made the folders without syncing them.
 
 Only a test image with the switch accepts the operation. Refuse a competing switch while the session is ending
 or a stop is in flight. This includes `world on` while a stop still owes Picture after an overrun. Package 7 also
@@ -517,7 +517,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | # | Trigger | What the owner sees or can do |
 |---|---|---|
 | 1 | Settings cannot be read at startup | Effective Minecraft, even if his home was Picture. Replay leaves the file alone. He can repair it with an explicit pick. |
-| 2 | He goes back to R29, then sets another setting there | R29 drops `home` (`aresos-settings:61-68,110-115`). He may need to pick Picture again after updating. |
+| 2 | He rolls back to release 30 or older and writes a setting there | The write drops `home`. After updating again, he has to choose Picture again. |
 | 3 | Runtime file damaged or removed during this login | A new instance can lose his quit or wait. A live game's lock still prevents a second start (`:1966-1972`, `:2082-2088`). |
 | 4 | Replacement during a switch, or storage fails | The caller may get no reply. A failed write cannot promise what survived. Section 6 gives the pairs and the way to repeat a pick. If the settings folder stays unwritable and the home already reads Minecraft, use `stop`, then `retry` to start the closed world. |
 | 5 | Supervisor dies after recording SIGTERM, either side of sending it | The game may run on. After the 60 s budget without teardown he gets `stuck`. There is no automatic resend. A hung Java can still report ready after receiving SIGTERM. The sender remembers delivery in memory and keeps the expired close. A replacement has no delivery observation. If the game reports ready, a later stop or shutdown asks for a new save. Otherwise a repeated `stop` can send SIGTERM again on the existing close. |

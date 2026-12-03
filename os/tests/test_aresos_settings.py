@@ -203,7 +203,8 @@ class SetTest(SettingsCase):
         self.assertEqual(self.run_main('set', 'look', 'C')[0], 0)
         self.assertEqual(sorted(path.name for path in self.file.parent.iterdir()), ['settings.json'])
 
-    def test_first_write_makes_new_config_and_settings_folders_durable(self):
+    def test_first_home_write_makes_new_config_and_settings_folders_durable(self):
+        self.switch.touch()
         real_sync = self.program.sync_folder
         synced = []
 
@@ -212,12 +213,13 @@ class SetTest(SettingsCase):
             real_sync(folder)
 
         with mock.patch.object(self.program, 'sync_folder', sync):
-            self.assertEqual(self.run_main('set', 'look', 'C')[0], 0)
+            self.assertEqual(self.run_main('set', 'home', 'picture')[0], 0)
         self.assertIn(self.folder, synced[:-1])
         self.assertIn(self.config, synced[:-1])
         self.assertEqual(synced[-1], self.file.parent)
 
-    def test_first_write_skips_sync_of_a_write_only_ancestor(self):
+    def test_home_write_skips_sync_of_a_write_only_ancestor(self):
+        self.switch.touch()
         self.file.parent.mkdir(parents=True)
         real_sync = self.program.sync_folder
         real_access = os.access
@@ -231,9 +233,57 @@ class SetTest(SettingsCase):
             return not mode & os.R_OK if path == self.config else real_access(path, mode)
 
         with mock.patch.object(os, 'access', access), mock.patch.object(self.program, 'sync_folder', sync):
-            code, _, error = self.run_main('set', 'look', 'C')
+            code, _, error = self.run_main('set', 'home', 'picture')
         self.assertEqual(code, 0, error)
-        self.assertEqual(json.loads(self.file.read_bytes())['look'], 'C')
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'picture')
+
+    def test_ordinary_indicator_write_never_calls_a_folder_sync_and_shows_the_plate(self):
+        for enabled, place in ((False, 'bottom'), (True, 'top')):
+            with self.subTest(switch=enabled):
+                if enabled:
+                    self.switch.touch()
+                with mock.patch.object(self.program, 'sync_folder', side_effect=OSError(28, 'No space')) as sync:
+                    self.assertEqual(self.run_main('set', 'indicator-place', place), (0, '', ''))
+                sync.assert_not_called()
+                self.assertEqual(json.loads(self.file.read_text())['indicator-place'], place)
+        self.assertEqual(self.shows(), ['show-volume', 'show-volume'])
+
+    def test_home_and_replay_sync_parents_even_after_an_ordinary_write(self):
+        self.switch.touch()
+        self.assertEqual(self.run_main('set', 'look', 'C')[0], 0)
+        original = self.file.read_bytes()
+
+        def fail_on_config(folder):
+            if folder == self.config:
+                raise OSError(28, 'No space')
+
+        with mock.patch.object(self.program, 'sync_folder', side_effect=fail_on_config):
+            code, _, error = self.run_main('set', 'home', 'picture')
+            self.assertEqual(code, 1)
+            self.assertIn('could not save home', error)
+            self.assertEqual(self.file.read_bytes(), original)
+            with self.assertRaises(OSError):
+                self.program.set_value('home', 'picture', self.file, replay=True)
+            self.assertEqual(self.file.read_bytes(), original)
+        with mock.patch.object(self.program, 'sync_folder', wraps=self.program.sync_folder) as sync:
+            self.assertTrue(self.program.set_value('home', 'picture', self.file, replay=True))
+        sync.assert_any_call(self.config)
+        self.assertEqual(sync.call_args, mock.call(self.file.parent))
+        self.assertEqual(json.loads(self.file.read_text()), {'version': 1, 'look': 'C', 'home': 'picture'})
+
+    def test_home_reports_failure_when_the_final_folder_sync_fails(self):
+        self.switch.touch()
+
+        def fail_after_rename(folder):
+            if folder == self.file.parent:
+                self.assertEqual(json.loads(self.file.read_text())['home'], 'picture')
+                raise OSError(28, 'No space')
+
+        with mock.patch.object(self.program, 'sync_folder', side_effect=fail_after_rename):
+            code, _, error = self.run_main('set', 'home', 'picture')
+        self.assertEqual(code, 1)
+        self.assertIn('could not save home', error)
+        self.assertEqual(self.shows(), [])
 
     def test_only_an_explicit_pick_can_replace_a_dangling_settings_link(self):
         self.file.parent.mkdir(parents=True)
@@ -264,7 +314,7 @@ class AtomicWriteTest(SettingsCase):
         self.assertEqual(self.file.read_text(), self.original)
         self.assertEqual([path.name for path in self.file.parent.iterdir()], ['settings.json'])
 
-    def test_the_new_file_is_written_beside_it_flushed_and_renamed_into_place(self):
+    def test_an_ordinary_file_is_flushed_and_renamed_into_place(self):
         self.switch.touch()
         events = []
         real_replace, real_fsync = os.replace, os.fsync
@@ -280,9 +330,9 @@ class AtomicWriteTest(SettingsCase):
 
         with mock.patch.object(self.program.os, 'replace', replace), \
                 mock.patch.object(self.program.os, 'fsync', fsync):
-            self.assertEqual(self.run_main('set', 'home', 'picture')[0], 0)
-        self.assertEqual(events, ['file sync', ('rename', self.file.parent, self.file), 'folder sync'])
-        self.assertEqual(json.loads(self.file.read_text()), {'version': 1, 'look': 'A', 'home': 'picture'})
+            self.assertEqual(self.run_main('set', 'look', 'C')[0], 0)
+        self.assertEqual(events, ['file sync', ('rename', self.file.parent, self.file)])
+        self.assertEqual(json.loads(self.file.read_text()), {'version': 1, 'look': 'C'})
 
     def test_a_failed_rename_keeps_the_old_file_and_leaves_no_temporary(self):
         with mock.patch.object(self.program.os, 'replace', side_effect=OSError(28, 'No space left on device')):

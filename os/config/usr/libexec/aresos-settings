@@ -96,13 +96,13 @@ def sync_folder(path):
         os.close(fd)
 
 
-def write(values, file=None):
-    """Writes the whole file at once and syncs its folder after the rename."""
+def write(values, file=None, *, durable=False):
+    """Flush and replace the whole file. For a home choice, make the directory entries durable too."""
     file = file or path()
     file.parent.mkdir(parents=True, exist_ok=True)
-    if not file.exists():
-        # A previous writer may have died just after mkdir. Make a first settings file
-        # reachable through every directory entry we could have created, also on retry.
+    if durable:
+        # An ordinary write may have made these folders without syncing them.
+        # An existing settings file is no proof that its parent entries survived.
         parent = file.parent
         while not parent.is_mount() and os.access(parent.parent, os.W_OK | os.R_OK):
             parent = parent.parent
@@ -115,7 +115,8 @@ def write(values, file=None):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, file)
-        sync_folder(file.parent)
+        if durable:
+            sync_folder(file.parent)
     except BaseException:
         try:
             os.unlink(temporary)
@@ -145,7 +146,7 @@ def set_value(name, value, file=None, *, replay=False):
     if problems and not replay:
         log('replacing what is not a setting: ' + '; '.join(problems))
     values[name] = value
-    write(values, file)
+    write(values, file, durable=name == 'home')
     if problems and replay:
         log('replacing what is not a setting: ' + '; '.join(problems))
     if name in SHOWN:
