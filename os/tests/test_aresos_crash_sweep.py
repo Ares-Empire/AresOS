@@ -542,6 +542,7 @@ class CrashSweepTest(unittest.TestCase):
             (run.fixture.root / 'world-switch').touch()
             run.seed()
             if start == 'waits':
+                run.runner.pressure = None
                 run.sup.request_world('on', None, lambda reply: None)
                 run.files = run.read_files()
                 run.durable.update((p, data) for p, data in run.files.items() if not p.is_relative_to(run.roots[1]))
@@ -608,7 +609,11 @@ class CrashSweepTest(unittest.TestCase):
             self.assertEqual(len(answers), 1 + int(bool(follow and follow != 'sampler')))
             self.assertTrue(answers[0]['ok'])
             if not will_start:
-                self.assertIn('when there is room', answers[0]['message'])
+                if start == 'waits' or sample is None:
+                    self.assertIn('cannot read the memory pressure', answers[0]['message'])
+                    self.assertIn('world on --anyway', answers[0]['message'])
+                else:
+                    self.assertIn('when there is room', answers[0]['message'])
             if follow in ('world off', 'stop', 'logout', 'shutdown'):
                 self.assertIn('The waiting start was cancelled.', answers[-1]['message'])
             counts['cases'] += 1

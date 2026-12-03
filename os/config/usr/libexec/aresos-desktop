@@ -366,8 +366,11 @@ SESSION_ENDING_KINDS = ('shutdown', 'logout')
 CLOSED = 'closed'
 WAITS = 'waits'
 MEMORY_WAIT = 'Memory is nearly full. The world starts when there is room.'
-WAIT_RETRY = 'Use world on --anyway to try now.'
-WAIT_WRITE_FAILED = 'The start could not be confirmed on disk. ' + WAIT_RETRY
+PRESSURE_UNREADABLE = (f'AresOS cannot read the memory pressure ({PRESSURE_FILE}), so it cannot tell '
+                       'that memory is free.')
+WAIT_PRESSURE_UNKNOWN = PRESSURE_UNREADABLE + ' Use world on --anyway to start now.'
+WAIT_RETRY = 'AresOS tries again every minute. Repeat world on to try now.'
+WAIT_WRITE_FAILED = 'The start could not be confirmed on disk.'
 # An admission block's kind for a shutdown that a previous supervisor began and nobody can confirm (GATE-2-OFF 5): it
 # holds nothing back, but the world stays closed, and the next start he asks for asks systemd again.
 UNCONFIRMED = 'unconfirmed'
@@ -1590,7 +1593,8 @@ def stop_text(stop, confirmed, asked):
         text = f'Not a confirmed stop: {stop.why}'
     elif stop.close == 'called_off':
         lead = {'restart': 'Not restarted', 'logout': 'Not logged out'}.get(asked, 'Not stopped')
-        text = f'{lead}: Minecraft keeps running. {stop.why}'
+        running = '' if stop.cancelled_wait and stop.launch is None else 'Minecraft keeps running. '
+        text = f'{lead}: {running}{stop.why}'
     else:
         saved = {'saved': 'the home was saved first', 'nothing': 'there was nothing to save'}.get(
             stop.save, 'the home could not be confirmed as saved first')
@@ -1606,7 +1610,7 @@ def stop_text(stop, confirmed, asked):
             'Logged out' if logged_out else 'Stopped')
         text = f'{lead}: {saved}; {closed}.' + ('' if confirmed or not stop.why else ' ' + stop.why)
     if stop.cancelled_wait:
-        cancelled = ('The waiting start was cancelled.' if stop.recorded and stop.close != 'called_off'
+        cancelled = ('The waiting start was cancelled.' if stop.recorded
                      else 'Cancellation of the waiting start could not be confirmed.')
         if stop.close == 'none' and not logged_out:
             text = cancelled
@@ -1804,6 +1808,7 @@ class Supervisor:
         self.wait_error = ''
         self.wait_repick = False
         self.wait_style_synced = False
+        self.wait_from_auth = False
         self.style_explicit = False
         # On replacement a rename may be visible although its writer died before syncing the directory.
         self.stop_record_durable = False
@@ -1933,7 +1938,7 @@ class Supervisor:
     def message(self):
         homes = self.found_homes() if self.reason == 'world_missing' else None
         pending = (self.pending_style_message() if self.style_end is not None else
-                   self.wait_error if self.chosen() == WAITS else '')
+                   self.wait_failure() if self.state == OFF and self.chosen() == WAITS else '')
         detail = pending if self.state == OFF and pending else self.detail
         text = message(self.state, self.reason, detail, self.lock, self.persisted, homes)
         return text + ('\n' + pending + '\n' if pending and self.state != OFF else '')
@@ -2220,7 +2225,8 @@ class Supervisor:
             if self.world_switch and self.launch is not None and not self.launch.accepted:
                 self.forget_prism_launch()
             reason = WAITS if self.chosen() == WAITS and self.block_kind != UNCONFIRMED else 'quit'
-            self.enter(OFF if self.world_switch else RECOVERY, reason, self.wait_error if reason == WAITS else '')
+            detail = self.detail if reason == WAITS and (self.state, self.reason) == (OFF, WAITS) else ''
+            self.enter(OFF if self.world_switch else RECOVERY, reason, detail)
         elif deadline:
             delay = min(max(due - self.wall(), 0.0), MAX_BACKOFF)
             LOG.info('the restart after the last crash is due in %d s (%d of %d)', delay, self.persisted.consecutive,
@@ -2874,7 +2880,7 @@ class Supervisor:
         if self.styled_stop():
             return self.pending_style_message()
         if self.chosen() == WAITS and self.wait_error:
-            return self.wait_error
+            return self.wait_failure()
         if self.home_style == 'picture' or (self.state == OFF and self.reason == 'off'):
             return PICK_MINECRAFT
         if self.state == OFF and self.reason == WAITS:
@@ -3569,25 +3575,29 @@ class Supervisor:
 
     def admit(self, anyway=False):
         """Only this request, or the timer for its still-current wait, can admit it."""
-        if (self.state, self.reason) != (OFF, WAITS) or self.chosen() != WAITS or self.ending():
+        if (self.state, self.reason) != (OFF, WAITS) or self.chosen() != WAITS:
             return False, self.message().strip()
         if not self.confirm_wait_style():
             self.rest()
-            return False, self.wait_error
+            return False, self.wait_failure()
         if self.wait_error:
             self.wait_error = ''
-            self.enter(OFF, WAITS)
+            self.world_retry_at = None
         if not anyway:
             sampled = self.clock()
             value = self.runner.memory_pressure()
             now = self.clock()
             self.wait_at = now + PRESSURE_SAMPLE
-            if value is None or not 0 <= value <= PRESSURE_CLEAR or now - sampled > PRESSURE_GAP:
-                return True, MEMORY_WAIT
+            if value is None or not 0 <= value <= 100 or now - sampled > PRESSURE_GAP:
+                self.detail = WAIT_PRESSURE_UNKNOWN
+                return True, self.detail
+            if value > PRESSURE_CLEAR:
+                self.detail = MEMORY_WAIT
+                return True, self.detail
         if not self.accept_start():
             self.rest()
-            return False, self.wait_error
-        self.begin_requested()
+            return False, self.wait_failure()
+        self.begin_requested(from_wait=True)
         if self.state not in (SETUP, STARTING) or self.state == SETUP and self.reason != 'setup':
             return False, self.message().strip()
         return True, 'Minecraft is starting.'
@@ -3665,8 +3675,7 @@ class Supervisor:
             clear = 0.0 if self.pressure_clear_since is None else self.clock() - self.pressure_clear_since
             if clear < PRESSURE_CLEAR_FOR:
                 if value is None:
-                    why = (f'AresOS cannot read the memory pressure ({PRESSURE_FILE}), so it cannot tell '
-                           'that memory is free.')
+                    why = PRESSURE_UNREADABLE
                 elif value > PRESSURE_CLEAR:
                     why = f'Memory is still under pressure ({value:.0f}% of the last 10 seconds).'
                 else:
@@ -3687,14 +3696,9 @@ class Supervisor:
         if not kept and previous is not None:
             self.persisted = previous
             self.rest()
-            return False, self.wait_error
+            return False, self.wait_failure()
         self.end_wait()  # never two starts side by side
-        # AUTH_REQUIRED's retry is the moment Prism shows its sign-in ("Prism opens again"): it must be seen, so
-        # that start is never covered (package 23b, review 1, finding 2). Every other retry says "Starting again…".
-        if previous is not None:
-            self.begin_requested()
-        else:
-            self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
+        self.begin_requested(from_wait=previous is not None, check_apps=previous is not None)
         return True, (moved + f'State: {self.state}'
                       + ('' if kept else '. That you started it could not be recorded on the disk.'))
 
@@ -4235,6 +4239,12 @@ class Supervisor:
         self.home_style = 'picture' if written else 'minecraft'
         return written
 
+    def wait_failure(self):
+        if (self.wait_error and self.world_retry_at is not None and self.stop is None
+                and (self.state, self.reason) == (OFF, WAITS)):
+            return self.wait_error + ' ' + WAIT_RETRY
+        return self.wait_error
+
     def confirm_wait_style(self):
         """A replacement may see the settings rename before its directory sync. Finish that sync
         without rewriting another writer's settings. Missing settings already default to Minecraft."""
@@ -4251,7 +4261,7 @@ class Supervisor:
                 pass  # the settings directory did not exist when the wait was staged
         except (Exception, SystemExit) as error:
             LOG.error('could not sync the home setting: %s', error)
-            self.wait_error = self.style_write_error('Minecraft') + ' ' + WAIT_RETRY
+            self.wait_error = self.style_write_error('Minecraft')
             self.defer_world_write()
             return False
         self.wait_style_synced = True
@@ -4268,22 +4278,27 @@ class Supervisor:
         if (launch is not None and not launch.failed and launch.prism is not None
                 and self.state in (STARTING, SETUP) and self.reason in (None, 'setup')):
             return True, 'Minecraft is already starting.'
-        if self.block_kind == UNCONFIRMED:
-            return False, 'Shutdown could not be confirmed. Type retry to ask again.'
+        rechecked = self.block_kind == UNCONFIRMED
+        if rechecked:
+            refusal = self.start_refusal()
+            if refusal is not None:
+                if self.block_kind == UNCONFIRMED:
+                    refusal = 'Shutdown could not be confirmed. Repeat world on to ask again.'
+                return False, refusal
+            self.rest(default_start=False)
         if (self.state, self.reason) == (OFF, WAITS) and not self.wait_repick:
-            if anyway:
-                return self.admit(True)
-            if self.wait_error:
-                return False, self.wait_error
-            return True, MEMORY_WAIT
+            if anyway or self.wait_error or rechecked:
+                return self.admit(anyway)
+            return True, self.message().strip()
 
+        from_auth = self.state == AUTH_REQUIRED or (self.chosen() == WAITS and self.wait_from_auth)
         previous = self.persisted
         self.persisted = dataclasses.replace(previous, disposition=None)
         self.choose(WAITS)
         if not self.keep(durable=True):
             self.persisted = previous
             return False, 'The waiting start could not be confirmed on disk. The home setting was not changed.'
-        self.disarm()
+        self.wait_from_auth = from_auth
         self.world_retry_at = None
         self.wait_style_synced = False
         try:
@@ -4580,6 +4595,19 @@ class Supervisor:
             self.log_phase(stop, 'nothing is running')
             self.after_close()
             return
+        if not running:
+            if lock == 'held':
+                save, why = 'unseen', 'Not saved: a Minecraft that AresOS cannot see holds the desktop lock.'
+            else:
+                save, why = 'lock_unknown', f'AresOS could not check the desktop lock ({lock}).'
+            if stop.cancelled_wait and kind in CALLED_OFF_KINDS:
+                # The lock prevents a confirmed stop, but there is no managed launch to give its choice back to.
+                if self.chosen() != CLOSED or not stop.recorded:
+                    self.choose(CLOSED)
+                    stop.recorded = self.keep(durable=True)
+                stop.save, stop.why, stop.close = save, why, 'called_off'
+                self.finish_stop()
+                return
         stop.launch = self.launch.id if running else None
         self.log_phase(stop, f'begins for launch {stop.launch}')
         previous = self.persisted.stop
@@ -4603,10 +4631,7 @@ class Supervisor:
             self.block_admission(kind)
         self.enter(STOPPING, kind)
         if not running:
-            if lock == 'held':
-                self.stop_unconfirmed('unseen', 'Not saved: a Minecraft that AresOS cannot see holds the desktop lock.')
-            else:
-                self.stop_unconfirmed('lock_unknown', f'AresOS could not check the desktop lock ({lock}).')
+            self.stop_unconfirmed(save, why)
             if self.stop is stop:
                 stop.close = 'failed'
                 self.record_stop(save=stop.save, why=stop.why, close='failed')
@@ -4916,18 +4941,20 @@ class Supervisor:
         if not self.accept_start():
             if waiting:
                 self.rest()
-                stop.note = self.wait_error
+                stop.note = self.wait_failure()
                 return 'refused'
             stop.note = 'That it starts again could not be recorded on the disk.'
-        self.begin_requested()
+        self.begin_requested(from_wait=waiting)
         if self.lock_at is not None:
             return 'starting'
         return 'started' if self.launch is not launch and self.state in (SETUP, STARTING) else 'failed'
 
-    def begin_requested(self):
-        if self.app_windows() == []:
-            # As retry() does: AUTH_REQUIRED's start shows Prism's sign-in, so it is never covered.
-            self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
+    def begin_requested(self, *, from_wait=False, check_apps=True):
+        # A start from the sign-in window must leave Prism visible, including after a memory wait.
+        from_auth = self.state == AUTH_REQUIRED or (from_wait and self.wait_from_auth)
+        self.wait_from_auth = False
+        if not check_apps or self.app_windows() == []:
+            self.begin(cover=None if from_auth else COVER_AGAIN)
         else:
             self.begin(automatic=True)
 
@@ -5054,7 +5081,8 @@ class Supervisor:
             if stop.close in ('called_off', 'overrun') and self.ending():
                 # Java is still there: the system's teardown ends it (2.7), and the supervisor exits with the session.
                 self.enter(STOPPING, 'overrun' if stop.close == 'overrun' else 'session')
-            elif stop.close == 'called_off' and (self.live() or self.home_style != 'picture'):
+            elif (stop.close == 'called_off' and not (stop.cancelled_wait and stop.launch is None)
+                  and (self.live() or self.home_style != 'picture')):
                 self.enter(RECOVERY, SAVE_FAILED[stop.kind], stop.why)
             elif stop.close == 'overrun' and self.live():
                 self.enter(RECOVERY, 'stuck')
