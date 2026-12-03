@@ -339,16 +339,20 @@ For an accepted wrapper still in hand-off, settle that first (section 5, row 3).
 | A wrapper from Prism's own button or an earlier launch (`:2435-2475`) | Door 2 refuses | Door 2 refuses while OFF. On a switchless image a click accepted after *quit* consumes `closed`. | The wrapper names the style. In *quit* or `waits` tell him to start the world from home. |
 | Late `jvm_failed`, `jvm_exited` or exit file (`:5028-5036`, `:2561-2600`, `:3019-3021`) | Account once, rule 2 | Use the launch's login. Correct a quit or crash, preserve any newer act, then `rest()`. | The window if a latch stands. |
 | `new_session()` after another login's end (`:2702-2708`) | Rule 2 | Keep this login's window, choice and deadline. Return through `rest()`. | Nothing. |
-| `forget-hub` (`:3137-3145`) | Refuse before checking the world or clearing a latch | Without pins refuse without clearing the latch. Otherwise use the missing-home checks. It asks for `retry`. | Refusal in Picture, otherwise the outcome. |
-| `use-home` (`:3368-3387`) | Without pins refuse before inspecting or moving a folder | With pins available, use today's checks. It never starts the world. | If pins are unavailable, explain that the home folder could not be checked. |
+| `forget-hub` (`:3137-3145`) | Refuse before checking the world or clearing a latch | It reads the pins itself when they aren't loaded. If that fails, refuse without clearing or setting a latch. Otherwise use the missing-home checks. It asks for `retry`. | Refusal in Picture, otherwise the outcome. |
+| `use-home` (`:3368-3387`) | Without pins refuse before inspecting or moving a folder | It reads the pins itself when they aren't loaded. With them, use today's checks. It never starts the world. | If pins are unavailable, explain that the home folder could not be checked. |
 | `status` (`:3147-3166`), including before pins load | Show OFF, its reason and any dormant latch | Show the reason, including `waits` | Same field names and types. Without pins give an empty leftover list and a message that needs no world name. |
 | `jvm_started`, lifecycle messages, `save`, `hide_cover` and `search` (`:5018-5057`) | No game to hand over or save. Return `no_channel` for a save without looking up the pinned world (`:3415-3419`, `:3535-3537`, `:3559-3563`). | Same. Cover and search act on the view. | No launch. |
 | Wake signal (package 9) | Drop it | Drop it | G2 has no wake op. Unknown ops are refused (`:5058`). |
 | Readiness, covers, Prism grace, hand-off, JVM exit and healthy timers (`:2991-3015`, `:3022-3028`) | No live launch in OFF | Same | No new start. Real exit facts follow the late-end row. |
 | Helper, native home, black screen, save deadlines and pressure checks after a kill (`:2974-2994`, `:3016-3018`, `:3031-3034`) | Keep their own work | Same | None admits a waiting start. |
 
-If a folder command needs pins after replacement, explain that a Minecraft `retry` runs the start checks and
-loads them. Reading `status` must never load pins, even to format its message.
+**A kept window of the Minecraft style reads the pins too** (added in step 372c). After a reboot into "your hub world is missing" the window
+must list the dated homes it found, as it does today, and the commands it names must work at once. So `rest()` tries
+to read the pins before it shows a latch or a kept window of a Minecraft style. A read that fails there changes
+nothing: the window's own reason stays, its text does without names, and the folder commands say what could not be read. It never
+happens under a normal style, for *quit*, or for a session that is ending. Reading `status` must never load pins, even to format its message.
+`reset-instance` stays a command of its own that works without a supervisor; it reads the pins in its own process.
 
 For the check after an update, all three OFF reasons count as healthy. So does RECOVERY (`quit`) without the
 switch. Keep the existing state meanings and report a dormant latch in Picture. The `ready` field still means a
@@ -396,7 +400,7 @@ JVM has already passed the doors. Restore its pins when its readiness or save ne
 
 | Step of today's start | Runs on a boot into OFF (`off`)? | Order, and what changes |
 |---|---|---|
-| Read pins (`:5278`) | No | Move to the first start that needs them. |
+| Read pins (`:5278`) | No | Move to the first start that needs them, or the first kept window of the Minecraft style (section 7). |
 | Load state (`:1630`), runtime instance and view token (`:1914-1928`) | Yes | Identify this login. Read the style next. |
 | Look for a running JVM (`:1929`), start the helper (`:1930`) | Yes | Preserve any live game and its origin. |
 | Log leftover homes (`:1933`, `:3396-3406`) | No | Wait until the pins are loaded at a start. |
@@ -505,7 +509,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 2 | He goes back to R29, then sets another setting there | R29 drops `home` (`aresos-settings:61-68,110-115`). He may need to pick Picture again after updating. |
 | 3 | Runtime file damaged or removed during this login | A new instance can lose his quit or wait. A live game's lock still prevents a second start (`:1966-1972`, `:2082-2088`). |
 | 4 | Replacement during a switch, or storage fails | The caller may get no reply. A failed write cannot promise what survived. Section 6 gives the pairs and the way to repeat a pick. |
-| 5 | Supervisor dies after recording SIGTERM and before sending it | The game may run on. After 60 s without teardown he gets `stuck`. No automatic resend. A second `stop` can signal it, retaining any pending style (`:3904-3915`, `:4235-4243`). |
+| 5 | Supervisor dies after recording SIGTERM and before sending it | The game may run on. After 60 s without teardown he gets `stuck`. No automatic resend. A second `stop` can signal it, retaining any pending style (`:3904-3915`, `:4235-4243`). A game that still reports its home ready never got the signal, so a stop or shutdown then asks for a new save first. |
 | 6 | Stop while Prism is loading, before package 7 on a switchless image | "Nothing to stop" can be followed by the game. A forwarded launch and his own click send the same request without a launch ID (`aresos-desktop-java:238-242`). Do not refuse an arbitrary next wrapper. Door 2 closes this gap in OFF. |
 | 7 | `forget-hub`, then supervisor death before `retry` | With the missing-home latch cleared, a fresh setup may start a little early. It is the home he just asked to make (`:3137-3145`). |
 | 8 | Someone starts a second supervisor by hand beside the keeper's | It can read old state before finding the socket taken (`:1630`, `:4823-4835`). The keeper itself waits for its child (`:5325-5328`). |

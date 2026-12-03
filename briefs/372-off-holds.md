@@ -324,3 +324,29 @@ supervisor's start before its doors calls the reader; the sweep green and unchan
 **Review (the lead):** one fresh reviewer of the other family (a wrong pin read shows at the first start), then `linux-aresos`'s read of `os/config`.
 
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`: a restructuring with exact rules and many tests around it. The branch is `pkg/372c-pins`, on top of 372a and 372b (#211).
+
+### 372c, after the first build
+
+The lead's read of `58cda48a`. The build follows the brief and the note. The note was wrong in one place, and it is corrected (section 7, the paragraph after the table): with cold pins the
+missing-home window loses the list of dated homes after a reboot and offers only a backup or a new hub, and the commands it names are refused until a `retry`. The owner could
+think that his home is gone.
+
+1. **A kept window reads the pins.** In `rest()`, the rows for a latch and for a kept window try `load_pins()` before they show it. A failure is logged and changes nothing else: no latch, the same
+   reason and detail. Not for *quit*, not for a session that is ending, not while a game, a stop or a hand-off is there. An `inputs` latch reads too, and stays until `retry` (known limit 10).
+2. **A folder command reads the pins itself** when they are cold (`forget-hub`, `use-home`). If that fails it refuses with the read error, changes no latch and looks at no folder. `PINS_RETRY` goes if nothing uses it.
+3. **`reset-instance` goes back to the stand-alone command** that main has, with its tests. It must work from a text terminal with no supervisor running. One addition: a pin file that can't be read prints one line and ends with 1.
+   Take `reset_instance()` and its socket op out again.
+4. **`overran()` also needs `not launch.ready`** (from the OS lead's read of 372b). Today: the supervisor dies after recording SIGTERM and before sending it; the game runs on; `stuck`; he types `retry` and plays; a later shutdown
+   then asks for no new save. A game that is still ready never got the signal, so the stop begins afresh and asks. A Java that did get it keeps today's way: joined, no second save. Check the second use, in
+   `end_session()`, as well, and what becomes of the old open record when the new stop opens its own: its exit must still be accounted once.
+5. **Tests,** each failing without its line:
+   - A reboot into `world_missing` with a dated home: the window lists it and its `use-home` line, then `use-home` and `retry` start the world, with no `retry` before. The same with an unreadable pin file: the reason stays
+     `world_missing`, the text names no home and doesn't say that none was found.
+   - A reboot into `setup_unfinished` and into `instance`: the same text as today, and the first `retry` does what the window says.
+   - The whole sequence of point 4 up to the new save, then with that save refused in a shutdown (`unsaved` window), and the variant with a Java that did get its signal.
+   - `rest()` doesn't read the pins for *quit*, for STOPPING, or under a live game.
+6. Where the two calls of `wrapper_admission_refusal()` and the `cold` and `was_stopping` branches in `on_jvm_start()` can be simpler now without changing what the tests say, make them so. Leave them when not.
+
+**End** as before: six modules green, at least eight mutations of the changed lines, `rebind.py pending`, `PROGRESS.md` (the chapter "372c" brought up to date, its table of pin readers too). Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Then:** one fresh Claude reviewer of the whole step, and the OS lead's read of `os/config`.
