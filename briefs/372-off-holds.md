@@ -514,3 +514,19 @@ A fresh reviewer said SAFE at `5933c7f6` (`reviews/372-off-holds/REVIEW-E1.md`):
 8. One line over 120 characters in `repeat_stop()`: wrap it.
 
 **End** as before: the nine modules, the mutations of this round, `rebind.py pending`, a chapter "372e and 372f, after the review" in `PROGRESS.md`, commit, push, stop. **Builder:** a fresh Codex `gpt-6.2-sol`, `high`: small, named fixes with a reviewer's reproductions.
+
+## 372f, after its review
+
+A fresh reviewer said SAFE at `d46695f2` (`reviews/372-off-holds/REVIEW-F1.md`): no game starts before its request is consumed on the disk, one request gives one game, and nothing changes without the switch. Main with 372c and 373b was merged in after it, and the supervisor's bytes didn't change. This is the last fix round of these two steps.
+**Nothing here may change a published image.** The reviewer's probes and its trial fixes for S1 to S3 are in `.work/372/probes/review-f1`. Take the smallest form that does what is said here.
+
+1. **S1.** After a disk error a repeated `world on` tries at once and takes a fresh sample, as any `world on` does; `--anyway` stays what skips the memory. The sentence is "AresOS tries again every minute. Repeat world on to try now." In a recovery window this state adds nothing that contradicts the window: there, only the window's own way out is named.
+2. **S2.** `world on` over an unconfirmed shutdown asks systemd again, as `retry` does, and goes on when the answer is clear. Without an answer: "Shutdown could not be confirmed. Repeat world on to ask again."
+3. **S3.** A request that cancels a wait never brings it back: when it is called off and no game of ours runs, the choice is `closed`. "The waiting start was cancelled." when that was written, "could not be confirmed" only when it wasn't.
+4. **S4.** An unreadable memory pressure has its own sentence, in the words `retry` already uses after a memory kill, and it names `world on --anyway`. Write the shared words once.
+5. **K3.** `world on` from the sign-in window starts without the cover, as `retry` does. One rule in one place (`begin_requested()` already has it for `restart`).
+6. **Known limits** (section 13, one row each, in its style): K1 with the note that package 7 sets the style there too, K4, K5 and K6. Limit 4 names `stop`, then `retry`, for K2.
+7. **S5, tests.** Each of the nine survivors that matter (answer 11) gets a test that fails for it. Of the six that look redundant, take the line out where you can prove it is, with the sweep and the timelines green; otherwise write the test. Say in `PROGRESS.md` which it was.
+
+**End** as before: the nine modules, this round's mutations, `rebind.py pending`, a chapter "372f, after its review" in `PROGRESS.md`, commit, push, stop. The laptop has to be quiet from 17:00: if you aren't done by 16:30, commit what stands and stop.
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Check after it (the lead):** one fresh reviewer confirms these fixes only.
