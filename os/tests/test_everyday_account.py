@@ -511,7 +511,8 @@ class GoogleChromePinTest(unittest.TestCase):
         build = (ROOT / 'build.sh').read_text()
         for needle in ("'Google Chrome RPM differs from its pin'", "'Google signing key differs from its pin'",
                        'key fingerprint: $chrome_key: OK$', 'repo_add_once="false"',
-                       '--setopt=localpkg_gpgcheck=True install -y \\\n        /tmp/ares-rpms/*.rpm /tmp/ares-chrome/google-chrome.rpm',
+                       'dnf5 --disable-repo=\'*\' --setopt=install_weak_deps=False --setopt=localpkg_gpgcheck=True install -y \\\n'
+                       '        "$store"/*.rpm /tmp/ares-chrome/google-chrome.rpm',
                        'mv /var/opt/google /usr/lib/opt/google', 'rmdir /var/opt',
                        'ln -sfn /usr/lib/opt/google/chrome/google-chrome /usr/bin/google-chrome-stable',
                        'rm -f /etc/cron.daily/google-chrome', "echo 'Google Chrome added a package repository' >&2"):

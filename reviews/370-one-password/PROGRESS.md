@@ -83,3 +83,12 @@ All passed, 2026-12-02 and 12-03.
 - As the ordinary user on R29, `running_digest()` reads the laptop's real `/run/ostree-booted` and gives R29's digest.
 - By the first builder, before the fixes: `owner_login`, `aresos_labwc_rc`, `labwc_stage`, `keyboard_release`, `keyboard_vm`, `bench_dispatch`, `owner_path`, `toolchain_mirror`, `tools_local_wiring`, `aresos_shell_icons`, `check_build`, `control_image`, `r29_image`, `release27`, `release28_control`, `release28_rehearsal`, `release29_rehearsal`, and of `aresos_desktop` the seven classes about the image, the CI guest and the session files. `systemd-analyze verify` had no complaint about the unit, which has not changed.
 - Not run: the three forbidden modules, the full ways-back model, the whole suite.
+
+## Second throwaway build: passed (2026-12-03)
+
+Run 47014508786 on `bd026130` (this branch at `9169271d` with 368b's `7d373e7b`): green, both VM passes. On the enforcing guest:
+- the shipped unit's own run at the start said "nothing due", after `graphical.target`;
+- every read-only command of the tools was allowed to a root service with the unit's settings;
+- the due run with stand-in tools of version 8 wrote `health.json` with `pass`, the desktop `healthy` and the guardian `active`; the owner, modes and clean-up were as required.
+
+Not shown by it: the real tools' `check after-start` (step 4), a real update and its first start, which R30's rehearsal walks (step 7).

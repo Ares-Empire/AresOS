@@ -1,0 +1,79 @@
+PASS private dbus-run-session bus in the scratch runtime
+PASS 1a the Terminal, unfocused: one press, hold and drag
+     before: floating (615, 320, 1304, 800); press +0 ms at 725,300: floating (615, 320, 1304, 800); move +131 ms at 805,345: floating (615, 320, 1304, 800); move +246 ms at 885,390: floating (775, 410, 1464, 890); release +361 ms at 885,390: floating (775, 410, 1464, 890)
+PASS 1b the Terminal, focused: one press, hold and drag
+     before: floating (615, 320, 1304, 800); press +0 ms at 725,300: floating (615, 320, 1304, 800); move +115 ms at 805,345: floating (615, 320, 1304, 800); move +239 ms at 885,390: floating (775, 410, 1464, 890); release +367 ms at 885,390: floating (775, 410, 1464, 890)
+FAIL 1c the Terminal, unfocused: click, 400 ms later press, hold and drag
+     before: floating (615, 320, 1304, 800); press +0 ms at 725,300: floating (615, 320, 1304, 800); release +53 ms at 725,300: floating (615, 320, 1304, 800); press +400 ms at 725,300: MAXIMIZED (0, 40, 1920, 1080); move +589 ms at 805,345: MAXIMIZED (0, 40, 1920, 1080); move +706 ms at 885,390: MAXIMIZED (0, 40, 1920, 1080); release +831 ms at 885,390: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 1c the Terminal, unfocused: click, 450 ms later press, hold and drag
+     before: floating (615, 320, 1304, 800); press +0 ms at 725,300: floating (615, 320, 1304, 800); release +50 ms at 725,300: floating (615, 320, 1304, 800); press +450 ms at 725,300: MAXIMIZED (0, 40, 1920, 1080); move +630 ms at 805,345: MAXIMIZED (0, 40, 1920, 1080); move +750 ms at 885,390: MAXIMIZED (0, 40, 1920, 1080); release +868 ms at 885,390: MAXIMIZED (0, 40, 1920, 1080)
+PASS 1c KNOWN GAP the Terminal: second press 250 ms later, hold and drag still maximizes
+     before: floating (615, 320, 1304, 800); press +0 ms at 725,300: floating (615, 320, 1304, 800); release +59 ms at 725,300: floating (615, 320, 1304, 800); press +250 ms at 725,300: MAXIMIZED (0, 40, 1920, 1080); move +436 ms at 805,345: MAXIMIZED (0, 40, 1920, 1080); move +558 ms at 885,390: MAXIMIZED (0, 40, 1920, 1080); release +684 ms at 885,390: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 1 second press 400 ms later at the same point, then drag
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +41 ms at 410,380: floating (300, 400, 880, 660); press +400 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); move +578 ms at 490,425: MAXIMIZED (0, 40, 1920, 1080); move +701 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080); release +831 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 1 second press 450 ms later at the same point, then drag
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +40 ms at 410,380: floating (300, 400, 880, 660); press +450 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); move +632 ms at 490,425: MAXIMIZED (0, 40, 1920, 1080); move +753 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080); release +873 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080)
+PASS 1 KNOWN GAP click then drag maximizes: second press 250 ms later at the same point
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +40 ms at 410,380: floating (300, 400, 880, 660); press +251 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); move +452 ms at 490,425: MAXIMIZED (0, 40, 1920, 1080); move +595 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080); release +727 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 2 second press 400 ms later 100 px further, then drag
+     before: floating (300, 400, 880, 660); press +0 ms at 550,380: floating (300, 400, 880, 660); release +35 ms at 550,380: floating (300, 400, 880, 660); press +400 ms at 650,380: MAXIMIZED (0, 40, 1920, 1080); move +563 ms at 730,425: MAXIMIZED (0, 40, 1920, 1080); move +686 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080); release +808 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 2 second press 450 ms later 100 px further, then drag
+     before: floating (300, 400, 880, 660); press +0 ms at 550,380: floating (300, 400, 880, 660); release +43 ms at 550,380: floating (300, 400, 880, 660); press +450 ms at 650,380: MAXIMIZED (0, 40, 1920, 1080); move +619 ms at 730,425: MAXIMIZED (0, 40, 1920, 1080); move +734 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080); release +859 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080)
+PASS 2 KNOWN GAP labwc ignores the distance: second press 250 ms later 100 px further
+     before: floating (300, 400, 880, 660); press +0 ms at 550,380: floating (300, 400, 880, 660); release +36 ms at 550,380: floating (300, 400, 880, 660); press +250 ms at 650,380: MAXIMIZED (0, 40, 1920, 1080); move +415 ms at 730,425: MAXIMIZED (0, 40, 1920, 1080); move +527 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080); release +637 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 3 second press 400 ms later at the same point, window behind another, then drag
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +49 ms at 410,380: floating (300, 400, 880, 660); press +400 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); move +568 ms at 490,425: MAXIMIZED (0, 40, 1920, 1080); move +686 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080); release +808 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 3 second press 450 ms later at the same point, window behind another, then drag
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +63 ms at 410,380: floating (300, 400, 880, 660); press +450 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); move +632 ms at 490,425: MAXIMIZED (0, 40, 1920, 1080); move +760 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080); release +884 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080)
+PASS 3 KNOWN GAP click then drag maximizes: second press 250 ms later at the same point, window behind another
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +57 ms at 410,380: floating (300, 400, 880, 660); press +251 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); move +421 ms at 490,425: MAXIMIZED (0, 40, 1920, 1080); move +539 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080); release +664 ms at 570,470: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 3 second press 400 ms later 100 px further, window behind another, then drag
+     before: floating (300, 400, 880, 660); press +0 ms at 550,380: floating (300, 400, 880, 660); release +57 ms at 550,380: floating (300, 400, 880, 660); press +400 ms at 650,380: MAXIMIZED (0, 40, 1920, 1080); move +602 ms at 730,425: MAXIMIZED (0, 40, 1920, 1080); move +714 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080); release +843 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 3 second press 450 ms later 100 px further, window behind another, then drag
+     before: floating (300, 400, 880, 660); press +0 ms at 550,380: floating (300, 400, 880, 660); release +60 ms at 550,380: floating (300, 400, 880, 660); press +450 ms at 650,380: MAXIMIZED (0, 40, 1920, 1080); move +632 ms at 730,425: MAXIMIZED (0, 40, 1920, 1080); move +745 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080); release +857 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080)
+PASS 3 KNOWN GAP labwc ignores the distance: second press 250 ms later 100 px further, window behind another
+     before: floating (300, 400, 880, 660); press +0 ms at 550,380: floating (300, 400, 880, 660); release +55 ms at 550,380: floating (300, 400, 880, 660); press +250 ms at 650,380: MAXIMIZED (0, 40, 1920, 1080); move +432 ms at 730,425: MAXIMIZED (0, 40, 1920, 1080); move +553 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080); release +685 ms at 810,470: MAXIMIZED (0, 40, 1920, 1080)
+PASS 2 second press 250 ms later on the empty bar, after one on the title text
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +52 ms at 410,380: floating (300, 400, 880, 660); press +251 ms at 550,380: floating (300, 400, 880, 660); move +360 ms at 630,425: floating (300, 400, 880, 660); move +484 ms at 710,470: floating (460, 490, 1040, 750); release +617 ms at 710,470: floating (460, 490, 1040, 750)
+PASS 4 a double-click of 150 ms maximizes, and another restores
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +37 ms at 410,380: floating (300, 400, 880, 660); press +150 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); release +336 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); press +670 ms at 500,20: MAXIMIZED (0, 40, 1920, 1080); release +711 ms at 500,20: MAXIMIZED (0, 40, 1920, 1080); press +821 ms at 500,20: floating (300, 400, 880, 660); release +945 ms at 500,20: floating (300, 400, 880, 660)
+PASS 4 a double-click of 200 ms maximizes, and another restores
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +39 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); release +386 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); press +720 ms at 500,20: MAXIMIZED (0, 40, 1920, 1080); release +757 ms at 500,20: MAXIMIZED (0, 40, 1920, 1080); press +921 ms at 500,20: floating (300, 400, 880, 660); release +1046 ms at 500,20: floating (300, 400, 880, 660)
+PASS 4 a double-click of 250 ms maximizes, and another restores
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +52 ms at 410,380: floating (300, 400, 880, 660); press +250 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); release +429 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); press +770 ms at 500,20: MAXIMIZED (0, 40, 1920, 1080); release +805 ms at 500,20: MAXIMIZED (0, 40, 1920, 1080); press +1021 ms at 500,20: floating (300, 400, 880, 660); release +1149 ms at 500,20: floating (300, 400, 880, 660)
+PASS 4 a double-click of 300 ms maximizes, and another restores
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +42 ms at 410,380: floating (300, 400, 880, 660); press +301 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); release +487 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); press +820 ms at 500,20: MAXIMIZED (0, 40, 1920, 1080); release +859 ms at 500,20: MAXIMIZED (0, 40, 1920, 1080); press +1121 ms at 500,20: floating (300, 400, 880, 660); release +1253 ms at 500,20: floating (300, 400, 880, 660)
+PASS 4 a drag pushed against the top of the screen
+     (700, 400, 1280, 660) -> (0, 40, 1920, 1080)
+PASS 4 a drag pushed against the left of the screen
+     (700, 400, 1280, 660) -> (2, 42, 958, 1078)
+PASS 4 a drag pushed against the right of the screen
+     (700, 400, 1280, 660) -> (962, 42, 1918, 1078)
+PASS 4 a drag pushed against the bottom of the screen
+     (700, 400, 1280, 660) -> (2, 582, 1918, 1078)
+PASS 4 drop 5 px inside the monitor seam shows a preview and tiles
+     before: floating (700, 400, 1280, 660); press +0 ms at 810,380: floating (700, 400, 1280, 660); move +111 ms at 1362,440: floating (700, 400, 1280, 660); move +240 ms at 1915,500: floating (1805, 520, 1920, 780); release +957 ms at 1915,500: floating (962, 42, 1918, 1078); preview before release: visible; expected drop box (962, 42, 1918, 1078)
+FAIL 4 drop 5 px inside the outer left edge shows no preview and stays floating
+     before: floating (700, 400, 1280, 660); press +0 ms at 810,380: floating (700, 400, 1280, 660); move +110 ms at 407,440: floating (700, 400, 1280, 660); move +235 ms at 5,500: floating (0, 520, 475, 780); release +936 ms at 5,500: floating (2, 42, 958, 1078); preview before release: visible; expected drop box (0, 520, 475, 780)
+FAIL 4.1 title bar at the top, held at y=3, 160 px sideways
+     before: floating (600, 42, 1180, 302); press +0 ms at 710,3: floating (600, 42, 1180, 302); move +109 ms at 790,3: floating (600, 42, 1180, 302); move +233 ms at 870,3: floating (760, 42, 1340, 302); release +365 ms at 870,3: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 4.2 title bar at the top, a click at y=3 that slips 1 px
+     before: floating (600, 42, 1180, 302); press +0 ms at 710,3: floating (600, 42, 1180, 302); move +110 ms at 711,3: floating (600, 42, 1180, 302); release +234 ms at 711,3: MAXIMIZED (0, 40, 1920, 1080)
+PASS 5 title bar at the top, held at y=3, to the middle of the screen
+     before: floating (600, 42, 1180, 302); press +0 ms at 710,3: floating (600, 42, 1180, 302); move +117 ms at 835,271: floating (600, 42, 1180, 302); move +242 ms at 960,540: floating (850, 579, 1430, 839); release +363 ms at 960,540: floating (850, 579, 1430, 839)
+FAIL 4.1 title bar at the top, held at y=9, 160 px sideways
+     before: floating (600, 42, 1180, 302); press +0 ms at 710,9: floating (600, 42, 1180, 302); move +120 ms at 790,9: floating (600, 42, 1180, 302); move +247 ms at 870,9: floating (760, 42, 1340, 302); release +364 ms at 870,9: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 4.2 title bar at the top, a click at y=9 that slips 1 px
+     before: floating (600, 42, 1180, 302); press +0 ms at 710,9: floating (600, 42, 1180, 302); move +109 ms at 711,9: floating (600, 42, 1180, 302); release +235 ms at 711,9: MAXIMIZED (0, 40, 1920, 1080)
+PASS 5 title bar at the top, held at y=9, to the middle of the screen
+     before: floating (600, 42, 1180, 302); press +0 ms at 710,9: floating (600, 42, 1180, 302); move +114 ms at 835,277: floating (600, 42, 1180, 302); move +245 ms at 960,546: floating (850, 579, 1430, 839); release +373 ms at 960,546: floating (850, 579, 1430, 839)
+PASS 6 a maximized window dragged 15 px down stays
+     before: MAXIMIZED (0, 40, 1920, 1080); press +0 ms at 900,20: MAXIMIZED (0, 40, 1920, 1080); move +114 ms at 900,27: MAXIMIZED (0, 40, 1920, 1080); move +235 ms at 900,35: MAXIMIZED (0, 40, 1920, 1080); release +349 ms at 900,35: MAXIMIZED (0, 40, 1920, 1080)
+PASS 6 a maximized window dragged 25 px down comes loose
+     before: MAXIMIZED (0, 40, 1920, 1080); press +0 ms at 900,20: MAXIMIZED (0, 40, 1920, 1080); move +108 ms at 900,32: MAXIMIZED (0, 40, 1920, 1080); move +239 ms at 900,45: floating (628, 65, 1208, 325); release +363 ms at 900,45: floating (628, 65, 1208, 325)
+PASS 6 a maximized window dragged 100 px down comes loose
+     before: MAXIMIZED (0, 40, 1920, 1080); press +0 ms at 900,20: MAXIMIZED (0, 40, 1920, 1080); move +113 ms at 900,70: MAXIMIZED (0, 40, 1920, 1080); move +250 ms at 900,120: floating (628, 140, 1208, 400); release +387 ms at 900,120: floating (628, 140, 1208, 400)
+PASS 6 a maximized window dragged 160 px down comes loose
+     before: MAXIMIZED (0, 40, 1920, 1080); press +0 ms at 900,20: MAXIMIZED (0, 40, 1920, 1080); move +109 ms at 900,100: MAXIMIZED (0, 40, 1920, 1080); move +237 ms at 900,180: floating (628, 200, 1208, 460); release +355 ms at 900,180: floating (628, 200, 1208, 460)
+PASS 7 default positions
+     Terminal: title bar y 280..320, client (615, 320, 1304, 800); 580x260: title bar y 390..430, client (670, 430, 1250, 690); 1200x800: title bar y 120..160, client (360, 160, 1560, 960); 1600x1000: title bar y 20..60, client (160, 60, 1760, 1060); 1920x1080: title bar y 2..42, client (2, 42, 1918, 1078); second of two 580x260: title bar y 437..477, client (717, 477, 1297, 737)
