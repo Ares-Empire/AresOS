@@ -103,12 +103,24 @@ public record GatePlan(ResourceKey<Level> dimension, BlockPos origin, Direction 
      * front of it, and the way in from there out to the exit block.
      */
     public List<BlockPos> space() {
-        var space = new ArrayList<BlockPos>();
-        for (int along = -1; along < GateNumbers.DEPTH; along++) for (int v = 0; v < size; v++) for (int u = 0; u < size; u++)
-            space.add(at(along, u, v));
+        var space = new ArrayList<>(faceAndBox());
         int door = GateNumbers.doorLeft(size);
         for (int along = -GateNumbers.EXIT; along < -1; along++) for (int v = 0; v < GateNumbers.DOOR_HEIGHT; v++)
             for (int u = door - 1; u <= door + GateNumbers.DOOR_WIDTH; u++) space.add(at(along, u, v));
+        return space;
+    }
+
+    /** Every cell whose contents belong to this entrance, including the outer row of the mat. */
+    public List<BlockPos> entranceCells() {
+        var cells = faceAndBox();
+        cells.addAll(doormat);
+        return cells;
+    }
+
+    private List<BlockPos> faceAndBox() {
+        var space = new ArrayList<BlockPos>();
+        for (int along = -1; along < GateNumbers.DEPTH; along++) for (int v = 0; v < size; v++) for (int u = 0; u < size; u++)
+            space.add(at(along, u, v));
         return space;
     }
 

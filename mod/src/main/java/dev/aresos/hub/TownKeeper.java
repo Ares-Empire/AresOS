@@ -106,12 +106,13 @@ public final class TownKeeper {
     private final Set<Place> refused = new HashSet<>();
     /** Lines about lasting conditions (a logo that stays, an app with no place): said once a run he started. */
     private final Set<String> said = new HashSet<>();
+    private final Map<String, String> entranceNotices = new HashMap<>();
     private final Map<String, Read> pictures = new HashMap<>();
     /** Apps whose logo {@code hub rebuild} asked to be built again and that still stand as they were. */
     private final Set<String> renew = new HashSet<>();
     /** A replacement's history survives retries; its destination, rather than its starting operation, decides its line. */
-    private record Replacement(AppDefinition app, TownLines.Kind operation, Place original, boolean cameDown) {
-        Replacement removed() { return new Replacement(app, operation, original, true); }
+    private record Replacement(AppDefinition app, Place original, boolean cameDown) {
+        Replacement removed() { return new Replacement(app, original, true); }
         TownLines.Kind completed(Place at) { return original.equals(at) ? TownLines.Kind.RENEWED : TownLines.Kind.MOVED; }
     }
     private final Map<String, Replacement> replacements = new HashMap<>();
@@ -404,12 +405,8 @@ public final class TownKeeper {
     }
 
     /**
-     * {@code /aresos hub rebuild} (HUB.md 2.5) as one pass: every standing logo is taken down and built again from
-     * the rules, in the place saved with its app. What he changed in a logo is his and stays; where it is in the way
-     * the logo stands one place on, as for any blocked place. A logo whose place is not loaded is built again when it
-     * is; one he hangs something on stays as it was until he takes that away. Says one line, plus a line for each
-     * thing of his in the way. Changes nothing on an incomplete list or outside a flat home of these rules. A frozen
-     * town is not rebuilt: its one line is the freeze's.
+     * Redraws wanted standing logos in place around his cells. A refusal keeps the doorway and schedules a retry.
+     * Rebuild also picks up ordinary town changes and reports them together.
      */
     public Pass rebuild(MinecraftServer server, Programs programs, Function<AppDefinition, Optional<GatePicture>> pictures, Spots spots) {
         if (!DesktopWorld.isEnabled(server)) return Pass.NOTHING;
@@ -493,11 +490,28 @@ public final class TownKeeper {
             var place = saved(app, hub.logo(app.id()));
             if (place != null) saved.put(app.id(), place);
         }
-        var assignment = plan(server, hub, apps.values(), Set.of());
+        var retained = new HashMap<String, Place>();
+        var unknown = new HashSet<String>();
+        if (scope.whole()) {
+            var level = server.getLevel(hub.home().dimension());
+            for (var logo : hub.logos()) {
+                var place = Place.parse(logo.place()).orElseThrow();
+                try {
+                    var scanned = Town.inspect(level, hub, logo);
+                    hub.update(scanned);
+                    if (!scanned.his().orElseThrow().isEmpty()) retained.put(logo.app(), place);
+                } catch (GateBuilder.NotLoaded unloaded) {
+                    // Its empty cells may hold a build that was never in placed, even with a modern record.
+                    retained.put(logo.app(), place);
+                    unknown.add(logo.app());
+                }
+            }
+        }
+        var assignment = plan(server, hub, apps.values(), Set.of(), retained);
+        if (scope.whole()) entranceNotices.keySet().removeIf(id -> hub.logo(id).isEmpty());
 
-        // The pass of a swap or move saves no place: the command saved its apps' places, and only those.
-        if (scope.whole()) save(apps.values(), assignment, spots, lines);
-        boolean pending = false;
+        if (scope.whole()) save(apps.values(), assignment, spots, lines, unknown);
+        boolean pending = !unknown.isEmpty();
         int waiting = 0;
 
         // 2. Take down what should not stand, or not there; in the pass of a swap or move, only the logos it moves.
@@ -507,10 +521,16 @@ public final class TownKeeper {
         for (var logo : hub.logos()) {
             var target = assignment.standing().get(logo.app());
             var at = Place.parse(logo.place());
+            if (target == null && retained.containsKey(logo.app())) {
+                if (!unknown.contains(logo.app())) entranceNotice(lines, logo.app(), "The logo of " + logo.name()
+                        + " stays because you built on it. Use /aresos hub clear " + logo.app() + " to take it down.");
+                continue;
+            }
             if (target != null && at.equals(Optional.of(target))) continue;
             if (down != null && !down.contains(logo.app())) continue;
             if (target != null) {
-                replacing(apps.get(logo.app()), logo, TownLines.Kind.MOVED, lines);
+                replacements.computeIfAbsent(logo.app(), id -> new Replacement(apps.get(id), at.orElseThrow(), false));
+                lines.changeStarted();
             }
             try {
                 Town.remove(server, logo.app());
@@ -545,19 +565,22 @@ public final class TownKeeper {
                 continue;
             }
             if (standing.isPresent()) {
-                if (!changed(standing.get(), app, picture.get()) && !renew.contains(app.id())) continue;
-                replacing(app, standing.get(), TownLines.Kind.RENEWED, lines);
-                try {
-                    Town.remove(server, app.id());
-                    replacements.computeIfPresent(app.id(), (id, replacement) -> replacement.removed());
-                } catch (IOException refusal) {
-                    replacements.remove(app.id());
-                    if (refusal instanceof GateBuilder.NotLoaded) {
-                        pending = true;
-                        if (renew.contains(app.id())) waiting++;
-                    } else once(lines, "The logo of " + app.name() + " stays as it was: " + refusal.getMessage() + " The town tries again later.");
+                if (!changed(standing.get(), app, picture.get()) && !renew.contains(app.id())) {
+                    entranceNotices.remove(app.id());
                     continue;
                 }
+                lines.changeStarted();
+                try {
+                    Town.redraw(server, app, place, picture.get());
+                    entranceNotices.remove(app.id());
+                    renew.remove(app.id());
+                    lines.add(TownLines.Kind.RENEWED, "The logo of " + app.name() + " was renewed.");
+                } catch (IOException refusal) {
+                    pending = true;
+                    if (refusal instanceof GateBuilder.NotLoaded && renew.contains(app.id())) waiting++;
+                    entranceNotice(lines, app.id(), "The logo of " + app.name() + " stays as it was: " + refusal.getMessage() + " The town tries again later.");
+                }
+                continue;
             }
             try {
                 Town.build(server, app, place, picture.get());
@@ -572,17 +595,13 @@ public final class TownKeeper {
                 pending = true;
             } catch (IOException refusal) {
                 // It looked free with a full front, but this app's logo cannot stand there: a longer name needs more
-                // air above the sign, or a block he changed in its old logo stayed his. The place is blocked from now
+                // air above the sign. The place is blocked from now
                 // on; the next round moves the app on and says so. The pass of a swap or move blocks nothing: the next
                 // ordinary pass tries that place again by its own rules.
                 if (scope.whole()) {
                     refused.add(place);
                 }
                 pending = true;
-                if (standing.isPresent()) {
-                    lines.add(TownLines.Kind.WAY, "The logo of " + app.name() + " came down to be renewed but cannot stand at "
-                            + place.name() + " again: " + refusal.getMessage());
-                }
             }
         }
 
@@ -603,11 +622,6 @@ public final class TownKeeper {
         return new Round(assignment, pending, need, waiting);
     }
 
-    private void replacing(AppDefinition app, HubData.Logo logo, TownLines.Kind operation, TownLines lines) {
-        replacements.computeIfAbsent(app.id(), id -> new Replacement(app, operation, Place.parse(logo.place()).orElseThrow(), false));
-        lines.changeStarted();
-    }
-
     /**
      * Who stands where after a pass with these apps (HUB.md 3.3): pinned apps first, then the others in the order of
      * the apps file, each app with the place saved with it (or where its logo stands), the places that cannot be built
@@ -617,6 +631,10 @@ public final class TownKeeper {
      * @param also places taken as blocked on top of the ones the pass finds (a place where one app's logo cannot stand)
      */
     Assignment plan(MinecraftServer server, HubData hub, Collection<AppDefinition> apps, Set<Place> also) {
+        return plan(server, hub, apps, also, Map.of());
+    }
+
+    private Assignment plan(MinecraftServer server, HubData hub, Collection<AppDefinition> apps, Set<Place> also, Map<String, Place> retained) {
         var occupied = new HashSet<Place>();
         for (var logo : hub.logos()) Place.parse(logo.place()).ifPresent(occupied::add);
         var unique = new LinkedHashMap<String, AppDefinition>();
@@ -626,7 +644,7 @@ public final class TownKeeper {
         unique.values().stream().filter(app -> !app.pinned()).forEach(order::add);
         var input = new ArrayList<Assignment.App>();
         for (var app : order) input.add(new Assignment.App(app.id(), AppGroup.of(app), saved(app, hub.logo(app.id())), wanted(app)));
-        return Assignment.of(input, place -> also.contains(place) || blocked(server, place, occupied));
+        return Assignment.of(input, place -> also.contains(place) || blocked(server, place, occupied), retained);
     }
 
     /**
@@ -736,9 +754,10 @@ public final class TownKeeper {
     }
 
     /** Saves the places that changed. A place text this mod cannot read stays as it is unless the app gets a place. */
-    private void save(Iterable<AppDefinition> apps, Assignment assignment, Spots spots, TownLines lines) {
+    private void save(Iterable<AppDefinition> apps, Assignment assignment, Spots spots, TownLines lines, Set<String> unknown) {
         var changes = new LinkedHashMap<String, AppsConfig.Spot>();
         for (var app : apps) {
+            if (unknown.contains(app.id())) continue;
             var now = assignment.saved().get(app.id());
             var before = Place.parse(app.place());
             if (now == null ? before.isEmpty() : before.equals(Optional.of(now))) continue;
@@ -750,6 +769,10 @@ public final class TownKeeper {
         } catch (IOException | RuntimeException error) {
             once(lines, "The town could not save where your apps stand: " + error.getMessage());
         }
+    }
+
+    private void entranceNotice(TownLines lines, String app, String message) {
+        if (!message.equals(entranceNotices.put(app, message))) lines.add(TownLines.Kind.WAY, message);
     }
 
     /** A line about something in his way or a lasting condition: said once a run he started. */

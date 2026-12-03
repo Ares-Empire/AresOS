@@ -1,6 +1,7 @@
 package dev.aresos.mixin;
 
 import dev.aresos.hub.HubData;
+import dev.aresos.zone.Placing;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
@@ -17,12 +18,9 @@ public abstract class HubBlockChangeMixin {
     private void aresos$releaseChangedBlock(BlockPos pos, BlockState state, int flags,
                                            CallbackInfoReturnable<BlockState> ci) {
         BlockState previous = ci.getReturnValue();
-        // Observe successful changes at the chunk, so every edit path relinquishes ownership immediately. A light's
-        // state is only ever his edit (its level, water in it): the moment it changes it is his, and changing it back
-        // later does not give it back. Other blocks let go on a change of kind only, because some of their states
-        // follow the neighbours by themselves (a mushroom block's faces).
+        // A light's level and water are edits. Other same-kind changes can be ordinary neighbour updates.
         if (previous != null && previous != state && (previous.getBlock() != state.getBlock() || previous.is(Blocks.LIGHT))
-                && ((LevelChunk)(Object)this).getLevel() instanceof ServerLevel level) {
+                && ((LevelChunk)(Object)this).getLevel() instanceof ServerLevel level && !Placing.writing(level, pos)) {
             HubData.blockChanged(level, pos);
         }
     }

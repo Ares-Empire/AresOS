@@ -91,9 +91,20 @@ final class Neighbors {
         check(level, changing, changing, 2, true, GateBuilder.Gone.NONE);
     }
 
+    static void checkRedraw(ServerLevel level, Set<BlockPos> writes, Collection<BlockPos> lights) throws IOException {
+        check(level, writes, writes, 2, false, GateBuilder.Gone.NONE, true);
+        if (!lights.isEmpty()) check(level, writes, lights, GateBuilder.LIGHT_MELTS, false, GateBuilder.Gone.NONE, true);
+    }
+
     private static void check(ServerLevel level, Set<BlockPos> changing, Collection<BlockPos> around, int reach, boolean removal,
                               GateBuilder.Gone gone) throws IOException {
-        var signs = gone.exempt(signs(level.getServer()));
+        check(level, changing, around, reach, removal, gone, false);
+    }
+
+    private static void check(ServerLevel level, Set<BlockPos> changing, Collection<BlockPos> around, int reach, boolean removal,
+                              GateBuilder.Gone gone, boolean redraw) throws IOException {
+        if (around.isEmpty()) return;
+        var signs = redraw ? Set.<UUID>of() : gone.exempt(signs(level.getServer()));
         var owned = owned(level);
         for (var cell : around) {
             var entities = level.getEntities((Entity)null, new AABB(cell).inflate(1), entity -> !signs.contains(entity.getUUID())
@@ -111,7 +122,7 @@ final class Neighbors {
             if (changing.contains(pos) || !checked.add(pos)) continue;
             var state = gone.state(level, pos);
             boolean ours = !gone.disowned().contains(pos) && BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals(owned.get(pos));
-            if (inert(level, pos, state, ours) || removal && stableOnRemoval(state)) continue;
+            if (redraw && state.is(Blocks.LIGHT) || inert(level, pos, state, ours) || removal && stableOnRemoval(state)) continue;
             throw new IOException("Logo could disturb neighboring " + BuiltInRegistries.BLOCK.getKey(state.getBlock()) + " at " + pos.toShortString()
                     + ". No blocks changed. Leave two cells clear of plants, circuits, fluids and blocks with special behavior, then retry.");
         }

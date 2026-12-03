@@ -21,12 +21,19 @@ import java.util.Optional;
  *   <li>Where the record holds a block, it replaces or removes it only while that block still stands there.</li>
  * </ul>
  * It returns what it did, which the caller records: the hub in {@code hub.dat}, a hand-built gate in
- * {@code zones.dat}. A block he changes is his for good: the hub's record forgets it the moment it changes
- * ({@code HubData.blockChanged}), and a removal skips it because it is no longer the recorded block.
+ * {@code zones.dat}. An external edit releases the recorded block. Town entrances also remember its position.
  */
 public final class Placing {
     /** One block the mod set: where, the block it placed and the block that stood there before, as block IDs. */
     public record Change(BlockPos pos, String block, String before) { }
+
+    private record Write(ServerLevel level, BlockPos pos) { }
+    private static final ThreadLocal<Write> WRITING = new ThreadLocal<>();
+
+    public static boolean writing(ServerLevel level, BlockPos pos) {
+        var write = WRITING.get();
+        return write != null && write.level() == level && write.pos().equals(pos);
+    }
 
     private Placing() { }
 
@@ -38,7 +45,14 @@ public final class Placing {
     public static Optional<Change> set(ServerLevel level, BlockPos pos, String recorded, BlockState next, int flags) {
         var state = level.getBlockState(pos);
         if (recorded == null ? !untouched(level, pos, state) : !still(state, recorded)) return Optional.empty();
-        if (!level.setBlock(pos, next, flags) && !state.equals(next)) return Optional.empty();
+        var previous = WRITING.get();
+        WRITING.set(new Write(level, pos));
+        try {
+            if (!level.setBlock(pos, next, flags) && !state.equals(next)) return Optional.empty();
+        } finally {
+            if (previous == null) WRITING.remove();
+            else WRITING.set(previous);
+        }
         return Optional.of(new Change(pos.immutable(), id(next), id(state)));
     }
 

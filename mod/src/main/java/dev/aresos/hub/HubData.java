@@ -41,8 +41,7 @@ import java.util.stream.Collectors;
 
 /**
  * What the mod built in a flat home, saved with the world as {@code data/aresos/hub.dat} (docs/design/HUB.md 3.5):
- * the pad, the avenues and the group names ({@link Fixed}) and the town's standing logos ({@link Logo}). A changed
- * block permanently leaves the record, even if he later puts the original material back.
+ * the pad, the avenues and the group names ({@link Fixed}) and the town's standing logos ({@link Logo}). The town records his edited cells separately until a redraw finds them back as planned.
  *
  * <p>{@code hub.dat} keeps the shape package 32 gave it (look, numbers, home, the fixed things). The standing logos
  * are saved beside it in {@code data/aresos/town.dat}, a file no mod of packages 32 to 35 knows or writes: such a mod
@@ -80,7 +79,13 @@ public final class HubData extends SavedData {
      * @param shortName the main short name on the sign's second line, without the slash; empty when it had none
      */
     public record Logo(String app, String place, String picture, int converter, String name, Optional<String> shortName,
-                       String zone, AppZone.Gate gate) {
+                       String zone, AppZone.Gate gate, Optional<List<BlockPos>> his) {
+        /** The representation written through release 30. An absent list needs discovery on a loaded visit. */
+        public Logo(String app, String place, String picture, int converter, String name, Optional<String> shortName,
+                    String zone, AppZone.Gate gate) {
+            this(app, place, picture, converter, name, shortName, zone, gate, Optional.empty());
+        }
+
         public static final Codec<Logo> CODEC = RecordCodecBuilder.create(i -> i.group(
                 Codec.STRING.fieldOf("app").forGetter(Logo::app),
                 Codec.STRING.fieldOf("place").forGetter(Logo::place),
@@ -89,18 +94,21 @@ public final class HubData extends SavedData {
                 Codec.STRING.fieldOf("name").forGetter(Logo::name),
                 Codec.STRING.optionalFieldOf("short_name").forGetter(Logo::shortName),
                 Codec.STRING.fieldOf("zone").forGetter(Logo::zone),
-                AppZone.Gate.CODEC.fieldOf("gate").forGetter(Logo::gate)).apply(i, Logo::new));
+                AppZone.Gate.CODEC.fieldOf("gate").forGetter(Logo::gate),
+                BlockPos.CODEC.listOf().optionalFieldOf("his").forGetter(Logo::his)).apply(i, Logo::new));
 
         public Logo {
+            his = his.map(list -> list.stream().map(BlockPos::immutable).sorted().toList());
             // Without the sign's place and text a hand-built gate records: the town checks its signs against its own
             // plan ({@link HubData#sign}), so town.dat keeps the shape it has.
             gate = new AppZone.Gate(List.copyOf(gate.placed()), List.copyOf(gate.ground()), gate.sign(), List.copyOf(gate.grass()));
         }
 
-        /** The same logo without the blocks at these positions: he changed them, they are his now. */
-        Logo without(Set<BlockPos> his) {
+        /** Removes his cells from placed while retaining the original ground and the display identity. */
+        public Logo withEdits(Set<BlockPos> edits) {
+            var cells = Optional.of(List.copyOf(edits));
             return new Logo(app, place, picture, converter, name, shortName, zone, new AppZone.Gate(
-                    gate.placed().stream().filter(block -> !his.contains(block.pos())).toList(), gate.ground(), gate.sign(), gate.grass()));
+                    gate.placed().stream().filter(block -> !edits.contains(block.pos())).toList(), gate.ground(), gate.sign(), gate.grass()), cells);
         }
     }
 
@@ -171,6 +179,8 @@ public final class HubData extends SavedData {
     private final Map<BlockPos, String> placed = new HashMap<>();
     /** Which logo each of the logos' blocks belongs to, by app. */
     private final Map<BlockPos, String> logoBlocks = new HashMap<>();
+
+    private final Map<BlockPos, String> entrances = new HashMap<>();
 
     public HubData(String look, Map<String, Integer> numbers, GlobalPos home, Fixed fixed) {
         this(look, numbers, home, fixed, List.of());
@@ -312,6 +322,7 @@ public final class HubData extends SavedData {
         check(file.logos);
         logoRevision++;
         for (var logo : town.logos) for (var block : logo.gate().placed()) { placed.remove(block.pos()); logoBlocks.remove(block.pos()); }
+        entrances.clear();
         var logos = List.copyOf(file.logos);
         file.logos.clear();
         town = file;
@@ -424,6 +435,13 @@ public final class HubData extends SavedData {
             if (sign.isPresent() && !signs.add(sign.get())) throw new IllegalArgumentException("two records name the sign " + sign.get());
             if (!zones.add(logo.zone())) throw new IllegalArgumentException("two logos name the zone " + logo.zone());
             var footprint = footprint(place);
+            if (logo.his().isPresent()) {
+                var cells = new HashSet<>(entrance(place));
+                for (var pos : logo.his().get()) {
+                    if (!cells.contains(pos) || !blocks.add(pos))
+                        throw new IllegalArgumentException("Invalid edited cell at " + pos.toShortString() + " in " + place.name());
+                }
+            }
             var recorded = new ArrayList<BlockPos>();
             for (var block : logo.gate().placed()) recorded.add(block.pos());
             for (var block : logo.gate().ground()) recorded.add(block.pos());
@@ -450,7 +468,7 @@ public final class HubData extends SavedData {
     }
 
     /** The gate the town plans in a place of this home, with a full front: its blocks, zone, exit and sign do not depend on the picture. */
-    private GatePlan plan(Place place, String name, String shortName) {
+    GatePlan plan(Place place, String name, String shortName) {
         return place.plan(GatePicture.plain(GatePalette.name(place.group().concrete()), HubLayout.SIZE), home.dimension(), home.pos(), name, shortName);
     }
 
@@ -499,6 +517,7 @@ public final class HubData extends SavedData {
         var logo = logo(app);
         logo.ifPresent(gone -> {
             town.logos.remove(gone);
+            for (var pos : entrance(Place.parse(gone.place()).orElseThrow())) entrances.remove(pos);
             logoRevision++;
             for (var block : gone.gate().placed()) { placed.remove(block.pos()); logoBlocks.remove(block.pos()); }
             town.setDirty();
@@ -506,8 +525,29 @@ public final class HubData extends SavedData {
         return logo;
     }
 
+    private List<BlockPos> entrance(Place place) {
+        return plan(place, "?", null).entranceCells();
+    }
+
+    /** Replaces a standing record at the same place. Its doorway and entrance index stay live. */
+    void update(Logo logo) {
+        var old = logo(logo.app()).orElseThrow();
+        if (!old.place().equals(logo.place())) throw new IllegalArgumentException("An in-place update cannot move a logo");
+        if (old.equals(logo)) return;
+        for (var block : old.gate().placed()) { placed.remove(block.pos()); logoBlocks.remove(block.pos()); }
+        town.logos.set(town.logos.indexOf(old), logo);
+        indexBlocks(logo);
+        logoRevision++;
+        town.setDirty();
+    }
+
     private void index(Logo logo) {
         town.logos.add(logo);
+        for (var pos : entrance(Place.parse(logo.place()).orElseThrow())) entrances.put(pos, logo.app());
+        indexBlocks(logo);
+    }
+
+    private void indexBlocks(Logo logo) {
         for (var block : logo.gate().placed()) { placed.put(block.pos(), block.block()); logoBlocks.put(block.pos(), logo.app()); }
     }
 
@@ -528,19 +568,26 @@ public final class HubData extends SavedData {
     }
 
     private void forget(BlockPos pos) {
-        if (placed.remove(pos) == null) return;
-        if (fixed.blocks().stream().anyMatch(block -> block.pos().equals(pos))) {
+        var app = entrances.get(pos);
+        var released = placed.remove(pos);
+        if (released == null && app == null) return;
+        if (app == null && released != null) {
             fixed = new Fixed(fixed.blocks().stream().filter(block -> !block.pos().equals(pos)).toList(), fixed.names());
             setDirty();
         }
-        var app = logoBlocks.remove(pos);
+        logoBlocks.remove(pos);
         if (app == null) return;
-        logoRevision++;
         for (int i = 0; i < town.logos.size(); i++) {
             var logo = town.logos.get(i);
-            if (logo.app().equals(app)) town.logos.set(i, logo.without(Set.of(pos)));
+            if (!logo.app().equals(app)) continue;
+            var edits = new HashSet<>(logo.his().orElse(List.of()));
+            if (edits.add(pos.immutable())) {
+                town.logos.set(i, logo.withEdits(edits));
+                logoRevision++;
+                town.setDirty();
+            }
+            break;
         }
-        town.setDirty();
     }
 
     /** Names what protects the block: a logo of the town, or the pad and roads. Null for a block that isn't the hub's. */

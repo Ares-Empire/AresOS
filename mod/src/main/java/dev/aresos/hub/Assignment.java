@@ -57,16 +57,25 @@ public record Assignment(Map<String, Place> standing, Map<String, Place> saved, 
      *                at most once a place, only about places no app here has taken yet, nearest first.
      */
     public static Assignment of(List<App> apps, Predicate<Place> blocked) {
+        return of(apps, blocked, Map.of());
+    }
+
+    /** An edited entrance, including an absent app's, reserves its actual place before catalogue order is applied. */
+    static Assignment of(List<App> apps, Predicate<Place> blocked, Map<String, Place> retained) {
         var ids = new HashSet<String>();
         for (var app : apps) if (!ids.add(app.id())) throw new IllegalArgumentException("App listed twice: " + app.id());
         var known = new HashMap<Place, Boolean>();
         Predicate<Place> isBlocked = place -> known.computeIfAbsent(place, blocked::test);
 
         // First every wanted app that can keep its saved place, so a newcomer never takes it away.
-        var taken = new HashSet<Place>();
+        var taken = new HashSet<>(retained.values());
         var placeOf = new HashMap<String, Place>();
         var skipped = new LinkedHashMap<String, List<Place>>();
         for (var app : apps) {
+            if (retained.containsKey(app.id())) {
+                if (app.wanted()) placeOf.put(app.id(), retained.get(app.id()));
+                continue;
+            }
             var place = app.saved();
             if (!app.wanted() || place == null || place.group() != app.group() || taken.contains(place)) continue;
             if (isBlocked.test(place)) skipped.put(app.id(), new ArrayList<>(List.of(place)));
@@ -93,7 +102,7 @@ public record Assignment(Map<String, Place> standing, Map<String, Place> saved, 
         var saved = new LinkedHashMap<String, Place>();
         var remembered = new HashSet<>(taken);
         for (var app : apps) {
-            var place = standing.get(app.id());
+            var place = retained.getOrDefault(app.id(), standing.get(app.id()));
             if (place == null && app.saved() != null && remembered.add(app.saved())) place = app.saved();
             if (place != null) saved.put(app.id(), place);
         }

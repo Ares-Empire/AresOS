@@ -118,7 +118,13 @@ public final class WalkInZones {
             return;
         }
         var current = entered.getFirst();
-        if (AresOs.app(current.app()) == null) {
+        var app = AresOs.app(current.app());
+        if ((app == null || app.absent() || !app.mine()) && HubData.town(server, current)) {
+            var logo = HubData.get(server).logo(current.app()).orElseThrow();
+            player.sendSystemMessage(Component.literal(logo.name() + (app == null || app.absent() ? " isn't installed." : " isn't in My apps.")));
+            return;
+        }
+        if (app == null) {
             player.sendSystemMessage(Component.literal("Unknown AresOS app: " + current.app()));
             return;
         }
