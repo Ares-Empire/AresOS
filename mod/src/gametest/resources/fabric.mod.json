@@ -53,7 +53,8 @@
       "dev.aresos.test.ClickToLookClientGameTest",
       "dev.aresos.test.EdgeTurnClientGameTest",
       "dev.aresos.test.OpenAppsClientGameTest",
-      "dev.aresos.test.GateKeysClientGameTest"
+      "dev.aresos.test.GateKeysClientGameTest",
+      "dev.aresos.test.HotbarAppMarksClientGameTest"
     ]
   },
   "mixins": [
