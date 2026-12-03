@@ -415,3 +415,17 @@ tested locally. A session combining old and new binaries was not run.
 
 **Left in order.** Fresh 380c review, the first PR review, 380d for the outside controls, 380e for the
 in-world controls, and 380g for the published-image and VM check. The brief records 380f as studied.
+
+## 380a, the revised rules
+
+| Entry or continuation | Decision |
+|---|---|
+| Settings command | Send one world request without the settings lock. Forward the supervisor's answer. A lost or invalid reply is unconfirmed. Only positive connection-level absence opens the keeper path. |
+| Fresh Picture | Check the switch, arguments, session, competing stop and current watched search. Refusal, cancellation or a late echo leaves the pick alone. An admitted live launch or hand-off needs its own confirmed save before a Picture close can signal Java. |
+| Prior exit or lingering wrapper lock | Wait for accounting and proof of release. His quit, a crash deadline, latch, and a joining plain stop each keep their effect. Handle Picture under the no-game lock once the prior launch is settled. |
+| No-game Picture | Lock settings before changing his choice or timers. Close this login and write Picture with black. A busy writer asks him to repeat. |
+| Minecraft | Check closing Java and session admission. Lock settings for the current launch, a new staged wait, or a repeated wait. Write the style even if the game already runs. Admission, pressure, the existing wait and faults decide the game outcome independently. |
+| New supervisor pick | Before accepting, remove any old keeper pick. A failed unlink refuses. A failed directory sync after unlink leaves the new pick going ahead. |
+| Open stop | Refuse a conflicting request. A matching explicit retry of a proven end can write immediately. Save refusal while running calls off the switch. Ordinary stop, logout, shutdown, takeover and overrun keep their existing save and accounting paths. |
+| Settlement | Live exit, lock-release timer, minute retry, replacement and reboot all settle the open launch. Automatic replay uses the matching keeper choice and preserves unreadable settings without explicit permission. Report pending while accepted work has a retry, including when only accounting remains. |
+| Keeper | Its terminal checks this login's labwc, an absent listener and a free game lock. Bind a pick to the open launch before writing settings. Startup excludes recovery from state load through listen. Failed starts leave the login note usable. |

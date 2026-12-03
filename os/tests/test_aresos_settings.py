@@ -515,12 +515,66 @@ class KeeperPickTest(KeeperCase):
         state.write_text('{"schema":1,"stop":{"open":true,"launch":"old-game","style":"picture","save":null}}')
         with mock.patch.object(self.program, 'write', side_effect=OSError('settings rename failed')):
             code, out, err = self.run_main('set', 'home', 'picture')
-        self.assertEqual((code, out), (1, ''))
-        self.assertTrue(err.startswith('unchanged:'), err)
-        self.assertIn('if replay confirms the save', err)
+        self.assertEqual((code, err), (0, ''))
+        self.assertTrue(out.startswith('pending:'), out)
+        self.assertIn('power', out.lower())
+        self.assertIn('aresos-settings get', out)
         self.assertFalse(self.file.exists())
         self.assertEqual(json.loads(pathlib.Path(self.paths.keeper_pick).read_bytes()),
                          dict(launch='old-game', home='picture'))
+
+    def test_failed_start_before_or_after_listen_keeps_recovery_working(self):
+        supervise = self.desktop['supervise']
+        for stage in ('listen', 'watch_signals'):
+            with self.subTest(stage=stage):
+                loop = mock.Mock()
+                failure = OSError(stage)
+                if stage == 'listen':
+                    loop.side_effect = failure
+                else:
+                    loop.return_value.watch_signals.side_effect = failure
+                with mock.patch.dict(supervise.__globals__, Loop=loop, setup_logging=mock.Mock()):
+                    with self.assertRaisesRegex(OSError, stage):
+                        supervise(self.paths)
+                self.assertEqual(self.run_main('set', 'home', 'picture')[0], 0)
+                self.assertEqual(json.loads(self.file.read_bytes())['home'], 'picture')
+
+    def test_full_listener_queue_is_occupied_under_startup_lock(self):
+        supervise = self.desktop['supervise']
+        pathlib.Path(self.paths.socket).touch()
+        probe = mock.Mock()
+        def full(path):
+            self.assertEqual(path, self.paths.socket)
+            probe.setblocking.assert_called_once_with(False)
+            with self.assertRaises(BlockingIOError), self.desktop['keeper_lock'](self.paths, wait=False):
+                pass
+            raise BlockingIOError()
+        probe.connect.side_effect = full
+        with mock.patch.object(socket, 'socket', return_value=probe), mock.patch.dict(
+                supervise.__globals__, setup_logging=mock.Mock()):
+            with self.assertRaisesRegex(SystemExit, 'already running'):
+                supervise(self.paths)
+        self.assertTrue(pathlib.Path(self.paths.socket).exists())
+        self.assertTrue(self.note.exists())
+        with self.desktop['keeper_lock'](self.paths, wait=False):
+            pass
+
+    def test_runtime_lock_deadline_precedes_loading_supervisor_state(self):
+        supervise = self.desktop['supervise']
+        clock = supervise.__globals__['time']
+        now = [0.]
+        def contend(fd, flags):
+            self.assertTrue(flags & fcntl.LOCK_NB)
+            raise BlockingIOError()
+        def sleep(delay):
+            now[0] += delay
+        with mock.patch.object(fcntl, 'flock', contend), mock.patch.object(clock, 'monotonic', lambda: now[0]), \
+                mock.patch.object(clock, 'sleep', sleep), mock.patch.dict(supervise.__globals__, Loop=mock.Mock()) as g:
+            with self.assertRaises(TimeoutError):
+                supervise(self.paths)
+            g['Loop'].assert_not_called()
+        self.assertEqual(now[0], 10)
+        self.assertTrue(self.note.exists())
 
     def test_direct_supervisor_start_waits_for_the_way_out_before_loading_state(self):
         self.switch.touch()
@@ -533,7 +587,7 @@ class KeeperPickTest(KeeperCase):
         real_flock = fcntl.flock
 
         def lock(fd, flags):
-            if flags == fcntl.LOCK_EX and os.readlink(f'/proc/self/fd/{fd}') == self.paths.run_dir:
+            if flags & fcntl.LOCK_EX and os.readlink(f'/proc/self/fd/{fd}') == self.paths.run_dir:
                 startup.set()
             return real_flock(fd, flags)
 
@@ -561,7 +615,7 @@ class KeeperPickTest(KeeperCase):
                 self.assertEqual(futures[0].result(timeout=3), 0)
         self.assertEqual((code, err), (0, ''))
         self.assertTrue(out.startswith('saved:'), out)
-        self.assertEqual((seen_before_recovery_write, observed), ([False], [(False, 'picture')]))
+        self.assertEqual((seen_before_recovery_write, observed), ([False], [(True, 'picture')]))
 
     def test_command_sends_one_world_request_over_the_socket(self):
         with socket.socket(socket.AF_UNIX) as server, concurrent.futures.ThreadPoolExecutor(1) as pool:
@@ -593,7 +647,7 @@ class KeeperPickTest(KeeperCase):
                 self.assertIn('could not be confirmed', err)
                 self.assertFalse(self.file.exists())
 
-    def test_keeper_revokes_before_spawn_and_offers_both_commands_only_on_switched_images(self):
+    def test_keeper_preserves_login_note_at_spawn_and_offers_both_commands_only_on_switched_images(self):
         session = self.desktop['session']
         g = session.__globals__
         for switched in (True, False):
@@ -606,7 +660,7 @@ class KeeperPickTest(KeeperCase):
                 def spawn(command, **kwargs):
                     if 'supervise' in command:
                         if switched:
-                            self.assertFalse(self.note.exists())
+                            self.assertTrue(self.note.exists())
                         starts.append(command)
                         return mock.Mock(wait=mock.Mock(return_value=1))
                     terminals.append(pathlib.Path(self.paths.view_text).read_text())
