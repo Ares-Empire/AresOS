@@ -18,13 +18,94 @@
 | `reset-instance` CLI | Independent repair command. It reads pins and takes the wrapper lock before changing the instance and saves link. | Desktop CLI tests with no supervisor and with free, held and unknown locks. |
 | `status` and `explain`, including message, dated homes, leftovers and log paths | Return OFF with `off`, Picture and any dormant latch. Cold status has an empty leftover list and no folder access. | Guardian field and message checks, isolated loop socket. |
 | `save`, lifecycle hello/replies, `jvm_started` | Without a game or an accepted wrapper, there is no channel or world to check. | Guardian save and lifecycle, loop socket and wrapper. |
-| `stop`, `logout`, session end and shutdown guard | Keep the no-game answers and teardown. Startup can replay a guard fallback record for accounting. Stops and the separate guard can check the runtime lock for proof. | Guardian route replies, timelines, existing guard fallback and logout cases. |
+| `stop`, `logout`, session end and shutdown guard | Keep the no-game answers and teardown. Startup can replay a guard fallback record for accounting. The separate guard asks over the socket, checks the runtime lock if needed, and reads the runtime launch ID for its fallback. | Guardian route replies, timelines, existing guard fallback and logout cases. |
 | `search`, `hide-cover`, unknown wake and future world/sampler requests | Native view search and cover handling remain. Unknown operations refuse. | Guardian and loop socket. |
 | Helper ack/beats/restarts, native home start/restarts, black screen, save deadline, killed-latch pressure and healthy timers | Continue applicable upkeep and pressure sampling. No admission. | Guardian timer checks, crash sweep and timelines. |
 | `aresos-shell` helper pipe → screens/search; `aresos-home` and `aresos-laptop-home` screens/identity | The helper already accepts `world: off`, selects view search, and passes the screens event to the native home. Home needs the session instance and token. | Guardian helper snapshot and existing loop helper/home fixtures. |
 | `aresos-after-update` → status as the session user | Treat the three specified OFF reasons as healthy, including a dormant latch. Unknown reason remains unhealthy. | `test_after_update` judgment rows. |
-| VM checks, guardian probe, release walk and bench agent | The probes read status, runtime identity/launch and, for guardian, stop and fallback records. Their game-specific assertions run in Minecraft, the default. Picture VM coverage belongs to 372g. | Nine named local modules now, lead's VM pass later. |
+| VM checks, guardian probe, release probes and walk, bench agent | These tools read status, runtime identity and launch, and desktop logs. The guardian probe also reads stop and fallback records. Their game-specific assertions run in Minecraft, the default. | Nine named local modules now, lead's VM pass in 372g. |
+| Image build and verification, VM game fixture preparation | These separately invoked tools verify pinned inputs or prepare fixture game folders. Picture login does not invoke them. | Desktop image wiring tests. Image and VM verification remain for 372g. |
 | Java wrapper / mod lifecycle client; CLI `status`, `explain` and recovery terminal | Wrapper reads admission and launch fields only on acceptance. The mod lifecycle gets no connection without a game. Status prints the existing fields; explain prints the supervisor's message. | Desktop wrapper and lifecycle tests, loop socket and guardian status. |
+
+## Built
+
+- `aresos-settings` exposes `home` in the CLI and defaults to `minecraft`. Its writer syncs the settings folder
+  after the rename. With the VM image marker, the supervisor uses the shared settings reader once, after identifying
+  the login. The base image check rejects the marker, including a dangling symlink.
+- Picture rests in OFF (`off`) with the native home, view search and an idle helper world. It clears this login's
+  choice, kept window, and restart or lock-retry timer. Latches and late accounting survive. An accepted hand-off
+  settles first and a live Java process is adopted. An unaccepted Prism launch loses its supervisor and runtime entry.
+- Both start doors close for Picture. Retry at rest, restart and forget-hub explain how to pick Minecraft. Cold
+  use-home explains why it cannot check the folder. Status returns the existing fields and exposes the dormant
+  latch. Post-update health recognizes OFF reasons `off`, `quit` and `waits`.
+- Both unreadable and mismatched pins persist the repair and retry hint for rollback. The cold adopted-game
+  slow-start window names retry. A failed repeat stop with no prior signal delivery now has a regression test.
+
+## Verified
+
+Ran each row one at a time from the worktree root with `nice -n 15 bash .work/372/<runner> <module>`.
+For the six 372c modules, `ARESOS_372_TEST_PICTURE=1` seeded a valid Picture file in the sandbox config directory. A dedicated test
+also places the file in the supervisor's own settings directory and verifies switchless launch, quit, Play, and
+crash restart using that configuration. Only fixtures that exercise the switch create its marker.
+
+| Module | Runner | Result |
+|---|---|---|
+| `test_aresos_crash_sweep` | `sweep-runner.sh` | `Ran 10 tests in 35.048s`, `OK` |
+| `test_aresos_stop_timelines` | `sweep-runner.sh` | `Ran 4 tests in 3.713s`, `OK` |
+| `test_aresos_guardian` | `sweep-runner.sh` | `Ran 223 tests in 3.138s`, `OK` |
+| `test_aresos_guardian_loop` | `run-one.sh` | `Ran 57 tests in 146.622s`, `OK` |
+| `test_aresos_prism_start` | `run-one.sh` | `Ran 22 tests in 12.993s`, `OK` |
+| `test_aresos_desktop` | `run-one.sh` | `Ran 237 tests in 276.430s`, `OK (skipped=1)` |
+| `test_after_update` | `run-one.sh` | `Ran 101 tests in 19.960s`, `OK` |
+| `test_aresos_settings` | `run-one.sh` | `Ran 20 tests in 0.218s`, `OK (skipped=2)` |
+| `test_aresos_indicator` | `run-one.sh` | `Ran 24 tests in 1.161s`, `OK` |
+
+The switchless sweep retained all 80 cases and 43,469 replay endings, including the existing 25 D3 and
+31 R3 results. Picture added 14 cases with 570 first and 3,410 second replays. The timelines kept their
+1,200 seeded cases and seven examples and added 80 Picture timelines. The desktop JVM scope test reported
+that it could not reach a user systemd manager. The two settings integration tests require their private
+namespace. The indicator printed a GLib deprecation warning and passed.
+
+The first guardian run found test fixture errors in the dated folder name and the simulated logout and
+shutdown. It printed `FAILED (failures=2, errors=1)`. The second printed `FAILED (errors=1)` before the
+logout fixture delivered the same session-end callback as the loop. The final run is in the table.
+
+All changed Python sources parsed. `bash -n os/ci/image-checks.sh` and `git diff --check` passed. The closing
+inventory found no files over 500 MB in `.work/`.
+
+Ran `python3 reviews/27-first-update-release/rebind.py pending` with the 372d change summary. It printed
+`pending: 18 bound files differ from the active bindings, 0 removed`.
+
+## Mutations
+
+Ran 22 isolated supervisor variants one at a time with
+`ARESOS_SWEEP_DESKTOP=<variant> ARESOS_372_TEST_PICTURE=1 nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian`.
+Each ran 223 tests and exited 1. The runner mounted the variant for its run and the checked-in source stayed in place.
+
+| Count | Changed behavior the tests detected |
+|---|---|
+| 5 | Ignored the image marker, read settings without the marker, ignored the Picture value, skipped the OFF rest row, or let Picture outrank session end. |
+| 5 | Kept this login's choice, kept its window and deadline, erased foreign login records, kept the unaccepted launch in memory, or kept it in the runtime file. |
+| 7 | Probed the game lock at door 1, omitted the Picture wrapper refusal, allowed another OFF reason past door 2, let retry continue, let restart stop adopted Java, omitted the timed restart explanation, or let forget-hub continue. |
+| 2 | Loaded cold pins for use-home or inspected leftovers in OFF status. |
+| 3 | Omitted the durable inputs hint, omitted the cold slow-start retry hint, or treated a failed resend as a delivered signal. |
+
+## Plan gaps and what remains
+
+- Sections 3 and 7 describe all of G2. This step makes only OFF (`off`) reachable. The staged brief keeps the
+  existing RECOVERY (`quit`) window even with the marker, and leaves the world commands and waiting start to
+  372e and 372f.
+- The brief's cold-boot requirement applies to a supervisor at rest. Section 9 still needs pins for an adopted
+  game to validate readiness and confirm a save. Retry can clear that live game's recovery window and yields no
+  new start. The no-guard boot skips the admission service check. Record settlement still considers a previously
+  written guard fallback, as section 5 requires.
+- The section 7 folder-command table permits an explicit `use-home` with already cached pins and the existing
+  folder safety checks. It also keeps `reset-instance` separate from the supervisor and subject to its own game
+  lock. Cold OFF status and commands leave the world and instance alone.
+- Least certain is how the native black home looks after a real Prism or Java process hands back the display.
+  The local stand-ins cover the keeper, sockets, lock, helper and native-home launch path. The image build and
+  visual VM pass remain for 372g. Release 29's source confirms that its settings writer drops the unknown key on
+  a later write. An actual boot into Release 29 remains unverified here.
 
 # 372c
 

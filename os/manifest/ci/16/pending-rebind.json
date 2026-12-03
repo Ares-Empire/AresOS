@@ -35,7 +35,8 @@
     "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
     "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read.",
     "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close.",
-    "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths."
+    "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths.",
+    "372d adds the home setting, the VM-only world switch, Picture OFF and post-update health, plus the 372c recovery and repeated-stop follow-ups."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -76,7 +77,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "5ba470e97d5a33a0d6f45bf58b5f00d4111f2ee3194c73bf228c12900a2c9a7b",
+      "sha256": "5e32266077aed7f73c201fa5bb030e27752cd953816dd383bf95bb587a9c98f3",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
