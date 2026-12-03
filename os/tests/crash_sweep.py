@@ -22,6 +22,13 @@ JAVA, WRAPPER = 4001, 4000
 HOME = 300
 
 
+def write_picture(paths):
+    settings = Path(paths.home, '.config/aresos/settings.json')
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text('{"version": 1, "home": "picture"}\n')
+    return settings
+
+
 @dataclass(frozen=True)
 class Case:
     operation: str
@@ -73,6 +80,7 @@ class Facts:
     dropped: bool = False
     stop_kind: str | None = None
     launch_accepted: bool = False
+    on_rest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -266,7 +274,7 @@ class Sweep:
         elif path == self.paths.state_file:
             if self.stage == 'request' and self.case.variant == 'after-stop':
                 self.facts = replace(facts, newer_closed=True)
-            elif self.stage == 'request' and self.case.operation in ('stop', 'restart', 'logout', 'shutdown'):
+            elif self.stage == 'request' and self.case.operation in ('stop', 'restart', 'logout', 'shutdown', 'world off'):
                 self.facts = replace(facts, accepted=True, stop_opened=self.wrapper is not None,
                                      stop_kind=self.case.operation if self.wrapper is not None else None)
             elif self.stage == 'join' and self.case.join == 'shutdown' and facts.stop_opened:
@@ -304,6 +312,11 @@ class Sweep:
         def rename(source, destination, *args, **kwargs):
             path = Path(destination)
             self.cut('rename before ' + path.name)
+            if self.case.operation == 'world off' and path.name == 'settings.json':
+                assert not self.runner.lock_held and JAVA not in self.runner.processes, 'Picture before exit and unlock'
+                if self.case.start in ('world', 'handoff'):
+                    assert (self.facts.save_marked and self.case.variant != 'save-refused'
+                            or self.replacement_save_marked), 'Picture without a confirmed save'
             result = original_replace(source, destination, *args, **kwargs)
             previous, self.files[path] = self.files.get(path), path.read_bytes()
             if str(path) == self.paths.exit_file and self.wrapper is not None:
@@ -375,6 +388,8 @@ class Sweep:
         self.runner.on_logout = self.signal_labwc
         self.sup = base.Base.supervisor(self.fixture, environ={
             'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime, 'LABWC_PID': str(login.labwc)})
+        if self.case.start in ('picture', 'picture-adopted'):
+            self.sup.lock = None
 
     def signal_java(self):
         self.signals += 1
@@ -389,7 +404,7 @@ class Sweep:
     def answer(self, index, reply):
         self.answers.append((index, tuple(sorted((k, v) for k, v in (reply or {}).items() if k != 'seconds'))))
         if index == 0:
-            self.facts = replace(self.facts, accepted=True, overrun=reply['close'] == 'overrun',
+            self.facts = replace(self.facts, accepted=True, overrun=reply.get('close') == 'overrun',
                                  newer_closed=self.case.variant == 'after-stop',
                                  restart_accepted=self.facts.restart_accepted or
                                  (reply.get('restart') in ('started', 'starting') and not self.facts.dropped))
@@ -401,7 +416,24 @@ class Sweep:
             self.facts = replace(self.facts, joined=True, dropped=(
                 self.case.operation == 'restart' and operation in ('stop', 'logout', 'shutdown')))
             self.cut('join received')
-        self.sup.request_stop(operation, lambda reply: self.answer(index, reply))
+        joining_pick = index and self.case.operation == 'world off'
+        if joining_pick:
+            # All three join points share one launch, save and budget; a late caller
+            # has no remaining wait. Only shutdown can change the kind.
+            fields = ('launch', 'login', 'style', 'started', 'save', 'sigterm')
+            previous = tuple(self.sup.open_stop()[key] for key in fields)
+            saves = len(self.peer.sent)
+        def done(reply):
+            self.answer(index, reply)
+        if operation == 'world off':
+            self.sup.request_world('off', 'picture', done)
+        else:
+            self.sup.request_stop(operation, done)
+        if joining_pick:
+            assert previous == tuple(self.sup.open_stop()[key] for key in fields), 'join replaced the close'
+            assert len(self.peer.sent) == saves, 'join asked for a second save'
+            answered = any(number == index for number, _ in self.answers)
+            assert answered == (self.case.when == 'overrun'), 'join did not use the original deadline'
         self.stage = 'step'
 
     def admit(self, report_pid):
@@ -574,6 +606,12 @@ class Sweep:
 
     def seed(self):
         start = self.case.start
+        picture = start in ('picture', 'picture-adopted')
+        settings = None
+        if start == 'picture':
+            settings = write_picture(self.paths)
+        if start == 'picture-adopted':
+            start = 'world'
         if start == 'setup':
             Path(self.paths.worlds, self.fixture.lock['world']).rename(Path(self.paths.home, 'unused-test-world'))
         self.new_supervisor(STOPPING if 'shutdown' in self.case.callers else SAME)
@@ -610,8 +648,22 @@ class Sweep:
             self.sup.persisted.consecutive = 3
             self.sup.persisted.failures = [self.fixture.wall[0] - i for i in (3, 2, 1)]
             self.sup.save()
+        if self.case.start == 'picture-adopted':
+            settings = write_picture(self.paths)
+            login, processes = self.login, self.runner.processes
+            self.new_supervisor(login)
+            self.runner.processes, self.runner.lock_held = processes, True
+            self.sup.start()
+            assert self.sup.launch is not None and self.sup.launch.jvm_pid == JAVA
+            self.connect()
+            self.keep_ready()
+            self.sup.on_helper_status(dict(event='windows', count=0, names=[]))
+        if picture:
+            assert not self.runner.prisms, 'Picture startup invoked Prism'
         self.files = self.read_files()
         self.durable = {p: data for p, data in self.files.items() if p.is_relative_to(self.roots[0])}
+        if settings is not None:
+            self.durable[settings] = self.files[settings]
         self.admissions.clear()
 
     def trace(self):
@@ -646,7 +698,13 @@ class Sweep:
                     self.cut('Java reported')
                     self.run_until(self.now + desktop.STOP_ASK_AGAIN, live=True)
                 if self.wrapper is not None and self.sup.stop is not None and self.peer.sent:
-                    self.saved()
+                    if self.case.variant == 'save-refused':
+                        self.stage = 'save answer'
+                        self.sup.on_lifecycle_message(self.peer, self.fixture.refused(self.peer.sent[-1]['id'], 'error'))
+                        self.sup.tick()
+                        self.stage = 'step'
+                    else:
+                        self.saved()
                 if self.case.when == 'after-signal':
                     self.request(self.case.join, 1)
                 if self.case.when == 'overrun':

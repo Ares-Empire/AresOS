@@ -17,6 +17,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import shutil
 import time
 import unittest
@@ -641,6 +642,20 @@ class PinsTest(GuardianBase):
         self.assertIn('/logs/latest.log', self.runner.views[-1])
         self.assertIn('/crash-reports/', self.runner.views[-1])
 
+    def test_cold_slow_start_names_retry_without_promising_to_close(self):
+        _, pid = self.game()
+        again = self.cold()
+        with self.bad_pins('missing'):
+            again.start()
+            self.advance(desktop.START_TIMEOUT)
+            again.tick()
+            self.assertEqual((again.status()['jvm_pid'], again.reason), (pid, 'slow_start'))
+            self.assertIn('retry', self.runner.views[-1])
+            self.assertNotIn('by itself', self.runner.views[-1])
+            self.assertTrue(again.retry()[0])
+            self.assertIsNone(again.view)
+            self.assertEqual(self.runner.signals, [])
+
     def test_bad_pins_leave_an_adopted_game_running_and_its_flush_unconfirmed(self):
         for fault, first in itertools.product(('missing', 'unreadable', 'malformed'), ('ready', 'save')):
             with self.subTest(fault=fault, first=first):
@@ -673,6 +688,414 @@ class PinsTest(GuardianBase):
                 self.assertTrue(again.retry()[0])
                 self.ready(again)
                 self.assertTrue(again.status()['ready'])
+
+
+class PictureTest(GuardianBase):
+    def setUp(self):
+        super().setUp()
+        self.switch = self.root / 'world-switch'
+        self.settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        self.settings.parent.mkdir(parents=True)
+
+    def choose_picture(self):
+        self.switch.touch()
+        self.settings.write_text('{"version": 1, "home": "picture"}\n')
+
+    def cold(self):
+        sup = self.supervisor(environ={'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
+                                       'LABWC_PID': '77'})
+        sup.lock = None
+        return sup
+
+    def test_picture_boot_and_every_cold_start_route_need_no_minecraft(self):
+        self.choose_picture()
+        pathlib.Path(self.paths.share, desktop.LOCK_NAME).unlink()
+        shutil.rmtree(self.paths.prism_data)
+        shutil.rmtree(self.paths.worlds)
+        desktop.Persisted(latched=True, reason='world_missing', detail='saved detail', hub_seen=True,
+                          consecutive=2).save(self.paths.state_file)
+        sup = self.cold()
+        with contextlib.ExitStack() as checks:
+            for name in ('load_lock', 'provision', 'verify_inputs', 'check_instance', 'check_world', 'dated_homes'):
+                checks.enter_context(mock.patch.object(desktop, name, side_effect=AssertionError(name)))
+            for name in ('guard_active', 'jvm_lock_state', 'start_prism'):
+                checks.enter_context(mock.patch.object(self.runner, name, side_effect=AssertionError(name)))
+            sup.start()
+            status = sup.status()
+            before = self.stored()
+            self.assertEqual((status['state'], status['reason'], status['latched'], status['ready'],
+                              status['leftovers'], status['jvm_pid'], status['launch'], status['message']),
+                             ('OFF', 'off', True, False, [], None, None, 'Picture is your home.\n'))
+            self.assertTrue(status['helper'])
+            self.assertTrue(status['labwc'])
+            self.assertTrue(self.runner.home_steps)
+            self.assertEqual(self.runner.views, [])
+            self.assertEqual(sup.helper_state(), (None, 'off', 'view'))
+            self.assertEqual(self.runner.helper_packets[0][-1]['world'], 'off')
+
+            for route in (sup.retry, sup.forget_hub, lambda: sup.on_jvm_start({})):
+                with self.subTest(route=route):
+                    ok, answer = route()
+                    self.assertFalse(ok)
+                    text = answer['message'] if isinstance(answer, dict) else answer
+                    self.assertIn('Picture', text)
+                    self.assertIn('Pick the Minecraft world', text)
+                    self.assertEqual(sup.status(), status)
+                    self.assertEqual(self.stored(), before)
+            answers = []
+            sup.request_stop('restart', answers.append)
+            self.assertFalse(answers[0]['ok'])
+            self.assertIn('Pick the Minecraft world', answers[0]['message'])
+            ok, text = sup.use_home(DATED)
+            self.assertFalse(ok)
+            self.assertIn('home folder could not be checked', text)
+            self.assertIn('Picture', text)
+            self.assertEqual(self.ask(sup)[0].result, 'no_channel')
+            self.assertFalse(sup.on_lifecycle_hello(FakePeer(4001), self.hello(sup)))
+            self.assertFalse(sup.on_jvm_started(4000, 4001)[0])
+            self.assertTrue(sup.request_search()['ok'])
+            self.assertEqual(sup.owner_hides_cover(), 'No startup cover is up.')
+
+            sup.retry_at = sup.lock_at = self.now[0]
+            sup.tick()
+            self.assertIsNone(sup.retry_at)
+            self.assertIsNone(sup.lock_at)
+            sup.begin_owed()
+            restart = desktop.Stop('restart', 0, 0, 0)
+            self.assertEqual(sup.start_again(restart), 'refused')
+            self.assertIn('Picture', restart.note)
+            self.assertEqual(sup.status(), status)
+            self.assertEqual(self.stored(), before)
+        self.assertFalse(pathlib.Path(self.paths.prism_data).exists())
+        self.assertFalse(pathlib.Path(self.paths.worlds).exists())
+
+    def test_settings_are_read_after_identity_once_and_only_with_the_switch(self):
+        self.settings.write_text('{"version": 1, "home": "picture"}')
+        old = self.cold()
+        settings = desktop.runpy.run_path(self.settings_program)
+        reader = mock.Mock(wraps=settings['load'])
+        with mock.patch.object(desktop.runpy, 'run_path', return_value=dict(settings, load=reader)):
+            old.start()
+        reader.assert_not_called()
+        self.assertEqual(old.state, 'STARTING')
+        self.assertEqual(len(self.runner.prisms), 1)
+        pid, _ = self.run_game(old)
+        self.end_game(old, pid, 0)
+        self.assertEqual((old.state, old.reason), ('RECOVERY', 'quit'))
+        self.assertTrue(old.on_jvm_start(self.jvm_request())[0])
+        old.on_jvm_failed(old.launch.id, desktop.End(1))
+        self.assertEqual((old.state, old.reason), ('STARTING', 'restarting'))
+
+        self.switch.touch()
+        sup = self.cold()
+        read_style = settings['load']
+
+        def identified(file, *, report):
+            self.assertIsNotNone(sup.login)
+            return read_style(file, report=report)
+
+        reader = mock.Mock(side_effect=identified)
+        with mock.patch.object(desktop.runpy, 'run_path', return_value=dict(settings, load=reader)) as load:
+            sup.start()
+            self.settings.write_text('{"version": 1, "home": "minecraft"}')
+            self.assertFalse(sup.retry()[0])
+            sup.rest()
+            self.assertEqual((sup.state, sup.reason), ('OFF', 'off'))
+            load.assert_called_once_with(self.settings_program)
+            reader.assert_called_once_with(self.settings, report=True)
+        fresh = self.cold()
+        fresh.start()
+        self.assertEqual(fresh.state, 'STARTING')
+
+    def test_missing_unknown_and_unreadable_settings_follow_minecraft(self):
+        self.switch.touch()
+        for data in (None, '{"version": 1}', '{"version": 1, "home": "video"}', '{', 'directory'):
+            with self.subTest(data=data):
+                if data == 'directory':
+                    self.settings.unlink()
+                    self.settings.mkdir()
+                elif data is not None:
+                    self.settings.write_text(data)
+                sup = self.cold()
+                sup.start()
+                self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+
+    def test_broken_settings_programs_leave_the_supervisor_running_with_minecraft(self):
+        self.choose_picture()
+        source = self.settings_program.read_text()
+        for program, failure in ((None, 'FileNotFoundError'), ('', "KeyError('load')"),
+                                 ('def (', 'SyntaxError'),
+                                 (source + '\nload = lambda file, **kw: {}\n', "KeyError('home')"),
+                                 (source + '\nload = lambda file, **kw: {"home": "video"}\n', 'unknown home style'),
+                                 ('raise SystemExit(2)\n', 'SystemExit')):
+            with self.subTest(failure=failure):
+                if program is None:
+                    self.settings_program.unlink()
+                else:
+                    self.settings_program.write_text(program)
+                sup = self.cold()
+                homes = len(self.runner.home_steps)
+                with mock.patch.object(desktop.LOG, 'disabled', False), self.assertLogs(desktop.LOG) as logs:
+                    sup.start()
+                messages = [row for row in logs.output if 'cannot read the home style' in row]
+                message, = messages
+                self.assertIn(failure, message)
+                self.assertEqual(len(message.splitlines()), 1)
+                self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+                self.assertTrue(sup.status()['helper'])
+                self.assertTrue(sup.status()['labwc'])
+                self.assertGreater(len(self.runner.home_steps), homes)
+                self.assertEqual(self.settings.read_text(), '{"version": 1, "home": "picture"}\n')
+
+    def test_without_the_switch_the_settings_program_is_never_run(self):
+        self.choose_picture()
+        self.switch.unlink()
+        self.settings_program.write_text('raise SystemExit(2)\n')
+        with mock.patch.object(desktop.runpy, 'run_path') as run:
+            sup = self.cold()
+            sup.start()
+        run.assert_not_called()
+        self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+
+    def test_broken_settings_stderr_does_not_stop_startup(self):
+        self.choose_picture()
+        self.settings.write_text('{"version": 1, "home": "picture", "unknown": "entry"}')
+        sup = self.cold()
+        stderr = mock.Mock()
+        stderr.write.side_effect = OSError('broken stderr')
+        with (contextlib.redirect_stderr(stderr), mock.patch.object(desktop.LOG, 'disabled', False),
+              self.assertLogs(desktop.LOG, 'WARNING') as logs):
+            sup.start()
+        message, = logs.output
+        self.assertIn('broken stderr', message)
+        self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+
+    def test_picture_hides_every_latch_and_minecraft_shows_it_again(self):
+        self.choose_picture()
+        for reason in ('state', 'killed', 'crashes', 'unsaved', 'inputs', 'instance', 'world_missing',
+                       'world_damaged'):
+            with self.subTest(reason=reason):
+                self.settings.write_text('{"version": 1, "home": "picture"}')
+                desktop.Persisted(latched=True, reason=reason, detail='original fault', consecutive=3,
+                                  hub_seen=True).save(self.paths.state_file)
+                before = self.stored()
+                picture = self.cold()
+                picture.start()
+                self.assertEqual((picture.state, picture.reason, picture.view), ('OFF', 'off', None))
+                self.assertTrue(picture.status()['latched'])
+                self.assertEqual(self.stored(), before)
+                self.settings.write_text('{"version": 1, "home": "minecraft"}')
+                minecraft = self.cold()
+                minecraft.start()
+                self.assertEqual((minecraft.state, minecraft.reason), ('RECOVERY', reason))
+                self.assertIsNotNone(minecraft.view)
+                self.assertEqual(self.stored(), before)
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_picture_expires_this_logins_choice_and_window_or_deadline_and_keeps_accounting(self):
+        windows = (('SETUP', 'setup_closed', None), ('AUTH_REQUIRED', 'sign-in', None),
+                   ('RECOVERY', 'prism_failed', None), ('STARTING', 'restarting', 5))
+        for state, reason, delay in windows:
+            with self.subTest(state=state):
+                self.switch.unlink(missing_ok=True)
+                old = self.cold()
+                old.start()
+                launch = old.launch.id
+                old.choose(desktop.CLOSED if delay is None else 'waits')
+                old.remember(state, reason, delay=delay)
+                old.persisted.accounted = 'previous'
+                old.persisted.consecutive = 2
+                old.save()
+                self.choose_picture()
+                sup = self.cold()
+                sup.start()
+                self.assertEqual((sup.state, sup.launch, sup.retry_at), ('OFF', None, None))
+                self.assertIsNone(sup.read_runtime()['launch'])
+                self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), ('previous', 2))
+                self.assertIsNone(sup.persisted.disposition)
+                self.assertIsNone(sup.persisted.choice)
+                self.assertIsNone(desktop.Persisted.load(self.paths.state_file).choice)
+                self.assertIsNone(desktop.Persisted.load(self.paths.state_file).disposition)
+                before = self.stored()
+                sup.on_prism_output(b'late output')
+                sup.on_prism_exit(137)
+                sup.on_jvm_failed(launch, desktop.End(1))
+                sup.on_jvm_report(4001, 0, launch)
+                self.advance(desktop.START_TIMEOUT + desktop.PRISM_GRACE)
+                sup.tick()
+                self.assertEqual((sup.state, sup.reason, self.stored()), ('OFF', 'off', before))
+        self.assertEqual(len(self.runner.prisms), len(windows))
+
+    def test_picture_preserves_foreign_records_and_session_end_outranks_off(self):
+        self.choose_picture()
+        foreign = dict(instance='another-session', labwc=[77, 456])
+        records = desktop.Persisted(choice=dict(login=foreign, what=desktop.CLOSED),
+                                    disposition=dict(login=foreign, state='STARTING', retry_after=self.wall[0]))
+        records.save(self.paths.state_file)
+        before = self.stored()
+        self.runner.labwc = 'gone'
+        sup = self.cold()
+        sup.start()
+        self.assertEqual((sup.state, sup.reason, sup.helper_state()), ('STOPPING', 'session', (None, 'off', 'none')))
+        self.assertEqual(self.stored(), before)
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_rest_retires_an_in_memory_prism_launch_and_its_cover(self):
+        old = self.cold()
+        old.start()
+        self.assertTrue(old.cover)
+        old.home_style = 'picture'
+        old.rest()
+        self.assertEqual((old.state, old.launch, old.cover), ('OFF', None, False))
+        self.assertIsNone(old.read_runtime()['launch'])
+        self.assertEqual(self.runner.prisms_ended, [])
+        self.assertEqual(old.helper_state(), (None, 'off', 'view'))
+
+    def test_picture_settles_an_accepted_handoff_and_accounts_for_late_facts(self):
+        old = self.cold()
+        old.start()
+        self.assertTrue(old.on_jvm_start(self.jvm_request())[0])
+        launch = old.launch.id
+        self.runner.lock_held = True
+        self.choose_picture()
+        sup = self.cold()
+        sup.start()
+        self.assertTrue(sup.in_handoff())
+        self.assertEqual(sup.state, 'STARTING')
+        runtime = sup.read_runtime()
+        self.assertEqual((runtime['launch'], runtime['accepted']), (launch, True))
+        self.assertEqual(sup.on_jvm_start(self.jvm_request()), (False, {'message': desktop.PICK_MINECRAFT}))
+        self.advance(desktop.LOST_HANDOFF_WAIT)
+        sup.tick()
+        self.assertEqual((sup.state, sup.reason, self.stored()['reason']), ('OFF', 'off', 'killed'))
+        self.assertEqual(sup.persisted.unresolved['launch'], launch)
+        self.runner.lock_held = False
+        self.write_record(launch=launch, status=1)
+        self.advance(desktop.UNRESOLVED_CHECK)
+        sup.tick()
+        self.assertEqual((sup.state, self.stored()['accounted'], self.stored()['consecutive']), ('OFF', launch, 1))
+        self.assertIsNone(sup.persisted.unresolved)
+        self.assertIsNone(sup.persisted.disposition)
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_picture_adopts_java_and_returns_to_off_after_a_crash(self):
+        old, pid = self.game()
+        self.choose_picture()
+        setting = self.settings.read_bytes()
+        sup = self.cold()
+        sup.start()
+        self.assertEqual((sup.launch.id, sup.status()['jvm_pid']), (old.launch.id, pid))
+        self.assertTrue(sup.launch.adopted)
+        replies = []
+        sup.request_stop('restart', replies.append)
+        self.assertFalse(replies[0]['ok'])
+        self.assertIsNone(sup.stop)
+        self.assertEqual(self.runner.signals, [])
+        self.ready(sup)
+        self.assertEqual(sup.state, 'IN_WORLD')
+        peer = FakePeer(pid)
+        self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+        replies.clear()
+        sup.request_stop('stop', replies.append)
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.assertEqual((replies[0]['result'], sup.state, sup.reason), ('called_off', 'RECOVERY', 'save_failed'))
+        self.assertTrue(sup.retry()[0])
+        self.assertEqual((sup.state, sup.view, len(self.runner.prisms)), ('IN_WORLD', None, 1))
+        self.end_game(sup, pid, 1)
+        self.assertEqual((sup.state, sup.reason, self.stored()['consecutive']), ('OFF', 'off', 1))
+        self.assertIsNone(sup.retry_at)
+        self.assertEqual(self.settings.read_bytes(), setting)
+
+    def test_warm_off_status_and_wrapper_refusal_precede_folder_checks(self):
+        self.choose_picture()
+        sup = self.supervisor()
+        with mock.patch.object(sup, 'wrapper_refusal', side_effect=AssertionError('wrapper paths')), \
+                mock.patch.object(sup, 'leftovers', side_effect=AssertionError('world folders')), \
+                mock.patch.object(self.runner, 'jvm_lock_state', side_effect=AssertionError('game lock')):
+            sup.start()
+            sup.begin()
+            self.assertEqual((sup.state, sup.reason), ('OFF', 'off'))
+            self.assertEqual(sup.status()['leftovers'], [])
+            ok, reply = sup.on_jvm_start(self.jvm_request())
+            self.assertFalse(ok)
+            self.assertIn('Picture', reply['message'])
+            replies = []
+            sup.stop = desktop.Stop('restart', self.now[0], self.now[0] + 1, self.now[0],
+                                    callers=[('restart', replies.append)], save='nothing', close='none')
+            sup.enter(desktop.STOPPING, 'restart')
+            sup.finish_stop()
+            reply, = replies
+            self.assertEqual((reply['ok'], reply['restart'], sup.state), (False, 'refused', 'OFF'))
+            self.assertIn('Pick the Minecraft world', reply['message'])
+        # Door 2 consults the state even if the configured style is Minecraft.
+        sup.home_style = 'minecraft'
+        for reason in ('off', 'quit', 'waits', 'future'):
+            sup.enter(desktop.OFF, reason)
+            self.assertFalse(sup.on_jvm_start(self.jvm_request())[0])
+
+    def test_use_home_with_cached_pins_can_move_an_explicit_dated_home(self):
+        self.choose_picture()
+        sup = self.supervisor()
+        sup.start()
+        name = DATED + '_12-00-00-000'
+        pathlib.Path(self.paths.worlds, self.lock['world']).rename(pathlib.Path(self.paths.worlds, name))
+        with mock.patch.object(sup, 'load_pins', side_effect=AssertionError('pin reader')):
+            ok, text = sup.use_home(name)
+        self.assertTrue(ok, text)
+        self.assertIn('is your home', text)
+        self.assertTrue(pathlib.Path(self.paths.worlds, self.lock['world'], 'level.dat').is_file())
+        self.assertEqual((sup.state, self.runner.prisms), ('OFF', []))
+
+    def test_no_game_stop_and_session_ending_keep_their_answers(self):
+        self.choose_picture()
+        for kind in ('stop', 'logout', 'shutdown'):
+            with self.subTest(kind=kind):
+                self.runner = StopRunner()
+                self.runner.system = False
+                sup = self.cold()
+                sup.start()
+                self.assertEqual(sup.state, 'OFF')
+                sup.on_helper_status(dict(event='windows', count=0, names=[]))
+                self.runner.system = kind == 'shutdown'
+
+                def report_windows(request):
+                    sup.on_helper_status(dict(event='windows', request=request, count=0, names=[]))
+                    return True
+
+                self.runner.request_windows = report_windows
+                replies = []
+                sup.request_stop(kind, replies.append)
+                if kind == 'logout':
+                    self.assertEqual(self.runner.labwc_signals, 1)
+                    sup.on_labwc_gone()
+                    sup.end_session('labwc ended', lambda _: None)
+                reply, = replies
+                self.assertTrue(reply['ok'], reply)
+                self.assertIn('Minecraft was not running' if kind == 'logout' else 'Nothing to stop', reply['message'])
+                self.assertEqual(sup.state, 'OFF' if kind == 'stop' else 'STOPPING')
+                self.assertEqual((self.runner.signals, self.runner.prisms), ([], []))
+                self.assertIsNone(sup.persisted.choice)
+
+    def test_called_off_stop_without_a_game_restores_picture_and_explains_the_lock(self):
+        self.choose_picture()
+        for lock, message in (('held', 'holds the desktop lock'), ('unknown: test error', 'could not check')):
+            with self.subTest(lock=lock):
+                sup = self.cold()
+                sup.start()
+                replies = []
+                with mock.patch.object(self.runner, 'jvm_lock_state', return_value=lock):
+                    sup.request_stop('stop', replies.append)
+                reply, = replies
+                self.assertEqual((reply['ok'], reply['result']), (False, 'called_off'))
+                self.assertIn(message, reply['message'])
+                self.assertEqual((sup.state, sup.reason, sup.view), ('OFF', 'off', None))
+
+    def test_refusing_a_world_start_keeps_its_own_detail_without_the_pins_hint(self):
+        sup = self.cold()
+        detail = 'The saved world failed its checks.'
+        sup.refuse_start('world_damaged', detail)
+        self.assertEqual(self.stored()['detail'], detail)
 
 
 class GateTest(GuardianBase):
@@ -1084,6 +1507,734 @@ class StopBase(GuardianBase):
         sup = self.supervisor()
         sup.start()
         return sup
+
+
+class WorldOffTest(StopBase):
+    def setUp(self):
+        super().setUp()
+        self.switch = self.root / 'world-switch'
+        self.switch.touch()
+        self.file = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        self.file.parent.mkdir(parents=True)
+        self.original = b'{"version":1,"look":"C","home":"minecraft"}'
+        self.file.write_bytes(self.original)
+
+    def off(self, sup, action='off', style='picture'):
+        replies = []
+        sup.request_world(action, style, replies.append)
+        return replies
+
+    def begin_close(self):
+        sup, pid, peer = self.connected()
+        self.runner.lock_held = True
+        answers = self.off(sup)
+        self.assertEqual(answers, [])
+        self.assertEqual((self.record()['style'], self.record()['kind'], self.stored()['choice']['what']),
+                         ('picture', 'stop', 'closed'))
+        self.assertFalse(self.record()['sigterm'])
+        self.confirm(sup, peer)
+        self.assertEqual((self.record()['sigterm'], self.record()['save'], self.runner.signals),
+                         (True, 'saved', ['SIGTERM']))
+        return sup, pid, answers
+
+    def unlock(self, sup):
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+
+    def assert_picture(self, sup):
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'picture')
+        self.assertEqual((sup.state, sup.reason, sup.view, sup.open_stop()), ('OFF', 'off', None, None))
+
+    def test_failed_end_style_retries_by_itself_once_per_minute(self):
+        sup, pid, answers = self.begin_close()
+        self.end_game(sup, pid, 143)
+        rename = os.replace
+        attempts = []
+
+        def fail_settings(source, target):
+            if pathlib.Path(target) == self.file:
+                attempts.append(sup.clock())
+                raise OSError('settings rename failed')
+            return rename(source, target)
+
+        wait = 'Your home change could not be saved yet. AresOS tries again every minute.'
+        with (mock.patch.object(os, 'replace', fail_settings), mock.patch.object(desktop.LOG, 'disabled', False),
+              self.assertLogs(desktop.LOG, 'ERROR') as log):
+            self.unlock(sup)
+            for message in (answers[0]['message'], sup.status()['message'], sup.retry()[1],
+                            sup.on_jvm_start({})[1]['message'], self.off(sup, 'on', None)[0]['message']):
+                self.assertIn(wait, message)
+                self.assertNotIn('Start the Minecraft world from home.', message)
+            logout, = self.stop(sup, 'logout')
+            self.assertFalse(logout['ok'])
+            self.assertIn(wait + ' Try again when it is saved.', logout['message'])
+            self.advance(59)
+            sup.tick()
+            self.assertEqual(len(attempts), 1)
+            self.assertEqual(len(log.output), 1)
+            self.advance(1)
+            sup.tick()
+            self.assertEqual(len(attempts), 2)
+            self.assertAlmostEqual(attempts[1] - attempts[0], 60)
+            self.assertEqual(len(log.output), 2)
+            self.assertTrue(self.record()['open'])
+            self.assertEqual(self.file.read_bytes(), self.original)
+        self.advance(60)
+        sup.tick()
+        self.assert_picture(sup)
+        self.assertEqual(len(answers), 1)
+        self.assertFalse(answers[0]['ok'])
+
+        self.runner.pressure = 0
+        self.assertTrue(self.off(sup, 'on', None)[0]['ok'])
+        pid, _ = self.run_game(sup)
+        peer = FakePeer(pid)
+        self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+        self.ready(sup)
+        self.runner.lock_held = True
+        self.off(sup)
+        self.confirm(sup, peer, ident=2)
+        self.assertEqual(self.record()['save'], 'saved')
+        self.end_game(sup, pid, 143)
+        self.assertEqual(self.off(sup, 'on', None)[0]['message'], desktop.HOME_LOCK_WAIT)
+
+    def test_minute_replay_preserves_settings_that_became_unreadable(self):
+        sup, pid, answers = self.begin_close()
+        self.end_game(sup, pid, 143)
+        rename = os.replace
+
+        def fail_settings(source, target):
+            if target == self.file:
+                raise OSError('settings rename failed')
+            return rename(source, target)
+
+        with mock.patch.object(os, 'replace', fail_settings):
+            self.unlock(sup)
+        self.assertFalse(answers[0]['ok'])
+        self.assertTrue(self.record()['open'])
+        self.assertEqual(self.file.read_bytes(), self.original)
+        unreadable = b'{broken setting'
+        self.file.write_bytes(unreadable)
+        self.advance(desktop.WORLD_WRITE_RETRY)
+        sup.tick()
+        self.assertEqual(self.file.read_bytes(), unreadable)
+        self.assertIsNone(sup.open_stop())
+        self.assertEqual((sup.home_style, sup.state, sup.reason), ('minecraft', 'OFF', 'quit'))
+
+    def pick_during_quit_report(self, replace_supervisor):
+        sup, pid, _ = self.connected()
+        self.runner.lock_held = True
+        self.runner.processes.pop(pid)
+        sup.on_jvm_gone()
+        if replace_supervisor:
+            sup = self.supervisor()
+            sup.start()
+        answers = self.off(sup)
+        self.assertIsNone(self.record())
+        self.assertEqual(answers, [])
+        sup.on_jvm_report(pid, 0)
+        sup.tick()
+        self.unlock(sup)
+        reply, = answers
+        self.assertTrue(reply['ok'], reply)
+        self.assertFalse(sup.persisted.latched)
+        self.assert_picture(sup)
+
+    def test_pick_during_own_quit_waits_for_the_report(self):
+        self.pick_during_quit_report(replace_supervisor=False)
+
+    def test_replacement_pick_during_own_quit_waits_for_the_report(self):
+        self.pick_during_quit_report(replace_supervisor=True)
+
+    def test_unconfirmed_shutdown_overrun_does_not_promise_a_pick(self):
+        sup, pid, peer = self.connected()
+        self.runner.lock_held = True
+        self.runner.system = True
+        answers = self.off(sup)
+        guard = self.stop(sup, 'shutdown')
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.end_game(sup, pid, 143)
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertFalse(self.record()['open'])
+        for reply, in (answers, guard):
+            self.assertIn('Minecraft closed', reply['message'])
+            self.assertNotIn('still pending', reply['message'])
+            self.assertIn('Your home style was not changed.', reply['message'])
+
+    def ready_after_overrun(self):
+        _, pid, _ = self.begin_close()
+        sup = self.supervisor()
+        sup.start()
+        self.advance(desktop.STOP_BUDGET)
+        self.heartbeat(sup)
+        sup.tick()
+        peer = FakePeer(pid)
+        self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+        return sup, pid, peer
+
+    def test_failed_takeover_keeps_older_pick_and_says_it_is_pending(self):
+        sup, pid, _ = self.ready_after_overrun()
+        older = self.record()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            reply, = self.stop(sup)
+        self.assertEqual((self.record(), sup.open_stop()), (older, older))
+        self.end_game(sup, pid, 0)
+        self.unlock(sup)
+        self.assert_picture(sup)
+        self.assertNotIn('home style was not changed', reply['message'])
+        self.assertIn('pending', reply['message'])
+
+    def test_logout_taken_over_by_plain_stop_explains_how_to_log_out(self):
+        sup, pid, peer = self.ready_after_overrun()
+        sup.on_helper_status(dict(event='windows', count=2, names=['Mail', 'Files']))
+        answers = self.stop(sup, 'logout')
+        self.assertEqual(self.record()['kind'], 'stop')
+        self.confirm(sup, peer)
+        self.end_game(sup, pid, 143)
+        self.unlock(sup)
+        self.assert_picture(sup)
+        reply, = answers
+        self.assertFalse(reply['ok'])
+        self.assertIn('Not logged out: Minecraft had to close first. Log out again.', reply['message'])
+
+    def test_stop_durably_closes_this_login_over_an_older_pending_end(self):
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        self.runner.lock_held = True
+        sup = self.supervisor()
+        sup.start()
+        self.file.write_bytes(b'broken')
+        self.stop(sup)
+        self.assertEqual(self.stored().get('choice'), {'what': 'closed', 'login': sup.login})
+        again = self.supervisor()
+        again.start()
+        self.unlock(again)
+        self.assertEqual((again.state, again.reason, again.chosen()), ('OFF', 'quit', 'closed'))
+        self.assertEqual(self.runner.prisms, [])
+        self.assertEqual(self.file.read_bytes(), b'broken')
+
+    def test_shutdown_over_a_pending_end_keeps_kind_and_publishes_block(self):
+        sup, pid, _ = self.begin_close()
+        self.end_game(sup, pid, 143)
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.runner.system = None
+        reply, = self.stop(sup, 'shutdown')
+        self.assertEqual(self.record()['kind'], 'shutdown')
+        block = json.loads(pathlib.Path(self.paths.stop_block).read_bytes())
+        self.assertEqual((block['kind'], block['instance']), ('shutdown', sup.instance))
+        self.assertEqual((sup.state, reply['ok']), ('STOPPING', False))
+        self.unlock(sup)
+        self.assertEqual((sup.state, self.record()['kind'], self.record()['open']), ('STOPPING', 'shutdown', False))
+
+    def test_a_session_end_updates_an_overrun_kind_before_blocking(self):
+        sup, _, _ = self.begin_close()
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        answers = []
+        sup.end_session('labwc ended', answers.append)
+        self.assertEqual(answers, [None])
+        self.assertEqual((self.record()['kind'], self.record()['style'], sup.state), ('shutdown', 'picture', 'STOPPING'))
+        self.assertEqual(json.loads(pathlib.Path(self.paths.stop_block).read_bytes())['kind'], 'shutdown')
+
+    def test_resumed_stop_tells_joining_caller_that_picture_is_home(self):
+        _, pid, _ = self.begin_close()
+        again = self.supervisor()
+        again.start()
+        answers = self.stop(again)
+        self.end_game(again, pid, 143)
+        self.unlock(again)
+        reply, = answers
+        self.assertTrue(reply['ok'])
+        self.assertIn('Picture is now your home.', reply['message'])
+        self.assert_picture(again)
+
+    def test_replacement_syncs_the_open_confirmation_before_publishing_picture(self):
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        sync = os.fsync
+
+        def fail(fd):
+            folder = pathlib.Path(os.readlink(f'/proc/self/fd/{fd}'))
+            if folder == pathlib.Path(self.paths.state_dir):
+                raise OSError('open confirmation not durable')
+            return sync(fd)
+
+        with mock.patch.object(os, 'fsync', fail):
+            sup = self.supervisor()
+            sup.start()
+            self.assertEqual(self.file.read_bytes(), self.original)
+            self.assertTrue(self.record()['open'])
+        self.advance(60)
+        sup.tick()
+        self.assert_picture(sup)
+
+    def test_confirmation_first_learned_at_exit_is_on_disk_before_picture(self):
+        sup = self.supervisor()
+        sup.start()
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        launch = sup.launch.id
+        self.off(sup)
+        self.assertIsNone(self.record()['save'])
+        sup.on_jvm_failed(launch, desktop.End(None, 'Java never ran'))
+        sync, write = os.fsync, sup.write_picture
+        synced = []
+
+        def fsync(fd):
+            result = sync(fd)
+            if os.readlink(f'/proc/self/fd/{fd}') == self.paths.state_dir:
+                synced.append((self.record()['open'], self.record()['save']))
+            return result
+
+        def before_picture(explicit):
+            self.assertIn((True, 'nothing'), synced)
+            return write(explicit)
+
+        with mock.patch.object(os, 'fsync', fsync), mock.patch.object(sup, 'write_picture', before_picture):
+            self.unlock(sup)
+        self.assert_picture(sup)
+
+    def test_failed_handoff_in_a_styled_stop_is_counted_once(self):
+        sup = self.supervisor()
+        sup.start()
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        launch = sup.launch.id
+        self.runner.lock_held = True
+        self.off(sup)
+        sup.on_jvm_failed(launch, desktop.End(143, 'hand-off failed', (15,)))
+        self.unlock(sup)
+        self.assert_picture(sup)
+        self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 1))
+        again = self.supervisor()
+        again.start()
+        self.assertEqual(self.stored()['consecutive'], 1)
+
+    def test_style_close_clears_the_accounted_unresolved_end(self):
+        desktop.Persisted(stop=self.saved_record(), unresolved={'launch': 'old-game'}).save(self.paths.state_file)
+        sup = self.supervisor()
+        sup.start()
+        self.assert_picture(sup)
+        self.assertEqual((self.stored()['accounted'], self.stored()['unresolved']), ('old-game', None))
+
+    def test_published_plain_close_clears_unresolved_for_a_known_launch(self):
+        self.switch.unlink()
+        sup, pid, peer = self.connected()
+        launch = sup.launch.id
+        self.stop(sup)
+        self.confirm(sup, peer)
+        sup.persisted.unresolved = {'launch': launch, 'login': sup.login, 'pid': pid}
+        sup.save()
+        self.end_game(sup, pid, 143)
+        self.assertFalse(self.record()['open'])
+        self.assertEqual((self.stored()['accounted'], self.stored()['unresolved']), (launch, None))
+
+    def test_adopting_under_picture_preserves_records_while_the_pick_is_open(self):
+        sup, pid, _ = self.begin_close()
+        self.file.write_text('{"version":1,"home":"picture"}')
+        window = dict(login=sup.login, state='RECOVERY', reason='prism_failed')
+        sup.persisted.disposition = window
+        sup.save()
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.launch.jvm_pid, again.chosen(), self.stored()['disposition']), (pid, 'closed', window))
+        self.assertTrue(self.record()['open'])
+
+    def test_off_quit_retires_prism_before_its_wrapper_has_been_accepted(self):
+        sup = self.supervisor()
+        sup.start()
+        sup.on_prism_output(b'aresos-prism-start: starting Prism\n')
+        self.assertIsNotNone(sup.read_runtime()['launch'])
+        self.assertTrue(self.stop(sup)[0]['ok'])
+        self.assertEqual((sup.state, sup.reason, sup.launch, sup.read_runtime()['launch']), ('OFF', 'quit', None, None))
+
+    def test_guard_record_waits_for_the_pending_style_end_at_boot(self):
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        guard = pathlib.Path(self.paths.guard_file)
+        guard.write_text('{"launch":"old-game","lock":"held"}')
+        self.runner.lock_held = True
+        sup = self.supervisor()
+        sup.start()
+        self.assertTrue(guard.exists())
+        self.assertEqual(sup.status()['message'].strip(), 'Your home changes as soon as Minecraft has let go of its files.')
+        self.unlock(sup)
+        self.assert_picture(sup)
+        self.assertFalse(guard.exists())
+        self.assertFalse(sup.persisted.latched)
+
+    def test_write_order_through_exit_lock_style_sync_accounting_and_reply(self):
+        sup, pid, peer = self.connected()
+        self.runner.lock_held = True
+        events = []
+        replace, fsync = os.replace, os.fsync
+
+        def rename(source, target):
+            result = replace(source, target)
+            if pathlib.Path(target) == self.file:
+                events.append('picture')
+                self.assertNotIn(pid, self.runner.processes)
+                self.assertFalse(self.runner.lock_held)
+                self.assertTrue(self.record()['open'])
+                self.assertNotEqual(self.stored()['accounted'], sup.launch.id)
+            elif target == self.paths.state_file:
+                record = self.record()
+                if not record and self.stored().get('choice'):
+                    events.append('closed without the stop')
+                if record and record['open']:
+                    self.assertEqual((record['style'], self.stored()['choice']['what']), ('picture', 'closed'))
+                    events.append('mark' if record['sigterm'] else 'open')
+                elif record and not record['open'] and 'close' not in events:
+                    self.assertEqual(sup.home_style, 'picture')
+                    events.append('close')
+            return result
+
+        def sync(fd):
+            folder = pathlib.Path(os.readlink(f'/proc/self/fd/{fd}'))
+            result = fsync(fd)
+            if folder == self.file.parent:
+                events.append('settings synced')
+            if folder == pathlib.Path(self.paths.state_dir):
+                events.append('state synced')
+            return result
+
+        send = peer.send
+        def ask(packet):
+            events.append('ask for save')
+            return send(packet)
+
+        signal = self.runner.signal_jvm
+        def term():
+            events.append('signal')
+            return signal()
+
+        with mock.patch.object(os, 'replace', rename), mock.patch.object(os, 'fsync', sync), \
+                mock.patch.object(self.runner, 'signal_jvm', term), mock.patch.object(peer, 'send', ask):
+            sup.request_world('off', 'picture', lambda reply: events.append(reply['message']))
+            self.assertEqual(events, ['open', 'state synced', 'ask for save'])
+            self.assertEqual(peer.sent[0]['op'], 'save_world')
+            self.confirm(sup, peer)
+            self.end_game(sup, pid, 143)
+            self.assertEqual(events, ['open', 'state synced', 'ask for save', 'mark', 'state synced', 'signal'])
+            self.assertEqual(sup.read_runtime()['jvm_pid'], pid)
+            self.unlock(sup)
+        self.assertEqual(events[:-1], ['open', 'state synced', 'ask for save', 'mark', 'state synced', 'signal',
+                                       'picture', 'settings synced', 'close', 'state synced', 'state synced'])
+        self.assertIn('Picture is now your home.', events[-1])
+        self.assert_picture(sup)
+        self.assertEqual(json.loads(self.file.read_bytes())['look'], 'C')
+        self.assertEqual(self.stored()['accounted'], sup.launch.id)
+
+    def test_lock_overrun_keeps_both_doors_shut_and_finishes_without_a_caller(self):
+        sup, pid, answers = self.begin_close()
+        self.end_game(sup, pid, 143)
+        lock_wait = 'Your home changes as soon as Minecraft has let go of its files.'
+        for message in (self.off(sup)[0]['message'], self.off(sup, 'on', None)[0]['message'],
+                        sup.retry()[1], sup.on_jvm_start({})[1]['message'], sup.status()['message']):
+            self.assertIn(lock_wait, message)
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual(answers[0]['close'], 'overrun')
+        self.assertIn(lock_wait, answers[0]['message'])
+        self.assertNotIn('when Minecraft has closed', answers[0]['message'])
+        self.assertEqual((self.file.read_bytes(), self.record()['open']), (self.original, True))
+        self.assertFalse(self.off(sup)[0]['ok'])
+        for kind in ('restart', 'stop', 'logout'):
+            self.assertFalse(self.stop(sup, kind)[0]['ok'])
+        with mock.patch.object(sup, 'guard_armed', side_effect=AssertionError('door 1')), \
+                mock.patch.object(sup, 'load_pins', side_effect=AssertionError('door 2')):
+            sup.begin()
+            self.assertFalse(sup.on_jvm_start({})[0])
+            self.assertFalse(sup.retry()[0])
+        with mock.patch.object(self.runner, 'jvm_lock_state', return_value='unknown'):
+            self.unlock(sup)
+            self.assertEqual(self.file.read_bytes(), self.original)
+        self.unlock(sup)
+        self.assert_picture(sup)
+        self.assertEqual(len(answers), 1)
+
+    def test_stop_with_unwatchable_live_pid_cannot_apply_picture(self):
+        sup, pid, answers = self.begin_close()
+        self.runner.lock_held = False
+        again = self.supervisor()
+        with mock.patch.object(self.runner, 'watch_jvm', return_value=False):
+            again.start()
+            for delay in (desktop.JVM_WATCH_AGAIN, desktop.STOP_BUDGET):
+                self.advance(delay)
+                again.tick()
+        self.assertIn(pid, self.runner.processes)
+        self.assertEqual(self.file.read_bytes(), self.original)
+        self.assertTrue(self.record()['open'])
+        self.assertEqual(self.runner.signals, ['SIGTERM'])
+        self.assertEqual(answers, [])
+
+    def test_save_refusal_and_competing_requests(self):
+        sup, _, peer = self.connected()
+        for action, style, word in [('off', 'video', 'picture'), ('on', 'picture', '--style belongs to world off')]:
+            self.assertIn(word, self.off(sup, action, style)[0]['message'])
+        answers = self.off(sup)
+        self.assertIn('stopping', self.off(sup)[0]['message'])
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.assertEqual((answers[0]['ok'], sup.chosen(), self.runner.signals), (False, None, []))
+        self.assertIn('home style was not changed', answers[0]['message'])
+        self.assertEqual(self.file.read_bytes(), self.original)
+        sup.session_over = 'end'
+        self.assertIn('session is ending', self.off(sup)[0]['message'])
+
+    def test_ready_adopted_game_fresh_save_takes_over_style(self):
+        sup, pid, _ = self.begin_close()
+        again = self.supervisor()
+        again.start()
+        self.advance(desktop.STOP_BUDGET)
+        self.heartbeat(again)
+        again.tick()
+        self.assertFalse(again.overran())
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        answers = self.stop(again, 'restart')
+        self.assertEqual((self.record()['kind'], self.record()['style'], self.record()['save'], self.record()['sigterm']),
+                         ('stop', 'picture', None, False))
+        self.assertEqual(len(peer.sent), 1)
+        self.confirm(again, peer)
+        self.end_game(again, pid, 143)
+        self.unlock(again)
+        self.assert_picture(again)
+        self.assertIn('not started again', answers[0]['message'])
+
+    def test_off_quit_closes_wrapper_and_accepts_explicit_starts(self):
+        for kind in ('retry', 'restart'):
+            with self.subTest(kind=kind):
+                sup, pid, _ = self.connected()
+                self.end_game(sup, pid, 0)
+                again = self.supervisor()
+                again.start()
+                self.assertEqual((again.state, again.reason, again.view), ('OFF', 'quit', None))
+                self.assertEqual(again.on_jvm_start({}), (False, {'message': 'Start the Minecraft world from home.'}))
+                starts = len(self.runner.prisms)
+                again.begin()
+                self.assertEqual(len(self.runner.prisms), starts)
+                self.assertTrue(again.retry()[0] if kind == 'retry' else self.stop(again, kind)[0]['ok'])
+                self.assertEqual(len(self.runner.prisms), starts + 1)
+
+    def interrupted_write(self, fault):
+        sup, pid, answers = self.begin_close()
+        self.end_game(sup, pid, 143)
+        replace, fsync = os.replace, os.fsync
+
+        def rename(source, target):
+            if fault == 'rename' and pathlib.Path(target) == self.file:
+                raise OSError('settings rename failed')
+            if fault == 'close' and target == self.paths.state_file and not json.loads(pathlib.Path(source).read_bytes())['stop']['open']:
+                raise OSError('close failed')
+            return replace(source, target)
+
+        def sync(fd):
+            if fault == 'sync' and pathlib.Path(os.readlink(f'/proc/self/fd/{fd}')) == self.file.parent:
+                raise OSError('settings sync failed')
+            return fsync(fd)
+
+        with mock.patch.object(os, 'replace', rename), mock.patch.object(os, 'fsync', sync):
+            self.unlock(sup)
+        reply, = answers
+        visible = 'minecraft' if fault == 'rename' else 'picture'
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], visible)
+        self.assertFalse(reply['ok'])
+        self.assertIn('the home was saved first; Minecraft closed', reply['message'])
+        self.assertIn('close could not be recorded' if fault == 'close' else f'reads {visible}', reply['message'])
+        if fault == 'close':
+            self.assertIn('Picture is now your home.', reply['message'])
+            self.assertNotIn('Your home change could not be saved yet.', reply['message'])
+        self.assertTrue(self.record()['open'])
+        self.assertEqual((sup.reason, sup.helper_state()[2]), ('quit', 'view'))
+        self.assertEqual(sup.read_runtime()['jvm_pid'], pid)
+        self.assertTrue(self.off(sup)[0]['ok'])
+        self.assert_picture(sup)
+
+    def test_failure_before_settings_rename(self):
+        self.interrupted_write('rename')
+
+    def test_failure_at_settings_directory_sync(self):
+        self.interrupted_write('sync')
+
+    def test_failure_at_record_close(self):
+        self.interrupted_write('close')
+
+    def boot(self, style, *, record=None):
+        self.file.write_text(json.dumps({'version': 1, 'home': style}))
+        desktop.Persisted(choice={'login': None, 'what': 'closed'}, stop=record, hub_seen=True).save(self.paths.state_file)
+        sup = self.next_session()
+        sup.tick()
+        return sup
+
+    def saved_record(self, **fields):
+        return dict(dict(open=True, launch='old-game', login=None, kind='stop', style='picture', save='saved',
+                         sigterm=True), **fields)
+
+    def test_power_minecraft_without_open_styled_stop(self):
+        sup = self.boot('minecraft', record=self.saved_record(open=False, close='called_off'))
+        self.assertEqual(sup.state, 'STARTING')
+
+    def test_power_minecraft_open_unconfirmed_stop(self):
+        facts, _ = wrapper.end_report('old-game', 'old-login', 'failed hand-off', None, None, None, [])
+        wrapper.write_exit(self.paths.exit_file, facts)
+        sup = self.boot('minecraft', record=self.saved_record(save=None, sigterm=False))
+        self.assertEqual((sup.state, sup.reason, self.record()['open']), ('RECOVERY', 'unsaved', False))
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+
+    def test_power_minecraft_open_confirmed_stop(self):
+        sup = self.boot('minecraft', record=self.saved_record(kind='shutdown'))
+        self.assert_picture(sup)
+        self.assertEqual(self.stored()['accounted'], 'old-game')
+
+    def test_power_picture_open_and_closed_confirmed_stop(self):
+        for opened in (True, False):
+            with self.subTest(open=opened):
+                self.assert_picture(self.boot('picture', record=self.saved_record(open=opened)))
+                self.assertFalse(self.runner.prisms)
+
+    def test_power_picture_with_unconfirmed_other_stop(self):
+        record = self.saved_record(save=None)
+        del record['style']
+        sup = self.boot('picture', record=record)
+        self.assert_picture(sup)
+        self.assertEqual(self.stored()['reason'], 'unsaved')
+
+    def test_power_no_game_either_style_without_a_record(self):
+        for style, state in [('minecraft', 'STARTING'), ('picture', 'OFF')]:
+            with self.subTest(style=style):
+                self.assertEqual(self.boot(style).state, state)
+                self.assertIsNone(self.record())
+
+    def test_replay_preserves_broken_bytes_then_explicit_pick_replaces_them(self):
+        self.file.write_bytes(b'broken settings')
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        sup = self.next_session()
+        sup.tick()
+        self.assertEqual(self.file.read_bytes(), b'broken settings')
+        self.assertFalse(self.record()['open'])
+        self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+        self.assertTrue(self.off(sup)[0]['ok'])
+        self.assert_picture(sup)
+
+    def test_replay_merges_valid_settings_past_one_bad_entry(self):
+        self.file.write_bytes(b'{"version":1,"extra":[],"look":"A"}')
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        sup = self.next_session()
+        sup.tick()
+        self.assert_picture(sup)
+        self.assertEqual(json.loads(self.file.read_bytes())['look'], 'A')
+
+    def test_save_refused_in_joined_shutdown_leaves_unsaved_after_exit(self):
+        sup, pid, peer = self.connected()
+        self.runner.system = True
+        answers = self.off(sup)
+        deadline = sup.stop.deadline
+        self.advance(1)
+        guard = self.stop(sup, 'shutdown')
+        self.assertEqual((self.record()['style'], sup.stop.deadline, len(peer.sent)), ('picture', deadline, 1))
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.end_game(sup, pid, 143)
+        self.unlock(sup)
+        self.assertEqual((sup.state, self.stored()['reason'], self.file.read_bytes()), ('STOPPING', 'unsaved', self.original))
+        for reply, in (answers, guard):
+            self.assertFalse(reply['ok'])
+            self.assertIn('home style was not changed', reply['message'])
+        self.assertEqual(self.next_session().reason, 'unsaved')
+
+    def test_accepted_handoff_settles_its_own_stop_before_switching(self):
+        sup = self.supervisor()
+        sup.start()
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        answers = self.off(sup)
+        launch = sup.launch.id
+        self.assertEqual((self.record()['launch'], self.record()['save'], answers), (launch, None, []))
+        again = self.supervisor()
+        again.start()
+        self.assertTrue(again.in_handoff())
+        again.on_jvm_failed(launch, desktop.End(None, 'Java never ran'))
+        self.assertEqual(self.file.read_bytes(), self.original)
+        self.unlock(again)
+        self.assert_picture(again)
+        self.assertEqual((self.record()['save'], self.stored()['accounted']), ('nothing', launch))
+
+    def test_exit_report_alone_cannot_commit_style_over_live_java(self):
+        sup, pid, answers = self.begin_close()
+        sup.on_jvm_report(pid, 143)
+        self.runner.lock_held = False
+        self.stop(sup)
+        sup.tick()
+        self.assertIsNone(sup.launch.jvm_ended)
+        self.assertEqual((answers, self.file.read_bytes()), ([], self.original))
+        self.end_game(sup, pid, 143)
+        self.assert_picture(sup)
+
+    def test_next_wrapper_settles_a_quit_before_its_own_admission(self):
+        sup, pid, _ = self.connected()
+        sup.on_jvm_report(pid, 0)
+        self.runner.processes.pop(pid)
+        # Play reached the socket before the old pidfd callback. Owning the wrapper
+        # lock settles that JVM and exposes its quit during this very request.
+        self.assertEqual(sup.on_jvm_start(self.jvm_request()),
+                         (False, {'message': 'Start the Minecraft world from home.'}))
+        self.assertEqual((sup.state, sup.reason, sup.chosen()), ('OFF', 'quit', 'closed'))
+
+    def test_no_game_must_stage_closed_before_writing_picture(self):
+        sup = self.supervisor()
+        sup.start()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            reply, = self.off(sup)
+        self.assertFalse(reply['ok'])
+        self.assertIn('could not be recorded', reply['message'])
+        self.assertEqual(self.file.read_bytes(), self.original)
+        self.assertIsNone(sup.open_stop())
+        self.assertTrue(self.off(sup)[0]['ok'])
+        self.assert_picture(sup)
+
+    def test_no_game_stages_only_closed_and_picture_cleans_only_this_login(self):
+        for same_login in (True, False):
+            with self.subTest(same_login=same_login):
+                sup = self.supervisor()
+                sup.start()
+                login = sup.login if same_login else dict(instance='previous-login', labwc=None)
+                kept = dict(login=login, state='RECOVERY', reason='setup_unfinished')
+                sup.persisted.disposition = kept
+                sup.save()
+                stage = []
+                writer = sup.write_picture
+
+                def write(explicit):
+                    stage.append(self.stored())
+                    return writer(explicit)
+
+                with mock.patch.object(sup, 'write_picture', write):
+                    self.assertTrue(self.off(sup)[0]['ok'])
+                self.assertEqual((stage[0]['choice']['what'], stage[0]['disposition']), ('closed', kept))
+                self.assertNotIn('stop', stage[0])
+                self.assertEqual(self.stored()['disposition'], None if same_login else kept)
+
+    def test_both_doors_refuse_at_boot_while_waiting_for_a_foreign_lock(self):
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        self.runner.lock_held = True
+        sup = self.supervisor()
+        sup.start()
+        self.assertEqual((sup.chosen(), sup.reason), (None, 'quit'))
+        self.assertEqual(sup.on_jvm_start({})[1]['message'], 'Your home changes as soon as Minecraft has let go of its files.')
+        with mock.patch.object(sup, 'guard_armed', side_effect=AssertionError('guard before style')):
+            sup.begin()
+        self.assertFalse(self.runner.prisms)
+        self.unlock(sup)
+        self.assert_picture(sup)
+
+    def test_published_image_settles_record_and_refuses_world(self):
+        self.switch.unlink()
+        sup = self.boot('minecraft', record=self.saved_record())
+        self.assertEqual((sup.state, self.record()['open'], sup.home_style), ('STARTING', False, 'minecraft'))
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+        for action in ('off', 'on'):
+            self.assertEqual(self.off(sup, action)[0]['message'], 'Home styles are not part of this AresOS version yet.')
 
 
 class StopTest(StopBase):
@@ -1633,6 +2784,698 @@ class SessionBase(StopBase):
         self.end_game(sup, pid, status)
 
 
+class WorldOnTest(SessionBase):
+    def setUp(self):
+        super().setUp()
+        (self.root / 'world-switch').touch()
+        self.file = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text('{"version":1,"home":"picture","look":"C"}')
+        self.sup, _, _ = self.session(game=False)
+
+    def world(self, action='on', *, anyway=False, sup=None):
+        replies = []
+        (sup or self.sup).request_world(action, 'picture' if action == 'off' else None, replies.append, anyway=anyway)
+        reply, = replies
+        return reply
+
+    def wait(self):
+        self.runner.pressure = 11
+        self.assertEqual(self.world(), dict(ok=True, message=desktop.MEMORY_WAIT))
+        self.assertEqual(self.stored()['choice'], dict(what='waits', login=self.sup.login))
+        self.assertEqual((self.sup.state, self.sup.reason), ('OFF', 'waits'))
+
+    def test_repeat_after_failed_consumption_samples_now_and_keeps_sampling(self):
+        self.wait()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            self.assertFalse(self.world(anyway=True)['ok'])
+        with mock.patch.object(self.runner, 'memory_pressure', return_value=70) as sample:
+            self.assertEqual(self.world(), dict(ok=True, message=desktop.MEMORY_WAIT))
+            sample.assert_called_once_with()
+            self.assertEqual((self.stored()['choice']['what'], self.runner.prisms), ('waits', []))
+            sample.return_value = 0
+            self.advance(desktop.PRESSURE_SAMPLE)
+            self.sup.tick()
+            self.assertEqual(sample.call_count, 2)
+        self.assertNotIn('choice', self.stored())
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_world_on_rechecks_an_unconfirmed_shutdown_under_picture(self):
+        self.sup.block_admission('shutdown')
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.home_style, again.block_kind), ('picture', desktop.UNCONFIRMED))
+        with mock.patch.object(self.runner, 'system_stopping', return_value=None) as system:
+            reply = self.world(sup=again)
+            system.assert_called_once()
+            self.assertEqual(reply, dict(ok=False,
+                                         message='Shutdown could not be confirmed. Repeat world on to ask again.'))
+        self.assertEqual((again.home_style, again.chosen(), self.runner.prisms), ('picture', None, []))
+        self.runner.system = False
+        self.assertTrue(self.world(sup=again, anyway=True)['ok'])
+        self.assertIsNone(again.block_kind)
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_world_on_changes_nothing_while_the_system_really_stops(self):
+        self.sup.block_admission('shutdown')
+        for anyway in (False, True):
+            with self.subTest(anyway=anyway):
+                again = self.supervisor()
+                again.start()
+                self.assertEqual(again.block_kind, desktop.UNCONFIRMED)
+                self.runner.system = True
+                before = self.file.read_bytes()
+                self.assertFalse(self.world(sup=again, anyway=anyway)['ok'])
+                self.assertEqual((again.block_kind, again.home_style, again.chosen()), ('shutdown', 'picture', None))
+                self.assertEqual(self.file.read_bytes(), before)
+                self.advance(desktop.WORLD_WRITE_RETRY)
+                again.tick()
+                self.assertEqual(self.runner.prisms, [])
+                self.runner.system = None
+
+    def test_inherited_wait_samples_only_after_shutdown_is_disproved(self):
+        self.wait()
+        self.sup.block_admission('shutdown')
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.state, again.reason, again.chosen()), ('OFF', 'quit', 'waits'))
+        with mock.patch.object(self.runner, 'memory_pressure', return_value=0) as sample:
+            self.advance(desktop.WORLD_WRITE_RETRY)
+            again.tick()
+            sample.assert_not_called()
+            self.assertEqual(self.runner.prisms, [])
+            self.runner.system = False
+            self.assertTrue(self.world(sup=again)['ok'])
+            sample.assert_called_once_with()
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_called_off_stop_keeps_a_wait_cancelled_after_replacement(self):
+        for action in ('stop', 'off', 'logout'):
+            with self.subTest(action=action):
+                self.file.write_text('{"version":1,"home":"picture"}')
+                self.sup, _, _ = self.session(game=False)
+                self.wait()
+                self.runner.lock_held = True
+                reply = self.world('off') if action == 'off' else self.stop(self.sup, action)[0]
+                self.assertEqual(reply['close'], 'called_off')
+                self.assertEqual(self.stored()['choice']['what'], 'closed')
+                self.assertIn('The waiting start was cancelled.', reply['message'])
+                self.assertNotIn('Minecraft keeps running.', reply['message'])
+                self.assertEqual((self.sup.state, self.sup.reason), ('OFF', 'quit'))
+                self.runner.lock_held = False
+                self.runner.pressure = 0
+                again = self.supervisor()
+                again.start()
+                self.advance(desktop.PRESSURE_SAMPLE)
+                again.tick()
+                self.assertEqual((again.state, again.reason, self.runner.prisms), ('OFF', 'quit', []))
+
+    def test_shutdown_over_a_wait_with_a_held_lock_is_not_called_off(self):
+        self.wait()
+        self.runner.system = True
+        self.runner.lock_held = True
+        reply, = self.stop(self.sup, 'shutdown')
+        self.assertEqual(reply['close'], 'failed')
+        self.assertEqual((self.sup.state, self.sup.block_kind), ('STOPPING', 'shutdown'))
+        self.assertEqual(self.stored()['choice']['what'], 'closed')
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_failed_write_leaves_cancellation_unconfirmed_when_lock_is_unknown(self):
+        self.wait()
+        with (mock.patch.object(self.runner, 'jvm_lock_state', return_value='unreadable'),
+              mock.patch.object(desktop, 'write_durable', side_effect=OSError('full'))):
+            reply, = self.stop(self.sup)
+        self.assertEqual((reply['close'], reply['recorded']), ('called_off', False))
+        self.assertIn('Cancellation of the waiting start could not be confirmed.', reply['message'])
+        self.assertEqual(self.sup.chosen(), 'closed')
+        self.assertEqual(self.stored()['choice']['what'], 'waits')
+
+    def test_called_off_stop_keeps_earlier_durable_cancellation_when_disk_fails(self):
+        self.wait()
+        self.runner.lock_held = True
+        self.sup.lock_by = self.now[0] + desktop.STOP_LOCK_CHECK
+        answers = self.stop(self.sup)
+        self.assertEqual(answers, [])
+        self.assertEqual(self.stored()['choice']['what'], 'closed')
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            self.advance(desktop.STOP_LOCK_CHECK)
+            self.sup.tick()
+        reply, = answers
+        self.assertEqual((reply['close'], reply['recorded']), ('called_off', True))
+        self.assertIn('The waiting start was cancelled.', reply['message'])
+
+    def test_unreadable_pressure_explains_the_wait_and_override(self):
+        expected = ('AresOS cannot read the memory pressure (' + str(desktop.PRESSURE_FILE)
+                    + '), so it cannot tell that memory is free. Use world on --anyway to start now.')
+        self.runner.pressure = None
+        self.assertEqual(self.world(), dict(ok=True, message=expected))
+        self.assertEqual(self.world(), dict(ok=True, message=expected))
+        self.assertEqual(self.sup.status()['message'].strip(), expected)
+        self.sup.rest()
+        self.assertEqual(self.sup.status()['message'].strip(), expected)
+        self.assertEqual(self.stored()['choice']['what'], 'waits')
+        self.assertEqual(self.runner.prisms, [])
+        self.assertTrue(self.world(anyway=True)['ok'])
+
+    def test_world_on_from_prism_sign_in_leaves_the_cover_off(self):
+        self.assertTrue(self.world(anyway=True)['ok'])
+        for delayed in (False, True):
+            with self.subTest(delayed=delayed):
+                self.sup.prism_gave_up()
+                self.assertEqual(self.sup.state, 'AUTH_REQUIRED')
+                starts = len(self.runner.prisms)
+                if delayed:
+                    self.wait()
+                    self.runner.pressure = 0
+                    self.advance(desktop.PRESSURE_SAMPLE)
+                    self.sup.tick()
+                else:
+                    self.assertTrue(self.world(anyway=True)['ok'])
+                self.assertEqual(len(self.runner.prisms), starts + 1)
+                self.assertFalse(self.sup.cover)
+
+    def test_logout_from_a_wait_excludes_both_admission_timers(self):
+        for disk_error in (False, True):
+            with self.subTest(disk_error=disk_error):
+                if disk_error:
+                    self.world('off')
+                self.wait()
+                if disk_error:
+                    with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+                        self.assertFalse(self.world(anyway=True)['ok'])
+                answers = self.stop(self.sup, 'logout')
+                self.assertEqual((self.sup.stop.phase, self.stored()['choice']['what']), ('logout', 'closed'))
+                actions = [action for _, action in self.sup.pending()]
+                self.assertNotIn(self.sup.sample_wait, actions)
+                self.assertNotIn(self.sup.retry_world_write, actions)
+                self.advance(desktop.STOP_BUDGET)
+                self.sup.tick()
+                reply, = answers
+                self.assertIn('The waiting start was cancelled.', reply['message'])
+                self.assertFalse(self.runner.prisms)
+
+    def test_order_and_durability_for_an_admitted_start(self):
+        seen = []
+        sync, rename = os.fsync, os.replace
+        self.sup.persisted.disposition = dict(login=self.sup.login, retry_after=1)
+        self.sup.save()
+
+        def fsync(fd):
+            sync(fd)
+            path = pathlib.Path(os.readlink(f'/proc/self/fd/{fd}'))
+            if path in (self.file.parent, pathlib.Path(self.paths.state_dir)):
+                seen.append('sync ' + path.parent.name + '/' + path.name)
+            elif path.name.startswith('.desktop.json.'):
+                seen.append('sync state file')
+            elif path.name.startswith('.settings.'):
+                seen.append('sync settings file')
+
+        def replace(src, dest):
+            rename(src, dest)
+            if dest == self.paths.state_file:
+                state = self.stored()
+                seen.append(('state', (state.get('choice') or {}).get('what'), state['disposition']))
+            elif dest == self.file:
+                seen.append(('style', json.loads(self.file.read_bytes())['home']))
+
+        pressure = lambda: seen.append('sample') or 10
+        begin = self.sup.begin
+        def enter_door(**kwargs):
+            seen.append('door')
+            begin(**kwargs)
+
+        with mock.patch.object(os, 'fsync', fsync), mock.patch.object(os, 'replace', replace), \
+                mock.patch.object(self.runner, 'memory_pressure', pressure), mock.patch.object(self.sup, 'begin', enter_door):
+            reply = self.world()
+        state_sync = 'sync state/aresos'
+        self.assertEqual(seen[:11], ['sync state file', ('state', 'waits', None), state_sync,
+                                     'sync settings file', ('style', 'minecraft'), 'sync .config/aresos',
+                                     'sample', 'sync state file', ('state', None, None), state_sync, 'door'])
+        self.assertTrue(reply['ok'])
+        self.assertEqual(json.loads(self.file.read_bytes())['look'], 'C')
+        self.assertEqual(len(self.runner.prisms), 1)
+        self.assertTrue(self.sup.cover)
+
+    def test_status_helper_wrapper_and_repeat_do_not_take_a_sample(self):
+        self.wait()
+        with mock.patch.object(self.runner, 'memory_pressure', return_value=0) as sample:
+            for _ in range(2):
+                self.assertEqual(self.sup.status()['reason'], 'waits')
+                self.sup.on_helper_status(dict(event='windows', count=1, names=['Mail']))
+                self.assertEqual(self.world()['message'], desktop.MEMORY_WAIT)
+                self.assertEqual(self.sup.helper_state()[1:], ('off', 'view'))
+                self.assertIn('waiting', self.sup.on_jvm_start(self.jvm_request())[1]['message'])
+                self.sup.begin()
+            self.advance(4.99)
+            self.sup.tick()
+            sample.assert_not_called()
+            self.advance(.01)
+            self.sup.tick()
+            sample.assert_called_once_with()
+            self.assertIsNone(self.sup.chosen())
+            self.assertFalse(self.sup.cover)
+            self.assertTrue(self.sup.launch.automatic)
+            self.advance(10)
+            self.sup.tick()
+            sample.assert_called_once_with()
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_sample_age_and_value_boundaries(self):
+        for age, value, accepted in ((10.01, 0, False), (10, 10, True), (0, 10.01, False),
+                                     (0, None, False), (0, float('nan'), False), (0, -1, False)):
+            with self.subTest(age=age, value=value):
+                self.world('off')
+                def read():
+                    self.advance(age)
+                    return value
+                starts = len(self.runner.prisms)
+                with mock.patch.object(self.runner, 'memory_pressure', read):
+                    self.assertTrue(self.world()['ok'])
+                self.assertEqual(len(self.runner.prisms) - starts, int(accepted))
+
+    def test_replacement_samples_only_after_five_seconds(self):
+        self.wait()
+        self.runner.pressure = 0
+        with mock.patch.object(self.runner, 'memory_pressure', return_value=0) as sample:
+            for _ in range(2):
+                again = self.supervisor()
+                again.start()
+                self.advance(4.99)
+                again.tick()
+                self.assertEqual((again.reason, len(self.runner.prisms)), ('waits', 0))
+            sample.assert_not_called()
+            self.advance(.02)
+            again.tick()
+            sample.assert_called_once()
+            self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_failed_stage_never_changes_settings(self):
+        original = self.file.read_bytes()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            reply = self.world(anyway=True)
+        self.assertFalse(reply['ok'])
+        self.assertIn('waiting start', reply['message'])
+        self.assertEqual((self.file.read_bytes(), self.sup.reason, self.runner.prisms), (original, 'off', []))
+
+    def style_failure(self, at_sync):
+        rename, sync = os.replace, os.fsync
+        def replace(src, dest):
+            if dest == self.file and not at_sync:
+                raise OSError('rename failed')
+            return rename(src, dest)
+        def fsync(fd):
+            if at_sync and pathlib.Path(os.readlink(f'/proc/self/fd/{fd}')) == self.file.parent:
+                raise OSError('sync failed')
+            return sync(fd)
+        self.runner.pressure = 0
+        with mock.patch.object(os, 'replace', replace), mock.patch.object(os, 'fsync', fsync):
+            reply = self.world(anyway=True)
+        self.assertFalse(reply['ok'])
+        self.assertIn('reads ' + ('minecraft' if at_sync else 'picture'), reply['message'])
+        self.assertIn('could not be confirmed on disk', reply['message'])
+        for message in (self.sup.status()['message'], self.sup.retry()[1],
+                        self.sup.on_jvm_start(self.jvm_request())[1]['message'],
+                        self.stop(self.sup, 'restart')[0]['message']):
+            self.assertIn('Repeat world on.', message)
+        self.advance(20)
+        self.sup.tick()
+        self.assertEqual((self.stored()['choice']['what'], len(self.runner.prisms)), ('waits', 0))
+        self.assertFalse(self.sup.retry()[0])
+        self.assertFalse(self.stop(self.sup, 'restart')[0]['ok'])
+        self.assertTrue(self.world(anyway=True)['ok'])
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_on_fails_before_settings_rename(self):
+        self.style_failure(False)
+
+    def test_on_fails_after_settings_rename(self):
+        self.style_failure(True)
+
+    def test_repick_after_visible_rename_arms_the_wait_only_after_success(self):
+        sync = os.fsync
+
+        def fail_settings(fd):
+            if pathlib.Path(os.readlink(f'/proc/self/fd/{fd}')) == self.file.parent:
+                raise OSError('settings rename not confirmed')
+            sync(fd)
+
+        with mock.patch.object(os, 'fsync', fail_settings):
+            self.assertFalse(self.world()['ok'])
+        self.assertEqual((self.sup.state, self.sup.reason), ('OFF', 'waits'))
+        self.assertNotIn(self.sup.sample_wait, [action for _, action in self.sup.pending()])
+        with mock.patch.object(self.runner, 'memory_pressure', return_value=70) as sample:
+            self.advance(desktop.WORLD_WRITE_RETRY)
+            self.sup.tick()
+            sample.assert_not_called()
+            self.assertEqual(self.world(), dict(ok=True, message=desktop.MEMORY_WAIT))
+            sample.assert_called_once_with()
+            sample.return_value = 0
+            self.advance(desktop.PRESSURE_SAMPLE)
+            self.sup.tick()
+            self.assertEqual(sample.call_count, 2)
+        self.assertNotIn('choice', self.stored())
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_retry_and_restart_override_once_below_the_open_app(self):
+        for op in ('retry', 'restart'):
+            with self.subTest(op=op):
+                self.world('off')
+                self.wait()
+                self.sup.on_helper_status(dict(event='windows', count=1, names=['Mail']))
+                with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled override')):
+                    ok = self.sup.retry()[0] if op == 'retry' else self.stop(self.sup, op)[0]['ok']
+                self.assertTrue(ok)
+                self.assertNotIn('choice', self.stored())
+                self.assertFalse(self.sup.cover)
+                self.assertTrue(self.sup.launch.automatic)
+
+    def test_explicit_start_can_retry_a_failed_consumption_after_storage_recovers(self):
+        for op in ('retry', 'restart'):
+            with self.subTest(op=op):
+                self.world('off')
+                self.wait()
+                with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+                    self.assertFalse(self.world(anyway=True)['ok'])
+                starts = len(self.runner.prisms)
+                ok = self.sup.retry()[0] if op == 'retry' else self.stop(self.sup, op)[0]['ok']
+                self.assertTrue(ok)
+                self.assertEqual(len(self.runner.prisms), starts + 1)
+                self.assertIsNone(self.sup.chosen())
+                self.assertIsNone(self.sup.world_retry_at)
+
+    def test_consumption_failure_withholds_all_four_requested_starts(self):
+        for op in ('on', 'sampler', 'retry', 'restart'):
+            with self.subTest(op=op):
+                self.world('off')
+                self.wait()
+                with mock.patch.object(desktop, 'write_durable', side_effect=OSError('state full')):
+                    if op == 'retry':
+                        ok, message = self.sup.retry()
+                    elif op == 'sampler':
+                        self.runner.pressure = 0
+                        self.advance(5)
+                        self.sup.tick()
+                        ok, message = False, self.sup.message()
+                    else:
+                        reply = self.world(anyway=True) if op == 'on' else self.stop(self.sup, 'restart')[0]
+                        ok, message = reply['ok'], reply['message']
+                self.assertFalse(ok)
+                self.assertIn('could not be confirmed on disk', message)
+                self.assertEqual((self.sup.chosen(), self.stored()['choice']['what'], len(self.runner.prisms)),
+                                 ('waits', 'waits', 0))
+
+    def test_consumption_error_retries_with_a_fresh_sample_and_no_inherited_override(self):
+        self.wait()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            reply = self.world(anyway=True)
+        self.assertFalse(reply['ok'])
+        self.assertIn('AresOS tries again every minute. Repeat world on to try now.', self.sup.status()['message'])
+        self.assertEqual(self.sup.on_jvm_start(self.jvm_request())[1]['message'], reply['message'])
+        with mock.patch.object(self.runner, 'memory_pressure', return_value=11) as sample:
+            self.advance(59)
+            self.sup.tick()
+            sample.assert_not_called()
+            self.advance(1)
+            self.sup.tick()
+            sample.assert_called_once()
+            self.assertEqual((self.sup.chosen(), len(self.runner.prisms)), ('waits', 0))
+            self.assertEqual(self.sup.status()['message'].strip(), desktop.MEMORY_WAIT)
+            sample.return_value = 0
+            self.advance(5)
+            self.sup.tick()
+        self.assertEqual(len(self.runner.prisms), 1)
+        self.assertNotIn('choice', self.stored())
+
+    def test_failed_consumption_in_recovery_keeps_the_windows_own_instructions(self):
+        self.sup.latch('crashes')
+        self.assertFalse(self.world()['ok'])
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            ok, reply = self.sup.retry()
+        self.assertFalse(ok)
+        self.assertIn('could not be confirmed on disk', reply)
+        self.assertEqual((self.sup.state, self.sup.reason), ('RECOVERY', 'crashes'))
+        window = (self.sup.view, self.sup.status()['message'])
+        for message in window:
+            self.assertIn('retry', message)
+            self.assertNotIn('could not be confirmed on disk', message)
+        for message in (reply, *window):
+            self.assertNotIn('world on', message)
+            self.assertNotIn('every minute', message)
+
+    def test_cancelled_wait_with_a_write_error_does_not_retry_it(self):
+        self.wait()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            self.assertFalse(self.world(anyway=True)['ok'])
+        self.assertTrue(self.stop(self.sup)[0]['ok'])
+        with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled a cancelled wait')):
+            self.advance(60)
+            self.sup.tick()
+        self.assertEqual((self.stored()['choice']['what'], len(self.runner.prisms)), ('closed', 0))
+
+    def test_all_latches_survive_on_and_override(self):
+        for reason in ('state', 'killed', 'crashes', 'unsaved', 'inputs', 'instance', 'world_missing', 'world_damaged'):
+            with self.subTest(reason=reason):
+                self.world('off')
+                self.sup.latch(reason, 'kept fault')
+                self.assertEqual(self.sup.state, 'OFF')
+                with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled a latch')):
+                    reply = self.world(anyway=True)
+                self.assertFalse(reply['ok'])
+                self.assertEqual((self.sup.state, self.sup.reason, self.stored()['reason'], self.sup.chosen()),
+                                 ('RECOVERY', reason, reason, 'waits'))
+                self.assertEqual(reply['message'], self.sup.message().strip())
+                if reason == 'killed':
+                    self.runner.pressure = 0
+                    self.assertFalse(self.sup.retry()[0])
+                self.assertFalse(self.runner.prisms)
+
+    def test_preserve_prism_wrapper_and_live_java(self):
+        self.assertTrue(self.world(anyway=True)['ok'])
+        launch = self.sup.launch
+        with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled a running start')):
+            self.assertIn('already starting', self.world()['message'])
+            self.assertTrue(self.sup.on_jvm_start(self.jvm_request())[0])
+            self.runner.lock_held = True
+            self.assertTrue(self.sup.in_handoff())
+            self.assertIn('already starting', self.world()['message'])
+            self.runner.processes[4001] = (4000, 42, '')
+            self.assertTrue(self.sup.on_jvm_started(4000, 4001, launch.id)[0])
+            self.assertIn('already running', self.world()['message'])
+        self.assertIs(self.sup.launch, launch)
+        again = self.supervisor()
+        again.start()
+        self.assertTrue(again.launch.adopted)
+        self.assertIn('already running', self.world(sup=again)['message'])
+        self.assertEqual(len(self.runner.prisms), 1)
+        self.assertNotIn('choice', self.stored())
+        self.runner.processes.pop(launch.jvm_pid)
+        again.on_jvm_gone()
+        self.assertEqual(self.world(sup=again),
+                         dict(ok=False, message='Minecraft is closing. Try again when it has closed.'))
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_reissued_prism_command_can_deliver_only_one_game(self):
+        self.assertTrue(self.world(anyway=True)['ok'])
+        # Prism has its command but no wrapper has answered. A replacement still owes the start.
+        again = self.supervisor()
+        again.start()
+        self.assertEqual(len(self.runner.prisms), 2)
+        pid, _ = self.run_game(again)
+        self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+        self.end_game(again, pid, 0)
+        self.assertEqual((again.state, again.reason), ('OFF', 'quit'))
+        self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual(len(self.runner.prisms), 2)
+
+    def test_late_quit_lifts_its_latch_and_preserves_a_newer_wait(self):
+        self.assertTrue(self.world(anyway=True)['ok'])
+        pid, _ = self.run_game(self.sup)
+        self.runner.processes.pop(pid)
+        self.sup.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        self.sup.tick()
+        self.assertEqual(self.sup.reason, 'killed')
+        self.world('off')
+        self.assertFalse(self.world(anyway=True)['ok'])
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.reason, again.chosen()), ('killed', 'waits'))
+        again.on_jvm_report(pid, 0)
+        self.assertEqual((again.state, again.reason, again.chosen()), ('OFF', 'waits', 'waits'))
+        self.assertFalse(self.stored()['latched'])
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_two_replacements_during_the_admitted_wrapper_handoff(self):
+        self.wait()
+        self.assertTrue(self.world(anyway=True)['ok'])
+        ok, reply = self.sup.on_jvm_start(self.jvm_request())
+        self.assertTrue(ok)
+        self.runner.lock_held = True
+        for _ in range(2):
+            again = self.supervisor()
+            again.start()
+            self.assertTrue(again.in_handoff())
+            self.assertEqual(again.launch.id, reply['launch'])
+            self.assertIn('already starting', self.world(sup=again)['message'])
+            self.assertEqual((len(self.runner.prisms), again.chosen(), again.wait_at), (1, None, None))
+        self.runner.lock_held = False
+        again.on_jvm_failed(reply['launch'], desktop.End(None, 'wrapper could not start Java'))
+        self.assertEqual((again.state, again.reason, again.chosen()), ('STARTING', 'restarting', None))
+
+    def test_stop_joining_a_restart_blocked_on_the_old_lock_cancels_the_wait(self):
+        self.wait()
+        self.runner.lock_held = True
+        self.sup.lock_by = self.now[0] + 2
+        restarting = self.stop(self.sup, 'restart')
+        stopping = self.stop(self.sup)
+        self.assertEqual((self.sup.chosen(), stopping, restarting), ('closed', [], []))
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        self.sup.tick()
+        for reply in (stopping[0], restarting[0]):
+            self.assertIn('The waiting start was cancelled.', reply['message'])
+            self.assertIn('not started again', reply['message'])
+        self.assertEqual((self.sup.reason, len(self.runner.prisms)), ('quit', 0))
+
+    def test_failed_wait_cancellation_makes_no_durable_promise(self):
+        self.wait()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            reply, = self.stop(self.sup)
+        self.assertFalse(reply['ok'])
+        self.assertIn('Cancellation of the waiting start could not be confirmed', reply['message'])
+        self.assertNotIn('Nothing to stop', reply['message'])
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.reason, self.stored()['choice']['what']), ('waits', 'waits'))
+
+    def test_replacement_completes_the_visible_style_sync_before_admission(self):
+        self.wait()
+        self.runner.pressure = 0
+        again = self.supervisor()
+        again.start()
+        sync = os.fsync
+        def fail(fd):
+            if pathlib.Path(os.readlink(f'/proc/self/fd/{fd}')) == self.file.parent:
+                raise OSError('still cannot confirm the settings rename')
+            sync(fd)
+        with mock.patch.object(os, 'fsync', fail), mock.patch.object(self.runner, 'memory_pressure') as sample:
+            self.advance(5)
+            again.tick()
+            self.assertEqual((again.chosen(), len(self.runner.prisms)), ('waits', 0))
+            self.assertIn('could not be confirmed on disk', again.status()['message'])
+            sample.assert_not_called()
+        self.advance(59)
+        again.tick()
+        self.assertEqual((again.chosen(), len(self.runner.prisms)), ('waits', 0))
+        self.advance(1)
+        synced = []
+
+        def observe(fd):
+            if pathlib.Path(os.readlink(f'/proc/self/fd/{fd}')) == self.file.parent:
+                synced.append(self.file.parent)
+            sync(fd)
+
+        with mock.patch.object(os, 'fsync', observe):
+            again.tick()
+        self.assertEqual(synced, [self.file.parent])
+        self.assertEqual((again.chosen(), len(self.runner.prisms)), (None, 1))
+
+    def test_replacement_admits_a_wait_when_settings_folder_is_absent(self):
+        self.wait()
+        self.file.unlink()
+        self.file.parent.rmdir()
+        self.runner.pressure = 0
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.home_style, again.reason, self.runner.prisms), ('minecraft', 'waits', []))
+        self.advance(desktop.PRESSURE_SAMPLE)
+        again.tick()
+        self.assertNotIn('choice', self.stored())
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_restart_admits_the_wait_without_a_cancellation_reply(self):
+        self.wait()
+        reply, = self.stop(self.sup, 'restart')
+        self.assertTrue(reply['ok'])
+        self.assertEqual(reply['restart'], 'started')
+        self.assertNotIn('waiting start', reply['message'])
+        self.assertNotIn('choice', self.stored())
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_state_directory_sync_failure_after_consumption_owes_start_only_on_replacement(self):
+        self.wait()
+        sync = os.fsync
+        def fail(fd):
+            if pathlib.Path(os.readlink(f'/proc/self/fd/{fd}')) == pathlib.Path(self.paths.state_dir):
+                raise OSError('visible consumption but sync failed')
+            sync(fd)
+        with mock.patch.object(os, 'fsync', fail):
+            reply = self.world(anyway=True)
+        self.assertFalse(reply['ok'])
+        self.assertIn('could not be confirmed on disk', reply['message'])
+        self.assertEqual((self.sup.chosen(), len(self.runner.prisms)), ('waits', 0))
+        self.assertNotIn('choice', self.stored())
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.reason, len(self.runner.prisms)), (None, 1))
+
+    def test_first_home_still_uses_setup(self):
+        shutil.rmtree(self.paths.worlds)
+        self.assertTrue(self.world(anyway=True)['ok'])
+        self.assertEqual((self.sup.state, self.sup.launch.mode, self.sup.cover), ('SETUP', 'setup', False))
+
+    def test_no_switch_ignores_waits_and_refuses_override(self):
+        self.wait()
+        (self.root / 'world-switch').unlink()
+        again = self.supervisor()
+        with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled without switch')):
+            again.start()
+            self.assertIsNone(again.chosen())
+            self.assertEqual(self.world(sup=again, anyway=True)['message'], desktop.WORLD_UNAVAILABLE)
+            self.assertEqual(len(self.runner.prisms), 1)
+            again.save()
+            self.assertNotIn('choice', self.stored())
+
+    def boot_pair(self, style, waiting):
+        self.file.write_text(json.dumps(dict(version=1, home=style)))
+        choice = dict(login=self.sup.login, what='waits') if waiting else None
+        desktop.Persisted(choice=choice, hub_seen=True).save(self.paths.state_file, durable=True)
+        sup = self.next_session()
+        self.assertNotEqual(sup.login, self.sup.login)
+        self.assertIsNone(sup.chosen())
+        self.assertEqual((sup.state, sup.reason, len(self.runner.prisms)),
+                         ('OFF', 'off', 0) if style == 'picture' else ('STARTING', None, 1))
+
+    def test_boot_picture_without_wait(self):
+        self.boot_pair('picture', False)
+
+    def test_boot_picture_with_wait(self):
+        self.boot_pair('picture', True)
+
+    def test_boot_minecraft_with_wait(self):
+        self.boot_pair('minecraft', True)
+
+    def test_boot_minecraft_without_wait(self):
+        self.boot_pair('minecraft', False)
+
+    def test_wait_round_trip_through_release_29_file_writers(self):
+        self.wait()
+        folder = pathlib.Path(__file__).parent / 'fixtures/release29-readers'
+        state29 = runpy.run_path(str(folder / 'state.py'))['Persisted']
+        settings29 = runpy.run_path(str(folder / 'settings.py'))
+        state = state29.load(self.paths.state_file)
+        self.assertFalse(state.latched)
+        self.assertIsNone(state.disposition)
+        self.assertNotIn('home', settings29['load'](self.file))
+        self.assertEqual(json.loads(self.file.read_text())['home'], 'minecraft')
+        state.save(self.paths.state_file)
+        settings29['set_value']('look', 'A', self.file)
+        self.assertNotIn('home', json.loads(self.file.read_text()))
+        again = self.next_session()
+        self.assertIsNone(again.chosen())
+        self.assertEqual((again.home_style, again.state, len(self.runner.prisms)), ('minecraft', 'STARTING', 1))
+
+
 class SessionTest(SessionBase):
     """3.2 and 3.3: the session ends under the supervisor (a signal, labwc's end), `logout` and `restart`."""
 
@@ -1703,6 +3546,28 @@ class SessionTest(SessionBase):
         self.assertEqual(self.stop(sup), [])
         self.assertEqual([message['id'] for message in peer.sent], [1, 2])
         self.assertEqual(self.runner.signals, [])
+
+    def test_a_failed_repeat_with_no_delivery_does_not_count_as_a_signal(self):
+        old, _, peer = self.session()
+        self.stop(old)
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False):
+            self.confirm(old, peer)
+        again = self.supervisor()
+        again.start()
+        self.advance(desktop.STOP_BUDGET)
+        again.tick()
+        self.assertFalse(again.status()['ready'])
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False) as resend:
+            reply, = self.stop(again)
+        resend.assert_called_once()
+        self.assertEqual((reply['save'], reply['close']), ('saved', 'overrun'))
+        self.assertFalse(again.launch.signalled)
+        peer = FakePeer(again.launch.jvm_pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        self.heartbeat(again)
+        self.assertTrue(again.status()['ready'])
+        self.assertEqual(self.stop(again), [])
+        self.assertEqual([row['op'] for row in peer.sent], ['save_world'])
 
     def test_a_ready_game_after_an_interrupted_close_gets_a_new_save(self):
         for request in ('stop', 'shutdown', 'session', 'already_signalled', 'signalled_but_still_ready'):

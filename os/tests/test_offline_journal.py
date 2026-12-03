@@ -101,7 +101,7 @@ class OfflineReaderCommandsTest(unittest.TestCase):
     def exercise(self, failure=None, *, unsupported=True, absent=False, missing_journals=False,
                  missing_boot=False, records=None, timeout=False, mounted=False, missing_podman=False,
                  disk_types=DISK_TYPES, listings=None, udev_types=None, nodes_at=None, gone_after_probe=(),
-                 blkid_results=None):
+                 blkid_results=None, earlier_boot=None, earlier_present=True, earlier_records=True):
         """disk_types: the filesystem on each partition (None: no signature).
         listings: the partitions each successive lsblk call lists (the last one repeats).
         udev_types: lsblk's FSTYPE per partition; null everywhere by default, as on run 43548237383.
@@ -134,6 +134,8 @@ class OfflineReaderCommandsTest(unittest.TestCase):
                                  else 'list-boots' if '--list-boots' in args else 'logind'
                                  if '--unit=systemd-logind.service' in args else 'boot-text'
                                  if '--output=short-monotonic' in args else 'boot-json')
+                        if earlier_boot and f'--boot={earlier_boot}' in args:
+                            label = 'first-boot-json'
                 else:
                     label = 'disconnect' if '--disconnect' in args else args[0]
                 calls.append(label)
@@ -174,6 +176,10 @@ class OfflineReaderCommandsTest(unittest.TestCase):
                     output = str(journal).encode()
                 elif label == 'list-boots':
                     output = f'0 {"b" * 32 if missing_boot else self.boot} Thu'.encode()
+                    if earlier_boot and earlier_present:
+                        output = f'-1 {earlier_boot} Thu\n'.encode() + output
+                elif label == 'first-boot-json' and earlier_records:
+                    output = json.dumps(dict(_BOOT_ID=earlier_boot, MESSAGE='first boot')).encode()
                 elif label == 'boot-json':
                     output = b'\n'.join(json.dumps(r).encode() for r in
                                         (OfflineJournalTest().records() if records is None else records))
@@ -188,7 +194,7 @@ class OfflineReaderCommandsTest(unittest.TestCase):
                         patch.object(offline_journal.time, 'monotonic', side_effect=lambda: clock[0]), \
                         patch.object(offline_journal.time, 'sleep',
                                      side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
-                    return check_offline_poweroff(disk, work, evidence, self.boot)
+                    return check_offline_poweroff(disk, work, evidence, self.boot, earlier_boot=earlier_boot)
             finally:
                 types = evidence / 'offline-disk-types.json'
                 if types.exists():
@@ -199,6 +205,20 @@ class OfflineReaderCommandsTest(unittest.TestCase):
         self.assertLess(self.calls.index('verify'), self.calls.index('list-boots'))
         self.assertLess(self.calls.index('list-boots'), self.calls.index('boot-json'))
         self.assertEqual(self.calls[-1], 'disconnect')
+
+    def test_gate_two_requires_both_boots_from_the_same_verified_disk(self):
+        boot = 'b' * 32
+        self.assertEqual(self.exercise(earlier_boot=boot)['status'], 'passed')
+        self.assertEqual(self.calls.count('qemu-nbd'), 1)
+        self.assertEqual(self.calls.count('verify'), 1)
+        self.assertLess(self.calls.index('list-boots'), self.calls.index('first-boot-json'))
+        self.assertLess(self.calls.index('first-boot-json'), self.calls.index('boot-json'))
+        for option in ({'earlier_present': False}, {'earlier_records': False}):
+            with self.subTest(option=option), self.assertRaises(AssertionError):
+                self.exercise(earlier_boot=boot, **option)
+            self.assertEqual(self.calls[-1], 'disconnect')
+        with self.assertRaises(AssertionError):
+            self.exercise(earlier_boot=self.boot)
 
     def test_every_reader_command_error_and_timeout_is_blocking(self):
         for failure in ('qemu-nbd', 'udevadm', 'lsblk', 'blkid', 'blockdev', 'dmesg', 'btrfs-version',

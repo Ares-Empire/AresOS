@@ -624,6 +624,16 @@ class ReplyTest(Case):
                 (dict(ok=True, state='SETUP'), 'setup-failed'),
                 (dict(ok=True, state='AUTH_REQUIRED', reason='expired'), 'healthy'),
                 (dict(ok=True, state='RECOVERY', reason='quit'), 'healthy'),
+                (dict(ok=True, state='OFF', reason='off', latched=True, helper=True, home_healthy=True), 'healthy'),
+                (dict(ok=True, state='OFF', reason='quit', helper=True, home_healthy=True), 'healthy'),
+                (dict(ok=True, state='OFF', reason='waits', helper=True, home_healthy=True), 'healthy'),
+                (dict(ok=True, state='OFF', reason='off', helper=True), 'home-failing'),
+                (dict(ok=True, state='OFF', reason='quit', helper=False, home_healthy=True), 'home-failing'),
+                (dict(ok=True, state='OFF', reason='waits', helper=1, home_healthy=True), 'home-failing'),
+                (dict(ok=True, state='OFF', reason='waits', helper=True, home_healthy=1), 'home-failing'),
+                (dict(ok=True, state='OFF', reason='asleep'), 'unknown-state'),
+                (dict(ok=True, state='OFF', reason=['off']), 'unknown-state'),
+                (dict(ok=True, state='OFF'), 'unknown-state'),
                 (dict(ok=True, state='STARTING'), 'starting'),
                 (dict(ok=True, state='RECOVERY', reason='start_timeout'), 'recovery'),
                 (dict(ok=True, state='RECOVERY', reason=None), 'recovery'),
@@ -917,10 +927,18 @@ class StartTest(Case):
         self.assertEqual(self.result(), dict(result='pass', check='pass', desktop='healthy', guardian='active'))
         self.assertEqual(self.clock.waits, [5] * 21)
 
+    def test_picture_health_waits_for_the_home_and_helper(self):
+        picture = dict(ok=True, state='OFF', reason='off', home_healthy=False, helper=True)
+        self.answers(picture, picture, dict(picture, home_healthy=True, helper=False), dict(picture, home_healthy=True))
+        self.start()
+        self.assertEqual(self.result(), dict(result='pass', check='pass', desktop='healthy', guardian='active'))
+        self.assertEqual(self.clock.waits, [5, 5])
+
     def test_a_start_that_never_settles_or_breaks_after_the_first_answer(self):
         for reply, word in ((dict(ok=True, state='STARTING'), 'starting'), (dict(ok=False), 'refused'),
                             (dict(ok=True, state='RECOVERY', reason='start_timeout'), 'recovery'),
                             (dict(ok=True, state='SETUP', reason='setup_crashed'), 'setup-failed'),
+                            (dict(ok=True, state='OFF', reason='off', helper=True, home_healthy=False), 'home-failing'),
                             (dict(ok=True, state='STOPPING'), 'stopping')):
             with self.subTest(word=word):
                 self.changed('open')
@@ -1772,7 +1790,10 @@ class DueRunTest(Case):
     def test_every_healthy_desktop_is_one(self):
         """The program's own rule judges the answer, not the one state that the pass usually finds."""
         for reply in (dict(reason='setup_cancelled'), dict(reason='setup_closed'), dict(state='IN_WORLD', reason=None),
-                      dict(state='AUTH_REQUIRED', reason=None), dict(state='RECOVERY', reason='quit')):
+                      dict(state='AUTH_REQUIRED', reason=None), dict(state='RECOVERY', reason='quit'),
+                      dict(state='OFF', reason='off', latched=True, helper=True, home_healthy=True),
+                      dict(state='OFF', reason='quit', helper=True, home_healthy=True),
+                      dict(state='OFF', reason='waits', helper=True, home_healthy=True)):
             with self.subTest(reply=reply):
                 self.setUp()
                 self.reply.update(reply)

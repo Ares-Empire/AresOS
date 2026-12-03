@@ -1,7 +1,8 @@
 # Gate 2: OFF holds, and one rule for a new supervisor
 
 **Status.** Design for brief 372, step G2 of HOME-OUTSIDE (sections 10 and 13), and T645. The council decided the
-rule on 2026-12-02. It has been tried with a fake game. The gate has yet to be built into the image.
+rule on 2026-12-02. It is built (372a to 372g) and tried with a fake game, in tests and
+in the VM. It stays behind the switch file until package 7.
 
 **How to read the references.** A bare `:1951` is a line of `os/config/usr/libexec/aresos-desktop` at
 `6042e67e`. Other program names are relative to the same folder. "Today" means that checkout. Section 2's four
@@ -17,7 +18,7 @@ runs used the tests' fake runner. The laptop's login timing comes from the OS le
   finishes any open stop. Then one function, `rest()`, decides what he sees and whether a start is due.
 - **A stop records his choice before it acts.** If he picked Picture, the stop also carries the style until the
   save is confirmed, Java has exited and the game lock is free. The supervisor can finish that pick after a crash.
-- **G2 uses a switch on a test image.** Package 7 puts the styles in his hands. The fixes for an interrupted
+- **G2 uses a switch on the private Picture VM boots.** Package 7 puts the styles in his hands. The fixes for an interrupted
   stop or logout and a quick new login can ship on their own.
 
 ## 2. Today, from the code
@@ -68,7 +69,7 @@ with no login key at all belongs to no current login. Never give it the reader's
 
 | Record | What matters here | Who writes it, and how | Absent | Old, torn or unknown |
 |---|---|---|---|---|
-| `settings.json` | `home` is `minecraft` or `picture`. | The supervisor uses the settings writer for a world switch. It merges the setting, fsyncs the file, renames, then fsyncs the folder. Today's writer stops at rename (`aresos-settings:79-96,110-117`). Package 7 adds the folder lock for all writers. | No file or no value means `minecraft` until package 12. | An unknown value uses the default. An unreadable file means Minecraft for all readers. A replay leaves its bytes alone (`aresos-settings:42-76` gives the read result). |
+| `settings.json` | `home` is `minecraft` or `picture`. | The supervisor uses the settings writer for a world switch. The writer merges the setting, fsyncs the file and renames it. A write of `home` also fsyncs the parent folders and the settings folder. Package 7 adds the folder lock for all writers. | No file or no value means `minecraft` until package 12. | An unknown value uses the default. An unreadable file means Minecraft for all readers. A replay leaves its bytes alone (`aresos-settings:42-76` gives the read result). |
 | `desktop.json` | Schema 1. Optional top-level `choice` holds the login key and one value, `closed` or `waits`. | The supervisor. Write it with the act that made it (section 5). A durable write fsyncs the file and its folder (`:491-519`, `:1233-1241`). | No choice. | An unknown choice or another key gives no choice. A whole state file that cannot be read or has another schema latches `state` (`:1211-1222`). |
 | In the same file | `disposition` keeps a window with no deadline, or a restart deadline, each with its login. `unresolved` keeps the ended launch's login with its facts. | The supervisor keeps these with the accounting (`:1191-1200`, `:1876-1888`, `:2661-2667`). | No window, deadline or late facts. | Another login's end can change the counts and leave a latch. It supplies no choice, window or deadline for this login. |
 | In the same file | `stop` keeps its own login, launch, kind, save, phase and outcome. Optional `style` names his normal home. | The supervisor opens and updates it durably (`:1201-1205`, `:3629-3638`). The kind is `stop`, `restart`, `logout` or `shutdown`. | No stop to finish. | Settle an open stop, including its style, even across a reboot. A closed record is history. |
@@ -77,7 +78,7 @@ with no login key at all belongs to no current login. Never give it the reader's
 | `desktop-exit.json` | The wrapper's facts for one launch. Match launch and known JVM identity, then use the login on that launch or its unresolved end. | The wrapper, durably (`aresos-desktop-java:109-131,258-271`). | No facts. | Ignore a mismatch (`:2545-2559`). A late report follows the same rule. |
 | `desktop-guard.json` | What the shutdown guard saw when it had no usable answer. | The guard, durably (`:5442-5446`). | Nothing to apply. | Unreadable counts as no answer. Check the matching stop for its save (`:3239-3259`). |
 | `desktop.lock` | Lock held by the wrapper and inherited by Java. | The wrapper (`aresos-desktop-java:231-236,291`). | Test the lock. | A failed check means unknown (`:5380-5391`). |
-| `/usr/share/aresos/desktop-world-switch` | Enables the G2 switch. | The test image build. | No style read, OFF or `world` operation. | Package 7 removes the check. |
+| `/usr/share/aresos/desktop-world-switch` | Enables the G2 switch. | The CI overlay's credential-gated service on each boot of VM pass 3. | No style read, OFF or `world` operation. | Package 7 removes the check. |
 | In memory only | Pressure reading and time, "Start anyway", armed timers. | The supervisor. | No sample to admit on. | A kept deadline has to pass through the rule again. |
 
 **Image changes.** Updates and returns take effect at reboot (`docs/EMERGENCY.md:28-31`). Runtime files and login
@@ -142,11 +143,12 @@ The ten frozen keys in `os/tests/test_aresos_guardian.py:33-48` describe R28. R2
 **A replacement checks for shutdown itself.** The supervisor that ran the shutdown keeps STOPPING unless systemd
 clearly says the system is not stopping. A session-end signal or a known labwc exit still ends the session. A
 replacement needs positive evidence of its own. A clear negative removes the block. On a timeout it has no force
-and serves only as a reminder to check on `retry`. In either case finish an adopted shutdown as a plain stop.
+and serves only as a reminder to check on `retry` and `world on`. In either case finish an adopted shutdown as a plain stop.
 If it still needs a save, the plain stop can fail that check and leave the game running. After a confirmed close
-`rest()` usually gives *quit*. A promised Picture or a latch still counts. No timer asks again. On `retry`,
-`stopping` ends admission, a clear negative permits it, and another timeout leaves the home usable and the world
-closed. Tell him why the start could not be confirmed.
+`rest()` usually gives *quit*. A promised Picture or a latch still counts. No timer asks again. On `retry`
+or `world on`, `stopping` ends admission, a clear negative permits it, and another timeout leaves the home usable and
+the world closed. Tell him why the start could not be confirmed. Under Picture only `world on` asks, since `retry`
+there tells him to pick the Minecraft world.
 
 ### The structural change, and its cost
 
@@ -217,8 +219,8 @@ Section 13 gives the limits when records are missing or two launches cannot be t
 The command is `aresos-desktop world off [--style picture]` or `aresos-desktop world on [--anyway]`. Both use
 one socket operation, `world`. Validate the style in the supervisor. Use the settings module with the settings
 file for this session. The indicator loads the module in process (`aresos-indicator:402`), and the settings
-writer takes a file argument (`aresos-settings:110-117`). Fsync the settings folder after rename. If the writer
-had to create a folder (`aresos-settings:82`), also make its entry durable in its parent.
+writer takes a file argument. Fsync the settings folder after rename and sync its writable ancestors every time.
+An earlier ordinary write may have made the folders without syncing them.
 
 Only a test image with the switch accepts the operation. Refuse a competing switch while the session is ending
 or a stop is in flight. This includes `world on` while a stop still owes Picture after an overrun. Package 7 also
@@ -249,8 +251,9 @@ exception while Prism loads on an image without the switch.
 - **Shutdown joins.** It changes the kind and can make the stop final, as at `:3783-3792`. Keep the style and
   original deadline. A confirmed stop still writes Picture, even if the next supervisor finishes it at boot.
 - **The close overruns.** At 60 s stop waiting for the caller. Never kill Java. Keep the open, confirmed pick.
-  Say "Your home changes when Minecraft has closed." Finish steps 3 to 5 when exit and lock release are known,
-  even without a stop caller.
+  While Java lives, say "Your home changes when Minecraft has closed." Once Java is gone, say the change is
+  pending only for a confirmed save and explain that it waits for Minecraft to let go of its files.
+  Finish steps 3 to 5 when exit and lock release are known, even without a stop caller.
 - **A request after SIGTERM was recorded,** while that record is open. Within the 60 s it joins the same close for the
   remaining time. After them the close goes on being settled, and the request is answered without another wait. Either
   way the record keeps its style, its save result and its own login's `closed`. No new save is asked for, and it is
@@ -269,7 +272,7 @@ exception while Prism loads on an image without the switch.
   rename the old style stands. After rename a new style may be visible even if the folder fsync failed. Keep the
   open styled stop until the write is durable. A failed record close can be replayed. Keep both start doors shut
   while that pick is unfinished. Leave home and search available. Once the game lock is free and exit is proven,
-  repeating the same pick can finish the failed write.
+  replay a failed write every minute. A repeated explicit pick can try immediately.
 - **The settings file cannot be read** when a replay wants to write the style. Tell a failure of the whole file
   (`aresos-settings:45-59`) from one ignored entry when reading it; today both come back in the same shape. The replay
   leaves the bytes alone, logs the failure, closes the stop without its style and goes on to `rest()`. If the file is
@@ -290,19 +293,23 @@ as the default. Distinguish a saved style from a save confirmation still only in
 
 **On.** Stage the request before changing what starts at login. If the world already runs, or its launch is
 loading Prism or waiting for the wrapper, say so and keep it. A second ordinary `world on` during a memory wait
-reports the wait without sampling.
+reports the wait without sampling. After a disk error or a shutdown that systemd has just ruled out it is a new try
+and takes a reading.
 
 | Step | A supervisor replaced here finds |
 |---|---|
 | 1. Write this login's `waits` durably. Retire the window and deadline this request supersedes. If staging fails, report it before changing the style. | With Picture still on disk, rule 2. With Minecraft already chosen (for example after *quit*), rule 5 waits. A latch takes precedence. |
 | 2. Write `home = minecraft`, fsync file and folder, update the style in memory. If a readable file explicitly names `minecraft`, the rewrite may be skipped, but an unconfirmed file or folder fsync is completed before the start is admitted or success is reported. | Rule 5 waits for this supervisor's first fresh sample. With a latch, rule 3 shows its window. Turning on never calls the latch reset. |
 | 3. With no latch, test admission now, or take his explicit "Start anyway". If admitted, consume the request on disk before entering door 1. | Before consumption, still waiting. After it, rule 7 owes the accepted start, or the new game or its hand-off is adopted. Door 1's checks still apply. |
-| 4. No fresh, clear sample and no override | OFF (`waits`). Tell him "Memory is nearly full. The world starts when there is room." Package 7 adds the toast. |
+| 4. No fresh, clear sample and no override | OFF (`waits`). Tell him "Memory is nearly full. The world starts when there is room." When the pressure can't be read, say that instead and name `world on --anyway`. Package 7 adds the toast. |
 
-If the on-write fails, leave `waits` in place. An off request has already replaced it with `closed`. In either
-case do not start on the error path. Say which style can be read and whether the write is durable. A replacement
-that sees Picture drops the wait. One that sees Minecraft must still admit the start. If consumption fails, withhold
-the start and report the uncertainty. A saved latch still needs his attention. An accepted start uses the cover
+If the on-write fails, leave `waits` in place until another request or the login ends. Say which style can be
+read and ask him to repeat the pick. A replacement that sees Picture drops the wait. One that sees Minecraft
+and a wait must still admit the start. A replacement that sees the request consumed owes the start,
+also when that write was never confirmed: only a power cut can undo it, and then the wait has expired with its login.
+If consumption or the replacement's settings sync fails, withhold the start, report the uncertainty and check again
+after a minute with a fresh memory sample.
+A saved latch still needs his attention. An accepted start uses the cover
 when no app is open and otherwise stays below the app in front, following `start_again()` (`:3983-3996`). With
 no home yet, first setup follows `:2048-2054`.
 
@@ -354,8 +361,9 @@ nothing: the window's own reason stays, its text does without names, and the fol
 happens under a normal style, for *quit*, or for a session that is ending. Reading `status` must never load pins, even to format its message.
 `reset-instance` stays a command of its own that works without a supervisor; it reads the pins in its own process.
 
-For the check after an update, all three OFF reasons count as healthy. So does RECOVERY (`quit`) without the
-switch. Keep the existing state meanings and report a dormant latch in Picture. The `ready` field still means a
+For the check after an update, all three OFF reasons count as healthy when the helper is live and `home_healthy`
+is true. The switch enables that field in `status` for a live, non-rotating native home that has run for sixty
+seconds. RECOVERY (`quit`) still counts as healthy without the switch. Report a dormant latch in Picture. The `ready` field still means a
 ready JVM and is false in OFF. Ask as the session user, as CI does in `os/ci/overlay/checks.py:263-272`. The
 socket refuses a root peer before it reads the request (`:4945-4954`).
 
@@ -363,8 +371,8 @@ socket refuses a root peer before it reads the request (`:4945-4954`).
 
 - **Made by his request.** Only `world on` stages `waits`. A timer on its own cannot create a choice.
 - **Tested on his request and then by the sampler.** Use `admit()` at both places. Take one reading when he
-  turns the world on, then one every 5 s while in OFF (`waits`). A status call, a helper message or another
-  ordinary `world on` takes no reading.
+  turns the world on, then one every 5 s while in OFF (`waits`). A status call or a helper message
+  takes no reading, and another ordinary `world on` only does in the two cases of section 6.
 - **Fresh means this supervisor's own readable sample**, at most 10 s old and at most 10% memory pressure
   (the `some avg10` reading, `:1140`, `:296-303`, `:3062-3073`). A missing, old or unreadable sample admits
   nothing. Replacement starts with no sample. Gate 3 decides what to measure at door 2. In G2 it enforces OFF
@@ -417,9 +425,10 @@ is admitted, a pin fault leaves him in the Minecraft style with the reason in th
 
 G2 builds login-bound records, the single rule for endings, recovery from interrupted stops, and pin reads at
 the doors. It adds the setting name `home`, the OFF state and reasons, the `world` command, a style on a stop,
-one waiting request and `admit()`. The test image enables them with `/usr/share/aresos/desktop-world-switch`.
+one waiting request and `admit()`. VM pass 3 enables them at boot with `/usr/share/aresos/desktop-world-switch`.
 A switchless image answers `world` with "Home styles are not part of this AresOS version yet." The settings
-command refuses `set home` until package 7. Other settings keep working.
+command on that image gives the same answer for `set home` and omits it from usage. `get` still reports
+`home`, and setting another value preserves a valid `home` already in the file.
 
 On either image a quick login after his quit starts the world. In faults he gets his home and window back after
 an interrupted logout, and a stopped world stays closed. An unreadable pin file gives one recovery window over
@@ -427,7 +436,9 @@ a running native home. OFF needs no second copy of the style, no "start owed" fi
 
 | Left to | What | Why it belongs there |
 |---|---|---|
-| Package 7 | Open `set home` and the menu and search rows. Check the home view, add notices, put the home in place of the quit window, and show `waits` in `screens`. Remove the image switch. | This is when he can choose the style. |
+| Package 7 | Open `set home` on the published image and add the menu and search rows. Check the home view, add notices, put the home in place of the quit window, and show `waits` in `screens`. Remove the image switch. | This is when he can choose the style. |
+| Package 7 | Decide how to treat a previously stored `home` when removing the switch. | A value from a test image or a hand-edited file can survive other settings writes. |
+| Package 7 | Keep the native-home status and post-update health check when the switch is removed. | Under Picture the native home is all he sees. |
 | Package 7 | Lock the settings folder across read, merge, rename and folder fsync for every writer. Let `set home picture` write directly when the keeper has given up and the game lock is proven free. | A dead keeper must leave him a way out. A busy socket or a missed reply alone is not that proof. |
 | Package 7 | Check closing Prism's scopes and its memory use, keep the normal home visible at shutdown, and add a line in `docs/EMERGENCY.md` that a return to the previous release starts the world again. | These affect the home he sees and his way back. |
 | Package 3V | The Video style and the player. | No new kind of world stop. |
@@ -480,9 +491,10 @@ Then drive a successor on each copy until the answer can be judged, including a 
 | Settings and switch | No file, no key, unknown style, unreadable file, `set home`, normal setting write and folder fsync | Default and errors follow section 4. Without switch ignore even a valid Picture at boot, refuse `world` and show RECOVERY (`quit`) after a quit. Test two concurrent writers with the folder lock in package 7. |
 | Image round trip and health | R29's actual reader and writer, including open, closed and unsaved stops, `choice` and old windows. R29 settings with and without an intervening `set`. | Section 4 in both directions. Check post-update health as the session user for every OFF reason (including a hidden latch) and switchless RECOVERY (`quit`). Verify a root peer cannot query the socket. |
 
-**VM pass.** Use an unpublished test image differing only by the switch file. Boot a world, pick Picture, check the
+**VM pass.** Use the same unpublished test image as the guardian passes. A VM credential enables the switch before
+greetd on both boots of pass 3. The guardian passes assert the file is absent. Boot a world, pick Picture, check the
 confirmed save, free game lock, Java's exit and `home = picture`. Count any surviving Prism for package 7.
-Reboot. The helper and `aresos-home.scope` run, neither Prism nor Java runs, and `status` says OFF (`off`).
+Reboot. The helper and `aresos-home.scope` run, neither Prism nor Java runs, and after-update judges OFF (`off`) healthy.
 Replace the supervisor through the keeper and check again. Run `world on` and reach IN_WORLD. Cut a logout
 after Java exits and before labwc is signalled (T645). Verify that search works and a second logout succeeds.
 
@@ -497,7 +509,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 1 | The sweep harness, today's four defects, a labwc identity in the fake, joined operations, replacement and reboot cuts. | M | Nothing. |
 | 2 | Login-bound choice and records, `rest()` on every ending, stop joins and answers, and the evidence rule for blocks. Run the sweep for today's operations. | M | Fixes defects 1, 2 and 4. Can ship alone. |
 | 3 | Read the pins behind the two doors. Make messages, folder commands and status safe before the read. | S | Pin failure opens a window over a working home. |
-| 4 | The style, switch and OFF (`off`), both doors, dormant latches and pin-free boot. | M | Style works only on the test image. |
+| 4 | The style, switch and OFF (`off`), both doors, dormant latches and pin-free boot. | M | Style works only on the private Picture VM boots. |
 | 5 | `world off`, a style on the stop through joins and overruns, and OFF (`quit`). Test the off pairs. | M | Switchless quit still shows its window. |
 | 6 | `world on`, one waiting request, `admit()` and consumption. Test the on pairs, R29 round trip and all health states. | M | Behind the switch. |
 | 7 | The private VM pass and its report. | S | Nothing. |
@@ -507,9 +519,9 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | # | Trigger | What the owner sees or can do |
 |---|---|---|
 | 1 | Settings cannot be read at startup | Effective Minecraft, even if his home was Picture. Replay leaves the file alone. He can repair it with an explicit pick. |
-| 2 | He goes back to R29, then sets another setting there | R29 drops `home` (`aresos-settings:61-68,110-115`). He may need to pick Picture again after updating. |
+| 2 | He rolls back to release 30 or older and writes a setting there | The write drops `home`. After updating again, he has to choose Picture again. |
 | 3 | Runtime file damaged or removed during this login | A new instance can lose his quit or wait. A live game's lock still prevents a second start (`:1966-1972`, `:2082-2088`). |
-| 4 | Replacement during a switch, or storage fails | The caller may get no reply. A failed write cannot promise what survived. Section 6 gives the pairs and the way to repeat a pick. |
+| 4 | Replacement during a switch, or storage fails | The caller may get no reply. A failed write cannot promise what survived. Section 6 gives the pairs and the way to repeat a pick. If the settings folder stays unwritable and the home already reads Minecraft, use `stop`, then `retry` to start the closed world. |
 | 5 | Supervisor dies after recording SIGTERM, either side of sending it | The game may run on. After the 60 s budget without teardown he gets `stuck`. There is no automatic resend. A hung Java can still report ready after receiving SIGTERM. The sender remembers delivery in memory and keeps the expired close. A replacement has no delivery observation. If the game reports ready, a later stop or shutdown asks for a new save. Otherwise a repeated `stop` can send SIGTERM again on the existing close. |
 | 6 | Stop while Prism is loading, before package 7 on a switchless image | "Nothing to stop" can be followed by the game. A forwarded launch and his own click send the same request without a launch ID (`aresos-desktop-java:238-242`). Do not refuse an arbitrary next wrapper. Door 2 closes this gap in OFF. |
 | 7 | `forget-hub`, then supervisor death before `retry` | With the missing-home latch cleared, a fresh setup may start a little early. It is the home he just asked to make (`:3137-3145`). |
@@ -527,9 +539,21 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 19 | A single read of a live labwc or Java process's `/proc` identity fails | A replacement can miss the old login's choice if its labwc key differs. The first Java hand-off can be refused, which makes the wrapper end that Java. He can stop an unwanted start or use `retry` to start again. |
 | 20 | An adopted shutdown becomes a plain stop on systemd silence and that stop's save is called off | The game keeps running and the shutdown reminder goes. If the game later ends while systemd is still silent, a retry can start it, and after a crash it restarts by itself. He can leave the recovery window alone while the session is ending. |
 | 21 | A restart arrives between Prism's exit during setup and delivery of its exit event | The answer can say Minecraft is already starting, then show `setup_cancelled` without starting another Prism. He can restart or use `retry` from that window. |
-| 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home, behind the black screen for up to its own 90 s. Type `retry` to ask systemd again. A clear negative restores access and permits the requested start. |
+| 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home, behind the black screen for up to its own 90 s. A clear negative from systemd lets `stop` restore the home and keep the world closed, or lets `retry` request a start in the Minecraft style. |
 | 23 | A replacement adopts a working game but its pin file is unreadable | After 120 s it can show `slow_start` once because it cannot confirm the ready world. He can type `retry` to clear the window and keep playing. An update or rollback can repair the pins. |
 | 24 | The supervisor dies between recording and sending SIGTERM, the replacement cannot read pins, and the owner plays on | The replacement cannot mark the game ready. A later shutdown after the overrun can reuse the old recorded save even though there have been newer changes. Use Save and Quit inside Minecraft before shutting down, then repair the pins with an update or rollback. |
+| 25 | The session is ending with Picture as the current style | `retry`, `restart` and Play in Prism can say to pick Minecraft while the session is shutting down. If systemd says the session is staying up, use `stop` to get back to Picture. |
+| 26 | The disk is full when Picture clears this login's choice and kept window or deadline | Picture shows and discards the records in memory. The old records can survive on disk. A replacement in Picture clears them again and tries to save. |
+| 27 | A fresh save is refused after a ready game takes over an older Picture stop | The pick is called off and the older `closed` choice stays. A later crash rests in OFF (`quit`). Pick Minecraft to start it again. |
+| 28 | A shutdown joins a pending Picture end and systemd gives no clear answer | STOPPING can hold after the pick finishes. In Picture, `retry` asks him to pick Minecraft before checking systemd. Use `stop` once systemd can confirm the system is staying up. |
+| 29 | With no game, Picture is renamed into place but the settings folder sync fails | The file can read Picture while the supervisor still uses Minecraft. An explicit `retry` can start the world once. The next login uses Picture if that setting survived. |
+| 30 | A write for a pending Picture end keeps failing | Logout is refused until the pick finishes. The supervisor tries again every minute. The power button and reboot still work. The next boot finishes the pick when the storage is writable. |
+| 31 | The world runs while the settings file reads Picture after a failed folder sync or a manual edit | `world on` says Minecraft is already running. The next login uses Picture if that setting survived. Package 7 sets the style in this case too. |
+| 32 | An accepted logout from a memory wait is waiting for labwc to exit | Status can still say that the world starts when there is room. The choice is already `closed` on disk and the sampler cannot start it. |
+| 33 | The first attempt to write an owed Picture pick fails, then the settings file cannot be read | The minute retry leaves the file alone and closes the pick. He can make the pick explicitly again to replace the unreadable file. |
+| 34 | A Picture pick reaches the supervisor before the exit event from his own quit, or the wrapper keeps the lock past the stop deadline | `unsaved` can latch and the pick can fail. Limit 16 covers the prolonged lock. |
+| 35 | `world on` from Prism's sign-in window waits for memory, and the supervisor is replaced | The start is covered like any other, so the sign-in can be hidden for up to 25 s. The cover ends by itself. |
+| 36 | The home under Picture comes up more than about four minutes after the program that checks an update began | That start's check says "not yet", not "healthy". The next start asks again, so the result comes late and is never lost. The first login is automatic, so this needs a very slow start. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 

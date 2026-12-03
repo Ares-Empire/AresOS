@@ -50,6 +50,14 @@ def end(status=None, reason=None, sent=()):
     return desktop.End(status, reason, tuple(sent))
 
 
+def settings_program(folder, switch):
+    """Run the real settings reader with a marker inside the test's own folder."""
+    source = CONFIG / 'usr/libexec/aresos-settings'
+    program = folder / source.name
+    program.write_text(source.read_text() + f'\nWORLD_SWITCH = {str(switch)!r}\n')
+    return program
+
+
 def fake_share(folder, lock=LOCK):
     """A stand-in for /usr/share/aresos/minecraft whose jars and metadata are random bytes, with a lock pinning them."""
     share = pathlib.Path(folder)
@@ -347,6 +355,9 @@ class Base(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = pathlib.Path(folder.name)
+        self.settings_program = settings_program(self.root, self.root / 'world-switch')
+        self.enterContext(mock.patch.object(desktop, 'SETTINGS', self.settings_program))
+        self.enterContext(mock.patch.object(desktop, 'WORLD_SWITCH', self.root / 'world-switch'))
         share, self.lock = fake_share(self.root / 'share')
         self.paths = desktop.Paths(str(self.root / 'home'), str(self.root / 'run'), share)
         os.makedirs(self.paths.home)
@@ -2419,6 +2430,8 @@ class RecoveryReasonsTest(Base):
         sup.start()
         self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'inputs'))
         self.assertIn('fabric-loader-0.19.5.jar does not match its pinned SHA-256', self.runner.views[-1])
+        self.assertIn(desktop.PINS_REPAIR, self.stored()['detail'])
+        self.assertEqual(self.runner.views[-1].count(desktop.PINS_REPAIR), 1)
         self.assertFalse(os.path.exists(self.paths.instances))
         self.assertEqual(self.runner.prisms, [])
         self.assertEqual(len(self.runner.helpers), 1)
@@ -3123,6 +3136,42 @@ class NativeHomeBase(Base):
 
 
 class NativeHomeTest(NativeHomeBase):
+    def test_only_switch_status_reports_a_live_home_after_the_health_interval(self):
+        sup = self.start()
+        original = sup.status()
+        self.assertNotIn('home_healthy', original)
+        sup.world_switch = True
+        self.assertEqual(sup.status(), dict(original, home_healthy=False))
+
+        self.answer(sup)
+        child = sup.home_child
+        self.runner.home_matches.add(child.pid)
+        self.advance(desktop.HOME_SCOPE_WAIT)
+        sup.tick()
+        self.advance(desktop.HOME_HEALTHY - desktop.HOME_SCOPE_WAIT - 1)
+        self.assertIs(sup.status()['home_healthy'], False)
+        self.advance(1)
+        self.assertIs(sup.status()['home_healthy'], True)
+        child.code = 1  # already dead, before the event loop reaps it
+        self.assertIs(sup.status()['home_healthy'], False)
+
+    def test_adopted_home_status_uses_its_actual_age_and_rejects_rotation(self):
+        (self.root / 'world-switch').touch()
+        sup = self.start()
+        self.active_scope(sup)
+        self.answer(sup)
+        self.assertEqual(sup.home_pidfd, self.HOME_PID)
+        started = self.runner.home_ticks(self.HOME_PID) / os.sysconf('SC_CLK_TCK')
+        with mock.patch.object(desktop.time, 'clock_gettime', return_value=started + desktop.HOME_HEALTHY - 1) as now:
+            self.assertIs(sup.status()['home_healthy'], False)
+            now.return_value += 2
+            self.assertIs(sup.status()['home_healthy'], True)
+            sup.rotate_home(None)
+            self.assertIs(sup.status()['home_healthy'], False)
+            sup.home_rotating = False
+            self.runner.home_gone = True
+            self.assertIs(sup.status()['home_healthy'], False)
+
     def test_start_orders_the_query_and_only_its_result_launches_a_home(self):
         order = []
         for method, label in ((self.runner.start_helper, 'helper'), (self.runner.watch_labwc, 'labwc'),
@@ -4209,6 +4258,17 @@ class ImageBuildTest(unittest.TestCase):
     """Review 1, finding 3: every image build builds the mod jar from its own commit and requires its pin. Run
     42854477440 found the JDK stage calling curl, which the pinned JDK image does not have: now the source stage
     (pinned base, with curl) fetches the commit and the JDK stage runs only Gradle, with only the image's tools."""
+
+    def test_no_image_includes_the_world_switch(self):
+        switch = '/usr/share/aresos/desktop-world-switch'
+        overlay = (ROOT / 'os/ci/overlay/Containerfile').read_text()
+        checks = (ROOT / 'os/ci/image-checks.sh').read_text()
+        self.assertNotIn(switch, overlay)
+        self.assertIn(f'world_switch={switch}', checks)
+        self.assertIn('test ! -e "$world_switch"', checks)
+        self.assertIn('test ! -L "$world_switch"', checks)
+        self.assertNotIn(switch, (ROOT / 'os/build.sh').read_text())
+        self.assertFalse((CONFIG / switch.lstrip('/')).exists())
 
     BUILDER = next(mod['builder'] for mod in LOCK['mods'] if mod['file'] == 'aresos.jar')
 

@@ -56,7 +56,24 @@
     "375b merges main through 6683c41d (the window drag and the home without the pin file); both sides' notes kept.",
     "375b: one test line in a form the shell assertion rule accepts",
     "375d: Chrome 158.0.8127.107 instead of 157.0.8103.50",
-    "375d: release 28's replay keeps release 28's Chrome"
+    "375d: release 28's replay keeps release 28's Chrome",
+    "372d adds the home setting, the VM-only world switch, Picture OFF and post-update health, plus the 372c recovery and repeated-stop follow-ups.",
+    "372d review fixes the image settings check, gates home writes on the shared image switch, hardens the settings fallback and restores Picture after a called-off stop without a game.",
+    "372d: a switchless image never runs the settings program at the supervisor's start.",
+    "372e: carry Picture on the ordinary world-off stop through save, exit, lock release and durable settings; gate quit and replay behind the image switch",
+    "372f stages world on before committing Minecraft, consumes a memory wait durably before launch, and keeps published images on the existing start policy",
+    "372e and 372f review fixes retry pending Picture writes, keep wait admission durable across replacement, and cover the reviewed stop replies and write ordering",
+    "372f: a replacement starts an accepted world without a second durable write.",
+    "372d to 372f on main with 372c and 373b.",
+    "372f rechecks waiting starts and shutdowns, keeps cancelled waits closed, and leaves Prism sign-in visible",
+    "372f: two tests and the design's words after the confirming review.",
+    "372g adds the throwaway two-boot VM pass for Picture, world on, and interrupted logout, with independent disk-journal evidence.",
+    "372g: the memory wait asks for pressure, and 372f's last tests.",
+    "372d to 372g on main with 375b.",
+    "372g: the switch only in pass 3, a cut without a race, ordinary settings writes as before, OFF healthy only with a live home.",
+    "372g: the memory wait must be shown, a second frame after the cut logout, greetd and the user's manager count.",
+    "372g: the fix check's limits and the design's status.",
+    "372d to 372g on main with 375d (Chrome 158)."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -129,11 +146,11 @@
       "path": "os/ci/verify_release.py"
     },
     {
-      "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
+      "sha256": "c762207d27c55a9e275f2483d7707ff2c60cc2aa8f22b8664ac0653bc445c67c",
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "5ba470e97d5a33a0d6f45bf58b5f00d4111f2ee3194c73bf228c12900a2c9a7b",
+      "sha256": "49e5d094316290f7dceb83bde66fb80d9229a8e9d8cc115c1b3c3b075e1083dc",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {

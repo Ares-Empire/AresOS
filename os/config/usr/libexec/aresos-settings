@@ -10,6 +10,7 @@ Not desktop.json: the supervisor keeps a different ~/.local/state/aresos/desktop
 import json
 import os
 import pathlib
+import stat
 import subprocess
 import sys
 import tempfile
@@ -20,11 +21,13 @@ CHOICES = {
     'look': ('A', 'B', 'C'),
     'indicator-place': ('top', 'bottom'),
     'indicator-size': ('small', 'medium', 'large'),
+    'home': ('minecraft', 'picture'),
 }
-DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium'}
+DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium', 'home': 'minecraft'}
 # Settings whose change shows the plate once, with the current volume, at the new place and size.
 SHOWN = ('indicator-place', 'indicator-size')
 LEVEL = '/usr/libexec/aresos-level'
+WORLD_SWITCH = '/usr/share/aresos/desktop-world-switch'
 LIMIT = 64 * 1024
 
 
@@ -32,31 +35,40 @@ def log(message):
     print(f'aresos-settings: {message}', file=sys.stderr, flush=True)
 
 
-def path():
-    config = os.environ.get('XDG_CONFIG_HOME', '')
+def path(environ=None):
+    environ = os.environ if environ is None else environ
+    config = environ.get('XDG_CONFIG_HOME', '')
     # The base directory specification ignores a relative value.
-    base = pathlib.Path(config) if os.path.isabs(config) else pathlib.Path.home() / '.config'
+    home = environ.get('HOME')
+    base = (pathlib.Path(config) if os.path.isabs(config)
+            else (pathlib.Path(home) if home else pathlib.Path.home()) / '.config')
     return base / 'aresos' / 'settings.json'
 
 
 def chosen(file=None):
-    """The values he set that are valid, and the problems found (empty when the file is fine or missing)."""
+    """Valid values and problems. None means the whole file was unreadable; a missing file is empty."""
     file = file or path()
     try:
-        with open(file, 'rb') as stream:
+        # Check the opened file so replacing it with a pipe cannot stall login.
+        with open(file, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None, [f'cannot read {file} (not a regular file)']
             data = stream.read(LIMIT + 1)
-    except FileNotFoundError:
+    except FileNotFoundError as error:
+        # A dangling settings link is an unreadable entry. A replay must leave it in place.
+        if os.path.lexists(file):
+            return None, [f'cannot read {file} ({error.strerror})']
         return {}, []
     except OSError as error:
-        return {}, [f'cannot read {file} ({error.strerror})']
+        return None, [f'cannot read {file} ({error.strerror})']
     if len(data) > LIMIT:
-        return {}, [f'{file} is larger than {LIMIT} bytes']
+        return None, [f'{file} is larger than {LIMIT} bytes']
     try:
         stored = json.loads(data)
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return {}, [f'{file} is not JSON']
+    except (ValueError, RecursionError):
+        return None, [f'{file} is not JSON']
     if not isinstance(stored, dict) or stored.get('version') != VERSION or isinstance(stored.get('version'), bool):
-        return {}, [f'{file} is not a version {VERSION} settings object']
+        return None, [f'{file} is not a version {VERSION} settings object']
     values, problems = {}, []
     for name, value in stored.items():
         if name == 'version':
@@ -73,13 +85,28 @@ def load(file=None, *, report=True):
     values, problems = chosen(file)
     if problems and report:
         log('using the defaults for: ' + '; '.join(problems))
-    return {**DEFAULTS, **values}
+    return {**DEFAULTS, **(values or {})}
 
 
-def write(values, file=None):
-    """Writes the whole file at once: a temporary file in the same folder, flushed, renamed into place."""
+def sync_folder(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write(values, file=None, *, durable=False):
+    """Flush and replace the whole file. For a home choice, make the directory entries durable too."""
     file = file or path()
     file.parent.mkdir(parents=True, exist_ok=True)
+    if durable:
+        # An ordinary write may have made these folders without syncing them.
+        # An existing settings file is no proof that its parent entries survived.
+        parent = file.parent
+        while not parent.is_mount() and os.access(parent.parent, os.W_OK | os.R_OK):
+            parent = parent.parent
+            sync_folder(parent)
     fd, temporary = tempfile.mkstemp(prefix='.settings.', suffix='.tmp', dir=file.parent)
     try:
         with os.fdopen(fd, 'w') as stream:
@@ -88,6 +115,8 @@ def write(values, file=None):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, file)
+        if durable:
+            sync_folder(file.parent)
     except BaseException:
         try:
             os.unlink(temporary)
@@ -107,28 +136,42 @@ def show_plate():
         log(f'saved, but the plate could not be shown ({error})')
 
 
-def set_value(name, value, file=None):
+def set_value(name, value, file=None, *, replay=False):
     values, problems = chosen(file)
-    if problems:
+    if values is None:
+        if replay:
+            log('leaving unreadable settings alone: ' + '; '.join(problems))
+            return False
+        values = {}
+    if problems and not replay:
         log('replacing what is not a setting: ' + '; '.join(problems))
     values[name] = value
-    write(values, file)
+    write(values, file, durable=name == 'home')
+    if problems and replay:
+        log('replacing what is not a setting: ' + '; '.join(problems))
     if name in SHOWN:
         show_plate()
+    return True
 
 
-USAGE = 'usage: aresos-settings get | set <name> <value>\n' + ''.join(
-    f'  {name}: {" | ".join(values)} (default {DEFAULTS[name]})\n' for name, values in CHOICES.items())
+def usage(home_enabled):
+    return 'usage: aresos-settings get | set <name> <value>\n' + ''.join(
+        f'  {name}: {" | ".join(values)} (default {DEFAULTS[name]})\n'
+        for name, values in CHOICES.items() if name != 'home' or home_enabled)
 
 
 def main(argv):
     if argv == ['get']:
         print(json.dumps(load(), sort_keys=True))
         return 0
+    home_enabled = os.path.isfile(WORLD_SWITCH)
     if len(argv) == 3 and argv[0] == 'set':
         name, value = argv[1], argv[2]
+        if name == 'home' and not home_enabled:
+            sys.stderr.write('Home styles are not part of this AresOS version yet.\n')
+            return 2
         if name not in CHOICES or value not in CHOICES[name]:
-            sys.stderr.write(f'aresos-settings: {name} {value} is not a setting\n{USAGE}')
+            sys.stderr.write(f'aresos-settings: {name} {value} is not a setting\n{usage(home_enabled)}')
             return 2
         try:
             set_value(name, value)
@@ -136,7 +179,7 @@ def main(argv):
             log(f'could not save {name}: {error}')
             return 1
         return 0
-    sys.stderr.write(USAGE)
+    sys.stderr.write(usage(home_enabled))
     return 2
 
 

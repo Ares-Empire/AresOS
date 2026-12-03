@@ -1,6 +1,7 @@
 [Unit]
 Description=Disposable VM verification channel (CI overlay only)
-After=systemd-user-sessions.service systemd-logind.service getty@tty3.service
+Wants=aresos-ci-world-switch.service
+After=systemd-user-sessions.service systemd-logind.service getty@tty3.service aresos-ci-world-switch.service
 
 [Service]
 Type=simple
