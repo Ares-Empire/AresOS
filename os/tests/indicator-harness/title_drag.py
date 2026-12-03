@@ -19,9 +19,10 @@ from PIL import Image
 # Isolated mode removes the script directory from sys.path.
 sys.path.insert(0, '/harness')
 from driver import EV, LEFT, RIGHT, WLH, check_bus, run, until
-from frame import (COLOURS, ESC, HEIGHT, LEFT_BUTTON, MIDDLE_BUTTON, RIGHT_BUTTON, ROLES, WIDTH,
+from frame import (ALT, COLOURS, ESC, HEIGHT, LEFT_BUTTON, MIDDLE_BUTTON, RIGHT_BUTTON, ROLES, WIDTH,
                    Client, FrameSession, assert_box, max_button, menu, rgb)
 
+SPACE, SIDE_BUTTON = 57, 275
 TERMINAL = 'aresos.terminal'
 TERMINAL_APP = json.loads(Path('/harness/terminal.json').read_text())
 MAXIMIZED_BOX = (0, 40, WIDTH, HEIGHT)
@@ -434,6 +435,12 @@ def second_press(app, client, point, button=LEFT_BUTTON):
     return record
 
 
+def reload_config(app):
+    log_start = len(app.log())
+    app.children[0].send_signal(signal.SIGHUP)
+    until(lambda: 'read theme /usr/share/themes/AresOS/labwc/themerc' in app.log()[log_start:], 'config reload')
+
+
 def check_second_press(results):
     with DragSession(8, 'second-press') as app:
         app.start()
@@ -444,10 +451,13 @@ def check_second_press(results):
             point = grip(old)
             record = second_press(app, client, point)
             record.move_by(distance, 0)
+            if distance > 5:
+                # As in every drag, the first motion starts the move and the window follows from the second one on.
+                record.move_by(1, 0)
             record.release()
             app.close(client)
             if distance > 5:
-                dragged(record, (distance, 0))
+                dragged(record, (distance + 1, 0))
             else:
                 assert all(row['box'] == old and not row['maximized'] for row in record.rows[:-1]), record.story()
                 assert record.rows[-1]['maximized'] and record.rows[-1]['box'] == MAXIMIZED_BOX, record.story()
@@ -459,7 +469,8 @@ def check_second_press(results):
             point = grip(old)
             record = second_press(app, client, point)
             if drag:
-                record.move_by(8, 8)
+                record.move_by(6, 6)
+                record.move_by(2, 2)
             app.button(MIDDLE_BUTTON, True, double=True)
             record.mark()
             record.note('middle pressed')
@@ -482,7 +493,7 @@ def check_second_press(results):
             dragged(record, (8, 8) if drag else (0, 0))
             if drag:
                 final = record.rows[-1]['box']
-                assert all(row['box'] == final for row in record.rows[4:]), record.story()
+                assert all(row['box'] == final for row in record.rows[5:]), record.story()
             dragged(resumed)
             return f'{record.story()}; fresh drag: {resumed.story()}'
 
@@ -498,6 +509,78 @@ def check_second_press(results):
             app.close(below)
             story = f'{record.story()}; pressed window closed; after release underlying window {state}'
             assert not record.ever_maximized() and state == (False, old_below), story
+            return story
+
+        def opened():
+            client = app.window()
+            old = app.place(client, 600, 440)
+            # Both title bars are empty here, so only the window tells the two places apart.
+            point = old[0] + 360, old[1] - 25
+            for trial in (True, False):
+                record = None if trial else second_press(app, client, point)
+                over = app.open('over', colour=COLOURS[1], output=None)
+                box = app.box(over)
+                if trial:
+                    app.close(over)
+            assert box[0] + ON_BAR < point[0] < box[2] - 3 * app.cell and box[1] - BAR < point[1] < box[1], box
+            record.release()
+            state = app.maximized(over), app.client_box(over)
+            app.close(over)
+            record.note('window above closed')
+            app.close(client)
+            story = f'{record.story()}; window that opened above {box}, after the release {state}'
+            assert not record.ever_maximized() and record.rows[-1]['box'] == old and state == (False, box), story
+            return story
+
+        def two_pointers():
+            second = app.device('pointer')
+            client = app.window()
+            app.place(client, 600, BAR + EDGE)
+            # Still the empty title bar once the window is maximized: a second action would restore it.
+            point = 600 + ON_BAR, 20
+            app.goto(LEFT, *point)
+            app.button(LEFT_BUTTON, True)
+            app.input(second, f'btn {LEFT_BUTTON} 1')
+            states = [app.maximized(client)]
+            for pointer in (app.pointer, second):
+                app.input(pointer, f'btn {LEFT_BUTTON} 0')
+                time.sleep(0.05)
+                states.append(app.maximized(client))
+            app.close(client)
+            assert states == [False, True, True], states
+            return f'maximized with both pressed, after the first release, after the second: {states}'
+
+        def border():
+            client = app.window()
+            old = app.place(client, 300, 400)
+            record = second_press(app, client, (old[0] - 1, old[1] + 100))
+            record.drag((-80, 0))
+            app.close(client)
+            assert record.rows[-1]['box'] == (old[0] - 80, *old[1:]), record.story()
+            return record
+
+        def locked_pointer(drag):
+            """A game that keeps its pointer lock for when it has the focus again. The press on its title bar is that."""
+            game = app.open('game-drag' if drag else 'game', title='Terminal', lock=True)
+            until(lambda: 'LOCKED' in game.lines(), 'pointer lock')
+            other = app.open('other', colour=COLOURS[1])
+            until(lambda: 'UNLOCKED' in game.lines(), 'lock ended with the focus')
+            app.place(other, 1200, 800)
+            old = app.box(game)
+            record = second_press(app, game, grip(old))
+            locks = [line for line in game.lines() if line.endswith('LOCKED')]
+            if drag:
+                record.drag()
+            else:
+                record.release()
+            app.close(other)
+            app.close(game)
+            story = f'{record.story()}; pointer lock {locks}'
+            assert locks == ['LOCKED', 'UNLOCKED', 'LOCKED'], story
+            if drag:
+                dragged(record)
+            else:
+                assert [row['maximized'] for row in record.rows] == [False] * 4 + [True], story
             return story
 
         def transition(kind):
@@ -521,11 +604,7 @@ def check_second_press(results):
                     layer.wait(3)
                     app.expect_focus(client)
                 else:
-                    compositor = app.children[0]
-                    log_start = len(app.log())
-                    compositor.send_signal(signal.SIGHUP)
-                    until(lambda: 'read theme /usr/share/themes/AresOS/labwc/themerc' in app.log()[log_start:],
-                          'config reload')
+                    reload_config(app)
                 app.goto(LEFT, *point)
                 record.note(kind + ' ended')
             finally:
@@ -550,12 +629,18 @@ def check_second_press(results):
             app.close(client)
             return f'right menu {rectangle}; middle title stayed {old}; middle maximize/restore {vertical} -> {old}'
 
-        for distance in (4, 6):
-            results.check(8, f'the second press moves {distance} px in one motion', moved, distance)
+        results.check(8, 'the second press moves 4 px: still a double-click', moved, 4)
+        results.check(8, 'the second press moves 6 px, then 1 px more: a drag', moved, 6)
         results.check(8, 'middle press and release cancel the waiting left double-click', other_button, False, False)
         results.check(8, 'middle press cancels the waiting left double-click even when held', other_button, True, False)
         results.check(8, 'middle release ends the converted left drag like an ordinary drag', other_button, False, True)
         results.check(8, 'window closes before release over a window beneath it', closed)
+        results.check(8, 'another window opens under the pointer before release', opened)
+        results.check(8, 'two pointers press the same button: one double-click, one action', two_pointers)
+        results.check(8, 'no double-click binding on the border: click, press and drag resizes', border)
+        for drag in (False, True):
+            results.check(8, 'title bar of a window with a persistent pointer lock: '
+                             + ('click, press and drag' if drag else 'double-click'), locked_pointer, drag)
         for kind in ('menu', 'capture', 'reload'):
             results.check(8, f'{kind} starts and ends while left is waiting', transition, kind)
         results.check(8, 'right and middle clicks keep their title-bar behavior', bar_clicks)
@@ -564,12 +649,18 @@ def check_second_press(results):
 def check_custom_bindings(results):
     # Middle on the title has no Drag. Client, Frame and All also cover real
     # client surfaces, where Frame and All consume a matching second press.
+    # A press on the border takes the frame away: first the title bar, then the border itself.
     config = EV / '09-custom-rc.xml'
     tree = ET.parse('/harness/rc.xml')
-    for context, button in (('Title', 'Middle'), ('Client', 'Left'), ('All', 'Side'), ('Frame', 'Right')):
+    for context, button, event, action in (
+            ('Title', 'Middle', 'DoubleClick', 'ToggleMaximize'), ('Client', 'Left', 'DoubleClick', 'ToggleMaximize'),
+            ('All', 'Side', 'DoubleClick', 'ToggleMaximize'), ('Frame', 'Right', 'DoubleClick', 'ToggleMaximize'),
+            ('Border', 'Left', 'Press', 'ToggleDecorations'), ('Border', 'Left', 'DoubleClick', 'ToggleMaximize')):
         element = ET.SubElement(tree.find('mouse'), 'context', name=context)
-        bind = ET.SubElement(element, 'mousebind', button=button, action='DoubleClick')
-        ET.SubElement(bind, 'action', name='ToggleMaximize')
+        bind = ET.SubElement(element, 'mousebind', button=button, action=event)
+        ET.SubElement(bind, 'action', name=action)
+    bind = ET.SubElement(tree.find('keyboard'), 'keybind', key='A-Space')
+    ET.SubElement(bind, 'action', name='ShowMenu', menu='client-menu', atCursor='no')
     tree.write(config, encoding='utf-8')
     print(f'INPUT custom rc.xml SHA-256 {hashlib.sha256(config.read_bytes()).hexdigest()}', flush=True)
 
@@ -580,8 +671,9 @@ def check_custom_bindings(results):
             client = app.window()
             old = app.place(client, 300, 400)
             point = (old[0] + ON_BAR, old[1] - 2) if cross else grip(old)
-            record = second_press(app, client, point, MIDDLE_BUTTON)
-            record.move((point[0], point[1] + offset) if cross else (point[0] + offset, point[1]))
+            # The All binding covers both parts that `cross` goes over.
+            record = second_press(app, client, point, SIDE_BUTTON if cross else MIDDLE_BUTTON)
+            record.move((point[0], point[1] + offset) if cross or back else (point[0] + offset, point[1]))
             if back:
                 record.move(point)
             record.release()
@@ -632,18 +724,83 @@ def check_custom_bindings(results):
                 app.close(client)
                 app.close(other)
 
+        def key_menu():
+            client = app.window()
+            old = app.place(client, 300, 400)
+            before = app.grab(LEFT).tobytes()
+            record = second_press(app, client, grip(old))
+            app.key(ALT, True)
+            app.tap(SPACE)
+            app.key(ALT, False)
+            opened = app.grab(LEFT).tobytes() != before
+            # A release sooner than 250 ms after the press leaves the menu open.
+            time.sleep(0.3)
+            record.release()
+            closed = app.grab(LEFT).tobytes() == before
+            app.close(client)
+            assert opened, 'the key opened no menu'
+            dragged(record, (0, 0))
+            assert closed, 'the release left the menu open'
+            return record
+
+        def reload():
+            client = app.window()
+            old = app.place(client, 300, 400)
+            record = second_press(app, client, (old[0] + 60, old[1] + 60))
+            reload_config(app)
+            record.release()
+            app.close(client)
+            dragged(record, (0, 0))
+            return record
+
+        def held_before():
+            client = app.window()
+            old = app.place(client, 300, 400)
+            app.goto(LEFT, *grip(old))
+            app.button(MIDDLE_BUTTON, True)
+            record = second_press(app, client, grip(old))
+            app.button(MIDDLE_BUTTON, False)
+            record.mark()
+            record.note('middle released')
+            record.release()
+            app.close(client)
+            dragged(record, (0, 0))
+            return record
+
+        def undecorated():
+            """Only a labwc built with AddressSanitizer shows a use of the freed frame. This checks what happens."""
+            client = app.window()
+            old = app.place(client, 300, 400)
+            record = second_press(app, client, (old[0] - 1, old[1] + 150))
+            record.release()
+            record.move_by(1, 1)
+            # The title bar is gone: what is above the client now is the desktop.
+            above = app.grab(LEFT).getpixel((old[0] + ON_BAR, old[1] - BAR // 2))
+            app.close(client)
+            story = f'{record.story()}; pixel where the title bar was {above}'
+            assert app.children[0].poll() is None, story
+            assert not record.ever_maximized() and above == app.grab(LEFT).getpixel((5, HEIGHT - 5)), story
+            fresh = app.window()
+            app.place(fresh, 300, 400)
+            app.close(fresh)
+            return story
+
         results.check(9, 'no Drag binding: a 4 px slip still maximizes on release', no_drag, 4)
         results.check(9, 'no Drag binding: 6 px cancels the double-click', no_drag, 6)
-        results.check(9, 'no Drag binding: 6 px out and back still cancels it', no_drag, 6, True)
+        results.check(9, 'no Drag binding: 6 px down and back still cancels it', no_drag, 6, True)
         results.check(9, 'release 4 px away on a different part of the window cancels it',
                       lambda: no_drag(4, cross=True))
         results.check(9, 'Client binding sends two full click pairs', button_pairs, LEFT_BUTTON, False)
         results.check(9, 'Frame binding consumes both events of its second click over a client',
                       button_pairs, RIGHT_BUTTON, True)
         results.check(9, 'All binding consumes both events of its second click over a client',
-                      button_pairs, 275, True)
+                      button_pairs, SIDE_BUTTON, True)
         results.check(9, 'Client chord across windows gives the other window no release and both can click again',
                       lambda: button_pairs(LEFT_BUTTON, False, cross=True))
+        results.check(9, 'a key opens the window menu while left is waiting, and the release closes it', key_menu)
+        results.check(9, 'config reload while a double-click on a client is waiting', reload)
+        results.check(9, "a middle button held since before doesn't run its own double-click on release", held_before)
+        results.check(9, 'a Press binding removes the frame that its double-click was on', undecorated)
 
 
 def main():

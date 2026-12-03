@@ -1,67 +1,39 @@
 From: AresOS
 Subject: [PATCH] distinguish a second click from a title-bar drag
 
-Wait for the second release on the same target. Motion past five
-logical pixels clears the waiting action and lets the normal drag start.
+Run a double-click's bindings on the second release, where Click bindings
+already run. Until then the press may still become a drag: motion past five
+layout pixels ends the double-click and lets the normal Drag binding start.
 ---
 diff --git a/src/input/cursor.c b/src/input/cursor.c
-index 891beea..bd5c405 100644
+index 891beea..9890d99 100644
 --- a/src/input/cursor.c
 +++ b/src/input/cursor.c
-@@ -34,11 +34,20 @@
- #include "output.h"
- #include "resistance.h"
- #include "resize-outlines.h"
-+#include "session-lock.h"
- #include "ssd.h"
- #include "view.h"
+@@ -39,6 +39,17 @@
  #include "xwayland.h"
  
  #define LAB_CURSOR_SHAPE_V1_VERSION 1
 +#define DOUBLE_CLICK_SLACK 5
 +
-+/* The second press may still become a drag. */
++/*
++ * The second press of a double-click. Its bindings run on the release, as the
++ * press may still become a drag. The button is 0 while no press is waiting.
++ */
 +static struct {
 +	struct cursor_context_saved target;
-+	uint32_t button, modifiers;
++	uint32_t button;
 +	double x, y;
 +} pending_click;
  
  struct constraint {
  	struct seat *seat;
-@@ -619,9 +628,55 @@ cursor_get_resize_edges(struct wlr_cursor *cursor, struct cursor_context *ctx)
+@@ -619,9 +630,22 @@ cursor_get_resize_edges(struct wlr_cursor *cursor, struct cursor_context *ctx)
  	return resize_edges;
  }
  
-+static bool
-+double_click_allowed(struct seat *seat)
-+{
-+	return seat->server->input_mode == LAB_INPUT_STATE_PASSTHROUGH
-+		&& !seat_bindings_inhibited(seat)
-+		&& !seat->server->session_lock_manager->locked
-+		&& !wlr_seat_pointer_has_grab(seat->seat)
-+		&& !(seat->current_constraint
-+			&& seat->current_constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED);
-+}
-+
-+static bool
-+double_click_moved(struct wlr_cursor *cursor)
-+{
-+	return fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK
-+		|| fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK;
-+}
-+
 +static void
-+clear_pending_click(bool keep_drag)
++clear_pending_click(void)
 +{
-+	if (pending_click.button && !keep_drag) {
-+		struct mousebind *mousebind;
-+		wl_list_for_each(mousebind, &rc.mousebinds, link) {
-+			if (mousebind->button == pending_click.button) {
-+				mousebind->pressed_in_context = false;
-+			}
-+		}
-+	}
 +	cursor_context_save(&pending_click.target, NULL);
 +	pending_click.button = 0;
 +}
@@ -69,31 +41,16 @@ index 891beea..bd5c405 100644
  bool
  cursor_process_motion(struct server *server, uint32_t time, double *sx, double *sy)
  {
-+	struct seat *seat = &server->seat;
-+	struct cursor_context *target = &pending_click.target.ctx;
-+	bool start_drag = false;
-+	if (pending_click.button) {
-+		if (!double_click_allowed(seat) || target->type == LAB_NODE_NONE
-+				|| (target->view && target->view != server->grabbed_view)) {
-+			clear_pending_click(false);
-+		} else if (double_click_moved(seat->cursor)) {
-+			start_drag = true;
-+			clear_pending_click(true);
-+		}
++	struct wlr_cursor *cursor = server->seat.cursor;
++	if (fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK
++			|| fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK) {
++		clear_pending_click();
 +	}
 +
  	/* If the mode is non-passthrough, delegate to those functions. */
  	if (server->input_mode == LAB_INPUT_STATE_MOVE) {
  		process_cursor_move(server, time);
-@@ -633,7 +688,6 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
- 
- 	/* Otherwise, find view under the pointer and send the event along */
- 	struct cursor_context ctx = get_cursor_context(server);
--	struct seat *seat = &server->seat;
- 
- 	if (ctx.type == LAB_NODE_MENUITEM) {
- 		menu_process_cursor_motion(ctx.node);
-@@ -652,7 +706,8 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
+@@ -652,7 +676,8 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
  			continue;
  		}
  		if (mousebind->mouse_event == MOUSE_ACTION_DRAG
@@ -103,111 +60,81 @@ index 891beea..bd5c405 100644
  			/*
  			 * Use view and resize edges from the press
  			 * event (not the motion event) to prevent
-@@ -668,6 +723,12 @@ cursor_process_motion(struct server *server, uint32_t time, double *sx, double *
- 		}
- 	}
- 
-+	if (start_drag && (server->input_mode == LAB_INPUT_STATE_MOVE
-+			|| server->input_mode == LAB_INPUT_STATE_RESIZE)) {
-+		/* Apply the motion that crossed the threshold to the new grab. */
-+		return cursor_process_motion(server, time, sx, sy);
-+	}
-+
- 	/*
- 	 * Cursor context that is actually interacting with cursor and should
- 	 * be notified to the client. E.g. it is cleared when menu is open,
-@@ -726,6 +787,10 @@ _cursor_update_focus(struct server *server)
+@@ -726,6 +751,11 @@ _cursor_update_focus(struct server *server)
  void
  cursor_update_focus(struct server *server)
  {
-+	/* A newly mapped capture layer can take focus without pointer motion. */
-+	if (pending_click.button && seat_bindings_inhibited(&server->seat)) {
-+		clear_pending_click(false);
++	/* A capture layer can come and go without any pointer event */
++	if (seat_bindings_inhibited(&server->seat)) {
++		clear_pending_click();
 +	}
++
  	/* Prevent recursion via view_move_to_front() */
  	static bool updating_focus = false;
  	if (!updating_focus) {
-@@ -1024,7 +1089,7 @@ handle_motion_absolute(struct wl_listener *listener, void *data)
- 
- static void
- process_release_mousebinding(struct server *server,
--		struct cursor_context *ctx, uint32_t button)
-+		struct cursor_context *ctx, uint32_t button, bool deferred)
- {
- 	if (server->input_mode == LAB_INPUT_STATE_CYCLE) {
- 		return;
-@@ -1034,9 +1099,17 @@ process_release_mousebinding(struct server *server,
- 	}
+@@ -1035,6 +1065,9 @@ process_release_mousebinding(struct server *server,
  
  	struct mousebind *mousebind;
--	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
-+	uint32_t modifiers = deferred ? pending_click.modifiers
-+		: keyboard_get_all_modifiers(&server->seat);
+ 	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
++	bool double_click = button == pending_click.button
++		&& ctx->type == pending_click.target.ctx.type
++		&& ctx->view == pending_click.target.ctx.view;
  
  	wl_list_for_each(mousebind, &rc.mousebinds, link) {
-+		if (deferred && (pending_click.target.ctx.type == LAB_NODE_NONE
-+				|| !double_click_allowed(&server->seat))) {
-+			break;
-+		}
-+		if ((mousebind->mouse_event == MOUSE_ACTION_DOUBLECLICK) != deferred) {
-+			continue;
-+		}
  		if (ctx->type == LAB_NODE_CLIENT
- 				&& view_inhibits_actions(ctx->view, &mousebind->actions)) {
- 			continue;
-@@ -1045,6 +1118,7 @@ process_release_mousebinding(struct server *server,
- 				&& mousebind->button == button
- 				&& modifiers == mousebind->modifiers) {
+@@ -1047,6 +1080,11 @@ process_release_mousebinding(struct server *server,
  			switch (mousebind->mouse_event) {
-+			case MOUSE_ACTION_DOUBLECLICK:
  			case MOUSE_ACTION_RELEASE:
  				break;
++			case MOUSE_ACTION_DOUBLECLICK:
++				if (double_click) {
++					break;
++				}
++				continue;
  			case MOUSE_ACTION_CLICK:
-@@ -1107,6 +1181,7 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
- 
- 	struct mousebind *mousebind;
- 	bool double_click = is_double_click(rc.doubleclick_time, button, ctx);
-+	bool defer_click = double_click && double_click_allowed(&server->seat);
+ 				if (mousebind->pressed_in_context) {
+ 					break;
+@@ -1110,6 +1148,13 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
  	bool consumed_by_frame_context = false;
  	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
  
-@@ -1121,17 +1196,16 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
- 			switch (mousebind->mouse_event) {
- 			case MOUSE_ACTION_DRAG: /* fallthrough */
- 			case MOUSE_ACTION_CLICK:
--				/*
--				 * DRAG and CLICK actions will be processed on
--				 * the release event, unless the press event is
++	if (double_click) {
++		/* Before a Press action can destroy the node under the cursor */
++		cursor_context_save(&pending_click.target, ctx);
++		pending_click.x = server->seat.cursor->x;
++		pending_click.y = server->seat.cursor->y;
++	}
++
+ 	wl_list_for_each(mousebind, &rc.mousebinds, link) {
+ 		if (ctx->type == LAB_NODE_CLIENT
+ 				&& view_inhibits_actions(ctx->view, &mousebind->actions)) {
+@@ -1124,7 +1169,8 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+ 				/*
+ 				 * DRAG and CLICK actions will be processed on
+ 				 * the release event, unless the press event is
 -				 * counted as a DOUBLECLICK.
--				 */
-+				/* A second press can still become a drag. */
++				 * counted as a DOUBLECLICK, which can only
++				 * become a DRAG.
+ 				 */
  				if (!double_click) {
  					/* Swallow the press event */
- 					consumed_by_frame_context |=
- 						mousebind->context == LAB_NODE_FRAME;
+@@ -1133,12 +1179,15 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
  					consumed_by_frame_context |=
  						mousebind->context == LAB_NODE_ALL;
-+				}
-+				if (!double_click || (defer_click
-+						&& mousebind->mouse_event == MOUSE_ACTION_DRAG)) {
  					mousebind->pressed_in_context = true;
++				} else if (mousebind->mouse_event == MOUSE_ACTION_DRAG) {
++					mousebind->pressed_in_context = true;
  				}
  				continue;
-@@ -1139,6 +1213,13 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+ 			case MOUSE_ACTION_DOUBLECLICK:
  				if (!double_click) {
  					continue;
  				}
-+				if (defer_click && !pending_click.button) {
-+					cursor_context_save(&pending_click.target, ctx);
-+					pending_click.button = button;
-+					pending_click.modifiers = modifiers;
-+					pending_click.x = server->seat.cursor->x;
-+					pending_click.y = server->seat.cursor->y;
-+				}
++				pending_click.button = button;
  				break;
  			case MOUSE_ACTION_PRESS:
  				break;
-@@ -1147,7 +1228,9 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
+@@ -1147,7 +1196,9 @@ process_press_mousebinding(struct server *server, struct cursor_context *ctx,
  			}
  			consumed_by_frame_context |= mousebind->context == LAB_NODE_FRAME;
  			consumed_by_frame_context |= mousebind->context == LAB_NODE_ALL;
@@ -218,68 +145,29 @@ index 891beea..bd5c405 100644
  		}
  	}
  	return consumed_by_frame_context;
-@@ -1180,6 +1263,8 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
+@@ -1180,6 +1231,8 @@ cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_ms
  	struct server *server = seat->server;
  	struct cursor_context ctx = get_cursor_context(server);
  
-+	clear_pending_click(false);
++	clear_pending_click();
 +
  	/* Used on next button release to check if it can close menu or select menu item */
  	press_msec = time_msec;
  
-@@ -1253,6 +1338,10 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
- 	struct cursor_context ctx = get_cursor_context(server);
- 	struct wlr_surface *pressed_surface = seat->pressed.ctx.surface;
- 
-+	if (button == pending_click.button && !double_click_allowed(seat)) {
-+		clear_pending_click(false);
-+	}
-+
- 	/* Always notify button release event when it's not bound */
- 	const bool notify = !lab_set_contains(&seat->bound_buttons, button);
- 
-@@ -1289,7 +1378,7 @@ cursor_process_button_release(struct seat *seat, uint32_t button,
- 		return notify;
- 	}
- 
--	process_release_mousebinding(server, &ctx, button);
-+	process_release_mousebinding(server, &ctx, button, false);
- 
- 	return notify;
- }
-@@ -1299,6 +1388,19 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
+@@ -1299,6 +1352,8 @@ cursor_finish_button_release(struct seat *seat, uint32_t button)
  {
  	struct server *server = seat->server;
  
-+	/* The caller forwards any client release before bindings change focus. */
-+	if (button == pending_click.button) {
-+		struct cursor_context ctx = get_cursor_context(server);
-+		struct cursor_context *target = &pending_click.target.ctx;
-+		if (ctx.type == target->type && ctx.view == target->view
-+				&& ctx.surface == target->surface
-+				&& (!ctx.view || ctx.view == server->grabbed_view)
-+				&& !double_click_moved(seat->cursor)) {
-+			process_release_mousebinding(server, &ctx, button, true);
-+		}
-+		clear_pending_click(true);
-+	}
++	clear_pending_click();
 +
  	/* Clear "pressed" status for all bindings of this mouse button */
  	struct mousebind *mousebind;
  	wl_list_for_each(mousebind, &rc.mousebinds, link) {
-@@ -1653,6 +1755,7 @@ cursor_load(struct seat *seat)
+@@ -1653,6 +1708,7 @@ cursor_load(struct seat *seat)
  void
  cursor_reload(struct seat *seat)
  {
-+	clear_pending_click(false);
++	clear_pending_click();
  	cursor_load(seat);
  #if HAVE_XWAYLAND
  	xwayland_reset_cursor(seat->server);
-@@ -1697,6 +1800,7 @@ cursor_init(struct seat *seat)
- 
- void cursor_finish(struct seat *seat)
- {
-+	clear_pending_click(false);
- 	wl_list_remove(&seat->on_cursor.motion.link);
- 	wl_list_remove(&seat->on_cursor.motion_absolute.link);
- 	wl_list_remove(&seat->on_cursor.button.link);

@@ -38,4 +38,6 @@ Drag mode runs the checkout's settings against the real Terminal (foot, with the
 the Wayland harness client. `results.txt` records timing, maximized state and the complete client rectangle
 through each gesture. It checks click-then-drag, deliberate double-click, edge snapping, multiple buttons
 and input takeovers. It also writes a custom `rc.xml` that exercises a double-click with no drag binding
-and checks button events delivered to clients under `Client`, `Frame` and `All` bindings.
+and checks button events delivered to clients under `Client`, `Frame` and `All` bindings. Its border binding removes
+the frame under the pointer. The normal run checks what happens then; only a labwc built with AddressSanitizer would
+show a use of the freed frame (package 373b's report has the recipe).

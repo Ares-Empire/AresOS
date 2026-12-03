@@ -119,7 +119,8 @@ class FrameSession(Session):
         until(lambda: self.focused() == [client.app_id], f'{client.app_id} focus')
 
     def open(self, name, *, title=None, size=(580, 260), colour=COLOURS[0], output=LEFT, lock=False):
-        self.goto(output, WIDTH // 2, HEIGHT // 2)
+        if output:  # None leaves the pointer where it is.
+            self.goto(output, WIDTH // 2, HEIGHT // 2)
         path = EV / f'{self.number:02}-{self.label}-{name}.log'
         argv = [WLH, 'window', '--app-id', name, '--title', title or name, '--size', f'{size[0]}x{size[1]}']
         if colour is not None:
