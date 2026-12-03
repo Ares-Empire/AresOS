@@ -248,5 +248,49 @@
       "release-29": "Two-disk rehearsal (release-29)"
     },
     "budget": "briefs/331-release-29.md, Decided: two dry runs, one publish, up to three qualifying rehearsals. In step 7c the lead allowed one spare dry run because the B367 port changes the install path. On 2026-12-01 the lead allowed one spare publish: attempt 1 (run 46550380423) stopped in its build step when Maven Central answered 429 to the mod build, and its publish step was skipped, so nothing reached publishing. The lead reviews and opens baseline, same-head checks, resolve and retry allowances separately. Start the VM jobs at 345 minutes each and measure the longer route before setting a VM step limit. The ledger retains spent publish dispatches and upload attempts after the lead closes the publish caps."
+  },
+  "375": {
+    "branch": "pkg/375-release-30",
+    "start": "first-dispatch",
+    "reservations": {
+      "checks": 130,
+      "release-baseline": 345,
+      "release-trial": 345,
+      "dry-run": 180,
+      "resolve": 120,
+      "deskflow": 150,
+      "build": 120,
+      "release-qualify": 345,
+      "publish": 185
+    },
+    "job_bounds": {
+      "checks-authorize": 5,
+      "Regression checks only (no image build or VM)": 90,
+      "Full ways-back model when its sources changed (no image build or VM)": 35,
+      "Throwaway image build and checks (never pushed, signed or published)": {
+        "resolve": 120,
+        "build": 120,
+        "deskflow": 150
+      },
+      "release-authorize": 5,
+      "release-publish": 180,
+      "release-dry-run": 180,
+      "Historical release baseline preflight": 345,
+      "Release trial rehearsal": 345,
+      "Release qualifying rehearsal": 345
+    },
+    "unknown_job_bound": 360,
+    "titles": {
+      "checks": "OS regressions only (no VM)",
+      "release-baseline": "Two-disk rehearsal (release-baseline)",
+      "release-trial": "Two-disk rehearsal (release-trial)",
+      "dry-run": "Current release image dry run (never published)",
+      "resolve": "OS image check build (resolve, never published)",
+      "deskflow": "OS image check build (deskflow, never published)",
+      "build": "OS image check build (build, never published)",
+      "release-qualify": "Two-disk rehearsal (release-qualify)",
+      "publish": "Current release image publish"
+    },
+    "budget": "briefs/375-release-30.md, decisions 1, 2 and 4. Reserve both checks jobs plus authorization, and the publish job plus authorization. Keep one branch queue. Close both publish caps after upload and retain the costs in history."
   }
 }

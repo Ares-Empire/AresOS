@@ -72,6 +72,7 @@ case ${1-} in
         [[ ${GITHUB_EVENT_NAME-} == workflow_dispatch && ${GITHUB_REPOSITORY-} == Ares-Empire/AresOS &&
            ${GITHUB_REF-} == refs/heads/* && ${GITHUB_JOB-} == package-store ]] ||
             refuse 'only the package-store job of a dispatch on a branch of Ares-Empire/AresOS pushes'
+        python3 -B os/ci/current_release.py check-fill-ref
         require_private
         digest=$(manifest_digest "oci:$work/image:store")
         lock=$(sha256sum os/packages.lock.json)

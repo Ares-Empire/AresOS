@@ -33,7 +33,7 @@ class ModStoreTest(unittest.TestCase):
         (self.os / 'manifest').mkdir()
         for name in ('Containerfile', 'mod-build.sh', 'mod_store.py', 'ci/build-mod.sh', 'ci/mod-store.sh',
                      'minecraft/desktop.lock.json', 'ci/pull-mod-store.sh', 'ci/store-registry.sh',
-                     'ci/check-build.sh', 'manifest/base.json'):
+                     'ci/check-build.sh', 'manifest/base.json', 'ci/current_release.py', 'ci/current-release.json'):
             shutil.copyfile(ROOT / 'os' / name, self.os / name)
         shutil.copyfile(ROOT / '.gitattributes', self.root / '.gitattributes')
         (self.root / 'mod').mkdir()
@@ -475,14 +475,14 @@ printf '{"visibility":"%s"}\\n' "$VISIBILITY"
 
     def test_fill_push_guards_the_job_branch_and_package_privacy(self):
         self.qualify()
-        historical = [('GITHUB_REF', 'refs/heads/' + branch, 'historical release branch')
-                      for branch in rpm_store_tests.WorkflowTest.RELEASE_BRANCHES]
+        blocked = [('GITHUB_REF', 'refs/heads/' + branch, 'release branch')
+                   for branch in rpm_store_tests.WorkflowTest.RELEASE_BRANCHES]
         for name, value, message in (
             ('GITHUB_EVENT_NAME', 'push', 'only the mod-store job'),
             ('GITHUB_REPOSITORY', 'fixture/other', 'only the mod-store job'),
             ('GITHUB_JOB', 'other', 'only the mod-store job'),
             ('GITHUB_REF', 'refs/tags/fixture', 'only the mod-store job'),
-            *historical,
+            *blocked,
             ('VISIBILITY', 'public', 'is not private'),
         ):
             with self.subTest(name=name, value=value):

@@ -58,7 +58,7 @@ class CiStepEnvironmentTest(unittest.TestCase):
                          'os/ci/rehearsal_guard.py', 'os/ci/registry_auth.py',
                          'os/ci/rehearsal_auth.py', 'os/ci/build_tools.py'} <= seen)
         native = {job: step for job, step, paths in checked if 'os/ci/owner_devices.py' in paths}
-        self.assertEqual(set(native), {'rehearsal', 'release-29-rehearsal'})
+        self.assertEqual(set(native), {'rehearsal', 'release-rehearsal'})
         for job, step in native.items():
             with self.subTest(job=job):
                 self.assertEqual(step['env'][MODE], '${{ inputs.rehearsal }}')

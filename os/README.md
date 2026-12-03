@@ -352,8 +352,8 @@ or power coordinator yet; critical-battery handling must be implemented and
 qualified before hardware/battery use.
 
 The workflow uses standard Ubuntu hosted runners and manual dispatch only.
-The image job has a 90-minute limit; its dependent stock switch/rollback job
-has a 75-minute limit. `ci/toolchain.json` selects an immutable Ubuntu archive snapshot;
+The current release has a 180-minute publish job and a separate read-only
+authorization job. `ci/toolchain.json` selects an immutable Ubuntu archive snapshot;
 `ci/install-tools.sh` isolates APT from the runner's mutable repositories,
 selects exact snapshot package versions, and reinstalls Podman, Skopeo, QEMU
 and OVMF/SeaBIOS/iPXE firmware from that signed archive. Evidence records exact
@@ -375,22 +375,21 @@ before manually rerunning it. Exhausting the declared run/minute budget or
 runner disk capacity is a stop condition; a failed step remains a failed run.
 Evidence/report-only commits do not rebuild the large image. The report records
 the exact source commit and green run that produced its committed evidence.
-For regression work without another image build, manually dispatch
-`gh workflow run os-image.yml --ref pkg/06-image-release -f checks_only=true`.
-That mode is labelled **OS regressions only (no VM)** and skips the image job;
-it runs regressions/syntax checks and queries the real hosted system manager's
-unit-file and live unit states. It also verifies package privacy/access and
-resolves signed base/official ISO metadata. No image layer, disk or VM is built.
+For regression work, manually dispatch
+`gh workflow run os-image.yml --ref main -f checks_only=true`.
+**OS regressions only (no VM)** runs regressions and syntax checks and queries
+the hosted system manager's unit files and live unit states. It records
+package metadata access and resolves signed base and official ISO metadata.
 Its green result does not qualify the VM acceptance gate. Ordinary image runs
 still require both fresh VM passes.
 
-For a harness-only switch retry, dispatch with
-`-f checks_only=false -f switch_from_run=<qualified-run-id>` after checks-only CI.
-That mode downloads the earlier release evidence and requires its image job
-(including both VM passes and publication) to have succeeded. It checks the
-source SHA and refuses any change to runtime configuration, policy, packages,
-base, audit or verification key before booting the same published digest.
-It cannot qualify a changed release image or overwrite an immutable tag.
+The package 06 published-image switch retry (`switch_from_run`) is historical.
+Its report records the stock switch and rollback of the exact signed digest.
+The current workflow offers `checks_only`, the live ISO probes, and read-only
+release rehearsals from the branch in `ci/current-release.json`. Dispatch
+`dry_run=true` there for the build and comparison. The publish dispatch
+requires both publish caps and a reviewed cut with passing checks and full
+model. See the current release brief for the cut and acceptance steps.
 
 The graph audit (`ci/activation_audit.py`), activation-canary prototype and Fedora
 container preflight are preserved for the follow-up and are not run by either

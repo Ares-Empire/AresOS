@@ -34,8 +34,7 @@ RENEWAL = yaml.load((ROOT / '.github/workflows/tool-mirror.yml').read_text(), Lo
 FETCH_STEP = {'name': 'Fetch the signed tool mirror (never fails the job)', 'continue-on-error': 'true',
               'timeout-minutes': '5', 'env': {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}'},
               'run': 'python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch'}
-INSTALL_JOBS = ('check-build', 'image', 'release-27', 'release-28', 'release-28-dry-run',
-                'release-29', 'release-29-dry-run', 'release-29-rehearsal', 'switch', 'rehearsal')
+INSTALL_JOBS = ('check-build', 'release-publish', 'release-dry-run', 'release-rehearsal', 'rehearsal')
 SUITES = ['noble', 'noble-updates', 'noble-security']
 COMPONENTS = ['main', 'universe', 'restricted', 'multiverse']
 DEB = 'pool/universe/p/podman/podman_1+ds1_amd64.deb'
@@ -1424,7 +1423,7 @@ class WorkflowShapeTest(unittest.TestCase):
                     self.assertNotIn('GH_TOKEN', json.dumps(steps[index].get('env', {})))
                     self.assertNotIn('secrets.', steps[index]['run'])
                     self.assertIn('bash os/ci/install-tools.sh\n', steps[index]['run'])
-        self.assertEqual(sites, 10)
+        self.assertEqual(sites, len(INSTALL_JOBS))
 
     def test_no_job_restores_a_cache_and_only_the_fill_and_the_renewal_upload_a_mirror(self):
         for path in (ROOT / '.github/workflows').glob('*.yml'):
@@ -1488,7 +1487,7 @@ class WorkflowShapeTest(unittest.TestCase):
         limits = [int(step['timeout-minutes']) for step in fill['steps'] if 'timeout-minutes' in step]
         self.assertEqual(limits, [5, 270])
         self.assertGreaterEqual(int(fill['timeout-minutes']) - sum(limits), 25)
-        for other in ('inputs.release_28', 'inputs.release_27', 'inputs.dry_run_28', 'inputs.checks_only', 'inputs.release_13'):
+        for other in ('inputs.release', 'inputs.dry_run', 'inputs.checks_only', 'inputs.full_model'):
             self.assertFalse(condition(fill['if'], mode='', **{'github.ref_name': 'main', 'inputs.check_build': 'toolchain-cache', other: True}))
         self.assertFalse(condition(fill['if'], mode='probe', **{'github.ref_name': 'main', 'inputs.check_build': 'toolchain-cache'}))
         self.assertIn('toolchain-cache', WORKFLOW[True if True in WORKFLOW else 'on']['workflow_dispatch']['inputs']['check_build']['options'])
@@ -1509,7 +1508,6 @@ class WorkflowShapeTest(unittest.TestCase):
         from test_owner_staged_release import condition
         starts = {'regressions': dict(mode='', **{'inputs.checks_only': True}),
                   'model': dict(mode='', **{'inputs.checks_only': True}),
-                  'switch': dict(mode='', **{'inputs.switch_from_run': '123'}),
                   'rehearsal': dict(mode='probe')}
         for name, settings in starts.items():
             settings = {**settings, 'github.ref_name': 'pkg/367-tool-cache'}
@@ -1520,9 +1518,9 @@ class WorkflowShapeTest(unittest.TestCase):
         gates = ' '.join(job['if'] for job in WORKFLOW['jobs'].values())
         branches = {'main', 'pkg/367-tool-cache'} | set(re.findall(r"github\.ref_name [!=]= '([^']+)'", gates))
         self.assertGreaterEqual(len(branches), 8)
-        modes = ('', 'probe', 'update', 'release-28', 'reorder-probe', 'ways-back', 'tools-local', 'owner-tools', 'part-b', 'keyboard')
-        others = [{}, {'inputs.switch_from_run': '123'}] + [{flag: True} for flag in (
-            'inputs.checks_only', 'inputs.release_13', 'inputs.release_27', 'inputs.release_28', 'inputs.dry_run_28')]
+        modes = WORKFLOW['on']['workflow_dispatch']['inputs']['rehearsal']['options']
+        others = [{}, {'inputs.probe_run': '123'}, {'inputs.bench_script': 'fixture'}] + [{flag: True} for flag in (
+            'inputs.checks_only', 'inputs.release', 'inputs.dry_run', 'inputs.full_model')]
         for branch, mode, other in itertools.product(sorted(branches), modes, others):
             values = {'github.ref_name': branch, 'inputs.check_build': 'toolchain-cache', **other}
             started = [name for name, job in WORKFLOW['jobs'].items() if name != 'toolchain-cache' and condition(job['if'], mode=mode, **values)]

@@ -37,12 +37,13 @@
     "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
     "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
     "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
-    "375b: starts from 368d with the 90 minutes of 375a; both sides' notes kept."
+    "375b: starts from 368d with the 90 minutes of 375a; both sides' notes kept.",
+    "jobs: consolidate current release authorization, builds and rehearsal dispatch"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "fd84294d753e35a23165c619ed229b14625e219d244866627ff55b6ae01bedd9",
+      "sha256": "d31b2cedb3d12be9d8a6b163f4ac05f6f5baf556112ee68633e91fe74273c4d6",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -54,7 +55,27 @@
       "path": "os/ci/install-tools.sh"
     },
     {
-      "sha256": "d257a8e39e745c9ffde2235712e102d299473ee2a0ca5877807204508d31f4a8",
+      "sha256": "56a7c32002acf8d6176c5b93e576725abbcaa59fbd4909f0ca4b9d32ea5caa31",
+      "path": "os/ci/installer_webui.py"
+    },
+    {
+      "sha256": "36b2304c3989082691d5560351324cae05ede2cc0b2ad8167434458a1a449fdc",
+      "path": "os/ci/owner_capabilities.py"
+    },
+    {
+      "sha256": "4227033a6f2b4cfa7fda934474ff1ee832b60a451ca692823e487cc1e98f2266",
+      "path": "os/ci/owner_counter_kernel.py"
+    },
+    {
+      "sha256": "6bc1c97a9ad245c4379af7bb73cebcbf5e4f3637904cbb3bebe3f65e4bc8a9f1",
+      "path": "os/ci/owner_devices.py"
+    },
+    {
+      "sha256": "5307449f2a212cc66d758437329a018986ee2aeb941db614bc573561ece46932",
+      "path": "os/ci/owner_media.py"
+    },
+    {
+      "sha256": "1c51d33e14a26e874422ec309d529aa022225797886f1df95abafe3a3d44d653",
       "path": "os/ci/owner_vm.py"
     },
     {
@@ -62,8 +83,16 @@
       "path": "os/ci/polkit-review.json"
     },
     {
-      "sha256": "51065d2eea7f74143490b0ab9cec6bf3f94b28898fa682c31fa8f228a2af3ba3",
+      "sha256": "db719e1ffdaefc5e6fa0d3796865f6930f7d4545af3d6aaecf70d768247ed312",
+      "path": "os/ci/registry_auth.py"
+    },
+    {
+      "sha256": "fc7771811a6cb73ccc5db825a71b73c54027b5707d259917914f7e8f219bb9d4",
       "path": "os/ci/rehearsal-packages.json"
+    },
+    {
+      "sha256": "9ea984f914687ff911a91eef0f31442b8255b190171a9ddb308a7541b7e631ca",
+      "path": "os/ci/rehearsal_guard.py"
     },
     {
       "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
@@ -76,6 +105,10 @@
     {
       "sha256": "cd93e547055e480e854d5d8e819fa0b35341dc041473e3a42052557971240e38",
       "path": "os/ci/toolchain_mirror.py"
+    },
+    {
+      "sha256": "8bf3a212adb612c1a6be2a5d1590ced37bf254323aecfe91140d6e9092750626",
+      "path": "os/ci/verify_release.py"
     },
     {
       "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
@@ -98,19 +131,35 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "626bb608877ae306370bb301f1e7d64f9b3e9dce5c32d3b9d0b104f47cc9931e",
+      "sha256": "bc7a91bea116a05e92d9081b9feccce306f3ce0089011b8ff2c092964d5fa5e8",
       "path": "os/tests/test_ci_api_permissions.py"
+    },
+    {
+      "sha256": "ed0708b96c8afc0eaf0ee5e3e275b2a55cbde73094022794ee2c04c8ddf8e102",
+      "path": "os/tests/test_ci_step_environment.py"
+    },
+    {
+      "sha256": "ffa6bde001d739706ddeda89200331e774dbcffbc7189d03df0be02506373b6e",
+      "path": "os/tests/test_owner_capabilities.py"
+    },
+    {
+      "sha256": "95ba059df72851815862d24ade32be0cf2b103e1c904fa8ef46db26331e6fd34",
+      "path": "os/tests/test_owner_devices_native.py"
     },
     {
       "sha256": "96a92e20e68a4a033f05574585d11884cb3db2bd4dbdbc8b92d7e6e067969d4a",
       "path": "os/tests/test_owner_equality.py"
     },
     {
+      "sha256": "576784e12bee04ba754e153e4c4172d00923bbd157067df28e2bdb512cb06485",
+      "path": "os/tests/test_owner_guard.py"
+    },
+    {
       "sha256": "4261f99d6a7030beef45723c9441c8e848e2e8037c1b89775929e4b3c98828d7",
       "path": "os/tests/test_owner_path.py"
     },
     {
-      "sha256": "624bc9184a6184fc9171239af975c59f67a5b530bf907e0007caa71b26b0bb60",
+      "sha256": "9f6ba37f6c827d1af74931ed4f56e80fd2482c139ca76cb0182e51d675f74935",
       "path": "os/tests/test_owner_staged_release.py"
     },
     {
@@ -118,8 +167,20 @@
       "path": "os/tests/test_owner_walk.py"
     },
     {
-      "sha256": "588ef3dae429528d666b09e834760a55551135439786cead47576843641357de",
+      "sha256": "f999ac0f5bac00ca8b71d814a1b141f79d8be273b8c6cda3b4c387361c1d3f68",
       "path": "os/tests/test_rehearsal_budget.py"
+    },
+    {
+      "sha256": "9e53306435df3dc97779aef510da3bf8f73d4b9a7afa11f0e3806f630caece60",
+      "path": "os/tests/test_release28_rehearsal.py"
+    },
+    {
+      "sha256": "a1a9a088b316d2051c747d559ab57a199e8817fb4d9a3c2cb5bf58c1aa24f0e6",
+      "path": "os/tests/test_tools_local_wiring.py"
+    },
+    {
+      "sha256": "6591efd68b11674c8dbbc04bf16127ef8f010850912b4833bbc53bda43e1896c",
+      "path": "os/tests/test_ways_back_probe.py"
     }
   ],
   "unwalked_commands": [],

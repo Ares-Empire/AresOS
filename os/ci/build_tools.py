@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 
+import current_release
+
 NAMES = ('bash', 'python3', 'sudo', 'cosign', 'podman', 'skopeo')
 
 
@@ -92,19 +94,32 @@ RELEASE_BUILDS = {
 RELEASE_MODES = {mode: release for release, build in RELEASE_BUILDS.items() for mode in build['modes']}
 
 
+def image_sources():
+    import release_diff
+
+    number = current_release.load()['number']
+    paths = getattr(release_diff, f'IMAGE_SOURCES_{number}', None)
+    if not paths or str(number) not in release_diff.RELEASES:
+        raise SystemExit(f'STOP: release {number} comparison profile is unavailable')
+    return paths
+
+
 def build_release(tools, release):
     """Verify and pull the previous release with the job token, then diff it."""
     tools = validate(tools)
-    build = RELEASE_BUILDS[release]
-    assert os.environ['GITHUB_REPOSITORY'] == 'Ares-Empire/AresOS'
-    assert os.environ['GITHUB_REF_NAME'] == build['branch']
-    assert os.environ['REHEARSAL_MODE'] in build['modes']
-    assert 'GHCR_READ_TOKEN' not in os.environ, 'The previous release is read with the job token; no owner secret'
     from registry_auth import auth_file, r29_previous
-    if release == '29':
-        previous = r29_previous()
+    if current_release.matches_context():
+        current_release.require_dispatch(current_release.BUILD_MODES)
+        assert release == str(current_release.load()['number']), 'STOP: wrong comparison profile'
+        image_sources()
+        previous = current_release.previous()
     else:
-        previous = json.loads(pathlib.Path(build['previous']).read_text())
+        build = RELEASE_BUILDS[release]
+        assert os.environ['GITHUB_REF_NAME'] == build['branch']
+        assert os.environ['REHEARSAL_MODE'] in build['modes']
+        previous = r29_previous() if release == '29' else json.loads(pathlib.Path(build['previous']).read_text())
+    assert os.environ['GITHUB_REPOSITORY'] == 'Ares-Empire/AresOS'
+    assert 'GHCR_READ_TOKEN' not in os.environ, 'The previous release is read with the job token; no owner secret'
     auth = auth_file()
     registry = pathlib.Path(os.environ['RUNNER_TEMP']) / f'aresos-{release}-previous-cosign'
     registry.mkdir(mode=0o700)
@@ -130,6 +145,11 @@ def build_release(tools, release):
 
 
 def main():
+    if sys.argv[1:] == ['ready']:
+        current_release.require_dispatch(current_release.BUILD_MODES)
+        image_sources()
+        current_release.previous()
+        return
     mode, manifest, *extra = sys.argv[1:]
     if mode == 'resolve':
         assert not extra
@@ -147,6 +167,8 @@ def main():
         assert extra in ([], ['--check-tools'])
         if extra:
             print('BUILD_TOOLS_VALIDATED_WITHOUT_CREDENTIALS ' + json.dumps(tools, sort_keys=True))
+        elif current_release.matches_context():
+            build_release(tools, str(current_release.load()['number']))
         elif os.environ.get('REHEARSAL_MODE') in RELEASE_MODES:
             build_release(tools, RELEASE_MODES[os.environ['REHEARSAL_MODE']])
         else:
