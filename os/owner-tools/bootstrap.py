@@ -27,6 +27,8 @@ by typing his password into the desktop's window (decisions 2, 3 and 5):
   action. Claude takes each routine line from the announced commit itself
   (FROM_COMMIT), never from the working tree (review 2 of 22d, R3).
 """
+import json
+import pathlib
 import re
 import shlex
 
@@ -45,7 +47,8 @@ FROM_COMMIT = 'git -C ' + CHECKOUT + ' show <commit>:os/owner-tools/commands.jso
 INSTALLED = '/var/lib/ares/at'
 # The action each routine line's window names, after "AresOS owner tools <8 hex>: ".
 ACTIONS = {'tools-routine': 'install these tools, then check and title',
-           'export-routine': 'export the records'}
+           'export-routine': 'export the records',
+           'check-routine': 'check the system'}
 
 
 def source_lines(source):
@@ -130,6 +133,37 @@ def export_routine(fingerprint):
     return routine(fingerprint, ACTIONS['export-routine'], INSTALLED + ' export')
 
 
+def pinned_entry(fingerprint):
+    return 't=/var/lib/ares/tools-' + fingerprint + '/at'
+
+
+def pinned_stop(message):
+    # A newer install can retire this toolset between words, before its own entry check can speak.
+    return (r'trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; '
+            'echo STOP ' + message + '" ERR')
+
+
+def update_routine(fingerprint, release_tag, *, again=False):
+    """Approve one target and one toolset, including when another install takes its place."""
+    version = re.fullmatch(r'([0-9]+)-[0-9a-f]{40}', release_tag) if isinstance(release_tag, str) else None
+    if version is None:
+        raise ValueError('Expected a release tag in the form <number>-<source commit>')
+    action = ('repeat the update to' if again else 'update to') + ' AresOS ' + version[1]
+    start = ['set -euo pipefail'] if again else [verification(fingerprint, 'folder'), 'bash ./at install']
+    body = '\n'.join([*start, pinned_entry(fingerprint),
+                      pinned_stop('after install: check refused, no update was begun'),
+                      '"$t" check',
+                      pinned_stop('in update: read the STOP above, do not restart'),
+                      '"$t" update again' if again else '"$t" update'])
+    return routine(fingerprint, action, body)
+
+
+def check_routine(fingerprint):
+    body = '\n'.join(['set -euo pipefail', pinned_entry(fingerprint),
+                      pinned_stop('in check: read the STOP above'), '"$t" check'])
+    return routine(fingerprint, ACTIONS['check-routine'], body)
+
+
 def tools_folder(fingerprint):
     """Claude's line as ares: the announced commit's payload into a fresh folder, or a STOP.
 
@@ -159,7 +193,11 @@ def tools_folder(fingerprint):
     return '/usr/bin/bash -c ' + shlex.quote(script) + ' tools-folder'
 
 
-def lines(fingerprint):
+def lines(fingerprint, release_tag=None):
     """Every generated line commands.json holds besides the stick block, by its name there."""
+    if release_tag is None:
+        release_tag = json.loads(pathlib.Path(__file__).with_name('payload').joinpath('release.json').read_text())['tag']
     return {'tools-folder': tools_folder(fingerprint), 'tools-routine': tools_routine(fingerprint),
-            'export-routine': export_routine(fingerprint)}
+            'export-routine': export_routine(fingerprint), 'update-routine': update_routine(fingerprint, release_tag),
+            'update-again-routine': update_routine(fingerprint, release_tag, again=True),
+            'check-routine': check_routine(fingerprint)}

@@ -300,6 +300,48 @@ SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'Ar
 
   Claude uses the records to help you. Keep them out of the repository, pull requests and the board. Record the announced commit, the fingerprint and the three PASS lines. For a new release, [enter tty3 and become administrator](INSTALL-REFERENCE.md#console) and go on with the stage box. The title and export box after staging works with or without a stick. For tools only, [return to step 8](#8-everyday-boot-and-recovery).
 
+Claude uses this line to install the approved tools, check the system and prepare the announced update.
+
+```bash
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 186cfbd7: update to AresOS 29' /usr/bin/bash -c 'set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin; umask 077
+trap "echo STOP bootstrap: verification or install refused" ERR
+p=$(mktemp -d /run/ares-bootstrap.XXXXXX)
+cd "$p"; cp -R --no-preserve=mode,ownership /var/home/ares/ares-tools .; test ! -L ares-tools; cd ares-tools
+test -z "$(find . ! -type d ! -type f -print -quit)"
+echo "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82  SHA256SUMS" | sha256sum -c --strict
+cmp -s \
+  <(find . -type f -printf "%P\n" | sort) \
+  <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
+sha256sum -c --strict SHA256SUMS
+bash ./at install
+t=/var/lib/ares/tools-186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82/at
+trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP after install: check refused, no update was begun" ERR
+"$t" check
+trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in update: read the STOP above, do not restart" ERR
+"$t" update'
+```
+
+Claude uses this line to check the system and repeat the update when Help approves the repeat.
+
+```bash
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 186cfbd7: repeat the update to AresOS 29' /usr/bin/bash -c 'set -euo pipefail
+t=/var/lib/ares/tools-186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82/at
+trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP after install: check refused, no update was begun" ERR
+"$t" check
+trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in update: read the STOP above, do not restart" ERR
+"$t" update again'
+```
+
+Claude uses this line to check the system with the approved tools.
+
+```bash
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 186cfbd7: check the system' /usr/bin/bash -c 'set -euo pipefail
+t=/var/lib/ares/tools-186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82/at
+trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in check: read the STOP above" ERR
+"$t" check'
+```
+
 - [ ] **Windows side** (the stick route for new tools, second after the routine box: when the desktop or Claude is unavailable, or when you prefer the stick). Before restarting from release 28 to reach Windows, [save and close the Minecraft home](#save-the-minecraft-home-before-restarting). The maintainer runs it in PowerShell 7 in the reviewed repository at the announced commit, only ARESTOOLS connected; replace `T` with its actual D–Z letter, never C:. The first line keeps the old bundle under a dated name (skip it on a stick without `ares-tools`):
 
 ```powershell

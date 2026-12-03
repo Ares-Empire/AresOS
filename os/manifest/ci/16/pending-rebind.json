@@ -22,7 +22,8 @@
     "368b fix round 1: use the private release package and give store fills their own queue",
     "368b step 2 pulls the pinned Fedora store before building the image",
     "370 step 1: the check after an update and its probe in the check build's VM pass",
-    "370 steps 2 to 4: the record of a change, the two guards, check after-start (tools version 8)"
+    "370 steps 2 to 4: the record of a change, the two guards, check after-start (tools version 8)",
+    "370 step 5: the one-password lines and the reader"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -35,7 +36,7 @@
       "path": "docs/EMERGENCY.md"
     },
     {
-      "sha256": "9db7d723108881496a611f2655376fb76a50eaa9d595332c5e8120ac6a7f287a",
+      "sha256": "af1038999ab2b7a080a6db63e7572f8426e43c19368335e36cd106767a5dccbf",
       "path": "docs/INSTALL.md"
     },
     {
@@ -87,7 +88,11 @@
       "path": "os/owner-tools/at"
     },
     {
-      "sha256": "98c99cd61ed4463865feaadf9b35413ca48fa830fa002eb7b414ac750da3c167",
+      "sha256": "5bf6b5983fb9b9f9557dc7539273502ad70d491629e28dfc6a31f6a6bad054df",
+      "path": "os/owner-tools/bootstrap.py"
+    },
+    {
+      "sha256": "7cef3c686b282b8263d60b3d05798cd92834e044d77c8b3772799e4fdbd90a34",
       "path": "os/owner-tools/commands.json"
     },
     {
@@ -135,11 +140,11 @@
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
-      "sha256": "bec88c067b6ee843b912f8ce3f466e10ac63bfe6e7ce1a270d9691b91ca97a1e",
+      "sha256": "f97e41c3c392a6bfeec1d7061a014c1d9ade41cdd39566f070ea5f031fdbbcf4",
       "path": "os/tests/test_owner_bootstrap.py"
     },
     {
-      "sha256": "bca8f7d2ff8bfc4f8a1b8772853f95d0d36b8ee2221bd81c729d2e8072695a99",
+      "sha256": "21dd0b4d43d14b1d98f3e9514173e53aff593f26279d706c5a989fc6eba8aeff",
       "path": "os/tests/test_owner_equality.py"
     },
     {
@@ -159,6 +164,10 @@
       "path": "os/tests/test_owner_walk.py"
     },
     {
+      "sha256": "c14f19d4a2ae91673d0af2b3a39ee15f0a2c94add1bf7286b5fbc99e0df65a5a",
+      "path": "os/tests/test_release28_rehearsal.py"
+    },
+    {
       "sha256": "c493d785f3219b34232f51613886f87ddde7d976b31d08bbabc6900e2f7858f5",
       "path": "os/tests/test_ways_back.py"
     },
@@ -167,7 +176,11 @@
       "path": "os/tests/test_ways_back_probe.py"
     }
   ],
-  "unwalked_commands": [],
+  "unwalked_commands": [
+    "update-routine",
+    "update-again-routine",
+    "check-routine"
+  ],
   "unwalked_rule": "Commands added by package 22 are typed by the local walk of package 27's update rehearsal (os/tests/test_owner_walk.py, route update). Package 22c's forward (briefs/22c-forward-command.md) is typed by the local walk of package 22c's rehearsal (route ways-back: from plain Bazzite, after previous, and on the newer AresOS taken in the boot menu) and left this list in stage 2. Package 22d's generated lines (Claude's folder line, the tools-only routine line and the routine export line) are typed by no one: 22d's rehearsal (run 43737933979) ran them through its caller in the desktop session without a terminal, each taken by name from the announced commit's commands.json, and they left this list in 22d's step 7b. test_owner_equality counts a command as walked when a rehearsal's walk types it or, on 22d's route, its caller runs it, and refuses a listed command once it is walked.",
   "rebound": [
     {

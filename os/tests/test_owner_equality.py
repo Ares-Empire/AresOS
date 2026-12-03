@@ -208,10 +208,10 @@ class EqualityTest(unittest.TestCase):
         guide=(ROOT/'docs/INSTALL.md').read_bytes()
         check_bootstrap(guide,commands)
         # Each mutation in each block that holds it: the two stick blocks, and the tools-only
-        # routine line for the lines it shares with them.
+        # and update routine lines for the lines they share with them.
         for before,after,copies in ((b'ro,nodev,nosuid,noexec',b'ro',2),
-                                    (b'sha256sum -c --strict SHA256SUMS',b'true',3),
-                                    (b'bash ./at install',b'bash ./at install ',3)):
+                                    (b'sha256sum -c --strict SHA256SUMS',b'true',4),
+                                    (b'bash ./at install',b'bash ./at install ',4)):
             parts = guide.split(before)
             self.assertEqual(len(parts), copies+1)
             for index in range(copies):
