@@ -8,6 +8,8 @@ Design, 2026-11-13, by a Fable design agent. Nothing here is built yet.
 - Questions 2 and 3 of section 7 were not put to him as questions: a program he installs gets a logo by itself, and the four groups stand as designed. Both were shown to him with the design and are cheap to change (a rule and a table).
 - Section 3.8 (the interface additions) was added by the orchestrator so the mod and the helper are built to one description.
 
+**385a, hand-built entrances (2026-12-03).** A standing town logo is redrawn in place around his changes, including holes. Its place stays reserved when its app changes group, leaves My apps or disappears. The doorway stays with the entrance. Sections 2.5 and 3.2–3.4 describe the ownership boundary and the checks before drawing.
+
 **Corrections from building it (2026-11-13).** Where the packages found the text wrong or silent, the text follows the build:
 - **3.6, step 2 (the plate test):** a pixel counts as visible from half opacity, not from the 12% of step 1. With 12% the glow around Lunar Client's tile counts as figure and the moon is not enlarged, against 2.3; with half, the 24 test icons give exactly the four named there (package 33).
 - **Signs and group names** stand on a dark plate (three quarters black); the default plate was too pale against the noon sky. GAMES is written in a lighter red (`0xFF6257`) and WORK & MEDIA in a lighter purple (`0xC774F2`) for the same reason (packages 32 and 33).
@@ -28,7 +30,7 @@ Design, 2026-11-13, by a Fable design agent. Nothing here is built yet.
 - **2.6, the counts:** the number is the apps that have their place in the group, also one whose logo waits for its place to load. An empty group says `· 0` once the town has run; a new flat home shows the bare names until then.
 - **3.2, the group names' scale is 2.5, not 3.** With its count a name is up to 103 text pixels wide ("SYSTEM & TOOLS · 14"): 7.7 blocks at scale 3, in the 7 blocks between the two front logos. In the pictures the last digit hid inside the logo and the name read "· 1". At 2.5 it is 6.4 blocks. A name that an earlier version built takes the new scale when its count is written (tuned in step 4).
 - **2.5, `hub rebuild`** builds the logos again. The pad, the roads and the names are not taken down: the same rules give the same blocks, and a road is never unpaved, also when its group shrinks.
-- **2.5, his lights:** a light block he changed stays his and does not hold a logo up; the logo comes down around it. Any change of its state counts (its level, water in it), at the moment it happens, also when he changes it back later (review fixes 1).
+- A light he dims or waterlogs is his. A redraw takes it back when it is full and dry again.
 - **3.4, what the town takes down (review fixes 1):** only on the strength of a record that is provably its own and still current; when that cannot be shown it changes nothing that exists, says so in one chat line, and builds only on free ground. A logo's sign is taken down only while it is a text display at the place the town plans for it with the text the record says, and its zone only while it has the recorded ID, app, dimension and box. A sign he edited, or an entity or zone of his that took a recorded ID, is his and stays.
 - **Hand-built gates' signs (review fixes 2):** a gate built with `/aresos logo` records its sign's planned place and text in its record in `zones.dat` (an optional field). `/aresos logo remove` takes the sign down only while it is a text display at that place with that text, as the town checks its own; anything else stays and is his. A record without them (built by packages 33 to 35, or saved again by one of them, which reads the field and drops it) never takes its sign down: the gate's blocks come down, the sign stays, and the reply says it is his.
 - **3.5, the seal (review fixes 1):** every time the game writes `level.dat` this mod writes `data/aresos/town-seal.dat` right after it: the `LastPlayed` just written, the world's seed and a fingerprint of `town.dat`'s records. A town with logos is trusted only when its seal matches the world as it opens. A whole-world copy or rename stays sealed; a world saved since by packages 32 to 35 or plain Minecraft, a `town.dat` restored from a backup or copied from another world, and a crash between the two writes come out unsealed (the last is a false alarm on the safe side). The seal is checked whenever the world has a seal file or `town.dat` holds logos (review fixes 2): a world with neither needs no seal, nor one whose seal and `town.dat` both show a town without logos of this home. Every other world whose seal does not hold is unsealed, also with an empty or missing `town.dat`.
@@ -41,7 +43,7 @@ Design, 2026-11-13, by a Fable design agent. Nothing here is built yet.
 - **3.6, step 4, is new (converter 2):** a logo is built from its icon's few main colours, one block each, and a cell takes one of them, never a mix. Section 3.6 has the rules and their numbers. Step 2's square is now centred on the figure to the half pixel, so a figure that is the same left and right gives cells that are.
 - **2.3, plain blocks first:** seven of the twelve added blocks are no longer built; a plain block stands in for each (listed in 3.6). Amethyst and prismarine bricks are still built. The twelve stay in the table as the colours to aim at.
 - **2.3, Chrome's red is red wool,** darker than the icon's red. Minecraft 26.2 has no plain block of a brighter red: of all its block textures near that red (measured from the game's files) only the red mushroom block is clearly nearer (0.053 from Chrome's red against red wool's 0.137, plain Oklab distance), and its white spots show from the pad; the redstone block (0.115) is as dark as the wool and has a frame on every block; red concrete powder (0.113) falls.
-- **2.5, the first visit with converter 2:** every standing town logo was drawn by converter 1 and is drawn again where it stands, in one pass, with three exceptions: a logo whose place is not loaded is drawn again when he comes near; a logo with something of his in its place moves one place on, as with `hub rebuild` (what is his stays); and a logo that something of his rests on (a torch on its doormat) stays as it was until he takes that away, which the game says once. Up to five logos are said one by one ("The logo of Chrome was renewed."), more in one line ("The town changed: 40 logos renewed. /apps lists where your apps stand."). A frozen town draws none again until `/aresos hub trust`. A gate built by hand with `/aresos logo` is not drawn again: its record holds no converter, and it keeps its blocks until he removes it and builds it anew.
+- **2.5, the first visit with converter 2:** this was the first automatic redraw. The current rule for a changed converter is in 2.5. Up to five logos are said one by one ("The logo of Chrome was renewed."), more in one line ("The town changed: 40 logos renewed. /apps lists where your apps stand."). A frozen town draws none again until `/aresos hub trust`. A gate built by hand with `/aresos logo` is not drawn again: its record holds no converter, and it keeps its blocks until he removes it and builds it anew.
 
 **Corrections from getting around (package 37, 2026-11-14).**
 - **2.4 and 2.6, the Apps screen shows no group.** Its rows show an icon, the name, the kind of program and the main short name; nothing in the screen reads a group (the brief assumed one). A `swap` or `move` across groups shows in `/apps`, on the road and on the counts, and nowhere in the screen. Version 1 adds nothing there (no new buttons).
@@ -242,7 +244,7 @@ On the laptop today that gives exactly five: Chrome, Terminal, Notepad, Lunar Cl
 
 **Adding one.** E, "Apps…", drag the program: press on it and move before letting go (package 40: a click opens it). Three actions; typing a few letters in the search box narrows the list. The program becomes his: the inventory comes back with its item on the cursor, to drop in the hotbar (pinned) or the inventory, its logo is built, the chat says where. Or one line: `/aresos app add steam`.
 
-**Removing one.** E, "Apps…", right-click it. Three actions. Its item leaves the inventory, its logo comes down, its commands go. It stays in All programs and remembers its place, so adding it again puts it back where it stood. Or: `/aresos app remove steam`.
+**Removing one.** E, "Apps…", right-click it. Three actions. Its item leaves the inventory, an unedited logo comes down, and its commands go. It stays in All programs and remembers its place, so adding it again puts it back where it stood. Or: `/aresos app remove steam`.
 
 **The Apps screen.** A search box on top. Then "My apps", then "All programs" by name. Each row shows the icon, the name and the short name. The search looks in the name, the short names, and the entry's `GenericName` and `Keywords`, so "mail" or "pdf" finds the right program. A click on any program, his or not, opens it as its hotbar item would, with the same chat line when it cannot, and he is back in the world; Enter opens the only program the search found. A drag (press, move, let go) picks up its item to pin it, and makes a program that is not his his first. A press and release without moving is a click. A line in the screen says "Click opens · drag to the hotbar to pin · right-click removes" (package 40, review fixes 1).
 
@@ -257,18 +259,19 @@ Reasons: one notion is easier to live with than three. "What is in my inventory 
 | What happens | What the mod does |
 |---|---|
 | He installs a program | It joins My apps (2.4). It gets the nearest free place of its group, its logo is built, its short name is saved. One chat line. Nothing else moves. |
-| A program is removed from the system | Its logo comes down and its place becomes free. Its entry, its pins and its place are remembered. If it comes back and the place is still free, it stands there again. The mod only acts on a complete list from the system: if the helper is down, nothing is torn down. |
+| A program is removed from the system | An entrance he edited stays standing and reserves its place. Walking in says the app is no longer installed. An unedited logo comes down and frees its place. Its entry, its pins and its place are remembered. If it comes back and the place is still free, it stands there again. The mod only acts on a complete list from the system: if the helper is down, nothing is torn down. |
 | A program is renamed | The sign shows the new name. Its short names stay as they are. |
 | A program gets a new icon | Its logo is rebuilt in the same place. |
 | He removes an app from My apps | As a removed program, by his choice. |
 | He wants another order | `/aresos app swap <a> <b>` swaps two logos. `/aresos app move <app> <direction>` (north, east, south or west) moves one to the nearest free place of another group, and it stays there. |
-| The rules change (a new look, other sizes) | `/aresos hub rebuild` takes down everything the mod placed and builds it again from the rules, every app in its saved place. A better picture converter re-renders the logos in place by itself, with three exceptions: a logo whose place is not loaded is drawn again when he comes near; a logo with something of his in its place moves one place on, as `hub rebuild` does (what is his stays); and a logo that something of his rests on (a torch on its doormat) stays as it was until he takes that away, which the game says once. |
+| The picture converter changes or he types `/aresos hub rebuild` | Redraw each wanted standing logo in place, keeping his cells and the doorway. If the entrance is partly loaded or a change could disturb his build, keep the old logo working, say why once and retry. |
+| An app changes group | An entrance with cells of his keeps its actual place and saves it with the app. An unedited logo follows its group. |
 | He creates a new AresOS world | The places are saved with the apps, not with the world, so the same town is built there. |
 
 **His own builds.** The rule stays: the mod never destroys a block it did not place.
 - The mod builds only where nothing is: the space a logo needs must be air, and the ground under it must be the untouched grass or the mod's own paving.
-- If something of his stands in a place, that place is skipped. The logo goes to the next free place and the chat says which place is blocked.
-- The mod remembers every block it placed and which block it was. It removes or replaces a block only if it is still that block. If he changed one in Build mode, it is his from then on and stays.
+- When choosing a site for a new logo, a place containing something of his is skipped. The logo goes to the next free place and the chat says which place is blocked.
+- The mod remembers every block it placed and which block it was. It removes or replaces a block only if it is still that block. If he changes one in Build mode, that cell stays his until it matches the intended block on a redraw.
 - So he can build in the plaza, between the rows, or on the avenues. The town grows around his builds.
 - Logos and zones he makes by hand (`/aresos logo`, `/aresos zone`) keep working and are his.
 
@@ -349,6 +352,8 @@ For place (group, r, side, k):
 - **Light:** `light` blocks at level 15 at outward `a0 - 1`, columns 2 and 9, height 6.
 - **Doormat:** the floor blocks under columns 5 and 6 from outward `a0 - 2` to `a0 + 1`, in the group's concrete.
 
+**His entrance** covers all four 12 × 12 layers from outward `a0 - 1` through `a0 + 2` and the eight doormat cells. The approach, mat surround, grass under the picture and landscaping beside or behind it stay outside that boundary. Original mat ground is kept separately for removal.
+
 **Fixed things:**
 - Home pad: the floor from x -2 to 2 and z -2 to 2 is polished blackstone bricks; the block under him is a gold block.
 - Avenue of a group: the floor at sideways -2 to 2, from outward 3 to `ROW0 + STEP × R + 4`, where `R` is the group's farthest row in use (0 if it has no apps). Sideways 0 is the group's concrete, the rest polished blackstone bricks. All four are built with the world.
@@ -372,6 +377,7 @@ One more to check the rows: `W1R1` fills x -36 to -34, z -29 to -18; its exit is
 ### 3.3 Order
 
 - **Places of a group, nearest first:** by row, then by `k`, then L before R. For north: `N0L0`, `N0R0`, `N1L0`, `N1R0`, `N1L1`, `N1R1`, `N2L0`, `N2R0`, `N2L1`, `N2R1`, `N2L2`, `N2R2`, …
+- A standing entrance with edits keeps its place ahead of every assignment, even when its app is absent from the file. A partly loaded entrance reserves its place until the town can inspect it.
 - **A new app** takes its saved place if it has one and the place is free and can be built on. Otherwise it takes the first place of its group, in that order, that is free and can be built on. The place is then saved.
 - **The first build** (and any time several apps have no place yet) handles pinned apps first, then the others in the order of the apps file.
 - **A place can be built on** when three spaces are air and the floor under them is the untouched grass block or a block the mod placed: the logo's whole 12 x 12 x 3 box; the layer right in front of it (12 wide, 12 high, 1 deep); and the way in (columns 4 to 7, 3 high, from there out to the exit block). Anything else is his, and the place is skipped.
@@ -383,11 +389,13 @@ The mod compares what should stand with what stands. It does this when he enters
 The town is built only in a world that was created as the flat home. Other AresOS worlds (the old Nether home, a world marked with `/aresos desktop on`) get My apps, the inventory and the commands, but no town.
 
 1. **Wanted:** the apps in My apps that the system says are installed.
-2. **Take down** every standing logo whose app is not wanted, or whose saved place has changed: remove each block the mod placed there if it is still that block, remove the sign, remove the zone.
-3. **Build** every wanted app that has no standing logo, in its place (3.3).
-4. **Refresh** every standing logo whose icon, converter version or name changed: rebuild the blocks in place, or just rewrite the sign.
+2. Inspect standing entrances before assigning or saving places. A changed recorded block or an unrecorded solid inside the entrance is his. Keep a list of positions in `town.dat`, including a recorded block mined to air. An unwanted edited entrance keeps its sign and zone. The town tells him why it stays and names `/aresos hub clear <app>`. An unedited unwanted or reassigned logo can come down.
+3. Build wanted apps without standing logos in their assigned places.
+4. Redraw for a changed rendered picture, converter, display name or main short name, or on rebuild. Compare each cell with the new plan. A matching cell is the mod's again, including air in a transparent cell. A light must be full and dry. Keep every other edit, check loaded chunks, entities and neighbours for the actual writes, then draw the differences and update the record. A chunk saved halfway through already matches those cells on retry. The town's own writes do not record edits.
 5. **Roads and names:** extend each avenue to its group's farthest row; write the counts on the group names.
 6. **Tell him** in the chat what was added, removed or blocked. One line each, none if nothing changed.
+
+On the first loaded visit to a release 29 or 30 record, the town discovers unrecorded blocks and missing fixed cells (the six backs, two lights and mat cells whose ground was recorded). Grass or dirt in place of a mat stays as he left it. Air from a mined picture pixel leaves no evidence in those older records and can be filled. Release 30 drops the positions when it reads a newer town. Its shortened record fails the seal and freezes the town. After returning forward, inspect the town and use `/aresos hub trust` if prompted. A file saved in the older shape is inspected again.
 
 Every block change goes through one function that records the position and the block placed. Removal checks that record.
 
@@ -407,14 +415,14 @@ And once for the file: `baseline`, the day the first full program list was taken
 
 Moving today's file over: an app that is pinned today, or is a starter, starts with `mine` set. All others follow the day-one rule of 2.4 when the first full list arrives.
 
-**With the world** (`data/aresos/hub.dat`):
+**With the world**, in `data/aresos/hub.dat` and `data/aresos/town.dat`:
 
 | Field | Meaning |
 |---|---|
 | look and numbers | which rules built this town (`flat-1`) and the table of 3.1, so a change is noticed |
 | home block | the origin of all coordinates |
-| standing logos | app, place, the icon's hash, the converter's version, every block placed (position and block), the sign's ID, the zone's ID |
-| fixed things | every block placed for the pad, avenues and doormats (position and block), the group names' IDs |
+| standing logos | app, place, the icon's hash, the converter's version, every block placed, original mat ground, edited positions, the sign's ID and the zone's ID, in `town.dat` |
+| fixed things | every block placed for the pad and avenues (position and block), the group names' IDs |
 
 The trigger zones and exits stay in `data/aresos/zones.dat` as today, marked as the hub's so `/aresos zone` commands do not mix them up with his own. The home spot stays in today's home data, now with the Overworld as its dimension.
 
@@ -630,7 +638,7 @@ Desktop travel now uses **6.5 blocks/s walking, 8.4 sprinting, 16.4 flying and 3
 **Other choices.**
 - **A logo for every program.** About 59 logos on day one, most of them system tools.
 - **Removing an app by dropping its item.** Q is pressed by accident.
-- **Keeping a removed program's logo as a ruin.** A dead door he has to clear away by hand. Its place is remembered instead.
+- **Keeping a removed program's logo as a ruin.** An unedited entrance comes down. An entrance he changed stays at its place under 2.5.
 - **Beacons as landmarks.** They hum, and the cross does not need them.
 - **Speed II.** It changes the field of view and the feel. Instead the walking and flying speeds themselves are 1.5 times vanilla, with no effect.
 
