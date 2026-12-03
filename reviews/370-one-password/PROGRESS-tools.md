@@ -1,5 +1,15 @@
 # B370 owner tools progress
 
+## Step 3 fix round
+
+- The first deployment read probes boot-complete for an open change from an earlier boot. A failed result reaches the private journal before any log read. A second save adds available log text, using this boot’s boot-complete log if the old finalizer log is gone. The deployment list still decides the ending.
+- The repeat guard checks closing statuses against archive names and checks legacy references before splitting them. A Help answer for a named unreadable archive carries across release digests. Whitespace is trimmed from systemd properties and an unrecognized result is unknown unless the unit explicitly reports a failed state.
+- Added fixtures for both evidence-loss sequences, odd replies, archive damage, cross-release acknowledgement, unavailable reads, both layout recovery commands and every missing private latest-change field.
+- **PLAN-GAP.** Tools-install readiness must leave the old tools and their records recoverable until publication. Its read-only preflight probes the unit before reading the deployment list. The published tools save the result and read the optional log in the resolving pass. An install that stops before publication may therefore leave the finish evidence unsaved.
+- Version 8 payload refresh printed `PASS bundle manifest SHA256 2a645a85f7a2966b2986be65a2d24faa8782bccf1b4f65c62dd5e152ff478e66`. The current guide and command pins moved with it. `rebind.py pending` reported 32 differing bound files and zero removals. `git diff --check` passed. No files in `.work/` exceed 500 MB.
+- Individual discovery with `PYTHONDONTWRITEBYTECODE=1` passed 49 modules and 974 tests in those modules, including all 55 owner-change tests. With `ARESOS_MODEL_SCOPE=slice`, the model passed 26 tests and checked 3,190,670 edges across 120,000 processed states. All seven targeted regression methods failed against the original code.
+- The same local fixture failures recurred in `test_owner_commands` (5 errors), `test_owner_setup_resume` (6 errors), `test_owner_retained` (1 error), `test_owner_diagnostics` (1 error) and `test_owner_export` (1 failure, 2 errors). The historical socket fixtures got `EPERM` in `test_owner_equality` (1 of 12 failed) and `test_release29_rehearsal` (36 failures and 9 errors across 44 tests and their subtests). `test_owner_update.py` was unchanged and used only as a fixture library. `test_inherited_homebrew` and `test_sysusers` were excluded.
+
 ## Step 3 — Repeat guard and finish errors
 
 ### Done

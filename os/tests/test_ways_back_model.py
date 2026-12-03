@@ -814,8 +814,8 @@ class RevertTest(unittest.TestCase):
 
     def test_requiring_target_to_run_fails_a_boot_menu_start(self):
         real = owner.Tools.outcome
-        def must_run(tools, state, retry=None):
-            result = real(tools, state, retry)
+        def must_run(tools, state, retry=None, *, finish=None):
+            result = real(tools, state, retry, finish=finish)
             if result == 'elsewhere':
                 raise owner.Stop('Recorded target did not run')
             return result

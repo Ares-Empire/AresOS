@@ -94,6 +94,7 @@ RELOAD_TIMEOUT = 120
 # update.sh unmasks exactly these two (package 27, JUDGMENT-CALL 11); a stopped update masks them again.
 UNITS = pathlib.Path('/etc/systemd/system')
 FINALIZERS = ('ostree-finalize-staged.service', 'bootc-finalize-staged.service')
+BOOT_COMPLETE = 'ostree-boot-complete.service'
 
 
 def boot_id():
@@ -796,6 +797,7 @@ def journalled(value):
         return value
     require(value.get('status') in ('intent', 'recorded') and value.get('kind') in ('update', 'previous'),
         'Invalid update/previous record; get help')
+    require(isinstance(value.get('reference'), str), 'Invalid update/previous reference; get help')
     before, recorded = value['before'], value['status'] == 'recorded'
     shared = dict(schema=None, word=value['kind'], status=value['status'], boot=value['boot'], reference=value['reference'],
         digest=value['reference'].split('@')[1], running=before[0], before=before)
@@ -1309,11 +1311,15 @@ class Tools:
     def known(self):
         return [row['reference'] for row in self.lineage()['releases']]
 
-    def qualified(self, state, saved=None, retry=None):
+    def observe(self, *, write_finish=True):
+        finish = self.observe_finish(write=write_finish)
+        return observations(self.host), finish
+
+    def qualified(self, state, saved=None, retry=None, *, finish=None):
         """Rule 1's deployment list, then rule 5: the open journal resolved from that list alone."""
         self.shape = qualified_state(state, saved if saved is not None else self.load('prepared'),
             self.release['reference'], self.known())
-        return self.outcome(state, retry)
+        return self.outcome(state, retry, finish=finish)
 
     def note(self, line):
         """A line the command prints before its own result (main prints them, also before a STOP)."""
@@ -1418,39 +1424,62 @@ class Tools:
         return ['Last change: ' + self.change(latest) + ': ' + latest['status'] + ', written '
                 + latest['time'][:16].replace('T', ' ') + ' UTC']
 
-    def finish_evidence(self, value, boot):
-        """The boot-complete failure is consumed at boot. Keep the first evidence of it."""
-        kept = value.get('finish')
+    def observe_finish(self, *, write=True):
+        """Keep a failed boot-complete result before the optional log and the deployment reads."""
+        if not (self.store / (OUTCOME + '.json')).exists():
+            return None
+        raw = self.load(OUTCOME)
+        if raw.get('closed') is not None:
+            return None
+        value, boot = journalled(raw), boot_id()
+        if value['boot'] == boot:
+            return None
+        kept = raw.get('finish')
         if kept and kept['boot_complete'] == 'failed':
             return kept
-        unit = final = ''
+        unit = ''
         try:
-            unit = self.host.read('systemctl', 'show', 'ostree-boot-complete.service',
+            unit = self.host.read('systemctl', 'show', BOOT_COMPLETE,
                                   '--property=LoadState,ActiveState,Result', '--no-pager', allowed=(0, 1))
         except (Stop, OSError, ValueError, subprocess.SubprocessError):
             pass
-        state = dict(line.split('=', 1) for line in unit.splitlines() if '=' in line)
+        state = {name.strip(): text.strip() for name, separator, text in
+                 (line.partition('=') for line in unit.splitlines()) if separator}
         result = state.get('Result')
-        complete = 'unknown'
+        failed_result = result in ('protocol', 'timeout', 'exit-code', 'signal', 'core-dump', 'watchdog',
+                                   'exec-condition', 'oom-kill', 'start-limit-hit', 'resources')
+        complete, text = 'unknown', ''
         if state.get('LoadState') == 'loaded':
-            if state.get('ActiveState') == 'failed' or result not in (None, '', 'success'):
+            if state.get('ActiveState') == 'failed' or failed_result:
                 complete = 'failed'
+                text = BOOT_COMPLETE + ' (' + (result if failed_result else 'failed') + ')'
             elif state.get('ActiveState') in ('active', 'inactive') and result == 'success':
                 complete = 'clean'
-        if value['mode'] == 'staging':
-            try:
-                final = self.host.read('journalctl', '-b', value['boot'].replace('-', ''),
-                                       '-u', FINALIZERS[0], '-u', FINALIZERS[1], '--no-pager', '--output=cat')
-            except (Stop, OSError, ValueError, subprocess.SubprocessError):
-                pass  # An unknown boot or an unavailable journal supplies no evidence.
-        finalizer = ('no-log' if final.strip() in ('', '-- No entries --') else 'complete'
-                     if 'Finalized deployment' in final and 'Cleanup complete' in final else 'incomplete')
-        errors = [line for line in final.splitlines() if re.search(r'\b(?:error|failed|failure)\b', line, re.I)]
-        if complete == 'failed':
-            errors.insert(0, 'ostree-boot-complete.service (' + (result or 'failed') + ')')
-        return dict(boot_complete=complete, finalizer=finalizer, text=' '.join(' '.join(errors).split())[:500], boot=boot)
+        finish = dict(boot_complete=complete, finalizer='no-log', text=text, boot=boot)
+        if complete == 'failed' and write:
+            self.save(OUTCOME, dict(raw, finish=finish))
+        if write and value['mode'] == 'staging':
+            final = self.finish_log(value['boot'].replace('-', ''), '-u', FINALIZERS[0], '-u', FINALIZERS[1])
+            if final:
+                status = 'complete' if 'Finalized deployment' in final and 'Cleanup complete' in final else 'incomplete'
+                errors = [line for line in final.splitlines() if re.search(r'\b(?:error|failed|failure)\b', line, re.I)]
+            else:
+                status = 'no-log'
+                errors = [self.finish_log('0', '-u', BOOT_COMPLETE)] if complete == 'failed' else []
+            enriched = dict(finish, finalizer=status, text=' '.join(' '.join([text, *errors]).split())[:500])
+            if complete == 'failed' and enriched != finish:
+                self.save(OUTCOME, dict(raw, finish=enriched))
+            finish = enriched
+        return finish
 
-    def outcome(self, state, retry=None):
+    def finish_log(self, boot, *units):
+        try:
+            text = self.host.read('journalctl', '-b', boot, *units, '--no-pager', '--output=cat').strip()
+        except (Stop, OSError, ValueError, subprocess.SubprocessError):
+            return ''
+        return '' if text == '-- No entries --' else text
+
+    def outcome(self, state, retry=None, *, finish=None):
         """Rule 5: where the journalled change stands. The deployment list decides, not the command
         word and not the running row. A journal that says how its change ended ('closed': the power
         went before it was filed) comes before every other rule: it keeps that status whatever the
@@ -1484,11 +1513,14 @@ class Tools:
             self.archive(raw['closed']['status'], raw)
             self.note(self.change(value, True) + ': ' + raw['closed']['status'])
             return None
-        self.publish()
         rows = state['rpm']['deployments']
         keys, running, waiting = [list(key(d)) for d in rows], list(key(agree(state))), staged(state)
         boot = boot_id()
         change, same = self.change(value), value['boot'] == boot
+        if not same and finish is None:
+            finish = self.observe_finish()
+            raw = self.load(OUTCOME)
+        self.publish()
         if value['mode'] == 'staging' and same:
             if value['status'] == 'intent':
                 if retry == 'update' and keys == value['before'] and not waiting:
@@ -1501,7 +1533,7 @@ class Tools:
             return 'pending'
         if keys == value['before'] and not waiting:
             if not same:
-                raw = dict(raw, finish=self.finish_evidence(value, boot))
+                raw = dict(raw, finish=finish)
             self.archive('not-applied', dict(raw, found_state=state))
             self.note(self.change(value, True) + ' was not applied: the deployments are as before it, and nothing is waiting')
             return None
@@ -1513,7 +1545,7 @@ class Tools:
         # A recorded legacy change keeps its stored form and hence its id.
         stored = record if value['status'] == 'intent' else raw
         if not same:
-            stored = dict(stored, finish=self.finish_evidence(dict(value, finish=raw.get('finish')), boot))
+            stored = dict(stored, finish=finish)
         if stored != raw:
             self.save(OUTCOME, stored)
             if not same:
@@ -1629,9 +1661,9 @@ class Tools:
         self.host.script("python3 - <<'OWNER_PIN'\n" + source + '\nOWNER_PIN\n', 'cleanup' if cleanup_only else 'pin')
 
     def prepare(self):
-        state = observations(self.host)
+        state, finish = self.observe()
         saved = self.load('prepared') if (self.store / 'prepared.json').exists() else None
-        self.survey_installed(state, saved)
+        self.survey_installed(state, saved, finish=finish)
         expected = self.load('disks')
         disks = setup_identity(disk_record(self.host, expected))
         intent = self.load('prepare-intent') if (self.store / 'prepare-intent.json').exists() else None
@@ -1730,9 +1762,9 @@ class Tools:
         return lines
 
     def title(self, *, stop_on_finish_error=True):
+        state, finish = self.observe()
         saved = self.load('prepared')
-        state = observations(self.host)
-        settled = self.qualified(state, saved)
+        settled = self.qualified(state, saved, finish=finish)
         shape = self.shape
         idle(state, self.processes())
         matches = [d for d in state['rpm']['deployments'] if key(d) == tuple(saved['stock_identity'])]
@@ -1783,9 +1815,9 @@ class Tools:
                 'EFI PARTUUID ' + record['esp_guid'], *self.title()]
 
     def before_switch(self):
+        state, finish = self.observe()
         saved = self.load('prepared')
-        state = observations(self.host)
-        self.survey_installed(state, saved)
+        self.survey_installed(state, saved, finish=finish)
         stock = agree(state)
         idle(state, self.processes())
         require(key(stock) == tuple(saved['stock_identity']) and stock['pinned'], 'Not booted saved pinned stock')
@@ -1802,18 +1834,17 @@ class Tools:
         return any(not d.get('staged') and d.get('container-image-reference-digest') in known
                    for d in state['rpm']['deployments'])
 
-    def survey_installed(self, state, saved=None, retry=None):
+    def survey_installed(self, state, saved=None, retry=None, *, finish=None):
         """Install-only commands keep their original prepared/first-switch checks,
         but an installed lifecycle must resolve and warn before those checks."""
         if self.installed_aresos(state):
-            return self.qualified(state, saved, retry)
+            return self.qualified(state, saved, retry, finish=finish)
 
     def survey(self, retry=None):
         """What list-reading installed commands read first: the list accepted by
         rule 1 and the journal resolved by rule 5, before any check of its own."""
-        saved = self.load('prepared')
-        state = observations(self.host)
-        settled = self.qualified(state, saved, retry)
+        state, finish = self.observe()
+        settled = self.qualified(state, retry=retry, finish=finish)
         return state, self.shape, settled
 
     def no_layout_trial(self):
@@ -1908,8 +1939,8 @@ class Tools:
         # installed a login only serves an update that needs a download, so it
         # refuses wherever update would, plain Bazzite included, with update's
         # next step (forward there), never the first switch's refusal.
-        state = observations(self.host)
-        self.survey_installed(state, retry='update')
+        state, finish = self.observe()
+        self.survey_installed(state, retry='update', finish=finish)
         if agree(state)['container-image-reference-digest'] == BASE and not self.installed_aresos(state):
             self.before_switch()
         else:
@@ -1959,8 +1990,8 @@ class Tools:
         authentication()
         require(self.load('verified') == dict(reference=self.release['reference'], prepared=self.load('prepared')['stock_identity']), 'Verify this exact release first')
         self.script('switch', {'REFERENCE': self.release['reference']})
-        state = observations(self.host)
-        self.qualified(state)
+        state, finish = self.observe()
+        self.qualified(state, finish=finish)
         slot = state['bootc']['status']['staged']
         require(slot and slot['image']['image']['image'] == self.release['reference']
             and slot['image']['imageDigest'] == self.release['reference'].split('@')[1]
@@ -1998,16 +2029,18 @@ class Tools:
             try:
                 raw = self.load(name)
                 value = journalled(raw)
+                suffix = name.rsplit('-outcome-', 1)[-1]
+                status = (raw.get('closed') or {}).get('status', suffix)
+                require(path == open_journal or status == suffix, 'Closing status differs from archive name')
                 require(isinstance(value.get('digest'), str), 'Missing change digest')
-                if value['word'] != 'update' or value['digest'] != digest:
+                if value['word'] != 'update':
                     continue
-                status = (raw.get('closed') or {}).get('status', name.rsplit('-outcome-', 1)[-1])
                 answers = raw.get('again', [])
                 require(isinstance(answers, list) and all(isinstance(item, str) for item in answers), 'Invalid repeat record')
                 change = change_id(raw)
                 require(isinstance(change, str) and change not in answers, 'Invalid change id')
                 answered.update(answers)
-                if status == 'not-applied':
+                if value['digest'] == digest and status == 'not-applied':
                     failures.add(change)
             except (Stop, OSError, ValueError, KeyError, TypeError, IndexError):
                 if name == OUTCOME:
@@ -2215,10 +2248,10 @@ class Tools:
 
     def reboot(self):
         self.no_layout_trial()
+        state, finish = self.observe()
         saved = self.load('prepared')
-        state = observations(self.host)
         idle(state, self.processes())
-        self.qualified(state, saved)
+        self.qualified(state, saved, finish=finish)
         title = self.load('title')
         require(title['state'] == state and title['bls'] == resolved_bls(), 'Title is stale; run title and save it before reboot')
         media = media_module(self.payload)
@@ -2228,9 +2261,9 @@ class Tools:
         return ['Reboot requested; Windows stays default; F12 then Linux for one Linux start']
 
     def check(self):
+        state, finish = self.observe()
         saved = self.load('prepared')
-        state = observations(self.host)
-        self.qualified(state, saved)
+        self.qualified(state, saved, finish=finish)
         idle(state, self.processes())
         disk_record(self.host, self.load('disks'))
         settings = self.keyboard()
@@ -2863,14 +2896,14 @@ def update_tools(payload, fingerprint, host, intent, source='stick'):
         checker.no_layout_trial()
         if (checker.store / 'prepare-intent.json').exists():
             require(checker.load('prepare-intent').get('phase') == 'complete', 'Prepare is unfinished; get help')
-        state = observations(host)
+        state, finish = checker.observe(write_finish=resolve)
         idle(state, checker.processes())
         if not resolve:
             # Until publication, settle_tools can restore version 2. Judge with the new
             # rules, but leave its records readable by that old code after a cut.
             checker.archive = checker.publish = lambda *args: None
             checker.save = lambda name, value: require(name == OUTCOME, 'Unexpected readiness write')
-        checker.qualified(state)
+        checker.qualified(state, finish=finish)
         return getattr(checker, 'notes', [])
 
     def exclusive():

@@ -27,7 +27,7 @@ from unittest.mock import patch
 import test_owner_update as base
 from test_ways_back import R13, R21, R30, H21, H30, archived, journal, laptop, listed, menu, restart, roles, row
 from test_ways_back_compatibility import blob as version_2_blob, version2
-from ways_back_keyboard import PowerCut
+from ways_back_keyboard import KeyboardMachine, PowerCut, identity, keyboard_sessions
 
 ROOT, owner, common = base.ROOT, base.owner, base.common
 VERSION_7 = 'c9d9a57f'  # the merge commit whose payload is tools version 7, the laptop's since 2026-12-02
@@ -916,9 +916,11 @@ class LatestTest(unittest.TestCase):
 
     def test_a_damaged_record_is_written_again_by_an_open_change_and_by_the_next_one(self):
         cases = {'cut short': lambda path: path.write_text('{'), 'empty': lambda path: path.write_text(''), 'not a record': lambda path: path.write_text('[1]'),
-                 'missing field': lambda path: path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != 'word'})),
                  'another schema': lambda path: path.write_text(path.read_text().replace('aresos-change1', 'aresos-change9')),
                  'a link': lambda path: (path.unlink(), path.symlink_to('title.json')), 'gone': lambda path: path.unlink()}
+        for field in FIELDS:
+            cases['missing ' + field] = lambda path, field=field: path.write_text(
+                json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != field}))
         for name, spoil in cases.items():
             with self.subTest(name), laptop(listed((R21, R13, 'S'), R21)) as (tools, host, store):
                 path = store / (owner.LATEST + '.json')
@@ -1042,8 +1044,9 @@ class ToolsInstallTest(unittest.TestCase):
                 yield home, install, fingerprint, old, host, value
 
     def test_the_preflight_neither_renames_nor_publishes_and_the_published_tools_do_both(self):
-        for form in ('old', 'open', 'closed'):
-            with self.subTest(form), self.installation(form) as (home, install, fingerprint, old, host, value):
+        for form in ('old', 'open', 'closed', 'update'):
+            with self.subTest(form), self.installation(form) as (home, install, fingerprint, old, host, value), \
+                    FinishTest().readings(host, [FinishTest.FAILED], 'error: finalizer') as reads:
                 before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (home / 'records').iterdir()}
                 phases, save, settle = [], owner.Tools.save, owner.settle_tools
 
@@ -1060,6 +1063,9 @@ class ToolsInstallTest(unittest.TestCase):
                 self.assertEqual(phases, [])
                 self.assertEqual({p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (home / 'records').iterdir()}, before)
                 self.assertFalse(owner.CHANGES.exists())
+                if form == 'update':
+                    self.assertLess(reads.index(base.BOOT_COMPLETE), reads.index(('rpm-ostree', 'status', '--json')))
+                    self.assertFalse(any(c[0] == 'journalctl' for c in reads))
                 lines = install()
                 ending = 'refused-before-change' if form == 'closed' else 'not-applied'
                 self.assertEqual(lines[0], 'Tools updated from version 1 to ' + str(base.VERSION))
@@ -1067,6 +1073,8 @@ class ToolsInstallTest(unittest.TestCase):
                 self.assertEqual(latest(home / 'records'), shown())
                 self.assertEqual(shown()['change'], OldJournalTest.expected_id(value) if form == 'old' else 'c' * 32)
                 self.assertEqual(any('was not applied' in line for line in lines), form != 'closed')
+                if form == 'update':
+                    self.assertIn('error: finalizer', shown()['finish']['text'])
 
     def test_a_copy_that_cannot_be_written_is_a_line_of_an_install_that_passes(self):
         with self.installation('closed') as (home, install, fingerprint, old, host, value):
@@ -1112,6 +1120,19 @@ class ToolsInstallTest(unittest.TestCase):
             install()
             self.assertEqual(filed(store, value['change']), [(path, prior)])
             self.guarded_after_install(home, fingerprint, host)
+
+    def test_install_settles_a_change_when_finish_reads_are_unavailable(self):
+        timeout = subprocess.TimeoutExpired('journalctl', 30)
+        for unit, log, complete in ((owner.Stop('unit read refused'), '', 'unknown'),
+                                    (FinishTest.FAILED, timeout, 'failed')):
+            with self.subTest(unit=unit, log=log), self.installation('update') as (home, install, fingerprint, old, host, value), \
+                    FinishTest().readings(host, [unit], log, current_log=log) as reads:
+                install()
+                self.assertIn(base.BOOT_COMPLETE, reads)
+                self.assertTrue(any(c[0] == 'journalctl' for c in reads))
+                (path, closed), = filed(home / 'records', value['change'])
+                self.assertEqual((closed['closed']['status'], closed['finish']['boot_complete'], closed['finish']['finalizer']),
+                                 ('not-applied', complete, 'no-log'))
 
     def guarded_after_install(self, home, fingerprint, host):
         tools = owner.Tools(home / ('tools-' + fingerprint), host, home / 'records')
@@ -1223,6 +1244,41 @@ class RepeatGuardTest(unittest.TestCase):
             self.assertEqual(journal(store)['reference'], R30)
             self.assertNotIn('again', journal(store))
 
+    def test_bad_status_and_nontext_legacy_reference_can_both_be_answered(self):
+        for damage in ('closing status', 'legacy reference'):
+            with self.subTest(damage=damage), self.machine() as (tools, host, store):
+                updated_then(power_off=True)(tools, host)
+                run(tools, 'check')
+                bad, = store.glob('*-outcome-not-applied.json')
+                value = json.loads(bad.read_text())
+                if damage == 'closing status':
+                    value['closed']['status'] = 'not-appliee'
+                else:
+                    value = dict(status='recorded', kind='update', boot=value['boot'], before=value['before'],
+                                 reference=None)
+                bad.write_text(json.dumps(value))
+                self.refuses(tools, host, bad.name)
+                run(tools, 'update', True)
+                self.assertEqual(journal(store)['again'], [bad.name])
+                self.assertEqual(json.loads(bad.read_text()), value)
+
+    def test_a_named_unreadable_archive_stays_answered_after_a_tools_release_change(self):
+        with laptop(listed((R13, 'S'), R13), H21) as (tools, host, store), \
+                patch.object(owner, 'finalizer_masks', return_value=[]):
+            bad = store / '20261202T130000.000000Z-outcome-confirmed.json'
+            bad.write_text('{')
+            self.refuses(tools, host, bad.name)
+            run(tools, 'update', True)
+            self.assertEqual(journal(store)['again'], [bad.name])
+            restart(tools, host)
+            host.wheel = True
+            run(tools, 'check')
+            tools.release['reference'] = R30
+            tools._lineage = base.history(H30)
+            run(tools, 'update')
+            self.assertNotIn('again', journal(store))
+            self.assertEqual(bad.read_text(), '{')
+
     def test_main_accepts_only_update_again_and_checks_the_same_preflight(self):
         with base.LockTest().entry(base.pair()) as (tools, host, store, command), \
                 patch.object(owner, 'finalizer_masks', return_value=[]), patch.object(owner, 'refusal_record') as refused:
@@ -1246,26 +1302,38 @@ class FinishTest(unittest.TestCase):
     FAILED = 'LoadState=loaded\nActiveState=failed\nResult=exit-code\n'
     MISSING = 'LoadState=not-found\nActiveState=inactive\nResult=success\n'
     COMPLETE = 'Finalized deployment\nCleanup complete\n'
+    CURRENT_LOG = ('journalctl', '-b', '0', '-u', 'ostree-boot-complete.service', '--no-pager', '--output=cat')
 
     @contextlib.contextmanager
-    def readings(self, host, unit, log=''):
-        read, commands = host.read, []
+    def readings(self, host, unit, log='', current_log=''):
+        read, status, commands = host.read, host.json, []
 
         def finish(*args, **kwargs):
             commands.append(args)
             if args == base.BOOT_COMPLETE:
-                return unit[0]
-            if args[:2] == ('journalctl', '-b'):
-                if log is None:
-                    raise owner.Stop('Read failed: unknown boot (exit 1)')
-                return log
-            return read(*args, **kwargs)
-        with patch.object(host, 'read', side_effect=finish):
+                result = unit[0]
+            elif args == self.CURRENT_LOG:
+                result = current_log
+            elif args[:2] == ('journalctl', '-b'):
+                result = log if log is not None else owner.Stop('Read failed: unknown boot (exit 1)')
+            else:
+                return read(*args, **kwargs)
+            if isinstance(result, BaseException):
+                raise result
+            return result
+        def deployments(*args):
+            if args[0] in ('rpm-ostree', 'bootc'):
+                commands.append(args)
+            return status(*args)
+
+        with patch.object(host, 'read', side_effect=finish), patch.object(host, 'json', side_effect=deployments):
             yield commands
 
     def test_skipped_missing_and_missing_logs_are_recorded_and_allow_confirmation(self):
         cases = ((base.SKIPPED, self.COMPLETE, 'clean', 'complete'), (self.MISSING, self.COMPLETE, 'unknown', 'complete'),
-                 (base.SKIPPED, '-- No entries --\n', 'clean', 'no-log'), (base.SKIPPED, None, 'clean', 'no-log'))
+                 (base.SKIPPED, '-- No entries --\n', 'clean', 'no-log'), (base.SKIPPED, None, 'clean', 'no-log'),
+                 ('  LoadState = loaded \n ActiveState = inactive \n Result = success \n', '', 'clean', 'no-log'),
+                 (base.SKIPPED.replace('success', 'odd-result'), '', 'unknown', 'no-log'))
         scenario = SCENARIOS['check confirms an update']
         for unit, log, complete, finalizer in cases:
             with self.subTest(complete=complete, log=log), scenario.opened(AfterUpdateTest.boot) as (tools, host, store), \
@@ -1278,6 +1346,60 @@ class FinishTest(unittest.TestCase):
                 (path, value), = filed(store, first['change'])
                 self.assertEqual(value['finish'], dict(boot_complete=complete, finalizer=finalizer, text='', boot=AfterUpdateTest.boot('boot-2')))
                 self.assertEqual((value['closed']['status'], shown()['finish']), ('confirmed', value['finish']))
+
+    def test_a_known_failure_with_whitespace_is_saved_even_when_the_unit_is_inactive(self):
+        with SCENARIOS['check confirms an update'].opened() as (tools, host, store), \
+                self.readings(host, [base.SKIPPED.replace('success', ' timeout ')]), \
+                self.assertRaisesRegex(owner.Stop, r'reported an error: .* \(timeout\)'):
+            run(tools, 'check')
+
+    def test_the_first_save_precedes_a_deployment_read_failure_or_disagreement(self):
+        for problem in ('read', 'disagreement'):
+            with self.subTest(problem=problem), SCENARIOS['check confirms an update'].opened() as (tools, host, store):
+                before, read = copy.deepcopy(host.state), host.json
+
+                def deploy(*command):
+                    if command[0] == 'rpm-ostree':
+                        self.assertEqual((journal(store).get('finish') or {}).get('boot_complete'), 'failed')
+                        if problem == 'read':
+                            raise owner.Stop('deployment read failed')
+                    if command[0] == 'bootc' and problem == 'disagreement':
+                        different = copy.deepcopy(read(*command))
+                        different['status']['booted']['ostree']['deploySerial'] += 10
+                        return different
+                    return read(*command)
+
+                with self.readings(host, [self.FAILED]), patch.object(host, 'json', side_effect=deploy), \
+                        self.assertRaisesRegex(owner.Stop, 'deployment read failed|identity disagreement'):
+                    run(tools, 'check')
+                evidence = journal(store)['finish']
+                self.assertEqual((evidence['boot_complete'], host.state, archived(store)), ('failed', before, []))
+                restart(tools, host)
+                run(tools, 'check')
+                self.assertEqual((archived(store), shown()['finish']), ([FINISH_ERROR], evidence))
+
+    def test_a_cut_during_the_log_read_keeps_the_error_saved_before_it(self):
+        with SCENARIOS['check confirms an update'].opened() as (tools, host, store):
+            with self.readings(host, [self.FAILED], PowerCut('log read')), \
+                    self.assertRaisesRegex(PowerCut, 'log read'):
+                run(tools, 'title')
+            evidence = journal(store)['finish']
+            self.assertEqual((evidence['boot_complete'], evidence['finalizer'], archived(store)), ('failed', 'no-log', []))
+            restart(tools, host)
+            run(tools, 'check')
+            self.assertEqual((archived(store), shown()['finish']), ([FINISH_ERROR], evidence))
+
+    def test_missing_old_log_uses_current_boot_error_in_a_second_save(self):
+        for old_log in (None, '', '-- No entries --\n'):
+            with self.subTest(old_log=old_log), SCENARIOS['check confirms an update'].opened() as (tools, host, store):
+                with self.readings(host, [self.FAILED], old_log, '  Could not write the boot entries \n') as commands, \
+                        writes() as made, self.assertRaisesRegex(owner.Stop, 'Could not write the boot entries'):
+                    run(tools, 'title')
+                self.assertEqual(commands.count(self.CURRENT_LOG), 1)
+                self.assertEqual(made[:2], ['recorded', 'recorded'])
+                finish = journal(store)['finish']
+                self.assertEqual((finish['finalizer'], finish['text']),
+                                 ('no-log', 'ostree-boot-complete.service (exit-code) Could not write the boot entries'))
 
     def test_failure_survives_an_early_check_stop_and_is_confirmed_only_with_error(self):
         with SCENARIOS['check confirms an update'].opened() as (tools, host, store):
@@ -1370,6 +1492,70 @@ class FinishTest(unittest.TestCase):
                             outcomes.append((error, roles(host), host.changes))
                 if outcomes:
                     self.assertEqual(*outcomes)
+
+    def test_unit_stop_and_log_timeout_leave_each_list_reading_word_and_way_back_available(self):
+        routes = (
+            (0, ('check', 'title', 'records', 'update', ('update', True), 'previous', 'forward', 'recover', 'reboot',
+                 'prepare', 'login', 'verify', 'switch', ('layout', 'begin', 'us'))),
+            (1, ('previous', 'forward', 'recover')),
+            (2, ('previous', 'forward', ('recover', True))),
+        )
+        for choice, words in routes:
+            for word in words:
+                args = (word,) if isinstance(word, str) else word
+                outcomes = []
+                for fault in ('none', 'unit', 'log'):
+                    with self.subTest(choice=choice, word=args, fault=fault), \
+                            laptop(listed((R21, R13, 'S'), R21), H30, host_class=KeyboardMachine) as (tools, host, store), \
+                            keyboard_sessions(tools, host), patch.object(owner, 'finalizer_masks', return_value=[]), \
+                            LatestTest().clock(datetime.timedelta(milliseconds=1)), contextlib.redirect_stdout(io.StringIO()):
+                        updated_then(choice)(tools, host)
+                        host.settings.setdefault(identity(host.running()), dict(base.DE))
+                        if word == 'reboot':
+                            tools.save('title', dict(tools.load('title'), state=host.state, bls=menu(host.state)))
+                        unit = owner.Stop('unit read refused') if fault == 'unit' else base.SKIPPED
+                        log = subprocess.TimeoutExpired('journalctl', 30) if fault == 'log' else ''
+                        with self.readings(host, [unit], log) as commands:
+                            try:
+                                lines, error = run(tools, *args), ''
+                            except owner.Stop as exc:
+                                lines, error = [], str(exc)
+                        self.assertEqual(commands[0], base.BOOT_COMPLETE)
+                        self.assertTrue(any(c[0] == 'journalctl' for c in commands))
+                        outcomes.append((lines, error, roles(host), host.changes, archived(store)))
+                self.assertEqual(len(outcomes), 3)
+                self.assertEqual(outcomes[1:], outcomes[:1] * 2)
+
+    def test_layout_finish_and_abandon_work_with_failed_unit_and_unavailable_reads(self):
+        for action in ('finish', 'abandon'):
+            timeout = subprocess.TimeoutExpired('journalctl', 30)
+            for unit, log, diagnostic in ((self.FAILED, 'error: finalizer', 'error: finalizer'),
+                                          (owner.Stop('unit read refused'), '', ''),
+                                          (self.FAILED, timeout, 'ostree-boot-complete.service (exit-code)')):
+                with self.subTest(action=action, unit=unit, log=log), \
+                        laptop(listed((R21, R13, 'S'), R21), H30, host_class=KeyboardMachine) as (tools, host, store), \
+                        keyboard_sessions(tools, host) as current, patch.object(owner, 'finalizer_masks', return_value=[]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    updated_then()(tools, host)
+                    host.settings[identity(host.running())] = dict(base.DE)
+                    current[0]['boot'] = tools.boot[0]
+                    run(tools, 'layout', 'begin', 'us')
+                    original = current[0]
+                    current[0] = dict(original, tty='tty4', session='fresh', started_us=tools.load('layout-pending')['began_us'] + 1)
+                    if action == 'finish':
+                        run(tools, 'layout', 'proof')
+                        current[0] = original
+                    with self.readings(host, [unit], log, current_log=log) as commands:
+                        lines = run(tools, 'layout', action)
+                    self.assertIn(base.BOOT_COMPLETE, commands)
+                    self.assertFalse((store / 'layout-pending.json').exists())
+                    self.assertEqual(host.loaded, 'us' if action == 'finish' else 'de')
+                    self.assertEqual(host.keyboard()['VConsoleKeymap'], host.loaded)
+                    if diagnostic:
+                        self.assertTrue(any(diagnostic in line for line in lines), lines)
+                        self.assertEqual((journal(store)['finish']['boot_complete'], archived(store)), ('failed', []))
+                    else:
+                        self.assertEqual(archived(store), ['confirmed'])
 
 
 class ExportTest(unittest.TestCase):
