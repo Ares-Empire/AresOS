@@ -11,7 +11,10 @@ supervisor
     first time, and never changes an existing instance or world,
   - starts the app helper (/usr/libexec/aresos-shell) and Prism
     (`prismlauncher --launch AresDesktop --world AresHub`) in its own systemd
-    user scope,
+    user scope. For a start with a world, /usr/libexec/aresos-prism-start runs
+    first in that scope (package 371): it waits up to 10 s for the internet and
+    then becomes Prism, which starts offline with the name he accepted before
+    if there is none, instead of asking for it and waiting for a click,
   - starts or adopts the native home (/usr/libexec/aresos-home) in
     aresos-home.scope through an asynchronous attempt. The home gets the
     session view token and runs independently of world readiness. The
@@ -201,6 +204,12 @@ LOCK_NAME = 'desktop.lock.json'
 LOADER_UID = 'net.fabricmc.fabric-loader'
 PRISM = '/usr/bin/prismlauncher'
 PRISM_ROOT = '/usr/lib/prismlauncher'
+# Package 371: waits for the internet, then becomes Prism. The offline name goes to it in this variable, never as an
+# argument: systemd writes a scope's command line into the journal.
+PRISM_START = '/usr/libexec/aresos-prism-start'
+OFFLINE_NAME_VARIABLE = 'ARESOS_PRISM_OFFLINE_NAME'
+OFFLINE_NAME = re.compile(r'[A-Za-z0-9_]{3,16}')
+PRISM_START_LINE = re.compile(rb'^aresos-prism-start: [ -~]+$', re.MULTILINE)
 SYSTEMD_RUN = '/usr/bin/systemd-run'
 SYSTEMCTL = '/usr/bin/systemctl'
 HELPER = '/usr/libexec/aresos-shell'
@@ -219,7 +228,8 @@ COVER_STOP_WAIT = 2.0
 COVER_FIRST, COVER_AGAIN = 'first', 'again'
 # How long the cover may hide a Prism that has not handed the game over (the wrapper's jvm_start). A hub start gets
 # there in seconds; a Prism that has not is most likely waiting for him in a dialog of its own (account refresh
-# failed, the offline name, "Continue launch?"), which must not stay hidden (package 23b, PLAN-GAP 1).
+# failed, the offline name, "Continue launch?"), which must not stay hidden (package 23b, PLAN-GAP 1). Without the
+# internet, aresos-prism-start uses up to 10 s of it before Prism starts (package 371).
 COVER_PRISM_WAIT = 25.0
 # The session's PATH (package 21, JUDGMENT-CALL 9): his ~/.local/bin is never on it.
 SYSTEM_PATH = '/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin'
@@ -227,7 +237,7 @@ SYSTEM_PATH = '/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin'
 PRIVATE_ENVIRONMENT = ('ARESOS_LAUNCH_NONCE', 'ARESOS_DESKTOP_INSTANCE', 'ARESOS_SHELL_STATUS_FD',
                        'ARESOS_SHELL_SOCKET', 'NOTIFY_SOCKET', 'LISTEN_FDS', 'LISTEN_PID', 'LISTEN_FDNAMES',
                        'WATCHDOG_PID', 'WATCHDOG_USEC', 'ARESOS_DESKTOP_LIFECYCLE', 'ARESOS_VIEW_TOKEN',
-                       'ARESOS_SHELL_HOME_FILE', 'ARESOS_SHELL_KEEP_FOREGROUND')
+                       'ARESOS_SHELL_HOME_FILE', 'ARESOS_SHELL_KEEP_FOREGROUND', OFFLINE_NAME_VARIABLE)
 VIEW_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}\Z')  # The helper's VIEW_TOKEN shape.
 # switcheroo-control's set for NVIDIA: render this one process on NVIDIA (OS-BASE section 2).
 NVIDIA_OFFLOAD = {'__NV_PRIME_RENDER_OFFLOAD': '1', '__GLX_VENDOR_LIBRARY_NAME': 'nvidia',
@@ -1105,13 +1115,25 @@ def nvidia_present(root='/'):
 
 
 def prism_command(lock, launch_id, world=None):
-    """Prism in its own user scope, apart from the apps' (B5). The game itself gets game_scope()."""
+    """Prism in its own user scope, apart from the apps' (B5). The game itself gets game_scope(). A start with a
+    world waits for the internet first (package 371); `systemd-run --scope` and the script both exec, so the child
+    of the supervisor is Prism in the end. The setup start is Prism alone: there he needs its sign-in window."""
     command = [SYSTEMD_RUN, '--user', '--scope', '--quiet', '--collect', '--slice=aresos.slice',
-               f'--unit=aresos-desktop-{launch_id}.scope', '--',
-               PRISM, '--launch', lock['instance']]
+               f'--unit=aresos-desktop-{launch_id}.scope', '--']
     if world:
-        command += ['--world', world]
-    return command
+        return command + [PRISM_START, PRISM, '--launch', lock['instance'], '--world', world]
+    return command + [PRISM, '--launch', lock['instance']]
+
+
+def offline_name(paths):
+    """The player name he accepted in Prism's offline question, as Prism saved it, or None. Only the settings file is
+    read, never Prism's accounts.json, which holds his tokens."""
+    try:
+        with open(paths.prism_config, encoding='utf-8') as source:
+            name = parse_ini(source.read()).get('LastOfflinePlayerName', '')
+    except (OSError, ValueError):
+        return None
+    return name if OFFLINE_NAME.fullmatch(name) else None
 
 
 def game_unit(launch_id):
@@ -1261,6 +1283,7 @@ class Launch:
     mode: str  # 'setup' (no --world: the mod makes AresHub, the title screen only if that fails) or 'hub' (--world AresHub)
     started: float = 0.0
     prism: object = None
+    waiting: bool = False  # aresos-prism-start has not said its line: it waits for the internet, Prism has not begun
     prism_exit: int = None
     prism_ended: float = None
     output: bytes = b''
@@ -2103,13 +2126,17 @@ class Supervisor:
         if cover in (COVER_FIRST, COVER_AGAIN) and mode == 'hub' and not automatic:
             self.show_cover(again=cover == COVER_AGAIN)  # before Prism, so its first window is already covered
         self.sync_helper()
+        env = session_environment(self.environ)
+        name = offline_name(self.paths) if world else None
+        if name:
+            env[OFFLINE_NAME_VARIABLE] = name
         try:
-            self.launch.prism = self.runner.start_prism(prism_command(self.lock, self.launch.id, world),
-                                                        session_environment(self.environ))
+            self.launch.prism = self.runner.start_prism(prism_command(self.lock, self.launch.id, world), env)
         except OSError as error:
             self.launch.prism_exit = -1
             self.settle(RECOVERY, 'prism_failed', str(error))
             return
+        self.launch.waiting = world is not None
         LOG.info('launch %s: Prism started (%s)%s', self.launch.id, 'setup, no --world' if world is None
                  else f'--world {world}', ', automatic restart' if automatic else '')
 
@@ -2413,6 +2440,26 @@ class Supervisor:
     def on_prism_output(self, data):
         if self.launch is not None:
             self.launch.output = (self.launch.output + data)[-8192:]
+            said = PRISM_START_LINE.search(data)
+            if said:
+                self.launch.waiting = False
+                LOG.info('launch %s: %s', self.launch.id, said[0].decode('ascii'))
+
+    def end_wait(self):
+        """A stop while the start still waits for the internet (package 371) ends that start: nothing runs yet, and the
+        answer "Nothing to stop" must still be true when the wait would have ended. SIGTERM ends the script with its
+        wait; a Prism that it became at this very moment ends by it as well. Its end then says nothing any more. A launch
+        that a game already took (a Prism that was open started it meanwhile) is no wait any more."""
+        launch = self.launch
+        if launch is None or not launch.waiting or launch.accepted or launch.prism_exit is not None:
+            return
+        LOG.info('launch %s: ended while it waited for the internet', launch.id)
+        self.runner.end_prism(launch.prism)
+        self.launch = None
+        try:
+            self.save_runtime()
+        except OSError as error:  # the stop or the retry goes on
+            LOG.error('the ended launch could not be taken out of the runtime file: %s', error)
 
     def on_prism_exit(self, code):
         launch = self.launch
@@ -3129,6 +3176,7 @@ class Supervisor:
                        'setup' if launch.mode == 'setup' else None)
             return True, 'Minecraft is still running; the recovery state is cleared.'
         LOG.info('retry requested by the owner')
+        self.end_wait()  # never two starts side by side
         # AUTH_REQUIRED's retry is the moment Prism shows its sign-in ("Prism opens again"): it must be seen, so
         # that start is never covered (package 23b, review 1, finding 2). Every other retry says "Starting again…".
         self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
@@ -3751,6 +3799,8 @@ class Supervisor:
         if lock == 'free':
             # Positive evidence that nothing is running: no Java, none in hand-off, and the desktop lock is free.
             # Such a stop writes no record (2.9).
+            if kind != 'restart':  # the start that is on its way is what a restart wants (start_again)
+                self.end_wait()
             stop.save, stop.close = 'nothing', 'none'
             self.log_phase(stop, 'nothing is running')
             self.after_close()
@@ -4496,6 +4546,9 @@ class Runner:
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         self.loop.watch_prism(process)
         return process
+
+    def end_prism(self, process):
+        process.send_signal(signal.SIGTERM)  # our own child; Popen sends nothing to one that has ended
 
     # the JVM: not our child, so only a pidfd
     def identify(self, pid):

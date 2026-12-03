@@ -22,7 +22,14 @@
     "368b fix round 1: use the private release package and give store fills their own queue",
     "368b step 2 pulls the pinned Fedora store before building the image",
     "368d adds the source qualification job and the prebuilt release mod path",
-    "370 step 1: the check after an update and its probe in the check build's VM pass"
+    "370 step 1: the check after an update and its probe in the check build's VM pass",
+    "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks",
+    "371: a stop, logout or shutdown while the start waits for the internet ends that start, and a retry replaces it (aresos-desktop end_wait)",
+    "371: that end leaves a launch alone that a game already took, and a full disk does not stop the stop",
+    "371 merges main through 8c229b54 (the takeover tests and R29's record); both sides' notes kept.",
+    "371 merges main through c1ba3134 (the pinned package store and the title bars); both sides' notes kept.",
+    "371 merges main through be9f721e (the check after an update, Java's November update); both sides' notes kept.",
+    "368d merges main through 88328465 (the home starts without Prism's offline question); both sides' notes kept."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -63,7 +70,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "c6979aad0515de088b719da16eb221c645629065257162571289f036a7fd6c9a",
+      "sha256": "eb6fd4ef0f4a2c565a21e977b86151fded0ca6d426c7217e79121be255d4cc6a",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
