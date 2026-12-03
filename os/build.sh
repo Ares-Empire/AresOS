@@ -1,57 +1,6 @@
 #!/usr/bin/bash
 set -euo pipefail
 
-# Package 23: build the AresOS mod jar from the repository at one exact commit,
-# in two of the Containerfile's stages that every image build runs (and
-# os/ci/build-mod.sh, which sets or renews the pin, builds the same two):
-#   source  in the pinned base (it has curl): fetch that commit, keep only mod/
-#           (and the inputs for Control and the input portal)
-#   mod     in the digest-pinned JDK, which has no curl or wget: Gradle only
-# minecraft/builder-tools.txt lists what the JDK image has; the tests run the
-# mod mode with exactly those tools. The image's configure step accepts the
-# jar only with its pinned SHA-256.
-exact_revision() {
-    if [[ ! ${1-} =~ ^[0-9a-f]{40}$ ]]; then
-        echo "The AresOS mod is built from an exact commit: pass --build-arg ARESOS_SOURCE_REVISION=<full commit> (got '${1-}')" >&2
-        exit 1
-    fi
-}
-if [[ $1 == source ]]; then
-    revision=${2-} out=${3-}
-    exact_revision "$revision"
-    [[ $out == /* ]]
-    work=$(mktemp -d)
-    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$work/source.tar.gz" \
-        "https://codeload.github.com/Ares-Empire/AresOS/tar.gz/$revision"
-    mkdir -p "$out"
-    # Neither the portal harness nor its development scripts are builder inputs.
-    root="AresOS-$revision"
-    tar -xzf "$work/source.tar.gz" -C "$out" --strip-components=1 --no-wildcards \
-        "$root/mod" "$root/control" \
-        "$root/os/input-portal/"{build.sh,toolchain.env,Cargo.toml,Cargo.lock,LICENSE,data,src}
-    test -x "$out/mod/gradlew"
-    test -f "$out/control/launch.py"
-    test -f "$out/os/input-portal/Cargo.lock"
-    echo "MOD_SOURCE $revision $(sha256sum "$work/source.tar.gz" | cut -d' ' -f1)"
-    rm -rf "$work"
-    exit 0
-fi
-if [[ $1 == mod ]]; then
-    src=${2-} out=${3-} revision=${4-}
-    exact_revision "$revision"
-    [[ $src == /* && $out == /* ]]
-    cd "$src"
-    version=$(sed -n 's/^version=//p' gradle.properties)
-    [[ $version =~ ^[0-9A-Za-z.+-]+$ ]]
-    work=$(mktemp -d)
-    GRADLE_USER_HOME="$work/gradle" ./gradlew --no-daemon --console=plain jar
-    mkdir -p "$out"
-    cp "build/libs/aresos-$version.jar" "$out/aresos.jar"
-    echo "MOD_JAR_BUILT $(sha256sum "$out/aresos.jar" | cut -d' ' -f1) from $revision"
-    rm -rf "$work"
-    exit 0
-fi
-
 # Package 18c: the Control tool service, its commands and Claude Code's managed
 # files, from control/ of the build commit (the source stage keeps it; the
 # Containerfile copies it to /tmp/aresos/control). The aresos stage runs
@@ -539,7 +488,7 @@ PY
     # Package 23: Prism Launcher's official Linux bundle and the desktop's
     # Fabric inputs, each from its pinned URL and accepted only with its pinned
     # SHA-256 and size (os/minecraft/desktop.lock.json). The AresOS mod jar is
-    # built by the Containerfile's mod stage and installed by the configure
+    # provided by the Containerfile's mod stage and installed by the configure
     # step below. Minecraft itself is never in the image: Prism downloads it
     # after the owner signs in.
     python3 - <<'PY'

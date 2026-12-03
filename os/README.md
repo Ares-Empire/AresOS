@@ -151,16 +151,39 @@ Minecraft desktop needs except Minecraft itself, which Prism downloads after the
 owner signs in: Prism Launcher's official Linux bundle (installed under
 `/usr/lib/prismlauncher` without its updater or portable mode; Prism is not in
 Fedora), the Fabric Loader libraries, Fabric API and the AresOS mod jar. Java 25
-(`java-25-openjdk-headless`) is in `packages.lock.json`. The mod jar is built
-from `mod/` by `ci/build-mod.sh` in a digest-pinned JDK container and must match
-its pin; build it before building the image, as `check_build` does (`-f
-check_build=resolve` builds it twice and prints its hash). The image ships these
+(`java-25-openjdk-headless`) is in `packages.lock.json`. The image ships these
 inputs in `/usr/share/aresos/minecraft`. labwc's autostart runs
 `/usr/libexec/aresos-desktop session`, which creates the Prism instance
 `AresDesktop` and `~/.local/share/aresos/worlds` once, never changes an existing
 instance or world, and starts the hub; `aresos-desktop status|retry|forget-hub|
 reset-instance` are the owner's commands. Its states, restart policy and files
 are described at the top of `config/usr/libexec/aresos-desktop`.
+
+**Release mod jar (package 368d).** On an integration branch, dispatch
+`check_build=mod-store` on its own. The job builds the jar twice from source
+in the digest-pinned JDK and publishes the equal bytes in the private AresOS
+package. Copy the printed `sha256` and `prebuilt` into the `aresos.jar` row of
+`minecraft/desktop.lock.json` in one pin commit. The `prebuilt` record names
+the OCI digest, producer revision, run, and build identity. The identity
+covers the `mod/` Git tree, both build scripts, and the JDK image digest.
+Run `python3 -I -B os/mod_store.py identity "$(git rev-parse HEAD)"` from the
+repo root to inspect it.
+
+**Gate for every release cut.** Before the dry run, require one green
+`check_build=build` run on content with the same mod build identity. Its
+`evidence/build.log` must show that it built the jar from source
+(`MOD_JAR_BUILT`) and matched the reviewed pin (`MOD_JAR_PINNED` with that
+hash). Then run `checks_only` on the final head. Repeat the fill, pin, and
+checks if the identity changes.
+
+The release and its dry run pull the pinned mod store with
+`bash os/ci/pull-mod-store.sh` in their own authenticated step, alongside the
+separate Fedora store pull. Give each pull step a packages-read job token
+through `GH_TOKEN`. Run `bash os/ci/check-build.sh build` in a later step with
+no registry token. The release build verifies the mod jar and identity,
+requires `MOD_JAR_PREBUILT` and `MOD_JAR_PINNED` in its log, and refuses a
+missing pin. Throwaway builds use Gradle with up to two retries in the same
+Gradle home. `check_build=resolve` also builds twice and prints the jar hash.
 
 **The Control tools (package 18c).** The image carries the tool service from
 `control/` of the build commit (the source stage keeps it beside `mod/`):
