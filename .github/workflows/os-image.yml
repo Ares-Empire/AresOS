@@ -114,7 +114,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: checks
-        run: python3 os/ci/rehearsal_guard.py ci 100
+        run: python3 os/ci/rehearsal_guard.py ci 130
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: 331-checks-authorization
@@ -135,8 +135,9 @@ jobs:
     # The suite explores a bounded slice of 22c's ways-back model; the full model
     # runs in the model job below (22c stage 1b, addition 1). Main's suite needs
     # about 23 minutes; run 43669481694 was cut at 25 (22d step 2). Package 42's suite took 27 to 38
-    # minutes and run 44710509866 was cut at 40, in test_ways_back_probe (2026-11-20).
-    timeout-minutes: 60
+    # minutes and run 44710509866 was cut at 40, in test_ways_back_probe (2026-11-20). By 2026-12-03 it took
+    # 40 to 53 minutes, and run 47056752395 was cut at 60 on a runner half as fast.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -151,7 +152,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: checks
-        run: python3 os/ci/rehearsal_guard.py ci ${{ github.ref_name == 'pkg/42-release-28' && 60 || 15 }}
+        run: python3 os/ci/rehearsal_guard.py ci ${{ github.ref_name == 'pkg/42-release-28' && 90 || 15 }}
       - name: Install framebuffer regression dependency on disposable runner
         run: |
           sudo apt-get update -qq

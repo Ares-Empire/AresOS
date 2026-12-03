@@ -32,12 +32,13 @@
     "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies.",
     "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save.",
     "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save.",
-    "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept."
+    "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
+    "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "4859115f1e79e0d712f536476cf1c51ece7a87e40cb4ef36e0a426d6f706e5f2",
+      "sha256": "61f71fb2f08d35bc1ecf7fcb39be69e90f191dea881769d1f67d2a91721da4e7",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -55,6 +56,10 @@
     {
       "sha256": "e70a25146dd9d38bd646afca15ed34c663bdb181451a3c20dff195eea0d3707d",
       "path": "os/ci/polkit-review.json"
+    },
+    {
+      "sha256": "51065d2eea7f74143490b0ab9cec6bf3f94b28898fa682c31fa8f228a2af3ba3",
+      "path": "os/ci/rehearsal-packages.json"
     },
     {
       "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
@@ -107,6 +112,10 @@
     {
       "sha256": "a21164fccf3ab47d22eea4c5fbae2e0d5a062e0670f9fca68a625cabc9c5516d",
       "path": "os/tests/test_owner_walk.py"
+    },
+    {
+      "sha256": "588ef3dae429528d666b09e834760a55551135439786cead47576843641357de",
+      "path": "os/tests/test_rehearsal_budget.py"
     }
   ],
   "unwalked_commands": [],
