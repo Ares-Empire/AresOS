@@ -9,9 +9,10 @@ The read-only dry run and the publishing job run the same two evidence gates on 
 Control manifest extracted from the checked image, dry-runs the release record checks on the record the publish
 would write (every field but the registry's) and tries the prospective Chrome shipment with record_build.py add on
 a temporary copy of the ledger. It requires the row for this job's source commit and checked build hash; a refusal
-or a row for another commit stops the job. publish.sh repeats `prospective` right before the upload and runs
-`record` after signing: it completes evidence/release.json with the checked Control revision and Chrome build, the
-source trees and `daily_wheel`, and records the actual shipment in evidence/chrome-builds.json for the pinning PR.
+or a row for another commit stops the job. publish.sh repeats `prospective` before logging in. After signing and
+removing the registry credentials, the workflow runs `record`. It completes evidence/release.json with the checked
+Control revision and Chrome build, the source trees and `daily_wheel`, and records the shipment in
+evidence/chrome-builds.json for the pinning PR.
 """
 import datetime
 import hashlib

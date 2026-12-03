@@ -572,7 +572,7 @@ def model_gate(result, sha):
                          + str(len(reasons)) + ' paths, first ' + reasons[0] + '); dispatch checks_only on this head first')
 
 
-def completed_release_run(run_id, sha, kind):
+def require_completed_release_run(run_id, sha, kind):
     run_id = str(run_id)
     assert re.fullmatch('[1-9][0-9]*', run_id) and re.fullmatch('[0-9a-f]{40}', sha), \
         'STOP: invalid acceptance run ID or commit'
@@ -583,10 +583,16 @@ def completed_release_run(run_id, sha, kind):
                     status='completed', conclusion='success', run_attempt=1)
     assert all(run.get(key) == value for key, value in expected.items()), \
         f'STOP: {kind} run is not a successful first attempt on the exact release head'
-    listing = api(endpoint + '/jobs?per_page=100')
+    return endpoint
+
+
+def completed_release_run(run_id, sha, kind):
+    endpoint = require_completed_release_run(run_id, sha, kind)
+    listing = api(endpoint + '/attempts/1/jobs?per_page=100')
     jobs = listing.get('jobs')
     assert isinstance(jobs, list) and listing.get('total_count') == len(jobs) <= 100, \
         'STOP: incomplete release proof job listing'
+    assert all(job.get('run_attempt') == 1 for job in jobs), 'STOP: release proof jobs must be from attempt 1'
     return jobs
 
 
@@ -627,6 +633,8 @@ def record_acceptance(sha, passing_run, checks_run, output):
     qualification = completed_step(jobs, sha, current_release.WALK_JOBS[kind], WALK_STEP)
     proof = dict(status='passed', package=CURRENT['package'], commit=sha,
                  qualification=dict(run=int(passing_run), attempt=1, **qualification), checks=checks_proof(checks_run, sha))
+    require_completed_release_run(passing_run, sha, kind)
+    require_completed_release_run(checks_run, sha, 'checks')
     with pathlib.Path(output).open('x') as stream:
         json.dump(proof, stream, indent=2)
         stream.write('\n')

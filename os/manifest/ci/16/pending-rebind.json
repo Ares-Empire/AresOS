@@ -38,12 +38,13 @@
     "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
     "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
     "375b: starts from 368d with the 90 minutes of 375a; both sides' notes kept.",
-    "jobs: consolidate current release authorization, builds and rehearsal dispatch"
+    "jobs: consolidate current release authorization, builds and rehearsal dispatch",
+    "jobs: tighten publish credentials, ref checks and release proof"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "d31b2cedb3d12be9d8a6b163f4ac05f6f5baf556112ee68633e91fe74273c4d6",
+      "sha256": "033388cd214decc7901ee36c886de8689760d395f4292f002148063b056f9da8",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -91,7 +92,7 @@
       "path": "os/ci/rehearsal-packages.json"
     },
     {
-      "sha256": "9ea984f914687ff911a91eef0f31442b8255b190171a9ddb308a7541b7e631ca",
+      "sha256": "a6944d410d0b64de4628567fccad5feaf8e5e2a37f3d63f72fd4c0e9f9a4f550",
       "path": "os/ci/rehearsal_guard.py"
     },
     {
@@ -131,7 +132,7 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "bc7a91bea116a05e92d9081b9feccce306f3ce0089011b8ff2c092964d5fa5e8",
+      "sha256": "f2474a96f070ba8e8a1a57a670b3392fdac7f75418af2e66d580e051ab1dbcd6",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
@@ -141,6 +142,10 @@
     {
       "sha256": "ffa6bde001d739706ddeda89200331e774dbcffbc7189d03df0be02506373b6e",
       "path": "os/tests/test_owner_capabilities.py"
+    },
+    {
+      "sha256": "3fd0b42ee0ce5adb9ee2bca107642b2299ae5d1bfc6f00924e7c680ca2e7f78b",
+      "path": "os/tests/test_owner_counter_flush.py"
     },
     {
       "sha256": "95ba059df72851815862d24ade32be0cf2b103e1c904fa8ef46db26331e6fd34",
@@ -173,6 +178,10 @@
     {
       "sha256": "9e53306435df3dc97779aef510da3bf8f73d4b9a7afa11f0e3806f630caece60",
       "path": "os/tests/test_release28_rehearsal.py"
+    },
+    {
+      "sha256": "02f48221b9716154c83148c2b3fdfb3b10d4559514760dc188c9b8b5efe0b25d",
+      "path": "os/tests/test_release_squash_binding.py"
     },
     {
       "sha256": "a1a9a088b316d2051c747d559ab57a199e8817fb4d9a3c2cb5bf58c1aa24f0e6",
