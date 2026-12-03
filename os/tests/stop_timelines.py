@@ -194,13 +194,14 @@ class Timeline:
         self.observe('JAVA ENDS', status, reason, own_login)
         self.java = None
         record = self.options.get('record', .05)
-        if record is not None:
-            self.schedule(self.now + record, self.report, game, reason)
         if game.get('failed_handoff'):
-            # The wrapper waits for Java and attempts its report before closing its original connection.
-            self.schedule(self.now + (record or 0), self.close_handoff, game, outside=True)
-        self.schedule(self.now + (record or 0) + self.options.get('unlock', .05),
-                      self.unlock, game, outside=True)
+            self.schedule(self.now + (record or 0), self.report_handoff, game, reason, record is not None,
+                          outside=True)
+        else:
+            if record is not None:
+                self.schedule(self.now + record, self.report, game, reason)
+            self.schedule(self.now + (record or 0) + self.options.get('unlock', .05),
+                          self.unlock, game, outside=True)
         delay = self.options.get('pidfd', 0)
         supervisor = self.supervisor
 
@@ -215,10 +216,14 @@ class Timeline:
         else:
             gone()
 
-    def close_handoff(self, game):
+    def report_handoff(self, game, reason, recorded):
+        # Reporting and closing belong to the same wrapper, in that order even in a batch.
+        if recorded:
+            self.report(game, reason)
         if self.supervisor is not None and self.supervisor is game['sup']:
             self.supervisor.on_wrapper_gone(game['launch'])
             self.turn()
+        self.schedule(self.now + self.options.get('unlock', .05), self.unlock, game, outside=True)
 
     def report(self, game, reason):
         facts, _ = wrapper.end_report(game['launch'], game['session'], reason, game['status'],
