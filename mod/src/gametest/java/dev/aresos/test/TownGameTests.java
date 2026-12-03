@@ -1441,6 +1441,117 @@ public final class TownGameTests {
         check(level.getBlockState(opening).equals(panel), "Desktop mode on: the renewed gate did not fill the opening");
     }
 
+    /** Exercise the keeper with the field set release 29 wrote, including absent placed entries. */
+    @GameTest(environment = "aresos-test:entrance_redraw", maxTicks = MAX_TICKS)
+    public void thePictureChangesAroundTheOldEntrance(GameTestHelper helper) {
+        inTown(helper, 39200, (level, home) -> {
+            var server = level.getServer();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var fake = new Fake();
+            var edits = new HashMap<BlockPos, BlockState>();
+            for (int i = 0; i < 4; i++) fake.apps.add(app("edited-" + i, "Gate " + i, null, AppGroup.INTERNET, false, true));
+            fake.pass(server);
+            for (int i = 0; i < 4; i++) {
+                var app = fake.apps.get(i);
+                var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+                if (i < 3) for (var pos : plan.doormat()) edits.put(pos, switch (i) {
+                    case 0 -> block("red_concrete");
+                    case 1 -> block("black_concrete");
+                    default -> pos.getX() % 2 == 0 ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.DIRT.defaultBlockState();
+                });
+                if (i == 0) for (int u = 5; u <= 6; u++) for (int v = 0; v < 3; v++) edits.put(plan.at(2, u, v), block("red_concrete"));
+                if (i == 2) for (int depth = 0; depth < 3; depth++) for (int u = 5; u <= 6; u++)
+                    edits.put(plan.at(depth, u, 0), block("cyan_concrete"));
+                if (i == 3) edits.put(plan.at(-1, 0, 5), Blocks.GLASS.defaultBlockState());
+            }
+            edits.forEach(level::setBlockAndUpdate);
+            var starts = Map.copyOf(fake.apps.stream().collect(java.util.stream.Collectors.toMap(AppDefinition::id, AppDefinition::place)));
+            for (var app : fake.apps) older(hub, app.id());
+            for (var color : List.of("lime_concrete", "pink_concrete")) {
+                var next = GatePicture.plain(color, HubLayout.SIZE);
+                fake.apps.forEach(app -> fake.pictures.put(app.id(), next));
+                fake.pass(server);
+                for (var app : fake.apps) {
+                    var logo = HubData.get(server).logo(app.id()).orElseThrow();
+                    check(starts.get(app.id()).equals(logo.place()), "Rule 1 moved the edited entrance of " + app.id());
+                    check(logo.converter() == GatePicture.CONVERTER && logo.picture().equals(next.hash()), "Stale picture record");
+                    var plan = Town.plan(hub, app, Place.parse(logo.place()).orElseThrow(), next);
+                    plan.blocks().forEach((pos, id) -> check(level.getBlockState(pos).equals(edits.getOrDefault(pos, block(id))), "Wrong panel at " + pos));
+                }
+                edits.forEach((pos, state) -> check(level.getBlockState(pos).equals(state) && !HubData.get(server).holds(level, pos), "Lost an edit at " + pos));
+                server.saveAllChunks(true, true, true);
+                var loaded = reopen(server, server.getWorldPath(LevelResource.ROOT));
+                check(!loaded.frozen() && loaded.logos().equals(HubData.get(server).logos()), "Edited entrances did not round-trip");
+                HubData.store(server, loaded);
+                // The next pass uses the reloaded world-local records.
+            }
+            for (var app : fake.apps) Town.remove(server, app.id());
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_absent", maxTicks = MAX_TICKS)
+    public void anEditedEntranceKeepsItsPlaceForAnAbsentApp(GameTestHelper helper) {
+        inTown(helper, 39600, (level, home) -> {
+            var server = level.getServer();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var fake = new Fake();
+            String id = "retained-app";
+            fake.apps.add(app(id, "Retained", null, AppGroup.INTERNET, false, true));
+            fake.pass(server);
+            var original = hub.logo(id).orElseThrow();
+            var place = Place.parse(original.place()).orElseThrow();
+            var front = Town.plan(hub, fake.get(id), place, fake.ring).at(-1, 0, 1);
+            level.setBlockAndUpdate(front, Blocks.GLASS.defaultBlockState());
+            fake.change(id, app -> app.withSpot(null, AppGroup.GAMES.key()));
+            fake.pass(server);
+            check(original.place().equals(place(server, id)) && original.place().equals(fake.get(id).place()), "Rule 2 moved a decorated logo on a group change");
+            var returning = fake.get(id);
+            fake.apps.clear();
+            fake.apps.add(app("another-app", "Another", null, AppGroup.INTERNET, true, true));
+            var absent = fake.pass(server);
+            check(absent.lines().stream().anyMatch(line -> line.contains("/aresos hub clear " + id)), "Missing clear command: " + absent);
+            check(fake.pass(server).lines().isEmpty(), "Repeated the absence notice");
+            server.saveAllChunks(true, true, true);
+            var reopened = reopen(server, server.getWorldPath(LevelResource.ROOT));
+            HubData.store(server, reopened);
+            check(reopened.logo(id).orElseThrow().zone().equals(original.zone()) && !returning.place().equals(fake.get("another-app").place()), "Lost the absent app's doorway");
+            fake.apps.add(returning);
+            fake.pass(server);
+            check(original.place().equals(place(server, id)) && level.getBlockState(front).is(Blocks.GLASS), "Return moved his entrance");
+            for (var app : fake.apps) Town.remove(server, app.id());
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_crash", maxTicks = MAX_TICKS)
+    public void aPartialRedrawHealsFromTheOldRecord(GameTestHelper helper) {
+        inTown(helper, 40000, (level, home) -> {
+            var server = level.getServer();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var fake = new Fake();
+            String id = "partial-app";
+            fake.apps.add(app(id, "Partial", null, AppGroup.INTERNET, false, true));
+            fake.pass(server);
+            var old = hub.logo(id).orElseThrow();
+            var place = Place.parse(old.place()).orElseThrow();
+            var next = GatePicture.plain("lime_concrete", HubLayout.SIZE);
+            var plan = Town.plan(hub, fake.get(id), place, next);
+            var done = plan.at(0, 0, 6);
+            var his = plan.at(-1, 1, 6);
+            level.setBlockAndUpdate(his, Blocks.GLASS.defaultBlockState());
+            level.setBlockAndUpdate(done, block("lime_concrete"));
+            hub.remove(id);
+            hub.add(old); // Simulate the old town.dat with one already-written chunk.
+            fake.pictures.put(id, next);
+            fake.pass(server);
+            check(place.name().equals(place(server, id)) && hub.holds(level, done), "Rule 6 did not reclaim the partial drawing in place");
+            check(level.getBlockState(his).is(Blocks.GLASS) && !hub.holds(level, his), "Claimed his front block during recovery");
+            Town.remove(server, id);
+        });
+    }
+
     private interface Action { void run() throws IOException; }
 
     /** Runs an action that must refuse with a message containing {@code words}, and returns the refusal. */
