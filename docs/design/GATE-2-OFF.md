@@ -1,7 +1,8 @@
 # Gate 2: OFF holds, and one rule for a new supervisor
 
 **Status.** Design for brief 372, step G2 of HOME-OUTSIDE (sections 10 and 13), and T645. The council decided the
-rule on 2026-12-02. It has been tried with a fake game. The gate has yet to be built into the image.
+rule on 2026-12-02. It is built (372a to 372g) and tried with a fake game, in tests and
+in the VM. It stays behind the switch file until package 7.
 
 **How to read the references.** A bare `:1951` is a line of `os/config/usr/libexec/aresos-desktop` at
 `6042e67e`. Other program names are relative to the same folder. "Today" means that checkout. Section 2's four
@@ -552,6 +553,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 33 | The first attempt to write an owed Picture pick fails, then the settings file cannot be read | The minute retry leaves the file alone and closes the pick. He can make the pick explicitly again to replace the unreadable file. |
 | 34 | A Picture pick reaches the supervisor before the exit event from his own quit, or the wrapper keeps the lock past the stop deadline | `unsaved` can latch and the pick can fail. Limit 16 covers the prolonged lock. |
 | 35 | `world on` from Prism's sign-in window waits for memory, and the supervisor is replaced | The start is covered like any other, so the sign-in can be hidden for up to 25 s. The cover ends by itself. |
+| 36 | The home under Picture comes up more than about four minutes after the program that checks an update began | That start's check says "not yet", not "healthy". The next start asks again, so the result comes late and is never lost. The first login is automatic, so this needs a very slow start. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 

@@ -159,6 +159,8 @@ Shell syntax and `git diff --check` passed. No file in `.work/` exceeded 500 MB.
 - **K5.** The live `world off` checks status, files, the lock and start counts. The home scope, search and screen are checked after reboot.
 - **K6.** The power key is tested at the greeter. Reboot covers shutdown with a live Picture supervisor, and the pass ends before another login.
 - **K7.** `desktop.log` and `shell.log` stay in the guest. The disk journals are read after power-off, so an earlier failure can leave little diagnostic evidence beyond the serial log and guest traceback.
+- **L3 (REVIEW-G2).** The host gets the guest's yes or no for "accounted", "pending" and "not signalled" at the cut, not the raw values. It checks the close record, the same labwc and the one later signal itself.
+- **L4 (REVIEW-G2).** If every wait of the pass ran to its limit, it would take about 90 minutes, more than the step's 80. One hang ends the run at about 40.
 
 # 372f, after its review
 

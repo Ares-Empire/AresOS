@@ -6,17 +6,15 @@ Written Fri 2026-11-20 13:50 by `linux-hub` (Claude Opus 5.5), before a clear at
 
 ## Resume here
 
-Written Thu 2026-12-03 12:22 (by `date`) by `linux-hub`. R29 is on the laptop since 2 Dec. `linux-aresos` cuts R30 (B375) as soon as its release jobs are on main, at the latest Fri 4 Dec 12:00.
+Written Thu 2026-12-03 14:50 (by `date`) by `linux-hub`. R29 is on the laptop since 2 Dec. R30 (B375) was cut from main at `a7aa50e4` on 3 Dec at 14:00.
 
 1. **In R30 from the hub, all merged:** B361 and B366 (the helper for the session, search outside), B371 (PR203, the home starts without Prism's offline question), B372 a and b (PR211, his closed world stays closed) and 372c (PR214, `d6f52ffb`, the home comes up without
-   Minecraft's pin file). Until `linux-aresos` says that the cut is done, nothing that touches `os/`, `mod/`, `control/` or `.github/` is merged.
+   Minecraft's pin file).
    - On the laptop after R30: T362, the power-on time on the first start (132 s on R29), with `linux-aresos`. Also what B366's `REPORT.md` lists under "Not verified": Super over the real world and over full-screen Chrome, and the recovery key with the supervisor stopped.
 2. **B372, gate 2: the picture as a home without Minecraft.** `docs/design/GATE-2-OFF.md` is the design, `briefs/372-off-holds.md` the order for each step, `reviews/372-off-holds/` the progress and the reviews.
-   - **Built on `pkg/372f-world-on`, for after the cut:** 372d (the style, the switch file, OFF), 372e (`world off`) and 372f (`world on`, the start that waits for memory). One PR for all three. Reviews D1, D2, E1 and F1 are SAFE or answered. A last fix round runs, then one fresh reviewer confirms it.
-   - Only an image with `/usr/share/aresos/desktop-world-switch` has any of it, and only the VM's overlay makes that file. Without it the supervisor behaves as before: the reviews compared tens of thousands of histories.
-   - **Before that merge:** `linux-aresos` reads `os/config` and `aresos-after-update`; `checks_only` and `check_build=build` green on the final head.
-   - **Then 372g,** the pass in the VM with a reboot, a killed supervisor and memory pressure. Its order is written (`.work/lead/372g-section.md` in the 372f worktree) and goes into the brief when it starts.
-   - **After G2, package 7** (T626): the switch for him in the menu, black only, `picture=black` written explicitly. Section 10 of the design lists what it owes: what an old `home` value means when the switch goes, `status` when the native home never came up, the settings folder's lock, the toast, and the style when the world already runs (limit K1 of REVIEW-F1).
+   - **372d to 372g came together in one PR from `pkg/372g-vm`, for R31:** the style, the switch file and OFF (d), `world off` (e), `world on` and the start that waits for memory (f), and the third VM pass with a reboot, a killed supervisor, memory pressure and a logout cut in the middle (g).
+   - Only an image with `/usr/share/aresos/desktop-world-switch` has any of it, and no image has that file. The third VM pass makes it at boot. Without it the supervisor behaves as before: the reviews compared tens of thousands of histories.
+   - **Next, package 7** (T626): the switch for him in the menu, black only, `picture=black` written explicitly. Section 10 of the design lists what it owes: what an old `home` value means when the switch goes, the settings folder's lock, the toast, and the style when the world already runs (limit K1 of REVIEW-F1). The VM pass measured one Prism process with 67 MB left after `world off`, at its sign-in window; with his account it has to be measured on the laptop.
 3. **Rules that cost time when forgotten:**
    - In `os/config/usr/lib/aresos-home/aresos_home/` the hub owns `helper`, `finder`, `town`, `paint` and `search`. `finder.py` and `search.py` stay standard-library only, and programs that import `aresos_home.helper` set the `ssl` sentinel before `asyncio`.
    - An `os/` merge needs green `repo-privacy`, `checks_only` (90 minutes at most since 375a) and, for the supervisor or the units, `check_build=build` on the final head, plus `linux-aresos`'s read.
@@ -26,7 +24,7 @@ Written Thu 2026-12-03 12:22 (by `date`) by `linux-hub`. R29 is on the laptop si
 4. **How builders and reviewers run:**
    - Builders: raw `codex exec` with the `CLAUDE*` variables unset and full access, one step each, `gpt-6.2-astra` where a miss stays hidden and `gpt-6.2-sol` for named fixes. They push and stop; the lead watches hosted runs from a shell loop.
    - Reviewers: a fresh Claude Opus agent in its own detached worktree, one at a time, recorded with `review-log`.
-   - The test runners are in `.work/372/` of the 372f worktree: `sweep-runner.sh` keeps files in memory, `run-one.sh` is for the loop and desktop modules. One module at a time, `nice -n 15`.
+   - The test runners are in `.work/372/` of the 372g worktree: `sweep-runner.sh` keeps files in memory, `run-one.sh` is for the loop and desktop modules. One module at a time, `nice -n 15`.
    - Nothing heavy on the laptop while the owner tries something there. Local mod passes wait for his game, never `--force`.
    - The aresync privacy hook has no public-terms list on this laptop: grep commits for names and home paths by hand.
 5. **Budgets (3 to 10 Dec, `mac-capacity`):** 36% of the Claude week for the three AresOS leads together. Codex's week was reset on 3 Dec and ends on 10 Dec. Fable agents and API jobs only with `mac-capacity`'s go.
