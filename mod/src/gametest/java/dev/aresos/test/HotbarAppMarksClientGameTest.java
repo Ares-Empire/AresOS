@@ -358,7 +358,10 @@ public final class HotbarAppMarksClientGameTest implements FabricClientGameTest 
         Path directory = Path.of(System.getProperty("aresos.repoDir"), "reviews", "384-home-findings", "screenshots");
         Files.createDirectories(directory);
         int scale = marked.scale;
-        BufferedImage crop = marked.image.getSubimage((marked.x - 3) * scale, (marked.y - 3) * scale, 82 * scale, 22 * scale);
+        int top = (marked.y - 3) * scale;
+        // The logical GUI rounds up at odd window sizes, so the last tray row can end past the framebuffer.
+        int height = Math.min(22 * scale, marked.image.getHeight() - top);
+        BufferedImage crop = marked.image.getSubimage((marked.x - 3) * scale, top, 82 * scale, height);
         ImageIO.write(crop, "png", directory.resolve("384c-hotbar-app-slots.png").toFile());
     }
 
