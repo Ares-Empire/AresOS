@@ -1,5 +1,13 @@
 # B370 owner tools progress
 
+## Step 5 fix round
+
+- The reader follows active boot entries to installed deployments, reports a matching post-start health result while the update is open, and carries shutdown finish evidence into the reason. Confirmation exits 0 and the other answers use 10–14.
+- Both update routines now end a refusal with `STOP in update: read the line above`. Regenerated the commands and guide blocks with the same version 8 payload fingerprint. Pending bindings list 37 differences and zero removals.
+- The regression cases reproduced all five issues before the fixes. Individual `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s os/tests -p '<module>.py'` runs passed 38 of 41 modules, with 788 tests in the passing modules. Ten of the eleven requested modules passed, including `test_owner_result` (12) and `test_owner_bootstrap` (20).
+- The sandbox's socket `EPERM` recurred in `test_owner_equality` (one failure in 12 tests) and `test_release29_rehearsal` (36 failures and nine errors across 44 tests and their subtests). `test_owner_diagnostics` repeated its private-directory fixture error (one error in 10 tests). The ordinary-user reader returned 14 because the sandbox exposed the boot-evidence folder with a UID other than 0. `git diff --check` passed. No files in `.work/` exceed 500 MB.
+- **PLAN-GAP.** Step 7 still needs `aresos-after-update` in the rehearsal checkout for the reader, as the review records.
+
 ## Step 5 — Routine lines and result reader
 
 - The three generated lines are quoted byte for byte in `docs/INSTALL.md` and await the R30 rehearsal. They name one installed fingerprint and stop on the first refusal. The bundle still targets R29, so both update labels say AresOS 29. Version 8 and its payload fingerprint stayed the same.

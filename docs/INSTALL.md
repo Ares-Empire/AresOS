@@ -318,7 +318,7 @@ bash ./at install
 t=/var/lib/ares/tools-186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82/at
 trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP after install: check refused, no update was begun" ERR
 "$t" check
-trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in update: read the STOP above, do not restart" ERR
+trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in update: read the line above" ERR
 "$t" update'
 ```
 
@@ -329,7 +329,7 @@ SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'Ar
 t=/var/lib/ares/tools-186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82/at
 trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP after install: check refused, no update was begun" ERR
 "$t" check
-trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in update: read the STOP above, do not restart" ERR
+trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in update: read the line above" ERR
 "$t" update again'
 ```
 

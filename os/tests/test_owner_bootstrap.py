@@ -393,7 +393,7 @@ class UpdateRoutineTest(unittest.TestCase):
     ACTIONS = {'update-routine': 'update to AresOS', 'update-again-routine': 'repeat the update to AresOS',
                'check-routine': 'check the system'}
     CHECK_STOP = 'STOP after install: check refused, no update was begun'
-    UPDATE_STOP = 'STOP in update: read the STOP above, do not restart'
+    UPDATE_STOP = 'STOP in update: read the line above'
     CHECK_ONLY_STOP = 'STOP in check: read the STOP above'
     RETIRED = 'STOP: These tools are not the installed entry'
 
@@ -432,7 +432,7 @@ class UpdateRoutineTest(unittest.TestCase):
             with self.subTest(tag=bad), self.assertRaises(ValueError):
                 bootstrap.lines(fingerprint, bad)
 
-    def run_body(self, name, fails='', switches='', tamper=False):
+    def run_body(self, name, fails='', switches='', tamper=False, refusal=''):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             payload = root / 'ares-tools'
@@ -458,7 +458,7 @@ class UpdateRoutineTest(unittest.TestCase):
                 '  echo "STOP: These tools are not the installed entry"; exit 1\n'
                 'fi\n'
                 'echo "$*" >> "$CALLS"\n'
-                'if [[ $FAILS == "$*" ]]; then echo "STOP $* refused"; exit 41; fi\n'
+                'if [[ $FAILS == "$*" ]]; then echo "${REFUSAL:-STOP $* refused}"; exit 41; fi\n'
                 'if [[ $1 == check && -n $SWITCHES ]]; then\n'
                 '  ln -sfn "$NEWER/at" "$ROOT/at"\n'
                 '  if [[ $SWITCHES == retired ]]; then mv "$PINNED" "$ROOT/retired"; fi\n'
@@ -473,7 +473,7 @@ class UpdateRoutineTest(unittest.TestCase):
                       .replace('/var/lib/ares/', str(root) + '/'))
             calls = root / 'calls'
             ran = subprocess.run(['/bin/bash', '-c', script], text=True, capture_output=True, timeout=15,
-                                 env=dict(os.environ, ROOT=str(root), CALLS=str(calls), FAILS=fails,
+                                 env=dict(os.environ, ROOT=str(root), CALLS=str(calls), FAILS=fails, REFUSAL=refusal,
                                           NEWER=str(newer), PINNED=str(pinned), SWITCHES=switches))
             return ran, calls.read_text().splitlines() if calls.exists() else []
 
@@ -499,6 +499,14 @@ class UpdateRoutineTest(unittest.TestCase):
         self.assertNotEqual(ran.returncode, 0)
         self.assertEqual(calls, [])
         self.assertTrue(ran.stdout.endswith('STOP bootstrap: verification or install refused\n'))
+
+    def test_update_trap_preserves_the_instruction_when_an_update_is_already_ready(self):
+        ready = 'STOP: The update waits for the restart: restart first, then run this command again; nothing changed'
+        for name, word in (('update-routine', 'update'), ('update-again-routine', 'update again')):
+            with self.subTest(name=name):
+                ran, calls = self.run_body(name, fails=word, refusal=ready)
+                self.assertEqual((ran.returncode, calls[-1]), (41, word), ran.stderr)
+                self.assertEqual(ran.stdout.splitlines()[-2:], [ready, self.UPDATE_STOP])
 
     def test_newer_current_tools_never_take_over_the_line(self):
         for name, words in (('update-routine', ['install', 'check']), ('update-again-routine', ['check'])):

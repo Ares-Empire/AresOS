@@ -5,7 +5,6 @@ import io
 import json
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -30,6 +29,16 @@ class ResultTest(after.Case):
         self.stock_origin = self.origin_of(stock)
         self.stock_origin.write_text('[origin]\ncontainer-image-reference='
                                      'ostree-image-signed:docker://ghcr.io/ublue-os/bazzite-nvidia-open:stable\n')
+        self.sysroot = self.root / 'sysroot'
+        boot = self.root / 'boot'
+        (boot / 'loader.1/entries').mkdir(parents=True)
+        (boot / 'loader').symlink_to('loader.1')
+        self.entries = boot / 'loader/entries'
+        (self.sysroot / 'ostree/boot.1.0').mkdir()
+        (self.sysroot / 'ostree/boot.1').symlink_to('boot.1.0')
+        self.boot_entry(self.old, 0)
+        self.boot_entry(stock, 1)
+        self.enterContext(mock.patch.multiple(result, SYSROOT=self.sysroot, ENTRIES=self.entries))
         self.outcome = self.changes / 'outcome.json'
         self.health_path = self.changes / self.program.HEALTH
         history = dict(releases=[dict(reference='ghcr.io/ares-empire/aresos@' + digest) for digest in (R29, R30)])
@@ -39,6 +48,15 @@ class ResultTest(after.Case):
 
     def boot(self, name):
         return changes.AfterUpdateTest.boot(name)
+
+    def boot_entry(self, deployment, serial):
+        target = f'/ostree/boot.1/default/{"f" * 64}/{serial}'
+        link = self.sysroot / target.lstrip('/')
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(f'../../../deploy/default/deploy/{deployment.name}')
+        entry = self.entries / f'ostree-{serial}.conf'
+        entry.write_text(f'title AresOS\noptions root=UUID=x rw ostree={target}\n')
+        return entry, link
 
     def use_outcome(self, value, boot=None):
         # Feed the exact record the model's Tools.publish wrote, to the reader and to the one-shot's private input.
@@ -58,11 +76,12 @@ class ResultTest(after.Case):
     def says(self, code, answer, reason, *, announced=R30, running=R30):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            self.assertEqual(result.main([announced]), code, output.getvalue())
+            returned = result.main([announced])
         first, detail = output.getvalue().splitlines()
         self.assertEqual(first, answer)
         self.assertIn(reason, detail)
         self.assertTrue(detail.endswith(f'The running release digest is {running}.'))
+        self.assertEqual(returned, code, output.getvalue())
 
     def test_confirmed_uses_both_writers_and_stays_confirmed_on_a_second_start(self):
         yesterday = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
@@ -88,46 +107,98 @@ class ResultTest(after.Case):
             self.use_outcome(changes.shown(), self.boot(tools.boot[0]))
             self.check_does('echo "STOP check refused"; exit 1')
             self.assertEqual(self.start()[0], 0)
-            self.says(5, 'not confirmed yet', 'earlier boot has no closing outcome')
+            self.says(14, 'not confirmed yet', 'health.json reports stop')
+            self.says(14, 'not confirmed yet', 'outcome.json records a shutdown finish error')
             changes.restart(tools, host)
             changes.run(tools, 'check')
             self.use_outcome(changes.shown())
-        self.says(5, 'not confirmed yet', 'health.json reports stop')
+        self.says(14, 'not confirmed yet', 'health.json reports stop')
         self.check_does(after.PASSED)
         self.assertEqual(self.start()[0], 0)
-        self.says(1, 'runs, but the finish reported an error', 'shutdown finish error')
+        self.says(10, 'runs, but the finish reported an error', 'shutdown finish error')
+
+    def test_open_with_announced_release_running_describes_the_matching_check(self):
+        scenario = changes.SCENARIOS['check confirms an update']
+        with scenario.opened(self.boot):
+            outcome = changes.shown()
+            self.use_outcome(outcome, self.boot('boot-3'))
+        pending = "the check after the start hasn't finished yet"
+        self.says(14, 'not confirmed yet', pending)
+        self.good_health(change=after.OLDER)
+        self.says(14, 'not confirmed yet', pending)
+        self.good_health(change=outcome['change'], digest=R29)
+        self.says(14, 'not confirmed yet', pending)
+        for health in ('not-yet', 'pass'):
+            with self.subTest(health=health):
+                self.good_health(change=outcome['change'], result=health)
+                self.says(14, 'not confirmed yet', f'health.json reports {health}')
+        self.check_does('echo "STOP check refused"; exit 1')
+        self.assertEqual(self.start()[0], 0)
+        self.says(14, 'not confirmed yet', 'health.json reports stop. The STOP text is in its lines')
 
     def test_open_in_its_own_boot_then_a_return_to_release_29_without_health(self):
         scenario = changes.SCENARIOS['check confirms an update']
         with scenario.opened(self.boot):
             self.use_outcome(changes.shown())
         self.starts(self.old)
-        self.says(2, 'under way, or waiting for the restart', 'still open', running=R29)
         pathlib.Path(self.program.BOOT_ID).write_text(self.boot('boot-3'))
-        self.says(5, 'not confirmed yet', 'installed but the earlier release is running', running=R29)
-        shutil.rmtree(self.new)
-        self.origin_of(self.new).unlink()
-        self.says(3, 'did not finish', 'announced release is missing', running=R29)
+        entry, link = self.boot_entry(self.new, 2)
+        self.assertTrue(result.target_installed(self.program, R30))
+        entry_text = entry.read_text()
+        entry.unlink()
+        # A power cut can leave the new folder and origin behind. Even a link without an entry is insufficient.
+        self.assertTrue(link.is_dir() and self.origin_of(self.new).is_file())
+        self.assertFalse(result.target_installed(self.program, R30))
+        self.says(12, 'did not finish', 'announced release is missing', running=R29)
+        entry.write_text(entry_text)
+        self.says(14, 'not confirmed yet', 'installed but the earlier release is running', running=R29)
+        entry.unlink()
+        pathlib.Path(self.program.BOOT_ID).write_text(self.boot('boot-1'))
+        self.says(11, 'under way, or waiting for the restart', 'still open', running=R29)
+        pathlib.Path(self.program.BOOT_ID).write_text(self.boot('boot-3'))
         history = self.root / 'history.json'
         original_history = history.read_text()
         history.write_text(json.dumps(dict(releases=[])))
-        self.says(5, 'not confirmed yet', 'history cannot establish the order', running=R29)
+        self.says(14, 'not confirmed yet', 'history cannot establish the order', running=R29)
         history.write_text(original_history)
         # If any installed origin is untrustworthy, the reader cannot infer that the target is missing.
         original_origin = self.stock_origin.read_text()
         self.stock_origin.write_text('[origin]\nno-image=present\n')
-        self.says(5, 'not confirmed yet', 'no readable origin reference', running=R29)
+        self.says(14, 'not confirmed yet', 'no readable origin reference', running=R29)
         self.stock_origin.write_text(original_origin)
         self.stock_origin.chmod(0o666)
-        self.says(5, 'not confirmed yet', 'the installed releases could not be checked', running=R29)
+        self.says(14, 'not confirmed yet', 'the installed releases could not be checked', running=R29)
         self.origin_of(self.old).unlink()
-        self.says(5, 'not confirmed yet', 'running deployment could not be identified', running='unknown')
+        self.says(14, 'not confirmed yet', 'running deployment could not be identified', running='unknown')
+
+    def test_ambiguous_or_untrusted_boot_evidence_cannot_prove_the_announced_release_is_missing(self):
+        scenario = changes.SCENARIOS['check confirms an update']
+        with scenario.opened(self.boot):
+            self.use_outcome(changes.shown(), self.boot('boot-3'))
+        self.starts(self.old)
+        entry, link = self.boot_entry(self.new, 2)
+        entry.chmod(0o666)
+        self.says(14, 'not confirmed yet', 'the installed releases could not be checked', running=R29)
+        entry.chmod(0o644)
+        link.unlink()
+        self.says(14, 'not confirmed yet', 'the installed releases could not be checked', running=R29)
+
+    def test_incomplete_finish_is_reported_even_when_the_update_did_not_finish(self):
+        scenario = changes.SCENARIOS['an update lost at the shutdown']
+        with scenario.opened(self.boot) as (tools, host, _):
+            with changes.FinishTest().readings(host, [changes.base.SKIPPED], 'Finalized deployment'):
+                scenario.closing(tools, host)
+            closed = changes.shown()
+        self.assertEqual(closed['finish']['finalizer'], 'incomplete')
+        self.starts(self.old)
+        self.use_outcome(closed)
+        self.says(12, 'did not finish', "The old boot's finalizer log shows no clean end", running=R29)
 
     def test_closed_failures_are_reported_on_release_29_without_health(self):
         self.starts(self.old)
         for scenario_name, code, word, reason in (
-            ('an update lost at the shutdown', 3, 'did not finish', 'not applied'),
-            ('an update that stopped cleanly', 4, 'stopped before any change', 'stopped and left'),
+            ('an update lost at the shutdown', 12, 'did not finish', 'not applied'),
+            ('an update that stopped cleanly', 13, 'stopped before any change', 'stopped and left'),
         ):
             with self.subTest(scenario=scenario_name):
                 scenario = changes.SCENARIOS[scenario_name]
@@ -139,7 +210,7 @@ class ResultTest(after.Case):
     def test_release_29_running_beside_release_30s_confirming_files(self):
         self.confirmed()
         self.starts(self.old)
-        self.says(5, 'not confirmed yet', 'running deployment has a different digest', running=R29)
+        self.says(14, 'not confirmed yet', 'running deployment has a different digest', running=R29)
 
     def test_previous_replaces_the_confirmed_update_even_before_the_restart(self):
         scenario = changes.SCENARIOS['check confirms an update']
@@ -150,12 +221,12 @@ class ResultTest(after.Case):
             self.says(0, 'confirmed', 'outcome and health pass agree')
             changes.run(tools, 'previous')
             self.use_outcome(changes.shown())
-            self.says(5, 'not confirmed yet', 'latest change is previous')
+            self.says(14, 'not confirmed yet', 'latest change is previous')
             changes.restart(tools, host)
             changes.run(tools, 'check')
             self.use_outcome(changes.shown())
             self.starts(self.old)
-            self.says(5, 'not confirmed yet', 'latest change is previous', running=R29)
+            self.says(14, 'not confirmed yet', 'latest change is previous', running=R29)
 
     def test_old_health_and_another_release_or_change_never_count(self):
         self.confirmed()
@@ -166,8 +237,8 @@ class ResultTest(after.Case):
                                (dict(digest=None), 'field digest')):
             with self.subTest(fields=fields):
                 self.program.write_health(dict(health, **fields))
-                self.says(5, 'not confirmed yet', reason)
-        self.says(5, 'not confirmed yet', 'outcome.json names a different release digest', announced=R29)
+                self.says(14, 'not confirmed yet', reason)
+        self.says(14, 'not confirmed yet', 'outcome.json names a different release digest', announced=R29)
 
     def test_either_record_must_be_present_well_formed_and_root_owned(self):
         self.confirmed()
@@ -203,8 +274,8 @@ class ResultTest(after.Case):
                                         if info.st_ino == inode else info)
 
                             stack.enter_context(mock.patch.object(os, 'fstat', side_effect=foreign_owner))
-                    self.says(5, 'not confirmed yet', path.name)
-                    self.says(5, 'not confirmed yet', reason)
+                    self.says(14, 'not confirmed yet', path.name)
+                    self.says(14, 'not confirmed yet', reason)
                     path.unlink(missing_ok=True)
                     path.write_bytes(body)
                     path.chmod(mode)
@@ -213,7 +284,7 @@ class ResultTest(after.Case):
         path = after.ROOT / 'os/owner-tools/result.py'
         cli = subprocess.run([sys.executable, str(path), 'bad-digest'], cwd=self.root,
                              text=True, capture_output=True, timeout=10)
-        self.assertEqual(cli.returncode, 5, cli.stderr)
+        self.assertEqual(cli.returncode, 14, cli.stderr)
         self.assertEqual(cli.stderr, '')
         self.assertTrue(cli.stdout.startswith('not confirmed yet\ngive one announced digest'))
         self.assertFalse((path.parent / 'payload/result.py').exists())

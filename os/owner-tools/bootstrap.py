@@ -153,7 +153,7 @@ def update_routine(fingerprint, release_tag, *, again=False):
     body = '\n'.join([*start, pinned_entry(fingerprint),
                       pinned_stop('after install: check refused, no update was begun'),
                       '"$t" check',
-                      pinned_stop('in update: read the STOP above, do not restart'),
+                      pinned_stop('in update: read the line above'),
                       '"$t" update again' if again else '"$t" update'])
     return routine(fingerprint, action, body)
 

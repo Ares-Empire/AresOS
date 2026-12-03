@@ -45,7 +45,7 @@ bash ./at install
 t=/var/lib/ares/tools-<64 characters>/at
 trap "echo STOP after install: check refused, no update was begun" ERR
 $t check
-trap "echo STOP in update: read the STOP above, do not restart" ERR
+trap "echo STOP in update: read the line above" ERR
 $t update
 ```
 

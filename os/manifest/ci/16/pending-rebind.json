@@ -23,7 +23,8 @@
     "368b step 2 pulls the pinned Fedora store before building the image",
     "370 step 1: the check after an update and its probe in the check build's VM pass",
     "370 steps 2 to 4: the record of a change, the two guards, check after-start (tools version 8)",
-    "370 step 5: the one-password lines and the reader"
+    "370 step 5: the one-password lines and the reader",
+    "370 step 5 fixes: the reader and the line's last words"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -36,7 +37,7 @@
       "path": "docs/EMERGENCY.md"
     },
     {
-      "sha256": "af1038999ab2b7a080a6db63e7572f8426e43c19368335e36cd106767a5dccbf",
+      "sha256": "8a8ab82a1d8b1ac291a552c2619c840391f2a9e8f2833fdb1d42cb02d8ffb60d",
       "path": "docs/INSTALL.md"
     },
     {
@@ -88,11 +89,11 @@
       "path": "os/owner-tools/at"
     },
     {
-      "sha256": "5bf6b5983fb9b9f9557dc7539273502ad70d491629e28dfc6a31f6a6bad054df",
+      "sha256": "b7afa2453a607fcdd3e7575543e1bcfa5cb2fcd88513bc30fb73cd322bde694c",
       "path": "os/owner-tools/bootstrap.py"
     },
     {
-      "sha256": "7cef3c686b282b8263d60b3d05798cd92834e044d77c8b3772799e4fdbd90a34",
+      "sha256": "18a27b66f0dddfecb97ef50dfb27e04ca254e7500423dfcea76d5b59e43c9251",
       "path": "os/owner-tools/commands.json"
     },
     {
@@ -140,7 +141,7 @@
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
-      "sha256": "f97e41c3c392a6bfeec1d7061a014c1d9ade41cdd39566f070ea5f031fdbbcf4",
+      "sha256": "b9a691bd50d62e60dfbda79fc3de3c58c554ba107874c45035b188853bae08d7",
       "path": "os/tests/test_owner_bootstrap.py"
     },
     {
