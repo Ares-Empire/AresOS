@@ -1162,7 +1162,10 @@ class RehearsalWalkTest(unittest.TestCase):
         # The boot menu without a record: the neutral line and no cause.
         neutral = [row['lines'] for row in self.rows if row['stage'] == 'menu-stock-check'][0]
         self.assertIn(names['S'] + ' runs; ' + names['R27'] + ' starts next; this start was not the default', neutral)
-        self.assertFalse([line for line in neutral if 'confirmed after the restart' in line or 'in place' in line or 'not applied' in line])
+        self.assertFalse([line for line in neutral if 'in place' in line or 'not applied' in line])
+        # Tools version 8 say again how the last change ended, with its date; nothing else is called confirmed.
+        said, = [line for line in neutral if 'confirmed' in line.lower()]
+        self.assertRegex(said, '^Last change: forward to ' + re.escape(result['references']['R27']) + r': confirmed, written \d{4}-\d\d-\d\d \d\d:\d\d UTC$')
         # The cut: the reorder in place, the journal still the intent, one hard reset; the check on stock records and confirms it.
         cut = result['cut']
         self.assertEqual((cut['order'], cut['running'], cut['journal_holds'], cut['journal']['word'], cut['journal']['status']),
@@ -1180,6 +1183,26 @@ class RehearsalWalkTest(unittest.TestCase):
         self.assertEqual((result['stages'][-1]['order'], result['stages'][-1]['running']), (['R27', 'S', 'R13'], 'R27'))
         self.assertEqual(result['expectations']['contradicted'], [])
         self.assertEqual(table['forward-27b']['order'], ['R27', 'S', 'R13'])
+
+    def test_a_neutral_boot_may_hold_only_the_dated_line_about_the_last_change(self):
+        new = self.result['result']['references']['R27']
+        last = 'Last change: forward to ' + new + ': confirmed, written 2026-12-02 19:04 UTC'
+        for lines in ([], ['pin yes; transaction idle'], [last], ['Rule 8', last, 'pin yes; transaction idle']):
+            owner_vm.nothing_confirmed(lines, 'forward to ' + new)
+        for line in ('Plain Bazzite confirmed', 'Forward to ' + new + ' confirmed after the restart', 'Confirmed', last + ' ', last + '; Plain Bazzite confirmed',
+                     last.replace('19:04 UTC', 'today'), last.replace(', written 2026-12-02 19:04 UTC', ''), last.replace('forward', 'rollback'),
+                     last.replace(new, new[:-1]), last.replace('confirmed', 'confirmed-with-finish-error')):
+            with self.subTest(line=line), self.assertRaisesRegex(AssertionError, 'STOP: expected no confirmation'):
+                owner_vm.nothing_confirmed([last, line], 'forward to ' + new)
+        # And the walk asks it: one more line in that boot's check, and it stops there.
+        standing = owner_vm.WaysBack.standing
+        def more(rehearsal, lines, facts, settled=None):
+            standing(rehearsal, lines, facts, settled)
+            if rehearsal.boot_stage == 'menu-stock':
+                lines.append('Plain Bazzite confirmed')
+        with patch.object(owner_vm.WaysBack, 'standing', more), \
+                self.assertRaisesRegex(AssertionError, "STOP: expected no confirmation: \\['Plain Bazzite confirmed'\\]"):
+            walk.walk(route='ways-back')
 
     def test_the_harness_reads_the_installed_toolset_before_the_tools_read_and_the_console_shows_the_real_process(self):
         """Run 43581458429 stopped at E2's layout proof: the harness expected the tools' process in the
