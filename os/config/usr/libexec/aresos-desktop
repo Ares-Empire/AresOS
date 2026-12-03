@@ -1352,6 +1352,7 @@ class Launch:
     ever_ready: bool = False
     timed_out: bool = False
     adopted: bool = False
+    signalled: bool = False  # this supervisor successfully sent SIGTERM to this Java
     # An automatic restart after a crash: the new hub window must not take focus from an app in front (B2).
     automatic: bool = False
     # The login that started it (Supervisor.login), from the runtime file for an adopted one. None, for a record from
@@ -4257,8 +4258,10 @@ class Supervisor:
         if kind == 'shutdown':
             self.block_admission(kind)
         if kind in ('stop', 'shutdown'):
-            self.log_phase(stop, 'asked again: SIGTERM ' + ('sent again' if self.runner.signal_jvm() else
-                                                            'could not be sent to Java (no pidfd)'))
+            sent = self.runner.signal_jvm()
+            self.launch.signalled |= sent
+            self.log_phase(stop, 'asked again: SIGTERM ' + ('sent again' if sent else
+                                                           'could not be sent to Java (no pidfd)'))
         self.finish_stop()
 
     def make_final(self, stop):
@@ -4403,7 +4406,7 @@ class Supervisor:
                 self.call_off('The stop could not be recorded on the disk.')
                 return
             stop.sigterm = True
-            sent = self.runner.signal_jvm()
+            sent = self.launch.signalled = self.runner.signal_jvm()
             self.log_phase(stop, 'SIGTERM sent to Java' if sent else 'SIGTERM could not be sent to Java (no pidfd)')
             return
         if self.runner.jvm_lock_state() != 'free':
@@ -4531,11 +4534,11 @@ class Supervisor:
         self.hide_black('labwc ended')
 
     def overran(self):
-        """Whether to keep an expired close for this launch. A ready game needs a fresh save because the
-        supervisor may have died between recording SIGTERM and sending it."""
+        """Keep an expired close when this supervisor sent SIGTERM or the game no longer reports ready."""
         record, launch = self.open_stop(), self.launch
-        return (record is not None and launch is not None and not launch.ready and record.get('launch') == launch.id
-                and record.get('sigterm') is True and record.get('close') == 'overrun')
+        return (record is not None and launch is not None and (launch.signalled or not launch.ready)
+                and record.get('launch') == launch.id and record.get('sigterm') is True
+                and record.get('close') == 'overrun')
 
     def end_session(self, why, done):
         """The session ends under the supervisor: SIGTERM, SIGHUP or SIGINT, or labwc's end. The stop routine runs

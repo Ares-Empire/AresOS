@@ -600,9 +600,8 @@ class CrashSweepTest(unittest.TestCase):
                        differences(Want('RECOVERY', 'stuck', game=True, signals=cut.signals), stuck), 'R29-retry')
         record = run.sup.open_stop()
         (ok, _), immediate, settled, after_retry = run.continue_with_retry()
-        # This cut comes after SIGTERM reached Java. Retry clears the window while the closing JVM
-        # still has no ready world to show.
-        diff = differences(Want('STARTING', game=True, signals=cut.signals), immediate)
+        # A hung JVM can keep reporting ready after SIGTERM. Retry only clears the window.
+        diff = differences(Want('IN_WORLD', game=True, signals=cut.signals), immediate)
         if not ok:
             diff += (('retry accepted', ok, True),)
         if record != after_retry:

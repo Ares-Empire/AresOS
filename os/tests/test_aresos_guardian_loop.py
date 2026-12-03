@@ -125,7 +125,7 @@ PRISM = textwrap.dedent('''\
 # Stands in for Minecraft with the AresOS mod. It speaks the lifecycle channel as LifecycleClient does: only with the
 # gate, a hello first, a fresh hello after a closed connection, and one world_saved per save_world. The file
 # save-mode says what it answers: saved, renamed (another world), hang (never), or one of the mod's refusals.
-# SIGTERM ends it with 143. With ignore-term it stays alive but stops reporting a ready world.
+# SIGTERM ends it with 143. With ignore-term it hangs and the helper still reports a ready world.
 GAME = textwrap.dedent('''\
     #!/usr/bin/python3
     import hashlib, json, os, signal, socket, sys, time
@@ -141,7 +141,6 @@ GAME = textwrap.dedent('''\
     def term(*args):
         if not os.path.exists(os.path.join(control, 'ignore-term')):
             sys.exit(143)
-        open(os.path.join(control, 'game-closing'), 'a').close()
 
     signal.signal(signal.SIGTERM, term)
     sys.stdin.readline()
@@ -314,10 +313,7 @@ HELPER = textwrap.dedent('''\
                 if send(dict(event='ack', seq=state['seq'], **silent())):
                     record(ack=state['seq'])
         if not dropped.exists() and launch is not None and start != 'never' and mode not in ('silent', 'ignore-term'):
-            if (control / 'game-closing').exists():
-                send(dict(event='heartbeat', ready=False, world=None))
-            else:
-                send(dict(event='world_ready', world='AresHub'))
+            send(dict(event='world_ready', world='AresHub'))
         time.sleep(0.02)
 ''')
 
@@ -1472,6 +1468,7 @@ class GuardianLoopTest(base.Base):
         self.assertTrue(self.mine(pid))
         status = self.status()
         self.assertEqual((status['state'], status['reason'], status['jvm_pid']), ('RECOVERY', 'stuck', pid))
+        self.assertTrue(status['ready'])
         self.assertEqual((status['stop']['open'], status['stop']['close']), (True, 'overrun'))
         code, out, err = self.command('retry')
         self.assertEqual((code, out), (0, 'Minecraft is still running; the recovery state is cleared.\n'))
@@ -1486,6 +1483,7 @@ class GuardianLoopTest(base.Base):
         status = self.status()
         self.assertEqual((status['state'], status['stop']['kind'], status['stop']['close']),
                          ('STOPPING', 'shutdown', 'overrun'))
+        self.assertEqual(self.asked(), [{'op': 'save_world', 'id': 1, 'reason': 'shutdown'}])
         self.assertEqual(self.command('retry')[0], 1)  # the session is ending: nothing is started any more
         time.sleep(0.5)
         self.assertEqual((self.games(), self.mine(pid)), (1, True))

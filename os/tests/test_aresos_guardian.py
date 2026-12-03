@@ -1481,13 +1481,80 @@ class SessionTest(SessionBase):
 
     # -- 3.2: a signal
 
+    def test_a_signalled_game_that_stays_ready_keeps_its_saved_close(self):
+        for request in ('stop', 'shutdown', 'session', 'restart', 'logout'):
+            with self.subTest(request=request):
+                sup, pid, peer = self.session()
+                launch = sup.launch.id
+                first = self.stop(sup)
+                self.confirm(sup, peer)
+                for _ in range(int(desktop.STOP_BUDGET / 5)):
+                    self.advance(5)
+                    self.heartbeat(sup)
+                    sup.tick()
+                self.assertEqual((sup.reason, first[0]['save'], first[0]['close']), ('stuck', 'saved', 'overrun'))
+                self.assertTrue(sup.status()['ready'])
+
+                self.runner.system = request == 'shutdown'
+                replies = self.end(sup) if request == 'session' else self.stop(sup, request)
+                if request == 'session':
+                    self.assertEqual(replies, [None])
+                else:
+                    reply, = replies
+                    self.assertEqual((reply['save'], reply['close']), ('saved', 'overrun'))
+                self.assertEqual(len(peer.sent), 1)
+                signals = 2 if request in ('stop', 'shutdown') else 1
+                self.assertEqual(self.runner.signals, ['SIGTERM'] * signals)
+                self.end_game(sup, pid, 143)
+                self.assertEqual((self.record()['save'], self.record()['status']), ('saved', 143))
+                self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 0))
+                self.assertFalse(self.stored()['latched'])
+
+    def test_a_repeated_stop_remembers_delivery_even_if_the_next_send_fails(self):
+        old, _, peer = self.session()
+        self.stop(old)
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False):
+            self.confirm(old, peer)
+        again = self.supervisor()
+        again.start()
+        self.advance(desktop.STOP_BUDGET)
+        again.tick()
+        self.assertEqual((again.reason, self.record()['close']), ('stuck', 'overrun'))
+        self.assertFalse(again.status()['ready'])
+
+        joined, = self.stop(again)
+        self.assertEqual((joined['save'], joined['close'], self.runner.signals), ('saved', 'overrun', ['SIGTERM']))
+        self.heartbeat(again)
+        self.assertTrue(again.status()['ready'])
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False) as resend:
+            joined, = self.stop(again)
+            self.assertEqual((joined['save'], joined['close']), ('saved', 'overrun'))
+        resend.assert_called_once()
+        self.assertEqual(self.end(again), [None])
+        self.assertEqual((self.record()['save'], self.record()['close']), ('saved', 'overrun'))
+
+    def test_a_failed_signal_send_on_a_ready_game_needs_a_new_save(self):
+        sup, _, peer = self.session()
+        first = self.stop(sup)
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False):
+            self.confirm(sup, peer)
+        self.advance(desktop.STOP_BUDGET)
+        self.heartbeat(sup)
+        sup.tick()
+        self.assertEqual((first[0]['save'], first[0]['close']), ('saved', 'overrun'))
+        self.assertTrue(sup.status()['ready'])
+        self.assertEqual(self.stop(sup), [])
+        self.assertEqual([message['id'] for message in peer.sent], [1, 2])
+        self.assertEqual(self.runner.signals, [])
+
     def test_a_ready_game_after_an_interrupted_close_gets_a_new_save(self):
-        for request in ('stop', 'shutdown', 'session', 'already_signalled'):
+        for request in ('stop', 'shutdown', 'session', 'already_signalled', 'signalled_but_still_ready'):
             with self.subTest(request=request):
                 old, pid, peer = self.session()
                 launch = old.launch.id
                 first = self.stop(old)
-                if request == 'already_signalled':
+                signalled = request in ('already_signalled', 'signalled_but_still_ready')
+                if signalled:
                     self.confirm(old, peer)
                     self.assertEqual(self.runner.signals, ['SIGTERM'])
                 else:
@@ -1526,28 +1593,30 @@ class SessionTest(SessionBase):
                 if request == 'shutdown':
                     self.runner.system = True
                 replies = self.end(sup) if request == 'session' else self.stop(sup, request)
-                self.assertEqual((replies, self.runner.signals), ([], []))
+                before = ['SIGTERM'] if signalled else []
+                self.assertEqual((replies, self.runner.signals), ([], before))
                 self.assertEqual(peer.sent, [{'op': 'save_world', 'id': 1, 'reason': 'shutdown'}])
                 fresh = self.record()
                 self.assertEqual((fresh['open'], fresh['launch'], fresh['save'], fresh['sigterm'], fresh['close']),
                                  (True, launch, None, False, None))
                 self.assertGreater(fresh['started'], old.wall() - desktop.STOP_BUDGET)
-                if request == 'stop':
+                if request in ('stop', 'signalled_but_still_ready'):
                     self.confirm(sup, peer)
                 else:
                     sup.on_lifecycle_message(peer, self.refused(1, 'error'))
                     sup.tick()
-                self.assertEqual(self.runner.signals, ['SIGTERM'])
+                self.assertEqual(self.runner.signals, before + ['SIGTERM'])
                 self.end_game(sup, pid, 143)
                 reply, = replies
                 self.assertEqual((reply['result'], reply['close']),
-                                 ('confirmed' if request == 'stop' else 'unsaved', 'exited'))
+                                 ('confirmed' if request in ('stop', 'signalled_but_still_ready') else 'unsaved',
+                                  'exited'))
                 self.assertEqual((self.record()['launch'], self.record()['open'], self.record()['status']),
                                  (launch, False, 143))
                 self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 0))
                 again = self.next_session()
                 self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 0))
-                if request != 'stop':
+                if request in ('shutdown', 'session'):
                     self.assertEqual((again.state, again.reason, self.runner.prisms),
                                      (desktop.RECOVERY, 'unsaved', []))
                     self.assertIn('not saved', self.runner.views[-1].lower())
@@ -1609,8 +1678,10 @@ class SessionTest(SessionBase):
         replies = self.stop(sup, 'shutdown')
         self.confirm(sup, peer)
         self.advance(desktop.STOP_BUDGET)
+        self.heartbeat(sup)
         sup.tick()
         self.assertEqual(replies[0]['close'], 'overrun')
+        self.assertTrue(sup.status()['ready'])
         done = self.end(sup)
         self.assertEqual((done, sup.stop, sup.state, sup.reason), ([None], None, 'STOPPING', 'overrun'))
         self.assertEqual(self.runner.signals, ['SIGTERM'])  # no second SIGTERM, no second deadline
