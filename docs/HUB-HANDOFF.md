@@ -6,7 +6,7 @@ Written Fri 2026-11-20 13:50 by `linux-hub` (Claude Opus 5.5), before a clear at
 
 ## Resume here
 
-Written Thu 2026-12-03 14:50 (by `date`) by `linux-hub`. R29 is on the laptop since 2 Dec. R30 (B375) was cut from main at `a7aa50e4` on 3 Dec at 14:00.
+Written Thu 2026-12-03 14:44 (by `date`) by `linux-hub`. R29 is on the laptop since 2 Dec. R30 (B375) was cut from main at `a7aa50e4` on 3 Dec at 14:00.
 
 1. **In R30 from the hub, all merged:** B361 and B366 (the helper for the session, search outside), B371 (PR203, the home starts without Prism's offline question), B372 a and b (PR211, his closed world stays closed) and 372c (PR214, `d6f52ffb`, the home comes up without
    Minecraft's pin file).
