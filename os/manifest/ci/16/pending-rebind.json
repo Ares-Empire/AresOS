@@ -73,7 +73,8 @@
     "372g: the switch only in pass 3, a cut without a race, ordinary settings writes as before, OFF healthy only with a live home.",
     "372g: the memory wait must be shown, a second frame after the cut logout, greetd and the user's manager count.",
     "372g: the fix check's limits and the design's status.",
-    "372d to 372g on main with 375d (Chrome 158)."
+    "372d to 372g on main with 375d (Chrome 158).",
+    "384b: Direct world focus minimizes same-screen app windows and retains automatic close and search behavior."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -154,7 +155,7 @@
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "b8bf7507e9c824f3ff4e959c5e230cdb7ac4b34ac43a357292b8ea1e1759a24c",
+      "sha256": "68ac8f2700270b7a819600c67b32d1562d59999b2d1591cd7113cb06e615eedd",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {

@@ -123,6 +123,9 @@ class Screens:
     def close(self, handle):
         self.client.feed(message(handle, 6))
 
+    def parent(self, handle, parent):
+        self.client.feed(message(handle, 7, word(parent)) + message(handle, 5))
+
     def unplug(self, name):
         self.client.feed(message(self.client.registry, 1, word(name)))
 
@@ -134,7 +137,7 @@ class Screens:
 class CoveredTest(Base):
     """The helper tells the game when a window hides the world, per screen, and uncovers it when it gets the focus."""
 
-    def start(self, keep_foreground=False, before=None):
+    def start(self, keep_foreground=False, before=None, barrier=None, registry=None):
         self.windows = shell.Windows(clock=self.clock)
         self.screens = Screens(self, self.windows)
         if before is not None:
@@ -142,7 +145,8 @@ class CoveredTest(Base):
         helper = shell.Helper(str(REGISTRY), INSTANCE, NONCE, self.journal, launcher=self.launcher(),
                               windows=self.windows, activate=self.screens.client.activate,
                               minimize=self.screens.client.minimize, clock=self.clock,
-                              executable=lambda path: True, keep_foreground=keep_foreground)
+                              executable=lambda path: True, keep_foreground=keep_foreground,
+                              activation_barrier=barrier, registry=registry)
         self.addCleanup(helper.watcher.stop)
         self.helper_ = helper
         return helper
@@ -302,7 +306,7 @@ class CoveredTest(Base):
         self.helper_.tick()
         self.assertEqual((self.covered(again), self.covered(fresh)), ([True, False], []))
 
-    def test_the_world_getting_the_focus_minimizes_only_what_covers_it_on_its_screen(self):
+    def test_alt_tab_puts_away_same_screen_apps_and_a_close_only_uncovers(self):
         self.start()
         conn = self.hello()
         screens = self.screens
@@ -312,12 +316,13 @@ class CoveredTest(Base):
         screens.window(APP, 'org.kde.kwrite', [MAXIMIZED, ACTIVATED], [screens.right])
         self.changed()
         self.assertEqual((self.covered(conn), self.minimized()), ([True], []))
-        # Alt+Tab to the world while the maximized app hides it.
+        # 384b: deliberately choosing the world also puts the smaller app away.
         screens.change(APP, [MAXIMIZED])
         screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
         self.changed()
-        self.assertEqual(self.minimized(), [APP])
+        self.assertCountEqual(self.minimized(), [APP, SMALL])
         screens.change(APP, [MAXIMIZED, MINIMIZED])
+        screens.change(SMALL, [MINIMIZED])
         self.changed()
         self.assertEqual(self.covered(conn), [True, False])
         # Back to the app: the compositor brings it back, the world is covered again and nothing is minimized.
@@ -343,6 +348,215 @@ class CoveredTest(Base):
         screens.change(APP, [MAXIMIZED, MINIMIZED])
         self.changed()
         self.assertEqual(self.covered(conn), [True, False, True, False])
+
+    def test_one_part_screen_app_is_minimized_without_a_pause(self):
+        self.start()
+        conn = self.hello()
+        screens = self.screens
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], [screens.left])
+        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], [screens.left])
+        self.changed()
+        screens.change(APP, [])
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertEqual((self.minimized(), self.covered(conn)), ([APP], []))
+
+    def test_focus_puts_away_apps_and_dialogs_on_the_worlds_screen(self):
+        self.start()
+        screens = self.screens
+        left, right = [screens.left], [screens.right]
+        unknown, message, home, black, dialog, minimized = range(COVER + 1, COVER + 7)
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+        screens.window(APP, 'org.kde.kwrite', [], left)
+        screens.window(SMALL, 'unregistered-app', [], left)
+        screens.window(OTHER, 'other-screen-app', [], right)
+        screens.window(unknown, 'unknown-screen-app')
+        screens.window(COVER, shell.STARTUP_COVER_APP_ID, [FULLSCREEN], left)
+        screens.window(black, shell.BLACK_APP_ID, [FULLSCREEN], left)
+        screens.window(home, shell.LAPTOP_HOME_APP_ID, [MAXIMIZED], left)
+        screens.window(message, shell.MESSAGE_WINDOW_APP_ID, [], left)
+        screens.window(dialog, 'dialog', [ACTIVATED], left)
+        screens.parent(dialog, APP)
+        screens.window(minimized, 'already-minimized', [MINIMIZED], left)
+        self.changed()
+        self.assertEqual(self.windows.toplevels[dialog].owner, 'notepad')
+        screens.change(dialog, [])
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertCountEqual(self.minimized(), [APP, SMALL, dialog])
+
+        screens.change(DESKTOP, [MAXIMIZED])
+        for handle in [APP, SMALL, dialog]:
+            screens.change(handle, [MINIMIZED])
+        screens.change(message, [FULLSCREEN, ACTIVATED])
+        self.changed()
+        screens.change(message, [FULLSCREEN])
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertEqual(self.minimized(), [message])
+
+    def test_a_delayed_helper_return_keeps_the_compositors_interim_pick(self):
+        self.start()
+        screens = self.screens
+        left = [screens.left]
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+        screens.window(SMALL, 'aresos.terminal', [], left)
+        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
+        self.changed()
+        screens.close(APP)
+        self.changed()
+        self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(APP, 7), (DESKTOP, 4)])
+        self.now[0] += shell.HANDOFF + 1
+        screens.change(SMALL, [ACTIVATED])
+        self.changed()
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertEqual(self.minimized(), [], 'the app is still reported active in the split reply')
+        screens.change(SMALL, [])
+        self.changed()
+        self.assertEqual(self.minimized(), [], 'the reply belongs to the helper, even after its reporting deadline')
+
+        screens.change(DESKTOP, [MAXIMIZED])
+        screens.change(SMALL, [ACTIVATED])
+        self.changed()
+        screens.change(SMALL, [])
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertEqual(self.minimized(), [SMALL], 'the next direct switch puts it away')
+
+    def test_focus_is_rechecked_after_the_compositors_pending_events(self):
+        answer = mock.Mock(return_value=False)
+        self.start(barrier=lambda: answer)
+        screens = self.screens
+        left = [screens.left]
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
+        self.changed()
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertEqual(self.minimized(), [])
+        screens.change(APP, [])
+        self.changed()
+        self.assertEqual(self.minimized(), [])
+        answer.return_value = True
+        self.changed()
+        self.assertEqual(self.minimized(), [APP])
+        self.changed()
+        self.assertEqual(self.minimized(), [])
+
+    def test_a_discovered_apps_return_after_its_close_grace_keeps_the_other_app(self):
+        apps, revision = shell.load_registry(REGISTRY)
+        app = shell.discovered_app('editor.desktop', '/test/editor.desktop',
+                                   dict(Type='Application', Name='Editor', Exec='/usr/bin/editor'), lambda _: True)
+        apps[app.id] = app
+        helper = self.start(registry=(apps, revision))
+        self.hello()
+        screens = self.screens
+        left = [screens.left]
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+        screens.window(APP, 'editor', [ACTIVATED], left)
+        screens.window(SMALL, 'aresos.terminal', [], left)
+        self.changed()
+        screens.close(APP)
+        screens.change(SMALL, [ACTIVATED])
+        self.changed()
+        self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(APP, 7)])
+        self.now[0] += shell.HANDOFF + 0.1
+        helper.tick()
+        self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(DESKTOP, 4)])
+        screens.change(SMALL, [])
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertEqual(self.minimized(), [])
+
+    def test_a_dialog_closes_after_the_world_focus_event_and_leaves_its_parent(self):
+        for covering in (False, True):
+            with self.subTest(covering=covering):
+                answer = mock.Mock(return_value=False)
+                self.start(barrier=lambda: answer)
+                screens = self.screens
+                left = [screens.left]
+                screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+                screens.window(APP, 'org.kde.kwrite', [MAXIMIZED] if covering else [], left)
+                screens.window(SMALL, 'editor-dialog', [ACTIVATED], left)
+                screens.parent(SMALL, APP)
+                self.changed()
+                screens.change(SMALL, [])
+                screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+                self.changed()
+                self.assertEqual(screens.requests(), [])
+                screens.close(SMALL)
+                answer.return_value = True
+                self.changed()
+                self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(SMALL, 7)])
+
+    def test_labwc_can_pick_the_world_after_a_minimize_or_a_close(self):
+        for cause in ('minimize', 'close'):
+            with self.subTest(cause=cause):
+                self.start()
+                screens = self.screens
+                left = [screens.left]
+                screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+                screens.window(APP, 'unregistered-editor', [ACTIVATED], left)
+                screens.window(SMALL, 'aresos.terminal', [], left)
+                self.changed()
+                if cause == 'close':
+                    screens.close(APP)
+                else:
+                    screens.change(APP, [MINIMIZED])
+                screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+                self.changed()
+                self.assertEqual(self.minimized(), [])
+
+    def test_a_close_keeps_an_unregistered_sibling_or_parent(self):
+        for dialog in (False, True):
+            with self.subTest(dialog=dialog):
+                self.start()
+                screens = self.screens
+                left = [screens.left]
+                screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+                screens.window(APP, 'unregistered-editor', [MAXIMIZED], left)
+                screens.window(SMALL, 'unregistered-dialog' if dialog else 'unregistered-editor', [ACTIVATED], left)
+                if dialog:
+                    screens.parent(SMALL, APP)
+                self.changed()
+                self.assertIsNone(self.windows.toplevels[SMALL].owner)
+                screens.close(SMALL)
+                self.changed()
+                screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+                self.changed()
+                self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(SMALL, 7)])
+
+    def test_world_mapping_and_cover_removal_keep_a_part_screen_window(self):
+        self.start()
+        screens = self.screens
+        left = [screens.left]
+        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
+        self.changed()
+        screens.change(APP, [])
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED, ACTIVATED], left)
+        self.changed()
+        self.assertEqual(self.minimized(), [])
+        screens.change(DESKTOP, [MAXIMIZED])
+        screens.window(COVER, shell.STARTUP_COVER_APP_ID, [FULLSCREEN, ACTIVATED], left)
+        self.changed()
+        screens.close(COVER)
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertEqual(self.minimized(), [])
+
+    def test_startup_focus_can_arrive_after_the_world_maps(self):
+        helper = self.start()
+        helper.apply_session_state(shell.SessionState(1, NONCE, False, 'starting'))
+        screens = self.screens
+        left = [screens.left]
+        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+        self.changed()
+        screens.change(APP, [])
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.assertEqual(self.minimized(), [])
 
     def test_a_restored_desktop_stays_below_the_window_in_front_and_minimizes_nothing(self):
         self.start(keep_foreground=True)
@@ -419,6 +633,7 @@ class CoveredTest(Base):
         conn = self.hello()
         screens = self.screens
         screens.window(APP, 'org.kde.kwrite', [MAXIMIZED, ACTIVATED], [screens.left])
+        screens.window(SMALL, 'aresos.terminal', [], [screens.left])
         self.changed()
         # The supervisor restarted the game: its new window takes the focus as it appears and gives it back.
         screens.change(APP, [MAXIMIZED])
@@ -436,7 +651,7 @@ class CoveredTest(Base):
         self.changed()
         self.assertEqual(self.minimized(), [])
         self.assertEqual(self.covered(conn), [True])
-        # Later he goes to the app and back to the world himself: the world is uncovered as usual.
+        # A later deliberate switch puts away both apps (384b).
         screens.change(DESKTOP, [MAXIMIZED])
         screens.change(APP, [MAXIMIZED, ACTIVATED])
         self.changed()
@@ -444,7 +659,7 @@ class CoveredTest(Base):
         screens.change(APP, [MAXIMIZED])
         screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
         self.changed()
-        self.assertEqual(self.minimized(), [APP])
+        self.assertCountEqual(self.minimized(), [APP, SMALL])
 
     def test_uncovering_minimizes_only_windows_known_to_be_on_the_worlds_screen(self):
         self.start()
