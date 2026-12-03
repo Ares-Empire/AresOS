@@ -4531,9 +4531,10 @@ class Supervisor:
         self.hide_black('labwc ended')
 
     def overran(self):
-        """Whether a stop already sent SIGTERM to the launch that is still there and ran out of its deadline."""
+        """Whether to keep an expired close for this launch. A ready game needs a fresh save because the
+        supervisor may have died between recording SIGTERM and sending it."""
         record, launch = self.open_stop(), self.launch
-        return (record is not None and launch is not None and record.get('launch') == launch.id
+        return (record is not None and launch is not None and not launch.ready and record.get('launch') == launch.id
                 and record.get('sigterm') is True and record.get('close') == 'overrun')
 
     def end_session(self, why, done):

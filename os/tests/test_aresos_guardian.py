@@ -1481,6 +1481,77 @@ class SessionTest(SessionBase):
 
     # -- 3.2: a signal
 
+    def test_a_ready_game_after_an_interrupted_close_gets_a_new_save(self):
+        for request in ('stop', 'shutdown', 'session', 'already_signalled'):
+            with self.subTest(request=request):
+                old, pid, peer = self.session()
+                launch = old.launch.id
+                first = self.stop(old)
+                if request == 'already_signalled':
+                    self.confirm(old, peer)
+                    self.assertEqual(self.runner.signals, ['SIGTERM'])
+                else:
+                    with mock.patch.object(self.runner, 'signal_jvm', side_effect=InterruptedError('test cut')):
+                        with self.assertRaises(InterruptedError):
+                            self.confirm(old, peer)
+                    self.assertEqual(self.runner.signals, [])
+                self.assertEqual(first, [])
+                self.assertEqual((self.record()['launch'], self.record()['save'], self.record()['sigterm']),
+                                 (launch, 'saved', True))
+
+                sup = self.supervisor()
+                sup.lock = None
+                sup.start()
+                self.assertTrue(sup.launch.adopted)
+                self.advance(desktop.STOP_BUDGET)
+                if request != 'already_signalled':
+                    self.ready(sup)
+                sup.tick()
+                self.assertEqual((sup.reason, self.record()['open'], self.record()['close']),
+                                 ('stuck', True, 'overrun'))
+                self.assertTrue(sup.retry()[0])
+                self.assertEqual(sup.state, desktop.STARTING if request == 'already_signalled' else desktop.IN_WORLD)
+                self.assertEqual(self.stored()['choice']['what'], desktop.CLOSED)
+                peer = FakePeer(pid)
+                self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+
+                if request == 'already_signalled':
+                    joined, = self.stop(sup)
+                    self.assertEqual((joined['save'], joined['close'], peer.sent), ('saved', 'overrun', []))
+                    self.assertEqual(self.end(sup), [None])
+                    self.end_game(sup, pid, 143)
+                    self.assertEqual((self.record()['save'], self.record()['close']), ('saved', 'overrun'))
+                    continue
+
+                if request == 'shutdown':
+                    self.runner.system = True
+                replies = self.end(sup) if request == 'session' else self.stop(sup, request)
+                self.assertEqual((replies, self.runner.signals), ([], []))
+                self.assertEqual(peer.sent, [{'op': 'save_world', 'id': 1, 'reason': 'shutdown'}])
+                fresh = self.record()
+                self.assertEqual((fresh['open'], fresh['launch'], fresh['save'], fresh['sigterm'], fresh['close']),
+                                 (True, launch, None, False, None))
+                self.assertGreater(fresh['started'], old.wall() - desktop.STOP_BUDGET)
+                if request == 'stop':
+                    self.confirm(sup, peer)
+                else:
+                    sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                    sup.tick()
+                self.assertEqual(self.runner.signals, ['SIGTERM'])
+                self.end_game(sup, pid, 143)
+                reply, = replies
+                self.assertEqual((reply['result'], reply['close']),
+                                 ('confirmed' if request == 'stop' else 'unsaved', 'exited'))
+                self.assertEqual((self.record()['launch'], self.record()['open'], self.record()['status']),
+                                 (launch, False, 143))
+                self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 0))
+                again = self.next_session()
+                self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), (launch, 0))
+                if request != 'stop':
+                    self.assertEqual((again.state, again.reason, self.runner.prisms),
+                                     (desktop.RECOVERY, 'unsaved', []))
+                    self.assertIn('not saved', self.runner.views[-1].lower())
+
     def test_a_signal_runs_the_stop_routine_before_the_supervisor_exits(self):
         sup, pid, peer = self.session()
         self.runner.system = False  # a command's shutdown would be a plain stop now; the session's end is not asked

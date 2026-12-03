@@ -568,6 +568,8 @@ class Sweep:
     def keep_ready(self):
         if self.wrapper is not None and self.wrapper.lost_pid_reply:
             return  # its wrapper is ending it, seconds after it was started: no world is open that early
+        if self.wrapper is not None and self.wrapper.status == 143 and self.wrapper.exit_at is not None:
+            return  # Java is closing after SIGTERM; a delayed exit does not keep the world ready
         if (self.case.start != 'setup' and JAVA in self.runner.processes
                 and self.sup.launch is not None and self.sup.launch.jvm_pid == JAVA):
             self.fixture.heartbeat(self.sup)
