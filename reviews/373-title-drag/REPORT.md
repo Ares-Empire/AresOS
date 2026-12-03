@@ -156,6 +156,9 @@ pushed against the top maximizes. The left, right and bottom edges still give ha
 ## Hosted runs and merging main (by the lead)
 
 - `46979187909` (`checks_only`) on `37bf062c`, before the fix round: success.
-- `46992197540` (`checks_only`) on `ea040299`, the reviewed code: its result is in the pull request.
+- `46992197540` on `ea040299` was cancelled in favour of the next one.
+- `46992909724` (`checks_only`) on `46054ede`, the reviewed code with main merged: success. `Ran 3208 tests in 3135.380s`,
+  `OK (skipped=56)`.
+- The owner tried snapping on R29 and agreed to both settings on 2026-12-03.
 - Main was merged afterwards. Only the notes in `os/manifest/ci/16/pending-rebind.json` conflicted, and both sides' notes are
   kept. Each listed hash matches the checkout, and `test_checkout_sources` and `test_aresos_labwc_rc` pass.
