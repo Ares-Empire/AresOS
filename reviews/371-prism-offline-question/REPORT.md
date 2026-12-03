@@ -186,6 +186,13 @@ lead takes them as known limits instead of adding more lines:
 **The verifier** (Codex `gpt-6.2-astra`, high, fresh: `REVIEW-5.md`) was asked to prove the lead wrong on both. It found shorter
 ways into each (the ones above), called both known limits, and gives the package SAFE at `5b2f44ba`.
 
+**The first hosted run** (`59a2c412`) failed 26 comparisons in `test_aresos_prism_start`, and nothing else in 3,234 tests. The
+fault was the test's stand-in for Prism: it is a Python program, the runner has no German locale, and Python then adds
+`LC_CTYPE` to its own environment. The stand-in now reports the environment it was given (`/proc/self/environ`). Seen on the
+laptop with a locale that doesn't exist: 26 failures before, 22 tests OK after. The script itself is unchanged. The test build
+stopped where every build stops now: Fedora no longer offers the locked `java-25-openjdk-crypto-adapter`. It runs again once
+the package store (368b) is in.
+
 **One more known limit** (the OS lead): where NetworkManager never says `full` although the internet works, for example
 behind a filter that blocks its test address, every start waits 10 s and then starts offline. On this laptop it says
 `full`.
