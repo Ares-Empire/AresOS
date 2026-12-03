@@ -1,7 +1,7 @@
 #!/usr/bin/bash
 # Throwaway image path (package 21). It builds this checkout's image into the
-# runner's local storage and checks the result. The job has no registry write
-# permission or credentials; nothing is pushed, signed or published.
+# runner's local storage and checks the result. This script receives no registry
+# credentials; nothing is pushed, signed or published.
 set -euo pipefail
 mode=${1-}
 if [[ $mode == bench || $mode == bench-pass ]]; then
@@ -36,6 +36,7 @@ case $mode in
         bash os/ci/build-mod.sh --twice
         ;;
     bench|control|deskflow|build)
+        bash os/ci/pull-package-store.sh check
         # check_build=control (package 18c, B2) builds and checks the same image,
         # then puts the Control test layer on top of the CI layer and makes its
         # disk; the workflow's next step boots it (control-pass, below). Its
@@ -58,7 +59,7 @@ case $mode in
         echo "ARESOS_BUILD_KIND $kind"
         test ! -e os/minecraft/aresos.jar
         revision=$(git rev-parse HEAD)
-        sudo podman build --format=oci --build-arg "ARESOS_SOURCE_REVISION=$revision" \
+        sudo podman build --pull=missing --format=oci --build-arg "ARESOS_SOURCE_REVISION=$revision" \
             --build-arg "ARESOS_BUILD_KIND=$kind" \
             --tag localhost/aresos:check --file os/Containerfile os 2>&1 | tee evidence/build.log
         grep -E "^MOD_SOURCE $revision [0-9a-f]{64}\$" evidence/build.log
@@ -68,6 +69,15 @@ case $mode in
             echo "::warning title=Mod jar is not its pin::$unpinned"
         else
             grep -Ex 'MOD_JAR_PINNED [0-9a-f]{64}' evidence/build.log
+        fi
+        locked_count=$(jq -er '.packages | length | select(. > 0)' os/packages.lock.json)
+        grep -Ex "LOCKED_RPMS_CHECKED $locked_count files, all signed by [0-9a-f]{40} kind=$kind" evidence/build.log ||
+            { echo "Build log is missing LOCKED_RPMS_CHECKED for $locked_count files and kind=$kind" >&2; exit 1; }
+        grep -E '^LOCKED_RPM_TRANSACTION ' evidence/build.log ||
+            { echo 'Build log is missing LOCKED_RPM_TRANSACTION' >&2; exit 1; }
+        if [[ $kind == release ]]; then
+            grep -E '^DESKFLOW_STABLE_RECEIPT ' evidence/build.log ||
+                { echo 'Release build log is missing DESKFLOW_STABLE_RECEIPT' >&2; exit 1; }
         fi
         date +%s > evidence/build-end-time.txt
         sudo podman image inspect localhost/aresos:check > evidence/image-inspect.json

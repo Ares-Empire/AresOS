@@ -601,7 +601,7 @@ UPDATE_INPUTS = {'github.ref_name': UPDATE_REF, 'github.event_name': 'workflow_d
                  'inputs.checks_only': False, 'inputs.release_13': False, 'inputs.release_27': False,
                  'inputs.release_28': False, 'inputs.dry_run_28': False,
                  'inputs.release_29': False, 'inputs.dry_run_29': False, 'inputs.full_model': False,
-                 'inputs.check_build': '', 'inputs.switch_from_run': '', 'inputs.probe_run': ''}
+                 'inputs.check_build': '', 'inputs.bench_script': '', 'inputs.switch_from_run': '', 'inputs.probe_run': ''}
 UNKNOWN = object()
 
 
@@ -617,7 +617,7 @@ def workflow_expression(expression, inputs=None):
         expression = expression.replace(call, value)
     expression = expression.replace('&&', ' and ').replace('||', ' or ')
     expression = re.sub(r'!(?!=)', ' not ', expression)
-    return eval(expression, {'__builtins__': {}}, {})
+    return eval(expression, {'__builtins__': {}}, {'startsWith': str.startswith})
 
 
 def workflow_text(value, inputs=None):

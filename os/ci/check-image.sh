@@ -16,7 +16,7 @@ test "$(awk '$1 == "FROM" && $4 == "input-portal" {print $2}' os/Containerfile)"
 base=$(jq -er .reference os/manifest/base.json)
 sudo podman image inspect "$base" > "$out/base-inspect.json"
 sudo podman image inspect "$image" > "$out/image-inspect.json"
-sudo python3 -B os/ci/deskflow/check_layers.py "$out/base-inspect.json" "$out/image-inspect.json" \
+sudo python3 -I -B os/ci/deskflow/check_layers.py "$out/base-inspect.json" "$out/image-inspect.json" os/packages.lock.json \
     | tee "$out/input-portal-layers.txt"
 
 # Checks that run inside the image, as root, without network. runuser and
