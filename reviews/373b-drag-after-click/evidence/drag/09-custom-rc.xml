@@ -1,0 +1,68 @@
+<labwc_config>
+  <core><decoration>server</decoration></core>
+  <theme>
+    <name>AresOS</name>
+    <icon>breeze</icon>
+    <fallbackAppIcon>application-x-executable</fallbackAppIcon>
+    <cornerRadius>0</cornerRadius>
+    <dropShadows>yes</dropShadows>
+    <titlebar><layout>menu:iconify,max,close</layout></titlebar>
+    <font place="ActiveWindow"><name>Jersey 10</name><size>28</size></font>
+    <font place="InactiveWindow"><name>Jersey 10</name><size>28</size></font>
+    <font place="MenuHeader"><name>Jersey 10</name><size>28</size></font>
+    <font place="MenuItem"><name>Jersey 10</name><size>28</size></font>
+    <font place="OnScreenDisplay"><name>Jersey 10</name><size>28</size></font>
+  </theme>
+  <keyboard>
+    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/libexec/aresos-desktop search" /></keybind>
+    <keybind key="W-S-Escape" allowWhenInhibited="yes">
+      <action name="Execute" command="/usr/libexec/aresos-input-portal --release" />
+    </keybind>
+    
+    <keybind key="W-C-Escape" allowWhenInhibited="yes">
+      <action name="Execute" command="/usr/bin/systemctl --user kill --signal=SIGKILL aresos-home.scope" />
+      <action name="Execute" command="/usr/bin/sh -c '/usr/libexec/aresos-input-portal --release; exec /usr/bin/aresos-terminal --recovery'" />
+      <action name="Execute" command="/usr/libexec/aresos-desktop hide-cover" />
+    </keybind>
+    <keybind key="A-F4"><action name="Close" /></keybind>
+    <keybind key="A-Tab"><action name="NextWindow" /></keybind>
+    <keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>
+    
+    <keybind key="XF86MonBrightnessUp"><action name="Execute" command="/usr/libexec/aresos-level brightness-up" /></keybind>
+    <keybind key="XF86MonBrightnessDown"><action name="Execute" command="/usr/libexec/aresos-level brightness-down" /></keybind>
+    <keybind key="XF86AudioRaiseVolume"><action name="Execute" command="/usr/libexec/aresos-level volume-up" /></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="Execute" command="/usr/libexec/aresos-level volume-down" /></keybind>
+    <keybind key="XF86AudioMute"><action name="Execute" command="/usr/libexec/aresos-level mute" /></keybind>
+    <keybind key="XF86AudioMicMute"><action name="Execute" command="/usr/libexec/aresos-level mic-mute" /></keybind>
+  <keybind key="A-Space"><action name="ShowMenu" menu="client-menu" atCursor="no" /></keybind><keybind key="F5"><action name="GoToDesktop" to="1" /></keybind><keybind key="F6"><action name="GoToDesktop" to="2" /></keybind></keyboard>
+  <windowSwitcher preview="yes" outlines="yes" order="focus">
+    <osd show="yes" style="thumbnail" output="focused" thumbnailLabelFormat="%T" />
+  </windowSwitcher>
+  
+  <snapping><range outer="2" /></snapping>
+  <mouse>
+    
+    <doubleClickTime>350</doubleClickTime>
+    <default />
+    <context name="TitleBar">
+      <mousebind direction="Up" action="Scroll"><action name="None" /></mousebind>
+      <mousebind direction="Down" action="Scroll"><action name="None" /></mousebind>
+    </context>
+    <context name="Root">
+      <mousebind button="Left" action="Press"><action name="None" /></mousebind>
+      <mousebind button="Right" action="Press"><action name="None" /></mousebind>
+      <mousebind button="Middle" action="Press"><action name="None" /></mousebind>
+    </context>
+  <context name="Title"><mousebind button="Middle" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Client"><mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="All"><mousebind button="Side" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Frame"><mousebind button="Right" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Border"><mousebind button="Left" action="Press"><action name="ToggleDecorations" /></mousebind></context><context name="Border"><mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Iconify"><mousebind button="Extra" action="DoubleClick"><action name="SetDecorations" decorations="none" /></mousebind><mousebind button="Extra" action="Release"><action name="ShowMenu" menu="client-menu" atCursor="no" /></mousebind></context></mouse>
+  <windowRules>
+    <windowRule identifier="foot"><action name="Maximize" /></windowRule>
+    
+    <windowRule identifier="aresos-desktop" serverDecoration="no"><action name="Maximize" /></windowRule>
+    
+    <windowRule identifier="aresos-desktop"><action name="ToggleAlwaysOnBottom" /></windowRule>
+    
+    <windowRule identifier="aresos.cover" serverDecoration="no"><action name="ToggleFullscreen" /><action name="ToggleAlwaysOnTop" /></windowRule>
+    
+    <windowRule identifier="aresos.black" serverDecoration="no"><action name="ToggleAlwaysOnTop" /></windowRule>
+  </windowRules>
+<desktops><number>2</number><popupTime>2000</popupTime></desktops></labwc_config>

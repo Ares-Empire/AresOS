@@ -33,7 +33,7 @@ spec = importlib.util.spec_from_file_location('labwc_loaded_image', ROOT / 'labw
 loaded_image = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(loaded_image)
 
-RESULT = 'labwc-0.9.6-1.fc44.aresos2.x86_64'
+RESULT = 'labwc-0.9.6-1.fc44.aresos3.x86_64'
 FEDORA = 'labwc-0.9.6-1.fc44.x86_64'
 WLROOTS = 'wlroots0.19-0.19.3-1.fc44.x86_64'
 WLROOTS_DEVEL = 'wlroots0.19-devel-0.19.3-1.fc44.x86_64'
@@ -734,7 +734,7 @@ class BuildTest(StageCase):
         spec_file = self.tmp / 'edited.spec'
         spec_file.write_text(SPEC)
         stage.edit_spec(spec_file, ['0001-fix.patch', '0002-gate.patch'])
-        expected = SPEC.replace('Release:    %autorelease\n', 'Release:    %{autorelease}.aresos2\n').replace(
+        expected = SPEC.replace('Release:    %autorelease\n', 'Release:    %{autorelease}.aresos3\n').replace(
             'Source:     %{forgesource}\n',
             'Source:     %{forgesource}\nPatch0:     0001-fix.patch\nPatch1:     0002-gate.patch\n')
         self.assertEqual(spec_file.read_text(), expected)
@@ -1543,10 +1543,11 @@ class ReviewedLockTest(unittest.TestCase):
         self.assertEqual(sorted(self.lock['result']['normalized_sha256']), ['/usr/bin/labnag', '/usr/bin/labwc'])
         self.assertEqual(sorted(self.lock['result']['loaded_sha256']), ['/usr/bin/labnag', '/usr/bin/labwc'])
 
-    def test_it_names_both_patches_in_order_and_no_other_lies_beside_them(self):
+    def test_it_names_all_patches_in_order_and_no_other_lies_beside_them(self):
         names = [patch['file'] for patch in self.lock['patches']]
         self.assertEqual(names, ['0001-allow-constraints-for-layer-surfaces.patch',
-                                 '0002-no-bindings-for-the-capture-layer.patch'])
+                                 '0002-no-bindings-for-the-capture-layer.patch',
+                                 '0003-drag-after-click.patch'])
         self.assertEqual(sorted(path.name for path in self.folder.glob('*.patch')), names)
 
     def test_each_patch_is_its_pin(self):

@@ -7,8 +7,8 @@ set -euo pipefail
 here=$(realpath -e -- "$(dirname -- "$0")")
 repo=$(realpath -e -- "$here/../../..")
 portal=$repo/os/input-portal/harness
-labwc_image=${LABWC_IMAGE:-localhost/aresos-labwc:311e}
-tag=${HARNESS_IMAGE_TAG:-329}
+labwc_image=${LABWC_IMAGE:-localhost/aresos-labwc:373b}
+tag=${HARNESS_IMAGE_TAG:-373b}
 clients_image=localhost/aresos-indicator-clients:$tag
 image=localhost/aresos-indicator-harness:$tag
 mkdir -p "$repo/.work"
@@ -21,7 +21,7 @@ die() { echo "indicator harness: $*" >&2; exit 1; }
 [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] || die "rootless podman required"
 
 build_image() {
-    podman image exists "$labwc_image" || die "missing package 311's image $labwc_image"
+    podman image exists "$labwc_image" || die "missing labwc stage image $labwc_image"
     mkdir -p "$work/clients/labwc-lock" "$work/indicator"
     cp -r -- "$portal/clients" "$portal/Containerfile" "$work/clients/"
     cp -- "$repo/os/labwc/"{loaded_image.py,labwc.lock.json} "$work/clients/labwc-lock/"

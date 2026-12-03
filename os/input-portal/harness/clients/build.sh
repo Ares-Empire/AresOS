@@ -27,7 +27,7 @@ gcc -std=c11 -O1 -Wall -Werror -I"$gen" -o "$out/wl-harness" "$src/wl-harness.c"
 gcc -std=c11 -O1 -Wall -Werror -o "$out/eis-receiver" "$src/eis-receiver.c" $(pkg-config --cflags --libs libei-1.0)
 rm -rf -- "$gen"
 
-# The RPM's name and the bytes the loader maps, against the lock: this labwc is the stage's, both patches included.
+# The RPM's name and the bytes the loader maps, against the lock: this labwc is the stage's, with the locked patches.
 python3 -I - "$lock" <<'PY'
 import json
 import subprocess
