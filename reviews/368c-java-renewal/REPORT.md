@@ -18,6 +18,10 @@ update") and stopped serving the two RPMs in our lock. Minecraft runs on this Ja
   query has a test, and the README covers a base that is newer than the lock.
 - **README:** only this organisation can build the image exactly as it is, because the store is private.
 
+- **Store:** hosted fill 47020720451 took 30 files from the old store and the two Java RPMs from Fedora's `updates`, checked all 32
+  signatures and pushed `sha256:1447a31f49349f7af7464253b96ee7cb7656e84aa42a9a07695316c5d64a0658`
+  (tag `lock-24e351f9aab6-47020720451-1`). `os/Containerfile` pins it. An anonymous request for it is refused.
+
 ## Verified
 
 - `test_check_resolve` 9, `test_r29_image` 10, `test_package_store` 54, `test_checkout_sources` 10, `test_release27` 41 and
@@ -31,4 +35,4 @@ R29's rule only explains new records (`release_diff.py`, `alternatives_rule`).
 
 ## Open
 
-The store fill with the new pins, the new digest in `os/Containerfile`, a hosted build and `checks_only` on the final head, and a review.
+A hosted build and `checks_only` on the final head, and a review.
