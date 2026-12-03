@@ -45,8 +45,8 @@
        window at the top begins just below them. -->
   <snapping><range outer="2" /></snapping>
   <mouse>
-    <!-- labwc maximizes on the second press already, and would count a click followed by a press to drag as a
-         double-click for 500 ms. A normal double-click takes 150 to 300 ms from press to press. -->
+    <!-- A normal double-click takes 150 to 300 ms from press to press. Package 373b waits for the second
+         release so this interval also allows a click followed quickly by a drag. -->
     <doubleClickTime>350</doubleClickTime>
     <default />
     <context name="TitleBar">

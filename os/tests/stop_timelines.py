@@ -161,8 +161,7 @@ class Timeline:
         self.turn()
 
     def failed_handoff(self, game):
-        if self.supervisor is not None:
-            self.supervisor.on_wrapper_gone(game['launch'])
+        game['failed_handoff'] = True
         self.schedule(self.now + self.options.get('stop_java', .3),
                       self.java_ends, game, 143, 'hand-off lost', outside=True)
 
@@ -195,10 +194,14 @@ class Timeline:
         self.observe('JAVA ENDS', status, reason, own_login)
         self.java = None
         record = self.options.get('record', .05)
-        if record is not None:
-            self.schedule(self.now + record, self.report, game, reason)
-        self.schedule(self.now + (record or 0) + self.options.get('unlock', .05),
-                      self.unlock, game, outside=True)
+        if game.get('failed_handoff'):
+            self.schedule(self.now + (record or 0), self.report_handoff, game, reason, record is not None,
+                          outside=True)
+        else:
+            if record is not None:
+                self.schedule(self.now + record, self.report, game, reason)
+            self.schedule(self.now + (record or 0) + self.options.get('unlock', .05),
+                          self.unlock, game, outside=True)
         delay = self.options.get('pidfd', 0)
         supervisor = self.supervisor
 
@@ -212,6 +215,15 @@ class Timeline:
             self.schedule(self.now + delay, gone)
         else:
             gone()
+
+    def report_handoff(self, game, reason, recorded):
+        # Reporting and closing belong to the same wrapper, in that order even in a batch.
+        if recorded:
+            self.report(game, reason)
+        if self.supervisor is not None and self.supervisor is game['sup']:
+            self.supervisor.on_wrapper_gone(game['launch'])
+            self.turn()
+        self.schedule(self.now + self.options.get('unlock', .05), self.unlock, game, outside=True)
 
     def report(self, game, reason):
         facts, _ = wrapper.end_report(game['launch'], game['session'], reason, game['status'],
