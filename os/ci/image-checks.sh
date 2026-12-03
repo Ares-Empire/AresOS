@@ -765,7 +765,7 @@ done
 bash -n /usr/libexec/aresos-level
 # With no settings file, aresos-settings gives the defaults (package 320) and writes nothing.
 settings=$(runuser -u ares -- env -i HOME=/nonexistent PATH=/usr/bin /usr/libexec/aresos-settings get)
-test "$settings" = '{"indicator-place": "top", "indicator-size": "medium", "look": "B"}'
+test "$settings" = '{"home": "minecraft", "indicator-place": "top", "indicator-size": "medium", "look": "B"}'
 pass "brightness, volume, mute and mic-mute keys run aresos-level (package 320); aresos-settings gives the defaults ($settings); recovery terminal kept"
 for command in script qrencode brightnessctl wpctl gdbus flock timeout setsid; do
     command -v "$command"

@@ -11,6 +11,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -45,6 +46,8 @@ class SettingsCase(unittest.TestCase):
         self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.folder / 'config'
         self.file = self.config / 'aresos/settings.json'
+        self.switch = self.folder / 'world-switch'
+        self.program.WORLD_SWITCH = self.switch
         self.enterContext(mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(self.config),
                                                        'HOME': str(self.folder / 'home')}))
         self.shown = self.folder / 'shown.log'
@@ -88,8 +91,9 @@ class DefaultsTest(SettingsCase):
 
     def test_a_broken_file_means_the_defaults_and_one_journal_line(self):
         self.file.parent.mkdir(parents=True)
-        for content in (b'{not json', b'\xff\xfe', b'[]', b'{"look": "A"}', b'{"version": 2, "look": "A"}',
-                        b'{"version": true, "look": "A"}', b' ' * (64 * 1024 + 1), b'[' * 5000):
+        for content in (b'', b'{not json', b'\xff\xfe', b'[]', b'{"look": "A"}', b'{"version": 2, "look": "A"}',
+                        b'{"version": true, "look": "A"}', b' ' * (64 * 1024 + 1), b'[' * 5000,
+                        b'{"version": 1, "home": "picture", "number": ' + b'9' * 5000 + b'}'):
             with self.subTest(content=content[:30]):
                 self.file.write_bytes(content)
                 settings, err = self.get()
@@ -113,6 +117,14 @@ class DefaultsTest(SettingsCase):
         self.assertEqual(settings, DEFAULTS)
         self.assertIn('cannot read', err)
 
+    def test_a_fifo_is_unreadable_without_waiting_for_a_writer(self):
+        self.file.parent.mkdir(parents=True)
+        os.mkfifo(self.file)
+        result = subprocess.run([str(PROGRAM), 'get'], capture_output=True, text=True, timeout=3)
+        self.assertEqual((result.returncode, json.loads(result.stdout)), (0, DEFAULTS))
+        self.assertIn('cannot read', result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+
     def test_load_is_what_the_indicator_imports(self):
         self.assertEqual(self.program.load(), DEFAULTS)
         self.file.parent.mkdir(parents=True)
@@ -122,6 +134,7 @@ class DefaultsTest(SettingsCase):
 
 class SetTest(SettingsCase):
     def test_each_name_and_value_is_saved_alone_and_read_back(self):
+        self.switch.touch()
         for name, values in self.program.CHOICES.items():
             for value in values:
                 with self.subTest(name=name, value=value):
@@ -132,7 +145,9 @@ class SetTest(SettingsCase):
 
     def test_values_accumulate_and_only_place_and_size_show_the_plate(self):
         self.assertEqual(self.run_main('set', 'look', 'A')[0], 0)
+        self.switch.touch()
         self.assertEqual(self.run_main('set', 'home', 'picture')[0], 0)
+        self.switch.unlink()
         self.assertEqual(self.shows(), [])
         self.assertEqual(self.run_main('set', 'indicator-place', 'bottom')[0], 0)
         self.assertEqual(self.run_main('set', 'indicator-size', 'large')[0], 0)
@@ -140,8 +155,28 @@ class SetTest(SettingsCase):
         self.assertEqual(json.loads(self.file.read_text()),
                          {'version': 1, 'indicator-place': 'bottom', 'indicator-size': 'large', 'look': 'A',
                           'home': 'picture'})
+        self.assertEqual(self.get()[0]['home'], 'picture')
+
+    def test_home_is_refused_and_hidden_from_usage_without_the_switch(self):
+        message = 'Home styles are not part of this AresOS version yet.\n'
+        self.assertEqual(self.run_main('set', 'home', 'picture'), (2, '', message))
+        self.assertFalse(self.config.exists())
+        self.file.parent.mkdir(parents=True)
+        original = '{"version": 1, "home": "picture"}\n'
+        self.file.write_text(original)
+        self.switch.mkdir()  # A directory is not the test image's switch file.
+        self.assertEqual(self.run_main('set', 'home', 'minecraft'), (2, '', message))
+        self.assertEqual(self.file.read_text(), original)
+        self.assertEqual(self.get()[0]['home'], 'picture')
+        for argv in ((), ('set', 'look', 'Z')):
+            with self.subTest(argv=argv):
+                code, out, err = self.run_main(*argv)
+                self.assertEqual((code, out), (2, ''))
+                self.assertIn('usage: aresos-settings', err)
+                self.assertNotIn('home:', err)
 
     def test_a_bad_name_or_value_is_refused_and_the_file_kept(self):
+        self.switch.touch()
         self.file.parent.mkdir(parents=True)
         self.file.write_text('{"version": 1, "look": "C"}\n')
         for argv in (('set', 'look', 'D'), ('set', 'look', 'a'), ('set', 'colour', 'red'), ('set', 'look'),
@@ -188,6 +223,7 @@ class AtomicWriteTest(SettingsCase):
         self.assertEqual([path.name for path in self.file.parent.iterdir()], ['settings.json'])
 
     def test_the_new_file_is_written_beside_it_flushed_and_renamed_into_place(self):
+        self.switch.touch()
         events = []
         real_replace, real_fsync = os.replace, os.fsync
 
@@ -229,12 +265,28 @@ class OwnershipTest(unittest.TestCase):
         self.assertEqual(readers, [])
         self.assertNotIn('indicator-', (ROOT / 'os/config/usr/libexec/aresos-level').read_text())
 
+    def test_home_switch_is_the_marker_installed_by_the_overlay(self):
+        overlay = (ROOT / 'os/ci/overlay/Containerfile').read_text()
+        self.assertIn(f'install -m0644 /dev/null {load_program().WORLD_SWITCH} &&', overlay)
+
     def test_get_runs_as_a_command(self):
         with tempfile.TemporaryDirectory() as home:
             result = subprocess.run([str(PROGRAM), 'get'], capture_output=True, text=True, timeout=30,
                                     env={'HOME': home, 'PATH': '/usr/bin:/bin'})
             self.assertEqual((result.returncode, json.loads(result.stdout), result.stderr), (0, DEFAULTS, ''))
             self.assertEqual(os.listdir(home), [])
+
+    def test_get_matches_the_image_check_verbatim(self):
+        script = (ROOT / 'os/ci/image-checks.sh').read_text()
+        expected = re.search(r"""^test "\$settings" = '([^'\n]+)'$""", script, re.MULTILINE)
+        self.assertIsNotNone(expected, 'Missing the settings output check in image-checks.sh')
+        with tempfile.TemporaryDirectory() as scratch:
+            home = pathlib.Path(scratch) / 'nonexistent'
+            result = subprocess.run([str(PROGRAM), 'get'], capture_output=True, text=True, timeout=30,
+                                    env={'HOME': str(home), 'PATH': '/usr/bin'})
+            self.assertEqual((result.returncode, result.stdout.rstrip('\n'), result.stderr),
+                             (0, expected[1], ''))
+            self.assertFalse(home.exists())
 
 
 class CommandInSandboxTest(unittest.TestCase):
