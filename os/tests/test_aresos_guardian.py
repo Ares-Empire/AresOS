@@ -695,8 +695,6 @@ class PictureTest(GuardianBase):
         self.switch = self.root / 'world-switch'
         self.settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
         self.settings.parent.mkdir(parents=True)
-        self.enterContext(mock.patch.object(desktop, 'WORLD_SWITCH', self.switch))
-        self.enterContext(mock.patch.object(desktop, 'SETTINGS', base.CONFIG / 'usr/libexec/aresos-settings'))
 
     def choose_picture(self):
         self.switch.touch()
@@ -773,8 +771,11 @@ class PictureTest(GuardianBase):
     def test_settings_are_read_after_identity_once_and_only_with_the_switch(self):
         self.settings.write_text('{"version": 1, "home": "picture"}')
         old = self.cold()
-        with mock.patch.object(desktop.runpy, 'run_path', side_effect=AssertionError('switch absent')):
+        settings = desktop.runpy.run_path(self.settings_program)
+        reader = mock.Mock(wraps=settings['load'])
+        with mock.patch.object(desktop.runpy, 'run_path', return_value=dict(settings, load=reader)):
             old.start()
+        reader.assert_not_called()
         self.assertEqual(old.state, 'STARTING')
         self.assertEqual(len(self.runner.prisms), 1)
         pid, _ = self.run_game(old)
@@ -786,19 +787,21 @@ class PictureTest(GuardianBase):
 
         self.switch.touch()
         sup = self.cold()
-        reader = desktop.runpy.run_path
+        read_style = settings['load']
 
-        def identified(path):
+        def identified(file):
             self.assertIsNotNone(sup.login)
-            return reader(path)
+            return read_style(file)
 
-        with mock.patch.object(desktop.runpy, 'run_path', side_effect=identified) as read:
+        reader = mock.Mock(side_effect=identified)
+        with mock.patch.object(desktop.runpy, 'run_path', return_value=dict(settings, load=reader)) as load:
             sup.start()
             self.settings.write_text('{"version": 1, "home": "minecraft"}')
             self.assertFalse(sup.retry()[0])
             sup.rest()
             self.assertEqual((sup.state, sup.reason), ('OFF', 'off'))
-            read.assert_called_once_with(desktop.SETTINGS)
+            load.assert_called_once_with(self.settings_program)
+            reader.assert_called_once_with(self.settings)
         fresh = self.cold()
         fresh.start()
         self.assertEqual(fresh.state, 'STARTING')
@@ -815,6 +818,45 @@ class PictureTest(GuardianBase):
                 sup = self.cold()
                 sup.start()
                 self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+
+    def test_broken_settings_programs_leave_the_supervisor_running_with_minecraft(self):
+        self.choose_picture()
+        source = self.settings_program.read_text()
+        for program, failure in ((None, 'FileNotFoundError'), ('', "KeyError('WORLD_SWITCH')"),
+                                 ('def (', 'SyntaxError'), (source + '\nload = lambda file: {}\n', "KeyError('home')"),
+                                 (source + '\nload = lambda file: {"home": "video"}\n', 'unknown home style'),
+                                 ('raise SystemExit(2)\n', 'SystemExit')):
+            with self.subTest(failure=failure):
+                if program is None:
+                    self.settings_program.unlink()
+                else:
+                    self.settings_program.write_text(program)
+                sup = self.cold()
+                homes = len(self.runner.home_steps)
+                with mock.patch.object(desktop.LOG, 'disabled', False), self.assertLogs(desktop.LOG) as logs:
+                    sup.start()
+                messages = [row for row in logs.output if 'cannot read the home style' in row]
+                message, = messages
+                self.assertIn(failure, message)
+                self.assertEqual(len(message.splitlines()), 1)
+                self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+                self.assertTrue(sup.status()['helper'])
+                self.assertTrue(sup.status()['labwc'])
+                self.assertGreater(len(self.runner.home_steps), homes)
+                self.assertEqual(self.settings.read_text(), '{"version": 1, "home": "picture"}\n')
+
+    def test_broken_settings_stderr_does_not_stop_startup(self):
+        self.choose_picture()
+        self.settings.write_text('{"version": 1, "home": "picture", "unknown": "entry"}')
+        sup = self.cold()
+        stderr = mock.Mock()
+        stderr.write.side_effect = OSError('broken stderr')
+        with (contextlib.redirect_stderr(stderr), mock.patch.object(desktop.LOG, 'disabled', False),
+              self.assertLogs(desktop.LOG, 'WARNING') as logs):
+            sup.start()
+        message, = logs.output
+        self.assertIn('broken stderr', message)
+        self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
 
     def test_picture_hides_every_latch_and_minecraft_shows_it_again(self):
         self.choose_picture()
@@ -908,7 +950,9 @@ class PictureTest(GuardianBase):
         sup.start()
         self.assertTrue(sup.in_handoff())
         self.assertEqual(sup.state, 'STARTING')
-        self.assertFalse(sup.on_jvm_start({})[0])
+        runtime = sup.read_runtime()
+        self.assertEqual((runtime['launch'], runtime['accepted']), (launch, True))
+        self.assertEqual(sup.on_jvm_start(self.jvm_request()), (False, {'message': desktop.PICK_MINECRAFT}))
         self.advance(desktop.LOST_HANDOFF_WAIT)
         sup.tick()
         self.assertEqual((sup.state, sup.reason, self.stored()['reason']), ('OFF', 'off', 'killed'))
@@ -937,6 +981,15 @@ class PictureTest(GuardianBase):
         self.assertEqual(self.runner.signals, [])
         self.ready(sup)
         self.assertEqual(sup.state, 'IN_WORLD')
+        peer = FakePeer(pid)
+        self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+        replies.clear()
+        sup.request_stop('stop', replies.append)
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.assertEqual((replies[0]['result'], sup.state, sup.reason), ('called_off', 'RECOVERY', 'save_failed'))
+        self.assertTrue(sup.retry()[0])
+        self.assertEqual((sup.state, sup.view, len(self.runner.prisms)), ('IN_WORLD', None, 1))
         self.end_game(sup, pid, 1)
         self.assertEqual((sup.state, sup.reason, self.stored()['consecutive']), ('OFF', 'off', 1))
         self.assertIsNone(sup.retry_at)
@@ -1011,6 +1064,26 @@ class PictureTest(GuardianBase):
                 self.assertEqual(sup.state, 'OFF' if kind == 'stop' else 'STOPPING')
                 self.assertEqual((self.runner.signals, self.runner.prisms), ([], []))
                 self.assertIsNone(sup.persisted.choice)
+
+    def test_called_off_stop_without_a_game_restores_picture_and_explains_the_lock(self):
+        self.choose_picture()
+        for lock, message in (('held', 'holds the desktop lock'), ('unknown: test error', 'could not check')):
+            with self.subTest(lock=lock):
+                sup = self.cold()
+                sup.start()
+                replies = []
+                with mock.patch.object(self.runner, 'jvm_lock_state', return_value=lock):
+                    sup.request_stop('stop', replies.append)
+                reply, = replies
+                self.assertEqual((reply['ok'], reply['result']), (False, 'called_off'))
+                self.assertIn(message, reply['message'])
+                self.assertEqual((sup.state, sup.reason, sup.view), ('OFF', 'off', None))
+
+    def test_refusing_a_world_start_keeps_its_own_detail_without_the_pins_hint(self):
+        sup = self.cold()
+        detail = 'The saved world failed its checks.'
+        sup.refuse_start('world_damaged', detail)
+        self.assertEqual(self.stored()['detail'], detail)
 
 
 class GateTest(GuardianBase):

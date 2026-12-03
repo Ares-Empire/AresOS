@@ -50,6 +50,14 @@ def end(status=None, reason=None, sent=()):
     return desktop.End(status, reason, tuple(sent))
 
 
+def settings_program(folder, switch):
+    """Run the real settings reader with a marker inside the test's own folder."""
+    source = CONFIG / 'usr/libexec/aresos-settings'
+    program = folder / source.name
+    program.write_text(source.read_text() + f'\nWORLD_SWITCH = {str(switch)!r}\n')
+    return program
+
+
 def fake_share(folder, lock=LOCK):
     """A stand-in for /usr/share/aresos/minecraft whose jars and metadata are random bytes, with a lock pinning them."""
     share = pathlib.Path(folder)
@@ -347,6 +355,8 @@ class Base(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = pathlib.Path(folder.name)
+        self.settings_program = settings_program(self.root, self.root / 'world-switch')
+        self.enterContext(mock.patch.object(desktop, 'SETTINGS', self.settings_program))
         share, self.lock = fake_share(self.root / 'share')
         self.paths = desktop.Paths(str(self.root / 'home'), str(self.root / 'run'), share)
         os.makedirs(self.paths.home)

@@ -535,25 +535,23 @@ class CrashSweepTest(unittest.TestCase):
                 run = self.run_case(case)
                 switch = run.fixture.root / 'world-switch'
                 switch.touch()
-                with mock.patch.multiple(sweep.desktop, WORLD_SWITCH=switch,
-                                         SETTINGS=sweep.base.CONFIG / 'usr/libexec/aresos-settings'):
-                    live = run.trace()
-                    check(run, live)
-                    if case.operation == 'restart':
-                        _, answer = live.answers[0]
-                        self.assertFalse(dict(answer)['ok'])
-                        self.assertIn('Picture', dict(answer)['message'])
-                    if case.operation in ('quit', 'crash'):
-                        self.assertEqual((live.state, live.consecutive), ('OFF', int(case.operation == 'crash')))
-                    for cut, boundary in tuple(run.cuts.items()):
-                        for login in (sweep.SAME, sweep.NEXT, sweep.REBOOT):
-                            with self.subTest(boundary=boundary, login=login.name):
-                                inputs = sweep.Replay(save='saved')
-                                check(run, run.replay(cut, login, durable=login.reboot, observe=True, inputs=inputs))
-                                totals['first'] += 1
-                                for second in tuple(run.cuts):
-                                    check(run, run.replay(second, login, same_context=True, inputs=inputs))
-                                    totals['second'] += 1
+                live = run.trace()
+                check(run, live)
+                if case.operation == 'restart':
+                    _, answer = live.answers[0]
+                    self.assertFalse(dict(answer)['ok'])
+                    self.assertIn('Picture', dict(answer)['message'])
+                if case.operation in ('quit', 'crash'):
+                    self.assertEqual((live.state, live.consecutive), ('OFF', int(case.operation == 'crash')))
+                for cut, boundary in tuple(run.cuts.items()):
+                    for login in (sweep.SAME, sweep.NEXT, sweep.REBOOT):
+                        with self.subTest(boundary=boundary, login=login.name):
+                            inputs = sweep.Replay(save='saved')
+                            check(run, run.replay(cut, login, durable=login.reboot, observe=True, inputs=inputs))
+                            totals['first'] += 1
+                            for second in tuple(run.cuts):
+                                check(run, run.replay(second, login, same_context=True, inputs=inputs))
+                                totals['second'] += 1
         self.assertGreater(totals['first'], len(cases))
         self.assertGreater(totals['second'], totals['first'])
         print(f'Picture sweep {len(cases)} cases, {totals["first"]} first and {totals["second"]} second replays.')

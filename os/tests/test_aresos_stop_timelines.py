@@ -161,16 +161,14 @@ class StopTimelineTest(StopBase):
         switch = self.root / 'world-switch'
         switch.touch()
         settings = Path(self.paths.home, '.config/aresos/settings.json')
-        program = timelines.sweep.base.CONFIG / 'usr/libexec/aresos-settings'
         randomizer = random.Random(372)
-        with mock.patch.multiple(timelines.desktop, WORLD_SWITCH=switch, SETTINGS=program):
-            for mode in ('boot', 'adopted'):
-                for number in range(1, 41):
-                    options, ending, events = generate(randomizer, extended=number % 2 == 0)
-                    settings.unlink(missing_ok=True)
-                    if ending in ('lost hand-off', 'failed hand-off'):
-                        ending = 'crash'
-                    # The game's initial admission and replacement precede the event sequence.
-                    options['disk'] = None
-                    options['picture'] = mode
-                    self.check_timeline(372, number, options, ending, events, example=mode)
+        for mode in ('boot', 'adopted'):
+            for number in range(1, 41):
+                options, ending, events = generate(randomizer, extended=number % 2 == 0)
+                settings.unlink(missing_ok=True)
+                if ending in ('lost hand-off', 'failed hand-off'):
+                    ending = 'crash'
+                # The game's initial admission and replacement precede the event sequence.
+                options['disk'] = None
+                options['picture'] = mode
+                self.check_timeline(372, number, options, ending, events, example=mode)

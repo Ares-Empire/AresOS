@@ -232,7 +232,6 @@ HELPER = '/usr/libexec/aresos-shell'
 WRAPPER = '/usr/libexec/aresos-desktop-java'
 SELF = '/usr/libexec/aresos-desktop'
 SETTINGS = '/usr/libexec/aresos-settings'
-WORLD_SWITCH = '/usr/share/aresos/desktop-world-switch'
 FOOT = '/usr/bin/foot'
 BASH = '/usr/bin/bash'
 VIEW_RC = '/usr/share/aresos/desktop-view.bashrc'
@@ -2158,11 +2157,18 @@ class Supervisor:
             # Keep the adoption record intact even if this supervisor dies before it watches the game.
             runtime.update(instance=self.instance, view_token=self.view_token)
             self.write_runtime(runtime)
-        switch = os.path.isfile(WORLD_SWITCH)
-        if switch:
-            self.watch_session()  # identify the login before reading its style
+        switch = False
+        try:
             settings = runpy.run_path(SETTINGS)
-            self.home_style = settings['load'](settings['path'](self.environ))['home']
+            switch = os.path.isfile(settings['WORLD_SWITCH'])
+            if switch:
+                self.watch_session()  # identify the login before reading its style
+                style = settings['load'](settings['path'](self.environ))['home']
+                if style not in ('minecraft', 'picture'):
+                    raise ValueError(f'unknown home style {style!r}')
+                self.home_style = style
+        except (Exception, SystemExit) as error:
+            LOG.warning('cannot read the home style; using Minecraft (%r)', error)
         adopted = self.adopt(runtime)
         self.start_helper()
         if adopted:
@@ -4696,7 +4702,7 @@ class Supervisor:
             if stop.close in ('called_off', 'overrun') and self.ending():
                 # Java is still there: the system's teardown ends it (2.7), and the supervisor exits with the session.
                 self.enter(STOPPING, 'overrun' if stop.close == 'overrun' else 'session')
-            elif stop.close == 'called_off':
+            elif stop.close == 'called_off' and (self.live() or self.home_style != 'picture'):
                 self.enter(RECOVERY, SAVE_FAILED[stop.kind], stop.why)
             elif stop.close == 'overrun' and self.live():
                 self.enter(RECOVERY, 'stuck')

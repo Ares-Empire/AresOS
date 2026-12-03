@@ -69,7 +69,6 @@ HARNESS = textwrap.dedent('''\
         config['prism-start'] + [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
     desktop.game_scope = lambda launch_id: []
     desktop.Runner.real = False
-    desktop.WORLD_SWITCH = config['world-switch']
     desktop.SETTINGS = config['settings']
     if (Path(config['control']) / 'no-minecraft-inputs').exists():
         def unexpected(*args, **kwargs):
@@ -484,7 +483,7 @@ class GuardianLoopTest(base.Base):
         (self.root / 'harness.json').write_text(json.dumps({
             'desktop': str(SUPERVISOR), 'share': self.paths.share, 'numbers': numbers,
             'control': str(self.control), 'cgroups': str(self.cgroups),
-            'world-switch': str(self.root / 'world-switch'), 'settings': str(SUPERVISOR.with_name('aresos-settings')),
+            'settings': str(base.settings_program(self.root, self.root / 'world-switch')),
             'missing-home-layer': str(self.root / 'missing-home-layer.so'), 'prism-start': self.prism_start,
             **{name: str(self.bin / name) for name in ('prism', 'helper', 'cover', 'view', 'self', 'inhibit',
                                                         'systemctl', 'home-scope', 'home')}}))
