@@ -1,3 +1,32 @@
+# 372f
+
+## Durable writes for world on
+
+A replacement below has the same labwc. A boot has a new login. A dead caller may receive no reply.
+
+| Boundary | What the replacement finds and does | Boot immediately afterwards | What the owner heard | Test |
+|---|---|---|---|---|
+| Before staging | The previous style, choice and window still govern. Keep a live game, Prism launch or accepted wrapper. | Apply the saved style and any latch. | Already running or starting if a launch exists. Otherwise no success yet. | Sweep from off, quit and waits. Guardian launch and hand-off cases. |
+| Write the current login's waits and remove the superseded window/deadline together. Sync state file and directory. | Picture discards the stage. Minecraft holds the wait behind any latch. | Picture stays. Minecraft follows login policy. | No success. A staging failure identifies the unconfirmed request and leaves settings alone. | Sweep state cuts and failed stage. |
+| Merge Minecraft into settings, sync the file, rename and sync its directory and any newly created directory entries. | Before rename the old style applies. Afterwards visible Minecraft plus waits requires a fresh sample. A visible Picture drops waits. | Either surviving style applies. Missing settings default to Minecraft. | On failure report the readable style and uncertain durability. Keep waits and start nothing. | Four power-loss pairs, settings failure before rename and at directory sync. |
+| Check admission after the style commit. No write for high, old or missing pressure, or for a latch. | Minecraft with waits, or the latch's recovery window. Start with no reading after replacement. | Old waits expires. A surviving latch opens its window. | Memory is nearly full, or the existing fault. | Pressure boundaries, latch table and double replacements. |
+| Consume waits durably before door 1. | Before consumption it waits. Once consumed a start is owed. An existing accepted hand-off or live game takes precedence. | Ordinary Minecraft boot, subject to latch. | Starting or the door's reason. A failed consumption reports uncertainty and withholds the start. | Sweep before/after consume and before/after Prism. Guardian disk failures. |
+
+## Cancellation and consumption of the wait
+
+| Event and write order | Same-login replacement, including a second death | New login or reboot | What the owner heard | Test |
+|---|---|---|---|---|
+| world off writes closed, then durably writes Picture | Closed before the style, OFF (off) after it. | Surviving style governs. | The waiting start was cancelled, plus the outcome of the pick. | Off after wait sweep and timeline. |
+| stop writes closed before its reply | OFF (quit), even past the sampler's due time. | Minecraft login policy. | The waiting start was cancelled. A disk failure reports uncertainty. | Stop-after-wait cuts. |
+| restart consumes waits before the requested launch | Wait before consumption, owed start after it. | Minecraft login policy. | Started, already starting or the reason for refusal. | Restart-after-wait cuts. |
+| retry consumes waits before the requested launch | Same as restart. Retry over a stuck live game clears only its window. | Minecraft login policy, subject to the latch. | Start result or window cleared. | Retry cuts, live stuck retry and killed latch. |
+| accepted logout writes closed before publishing the block | Replacement settles logout. Closed holds until labwc ends. A refused logout preserves waits. | Minecraft login policy. | Cancellation and whether logout happened. | Logout cuts. |
+| shutdown writes closed before publishing the block | Current evidence decides STOPPING or closed. The wait cannot revive. | Minecraft login policy. | Cancellation and shutdown result if the caller survives. | Shutdown cuts. |
+| Five-second sampler reads memory. Only fresh clear pressure consumes waits, before launch | Wait or owed start according to consumption. | Minecraft login policy. | Initial wait reply. Status shows the resulting state. | Sample cadence, boundaries, admission and later crash. |
+| --anyway consumes the request, never stores an override | Before consumption still waits for a new sample. Afterwards owes one start. | Minecraft login policy. | Start result or the existing latch. | Override sweep and consumption failure. |
+| Replacement in a wait writes no admission until its own first clear sample | A second replacement starts its own five-second clock. | Old wait expires. | Existing wait via status. | Successor cuts and no inherited reading. |
+| New labwc or reboot ignores the old key | Same new-login rules on a second replacement. | Picture or Minecraft login policy, including latches. | State of this login. | Four power-loss pairs and kept-runtime login change. |
+
 # 372e
 
 ## Durable writes and recovery
