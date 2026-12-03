@@ -75,7 +75,8 @@
     "comparison: preserve release 30 findings and cover the five missing refusal cases",
     "comparison: five more bad images, and every finding of one run in the result",
     "375b: one test line in a form the shell assertion rule accepts",
-    "375: the jobs' last test line; both sides' notes kept."
+    "375: the jobs' last test line; both sides' notes kept.",
+    "walk: verify the surviving update log and make boot fixtures safe across release returns"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [

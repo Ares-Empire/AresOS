@@ -1,5 +1,6 @@
 """Package 375 host walk. Commands reach only fixtures in the scratch directory."""
 
+import ast
 import contextlib
 import io
 import json
@@ -107,6 +108,7 @@ cancel|unanswered) echo 'sudo: no password was provided' >&2; exit 1 ;;
 wrong) printf 'Sorry, try again.\nSorry, try again.\nsudo: 3 incorrect password attempts\n' >&2; exit 1 ;;
 esac
 shift 4
+if [[ $CASE == sudo-term ]]; then exec "$PYTHON" "$FIXTURE/relay.py" "$@"; fi
 exec "$@"
 '''
 
@@ -122,6 +124,7 @@ check)
   echo 'PASS check';;
 update)
   case "$CASE" in
+  sudo-term) exec "$PYTHON" "$FIXTURE/owner.py" update ;;
   after-cut) echo 'STOP: Help decides a repeat; nothing was changed'; exit 1 ;;
   staged) echo 'STOP: update waits for the restart: restart first'; exit 1 ;;
   esac
@@ -130,6 +133,18 @@ update)
 *) exit 92 ;;
 esac
 '''
+
+
+def staged_lines(before, after, retired, stock):
+    # Tools.update() and Tools.standing() in os/owner-tools/owner.py.
+    return [
+        'Signed exact release staged ' + after,
+        'Running release stays as rollback ' + before,
+        'Older AresOS ' + retired + ' is removed when the update finishes at shutdown',
+        'Boot menu after the update finishes at shutdown (expected): '
+        f'(ostree:0) new AresOS {after.split("@")[1][7:19]}, starts next; '
+        f'(ostree:1) newer AresOS {before.split("@")[1][7:19]}; (ostree:2) plain Bazzite {stock[7:19]}',
+    ]
 
 
 class LiveInstallerTest(unittest.TestCase):
@@ -159,6 +174,70 @@ class LiveInstallerTest(unittest.TestCase):
 
 
 class CallerTest(unittest.TestCase):
+    def run_sudo_term(self, script, root, env, log, fingerprint):
+        release = json.loads(pathlib.Path('os/owner-tools/history.json').read_text())['releases']
+        before, after = [row['reference'] for row in release[-2:]]
+        details = staged_lines(before, after, release[-3]['reference'], 'sha256:' + 'e' * 64)
+        owner_source = pathlib.Path('os/owner-tools/owner.py').read_text()
+        main = next(node for node in ast.parse(owner_source).body if isinstance(node, ast.FunctionDef) and node.name == 'main')
+        # Execute only main()'s output statements with the result of the staged operation.
+        prints = main.body[-3:]
+        self.assertTrue(all(isinstance(node, ast.Expr) and node.value.func.id == 'print' for node in prints))
+        (root / 'owner.py').write_text('''import os, pathlib, sys, time
+root = pathlib.Path(os.environ['FIXTURE'])
+(root / 'child.new').write_text(str(os.getpid()))
+(root / 'child.new').replace(root / 'child')
+while not (root / 'continue').is_file():
+    time.sleep(.02)
+''' + f'lines = {details!r}\n' + '\n'.join(ast.get_source_segment(owner_source, node) for node in prints)
+            + "\nsys.stdout.flush()\n(root / 'finished').touch()\n")
+        (root / 'relay.py').write_text('''import os, pathlib, signal, subprocess, sys
+shell = subprocess.Popen(sys.argv[1:])
+signal.signal(signal.SIGTERM, lambda *_: shell.terminate())
+root = pathlib.Path(os.environ['FIXTURE'])
+(root / 'relay.new').write_text(str(os.getpid()))
+(root / 'relay.new').replace(root / 'relay')
+sys.exit(bool(shell.wait()))
+''')
+
+        def wait_for(name):
+            path = root / name
+            deadline = time.monotonic() + 5
+            while not path.exists() and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertTrue(path.exists(), f'fixture did not publish {name}')
+            return path
+
+        with subprocess.Popen([sys.executable, '-c', script], start_new_session=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, env=env) as process:
+            try:
+                wait_for('child')
+                os.kill(int(wait_for('relay').read_text()), signal.SIGTERM)
+                _, stderr = process.communicate(timeout=5)
+                self.assertEqual(process.returncode, 0, stderr)
+                done = json.loads((root / 'out/done.json').read_text())
+                caller_log = done['folder']['stdout'] + done['routine']['stdout']
+                self.assertEqual(log.read_text(), caller_log)
+                self.assertFalse((root / 'finished').exists())
+                (root / 'continue').touch()
+                wait_for('finished')
+                proof = dict(uid=1001, mode=log.stat().st_mode & 0o777, text=log.read_text())
+                result = walk.verify_sudo_term(done, proof)
+                lines = walk.verify_pass(result, ['PASS install', 'PASS check', 'PASS update'])
+                self.assertEqual(lines[-len(details)-1:-1], details)
+                self.assertEqual(lines[-len(details)-2], 'PASS update')
+                self.assertIn('manifest SHA256 ' + fingerprint, lines)
+                self.assertNotIn('STOP', result['stdout'])
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                if (root / 'relay').exists() and process.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(int((root / 'relay').read_text()), signal.SIGTERM)
+                if (root / 'child').exists() and not (root / 'finished').exists():
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(int((root / 'child').read_text()), signal.SIGTERM)
+
     def run_script(self, stage, entry):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -206,8 +285,12 @@ class CallerTest(unittest.TestCase):
             params = dict(out=str(root / 'out'), checkout=str(checkout), steps=steps, private_log=str(log),
                           entries=selected, lines={}, commit=commit, unanswered=0)
             script = tools_local.program(caller, params=json.dumps(params))
+            env = dict(os.environ, TMPDIR=str(root), CASE=stage, FINGERPRINT=fingerprint, PYTHON=sys.executable, FIXTURE=tmp)
+            if stage == 'sudo-term':
+                self.run_sudo_term(script, root, env, log, fingerprint)
+                return
             process = subprocess.run([sys.executable, '-c', script], start_new_session=True, capture_output=True,
-                text=True, timeout=20, env=dict(os.environ, TMPDIR=str(root), CASE=stage, FINGERPRINT=fingerprint))
+                text=True, timeout=20, env=env)
             self.assertEqual(process.returncode, 0, process.stderr)
             done = json.loads((root / 'out/done.json').read_text())
             self.assertFalse(done['terminal'])
@@ -234,6 +317,9 @@ class CallerTest(unittest.TestCase):
                 done = self.run_script('normal', entry)
                 walk.verify_pass(done['routine'], passes)
                 self.assertEqual(done['no_ticket']['status'], 1)
+
+    def test_sudo_term_cuts_the_published_caller_and_the_owner_completes_its_log(self):
+        self.run_script('sudo-term', 'update-routine')
 
     def test_script_stops_after_each_refusal(self):
         for case, entry, passes, reason in (
@@ -410,13 +496,13 @@ class VerdictTest(unittest.TestCase):
             with self.subTest(status=status, message=message), self.assertRaises(AssertionError):
                 walk.verify_inhibited(dict(status=status, stdout='', stderr=message))
 
-    def test_sudo_term_requires_a_cut_log_without_a_ready_or_stopped_marker(self):
+    def test_sudo_term_requires_an_interrupted_caller_and_a_private_log_with_its_output(self):
         done = dict(folder=dict(stdout='SHA256SUMS: OK\n'), routine=dict(status=1, stdout='PASS install\nPASS check\n'))
-        proof = dict(uid=1001, mode=0o600, text='SHA256SUMS: OK\nPASS install\nPASS check\nongoing\n')
-        walk.verify_sudo_term(done, proof)
+        proof = dict(uid=1001, mode=0o600, text='SHA256SUMS: OK\nPASS install\nPASS check\nPASS update\n')
+        self.assertEqual(walk.verify_sudo_term(done, proof)['stdout'], proof['text'])
         for marker in ('PASS update\n', 'STOP: was stopped safely\n'):
-            with self.subTest(marker=marker), self.assertRaisesRegex(AssertionError, 'did not leave an unfinished log'):
-                walk.verify_sudo_term(done, dict(proof, text=proof['text'] + marker))
+            with self.subTest(marker=marker), self.assertRaisesRegex(AssertionError, 'unexpected output when the sudo caller ended'):
+                walk.verify_sudo_term(dict(done, routine=dict(done['routine'], stdout=done['routine']['stdout'] + marker)), proof)
 
     def test_guardian_save_and_both_finalizer_lines_are_required(self):
         facts = dict(finalizer='Finalized deployment\nCleanup complete',
@@ -523,6 +609,8 @@ class BootObserverTest(unittest.TestCase):
         unit = shlex.split('\n'.join(command[1:-2]))[2]
         self.assertIn('Before=greetd.service\n', unit)
         self.assertIn('RequiresMountsFor=' + walk.HOME_ROOT + '\n', unit)
+        self.assertIn('ConditionPathExists=!' + walk.PARKED_HOME + '\n', unit.split('[Service]')[0])
+        self.assertNotIn('ExecStartPre=', unit)
         self.assertIn('User=ares\n', unit)
         self.assertIn('ExecStart=/usr/bin/mv -T -- ' + walk.LIVE_HOME + ' ' + walk.PARKED_HOME + '\n', unit)
         self.assertIn('/greetd.service.requires/', command[-1])
@@ -543,6 +631,11 @@ class BootObserverTest(unittest.TestCase):
             self.assertEqual(guest.command.call_args.args[1], f'rm -- {walk.PARK_LINK} {walk.PARK_FILE}')
 
     def test_the_guest_observer_runs_only_the_reader_while_the_unit_is_activating(self):
+        guest = mock.Mock()
+        window = SimpleNamespace(guest=guest, bootstrap=SimpleNamespace(CHECKOUT='/fixture'))
+        walk.arm_reader(window, 'digest')
+        command = guest.command.call_args.args[1]
+        self.assertIn('ConditionPathExists=/usr/lib/systemd/system/' + walk.UNIT + '\n', command)
         with tempfile.TemporaryDirectory() as tmp:
             sample = pathlib.Path(tmp) / 'sample.json'
             code = r28.program(walk.READER_OBSERVER, sample=str(sample), unit=walk.UNIT, command=['fixture-reader'])
@@ -586,7 +679,7 @@ class BootObserverTest(unittest.TestCase):
 class RecordingGuest:
     """Answers at the VM boundary. The walk still makes the calls and checks the answers."""
 
-    def __init__(self, mode, root, fail=None):
+    def __init__(self, mode, root, fail=None, wrong=None):
         digest = lambda letter: 'sha256:' + letter * 64
         records = {str(n): json.dumps(dict(tag=f'{n}-fixture', reference=f'image@{digest(letter)}')).encode()
                    for n, letter in ((28, 'a'), (29, 'b'), (30, 'c'))}
@@ -600,15 +693,17 @@ class RecordingGuest:
         self.stock = dict(zip(('checksum', 'serial', 'osname'), self.identities[self.order[-1]]))
         self.stock['container-image-reference'] = 'image@' + self.order[-1]
         self.fail, self.events = fail, []
+        self.wrong = wrong
         self.pending = False
         self.caller_stage = None
+        self.parking_armed = self.observer_armed = self.parked = False
         self.guest = mock.Mock()
-        self.guest.command.side_effect = lambda stage, _: self.note(stage)
+        self.guest.command.side_effect = self.command
         self.guest.hard_reset.side_effect = lambda stage: self.note(stage + ':reset')
         self.guest.finish_shutdown.side_effect = self.session_shutdown
         self.td = SimpleNamespace(WORK=root, Guest=SimpleNamespace(target_override=None),
                                   save=lambda *args: None, start_installed=self.boot,
-                                  marker=lambda audit, stage, **kw: self.note(stage))
+                                  marker=self.marker)
         for name in ('protected.raw', 'target.raw', 'vars.fd'):
             (root / name).write_text(name)
         self.vm = SimpleNamespace(td=self.td, kb=SimpleNamespace(deployment_snapshot=self.snapshot),
@@ -623,19 +718,75 @@ class RecordingGuest:
         if self.fail == event:
             raise RuntimeError(event)
 
+    def answer(self, probe, stage, good):
+        if self.wrong is None or self.wrong[:2] != (probe, stage):
+            return good
+        self.note(f'wrong:{probe}:{stage}')
+        _, _, path, value = self.wrong
+        if not path:
+            return value
+        field = good
+        for key in path[:-1]:
+            field = field[key]
+        field[path[-1]] = value
+        return good
+
+    def command(self, stage, script):
+        self.note(stage)
+        if stage == 'stage-4-arm-home-parking':
+            self.parking_armed = f'ConditionPathExists=!{walk.PARKED_HOME}' in script
+        if stage == 'stage-5-arm-reader':
+            self.observer_armed = f'ConditionPathExists=/usr/lib/systemd/system/{walk.UNIT}' in script
+        if stage == 'stage-5-parked-home-unit':
+            assert self.parked, 'STOP: the guardian home was not parked before login'
+
+    def checkpoint_state(self):
+        return ((self.td.WORK / 'protected.raw').read_text(), (self.td.WORK / 'vars.fd').read_text(),
+                self.audit.nvram, self.audit.all_nvram, self.audit.devices, self.audit.stage)
+
+    def check_target(self, stage, expected):
+        target = self.td.Guest.target_override
+        assert (target.path.name if target else None) == expected, 'STOP: wrong target overlay at ' + stage
+        if target:
+            assert target.path.is_file() and target.backing == self.td.WORK / 'target.raw', \
+                'STOP: wrong target backing file at ' + stage
+
     def boot(self, password, hashed, stage):
         assert not self.pending, 'a guest is still running'
+        overlay = None if stage == 'one-password-start' else 'continuing.qcow2'
+        if stage.startswith(('stage-2-before-staging', 'stage-2-sudo-term')):
+            overlay = 'case.qcow2'
+        self.check_target(stage, overlay)
+        if stage == 'stage-3-start':
+            assert self.checkpoint_state() == self.recovered, 'STOP: the second cut state was not carried forward'
         self.note('boot:' + stage)
+        if stage == 'candidate-first-start':
+            self.parked = self.parking_armed
+        if stage == 'stage-7' and self.route.checks_after_start:
+            assert self.parking_armed and self.parked, 'STOP: the old boot cannot skip its merged parking unit'
         self.pending = True
         return self.guest
 
     def finish(self, guest, audit, stage):
         assert self.pending and guest is self.guest
         self.pending = False
+        for name in ('protected.raw', 'vars.fd'):
+            (self.td.WORK / name).write_text(stage + ':' + name)
+        self.audit.nvram, self.audit.all_nvram, self.audit.devices, self.audit.stage = range(4)
+        self.audit.stage = stage
+        if stage == 'one-password-start':
+            self.checkpoint = self.checkpoint_state()
+        if stage == 'stage-2-after-staging-recovered':
+            self.recovered = self.checkpoint_state()
         self.note('finish:' + stage)
+
+    def marker(self, audit, stage, **kwargs):
+        self.check_target(stage, 'continuing.qcow2')
+        self.note(stage)
 
     def branch(self, td, stage, source, overlay):
         self.note('branch:' + stage)
+        assert self.checkpoint_state() == self.checkpoint, 'STOP: original firmware, protected disk or audit was not restored at ' + stage
         assert source.read_text() == 'target.raw' and not overlay.exists()
         overlay.touch()
         td.Guest.target_override = walk.TargetOverlay(overlay, source)
@@ -652,21 +803,19 @@ class RecordingGuest:
             order, booted = self.new, self.before if queued else self.after
         elif stage in ('stage-7-previous', 'stage-7-returned'):
             order, booted = self.back, self.after if queued else self.before
+        booted = self.answer('booted', stage, booted)
         rows = [dict(zip(('checksum', 'serial', 'osname'), self.identities[d]), pinned=d == order[-1],
                      booted=d == booted, staged=staged and i == 0,
                      **{'container-image-reference': 'image@' + d, 'container-image-reference-digest': d})
                 for i, d in enumerate(order)]
-        if self.fail == 'unpin-stock' and stage == 'stage-3-caller-lost':
-            rows[-1]['pinned'] = False
-
         def slot(d):
             return dict(image=dict(imageDigest=d, image=dict(image='image@' + d)), pinned=d == order[-1],
                         ostree=dict(zip(('checksum', 'deploySerial', 'stateroot'), self.identities[d])))
 
         rollback = next(d for d in order[int(staged):] if d != booted)
-        return dict(rpm=dict(deployments=rows, transaction=None),
+        return self.answer('shape', stage, dict(rpm=dict(deployments=rows, transaction=None),
                     bootc=dict(status=dict(booted=slot(booted), rollback=slot(rollback),
-                                           staged=slot(order[0]) if staged else None, rollbackQueued=queued)))
+                                           staged=slot(order[0]) if staged else None, rollbackQueued=queued))))
 
     @staticmethod
     def result(status, *lines, stderr='', **fields):
@@ -675,7 +824,7 @@ class RecordingGuest:
     def watch(self, window, stage, out, kind, digest):
         self.note('signal:' + kind)
         assert digest == self.after and stage == out
-        return dict(change=self.change(stage))
+        return self.answer('watch', stage, dict(change=self.change(stage)))
 
     def change(self, stage):
         if 'after-staging' in stage or 'before-staging' in stage:
@@ -699,8 +848,9 @@ class RecordingGuest:
     def session_shutdown(self, stage, reason, **kwargs):
         self.note('session-shutdown:' + stage)
         assert stage == self.caller_stage and stage + '-approved' in self.events and reason == 'guest-reset'
+        self.audit.windows_default = self.answer('firmware', stage, True)
 
-    def checked_result(self, stage, out, lines, **kwargs):
+    def routine_reply(self, stage):
         result = self.result
         if stage in ('stage-1-cancel', 'stage-1-unanswered', 'stage-1-wrong'):
             message = '3 incorrect password attempts' if stage.endswith('wrong') else 'no password was provided'
@@ -719,12 +869,25 @@ class RecordingGuest:
         assert stage == 'stage-7-returned', stage
         return result(0, 'PASS check', f'Return to {self.route.before.reference} confirmed after the restart')
 
-    def progress_reply(self, stage, out, lines, seconds):
-        return dict(folder=self.result(0, 'SHA256SUMS: OK'),
-                    routine=self.result(1, 'PASS install', 'PASS check'))
+    def finished_caller(self, stage, out, lines, seconds):
+        if stage == 'stage-2-sudo-term':
+            done = dict(folder=self.result(0, 'SHA256SUMS: OK'),
+                        routine=self.result(1, 'PASS install', 'manifest SHA256 fixture-v8', 'PASS check'))
+        else:
+            done = dict(routine=self.routine_reply(stage), no_ticket=dict(status=1))
+            if 'folder' in lines:
+                done['folder'] = self.result(0, 'SHA256SUMS: OK')
+        done = self.answer('caller', stage, done)
+        if stage != 'stage-2-sudo-term':
+            # The caller and its file report the same output even when a command did the wrong thing.
+            self.caller_reply = done.get('folder', {}).get('stdout', '') + done['routine']['stdout']
+        return done
 
     def capture(self, stage, source):
         self.note(stage)
+        return self.answer('probe', stage, self.probe(stage))
+
+    def probe(self, stage):
         if stage.endswith('-keyrings'):
             return []
         if stage.endswith('-inhibitor') or stage.endswith('-busy-lock'):
@@ -740,7 +903,7 @@ class RecordingGuest:
                         game='GUARDIAN_GAME save_asked id=9\nGUARDIAN_GAME save_answered id=9',
                         guard='the home was saved first')
         if stage == 'stage-5-pending':
-            return dict(active='activating', reader=self.reader(stage, self.after))
+            return dict(active='activating' if self.observer_armed else 'inactive', reader=self.reader(stage, self.after))
         if stage == 'stage-5-daily-denials':
             return dict(files={f'{name} {action}': True for name in ('outcome.json', 'health.json')
                                for action in ('write', 'replace', 'rename')}, start=1, message='Access denied')
@@ -748,20 +911,28 @@ class RecordingGuest:
             failed = stage == 'stage-8-failed-one-shot'
             return dict(unit=dict(Result='success', ExecMainStatus='0', ExecMainStartTimestampMonotonic='1',
                                   ExecMainExitTimestampMonotonic='2'), boot='new', pending=failed,
-                        boot_complete=dict(ActiveState='failed', Result='exit-code'),
-                        boot_complete_log='B375 rehearsal finish marker', sudo='', selinux='Enforcing', avcs='',
+                        boot_complete=dict(ActiveState='failed', Result='exit-code') if failed else
+                        dict(ActiveState='inactive', Result='success'),
+                        boot_complete_log='B375 rehearsal finish marker' if failed else '', sudo='', selinux='Enforcing', avcs='',
                         journal='nothing due:' if stage.startswith('stage-6') else 'check due:')
+        if stage.endswith('-private-log'):
+            return dict(uid=1001, mode=0o600, sha256=walk.r29.sha256(self.caller_reply.encode()))
+        if stage == 'stage-4-reboot-windows':
+            return ['aresos.terminal']
         return {}
 
     def extended_capture(self, stage, source, seconds):
         self.note(stage)
+        details = staged_lines(self.route.before.reference, self.route.after.reference, 'image@' + self.order[1], self.order[-1])
         if stage.endswith('-owner-ended'):
-            return dict(uid=1001, mode=0o600, text='SHA256SUMS: OK\nPASS install\nPASS check\n')
-        assert stage == 'stage-3-caller-lost-log-complete'
-        return self.result(0, 'PASS check', 'PASS update again', 'Signed exact release staged ' + self.route.after.reference,
-                           'Running release stays as rollback ' + self.route.before.reference,
-                           self.order[1] + ' is removed when the update finishes at shutdown',
-                           'Boot menu after the update finishes at shutdown (expected): ' + '; '.join(self.new))
+            result = self.result(0, 'SHA256SUMS: OK', 'PASS install', 'manifest SHA256 fixture-v8',
+                                 'PASS check', 'PASS update', *details, 'Full diagnostics: /var/lib/ares/records (private)')
+            value = dict(uid=1001, mode=0o600, text=result['stdout'])
+        else:
+            assert stage == 'stage-3-caller-lost-log-complete'
+            value = self.result(0, 'PASS check', 'PASS update again', *details,
+                                'Full diagnostics: /var/lib/ares/records (private)')
+        return self.answer('extended', stage, value)
 
     def reader(self, stage, digest):
         self.note('read:' + stage)
@@ -788,14 +959,14 @@ class RecordingGuest:
                 reason = reason.replace('forward', 'previous')
             if stage == 'stage-8-failed':
                 reason += '. outcome.json records a shutdown finish error'
-        return self.result(status, {0: 'confirmed', 11: 'under way, or waiting for the restart', 12: 'did not finish',
+        return self.answer('reader', stage, self.result(status, {0: 'confirmed', 11: 'under way, or waiting for the restart', 12: 'did not finish',
                                     13: 'stopped before any change', 14: 'not confirmed yet'}[status],
-                           f'{reason}. The running release digest is {running}.')
+                           f'{reason}. The running release digest is {running}.'))
 
     def public(self, stage):
         self.note('public:' + stage)
         if stage.startswith('stage-1'):
-            return {}
+            return self.answer('public', stage, {})
         word, status, digest = 'update', 'open', self.after
         if stage.endswith('-retry'):
             status = 'not-applied'
@@ -814,29 +985,43 @@ class RecordingGuest:
         if stage.startswith(('stage-5', 'stage-6', 'stage-8')):
             verdict = 'stop' if status == 'open' else 'pass'
             health = dict(change=outcome['change'], digest=digest, boot='new', result=verdict, check=verdict,
-                          lines=['STOP: finish failed'] if verdict == 'stop' else ['PASS check after-start'],
+                          lines=['STOP: The forward runs, but finishing it at the last shutdown reported an error: '
+                                 'ostree-boot-complete.service (exit-code); get help'] if verdict == 'stop' else ['PASS check after-start'],
                           guardian='active', desktop='healthy')
             public['health.json'] = dict(record=health, uid=0, mode=0o644, mtime_ns=1)
-        if self.fail == 'rewrite-public' and stage == 'stage-6':
-            public['health.json']['mtime_ns'] += 1
-        return public
+        return self.answer('public', stage, public)
 
     def console(self, word, stage):
         self.note('console:' + stage)
-        return {'previous': ['Previous AresOS queued for the next start ' + self.route.before.reference],
-                'forward': ['Newest installed AresOS starts next ' + self.route.after.reference]}.get(word, [])
+        return self.answer('console', stage, {
+            'previous': ['Previous AresOS queued for the next start ' + self.route.before.reference],
+            'forward': ['Newest installed AresOS starts next ' + self.route.after.reference]}.get(word, []))
+
+    def home(self, guest, stage, vm, **kwargs):
+        worlds = {'Release28Rehearsal/level.dat': {'sha256': 'seed'}}
+        if stage == 'stage-4-guardian-world':
+            worlds['AresHub'] = {'sha256': 'saved'}
+        return self.answer('home', stage, dict(stable={}, mutable={}, worlds=worlds))
+
+    def parked_reply(self, guest, stage, vm, argv):
+        return self.answer('parked', stage, self.result(0, json.dumps({'.': {'sha256': 'saved'}})))
+
+    def state(self, stage):
+        version = 'fixture-v8' if stage.startswith('stage-3-busy') else baseline.V7_FINGERPRINT
+        return self.answer('state', stage, dict(entry='tools-' + version + '/at', records=[]))
 
     def run(self, mode):
         self.window_before = {}
         window = SimpleNamespace(vm=self.vm, guest=self.guest, probe_path=None, keyrings=None, before=self.window_before,
+            bootstrap=SimpleNamespace(CHECKOUT='/fixture'),
             R1_SECONDS=30,
             setup=self.note, capture=self.capture, extended_capture=self.extended_capture,
             start_line=self.start_line, window=self.open,
-            checked_result=self.checked_result, finished_caller=self.progress_reply, read=self.reader,
-            public=self.public, state=lambda _: dict(entry='tools-' + baseline.V7_FINGERPRINT + '/at'),
+            finished_caller=self.finished_caller, read=self.reader, public=self.public, state=self.state,
             log=lambda stage: stage + '.log', caller=self.caller, lines_are=lambda *args: None,
             windows=lambda stage, probe: self.capture(stage + '-' + probe, '') or [],
-            result=lambda *args, **kw: {'routine': self.result(1, 'Operation inhibited')})
+            result=lambda stage, *args, **kw: {'routine': self.answer('reboot', stage, self.result(1, 'Operation inhibited'))})
+        window.checked_result = walk.WindowWalk.checked_result.__get__(window)
         prepared = SimpleNamespace(times=self.times, registry={})
         state = SimpleNamespace(stock=self.stock, order=self.order,
                                 identities={d: self.identities[d] for d in self.order})
@@ -847,14 +1032,11 @@ class RecordingGuest:
                 (walk, 'watch_update', self.watch),
                 (walk, 'target_branch', self.branch),
                 (walk, 'arm_guardian', lambda _: self.note('arm-guardian')),
-                (walk, 'arm_reader', lambda *_: self.note('arm-reader')),
-                (walk, 'arm_home_parking', lambda _: self.note('arm-parking')),
-                (walk, 'parked_home', lambda _: {'AresHub': {}}),
+                (walk, 'daily_read', self.parked_reply),
                 (baseline, 'console_login', lambda *args: SimpleNamespace(run=self.console)),
                 (baseline, 'reach', lambda *args, **kw: state),
                 (registry_auth, 'baseline_run', lambda: {}),
-                (r28, 'home', lambda guest, stage, vm, **kw: dict(stable={}, mutable={},
-                      worlds={'AresHub': {}} if stage.endswith('guardian-world') else {})),
+                (r28, 'home', self.home),
                 (walk.r29, 'terminal', lambda *args: None),
                 (walk.r29, 'save_gate', lambda *args: None),
                 (walk.r29, 'confirm', lambda *args: self.note('manual-confirm')),
@@ -867,26 +1049,37 @@ class RecordingGuest:
 
 
 class WalkRouteTest(unittest.TestCase):
-    def model(self, mode, fail=None):
-        folder = self.enterContext(tempfile.TemporaryDirectory())
-        return RecordingGuest(mode, pathlib.Path(folder), fail)
+    def run_model(self, mode, *, fail=None, wrong=None):
+        with tempfile.TemporaryDirectory() as folder:
+            model = RecordingGuest(mode, pathlib.Path(folder), fail, wrong)
+            try:
+                return model, model.run(mode)
+            finally:
+                self.assertFalse(model.pending)
+                self.assertIsNone(model.td.Guest.target_override)
+                self.assertFalse(any(path.name.startswith('one-password-checkpoint-') for path in model.td.WORK.iterdir()))
+                if wrong:
+                    self.assertIn(f'wrong:{wrong[0]}:{wrong[1]}', model.events)
+                    self.assertNotIn('release-final-windows', model.events)
 
     def test_both_routes_run_the_guest_checks_in_order_and_record_completed_stages(self):
         for mode, stages in (('release-trial', [1, 2, 3, 4, 7]), ('release-qualify', list(range(1, 9)))):
             with self.subTest(mode=mode):
-                model = self.model(mode)
-                receipt = model.run(mode)
+                model, receipt = self.run_model(mode)
                 self.assertEqual(receipt['stages'], stages)
                 expected = [
                     'window:stage-1-cancel', 'signal:before-staging', 'stage-2-before-staging:reset',
                     'refused-repeat:stage-2-before-staging-retry', 'signal:after-staging', 'stage-2-after-staging:reset',
                     'refused-repeat:stage-2-after-staging-retry', 'signal:sudo-term', 'stage-2-sudo-term:reset',
                     'signal:owner-term', 'signal:caller-kill', 'shape:stage-3-caller-lost', 'shape:stage-3-already-staged',
+                    *(['stage-4-arm-home-parking', 'stage-5-arm-reader'] if 5 in stages else []),
                     'caller:stage-4-blocked', 'shape:stage-4-still-staged', 'stage-4-inhibitor-gone',
                     'caller:stage-4-reboot', *(['arm-guardian'] if 5 in stages else []),
                     'stage-4-reboot-windows', 'session-shutdown:stage-4-reboot', 'stage-4-prior-boot', 'shape:candidate-first-start',
-                    *(['stage-5-pending', 'stage-5-one-shot', 'public:stage-6'] if 5 in stages else ['manual-confirm']),
+                    *(['stage-5-pending', 'stage-5-one-shot', 'stage-5-reader-observer-cleanup', 'stage-5-parked-home-cleanup',
+                       'public:stage-6'] if 5 in stages else ['manual-confirm']),
                     'console:stage-7-previous', 'shape:stage-7-returned',
+                    *(['stage-7-clean-test-units'] if 5 in stages else []),
                     *(['stage-8-forward-inject', 'stage-8-failed-one-shot', 'stage-8-closed-one-shot'] if 8 in stages else []),
                     'release-final-windows', 'release-final-detached-windows',
                 ]
@@ -902,19 +1095,104 @@ class WalkRouteTest(unittest.TestCase):
         for number, failure in enumerate(failures, 1):
             with self.subTest(stage=number):
                 mode = 'release-qualify'
-                model = self.model(mode, failure)
                 with self.assertRaisesRegex(RuntimeError, failure):
-                    model.run(mode)
-                self.assertFalse(model.pending)
-                self.assertNotIn('release-final-windows', model.events)
-                self.assertFalse(any(path.name.startswith('one-password-checkpoint-') for path in model.td.WORK.iterdir()))
+                    self.run_model(mode, fail=failure)
 
-    def test_second_start_rejects_a_public_file_rewrite(self):
-        mode = 'release-qualify'
-        with self.assertRaisesRegex(AssertionError, 'rewrote a public file'):
-            self.model(mode, 'rewrite-public').run(mode)
+    def test_each_bad_guest_answer_stops_at_its_verdict(self):
+        outcome = ('outcome.json', 'record')
+        health = ('health.json', 'record')
+        # Each row changes one answer, leaving later responses as they were.
+        cases = [
+            ('cancel', 'caller', 'stage-1-cancel', ('routine', 'stdout'), 'PASS install', 'password refusal ran the line'),
+            ('unanswered', 'caller', 'stage-1-unanswered', ('routine', 'signalled'), [], 'stop only its own password helper'),
+            ('wrong password', 'caller', 'stage-1-wrong', ('routine', 'stderr'), '', 'password refusal ran the line'),
+            ('private log', 'probe', 'stage-1-cancel-private-log', ('mode',), 0o644, 'private log differs'),
+            ('refusal changed tools', 'state', 'stage-1-cancel', ('entry',), 'wrong', 'refusal changed installed tools'),
+            ('refusal changed public data', 'public', 'stage-1-cancel', (), {'unexpected': {}}, 'refusal left public update records'),
+            ('first cut intent', 'public', 'stage-2-before-staging-frozen', (*outcome, 'status'), 'confirmed', 'unexpected public outcome'),
+            ('second cut intent', 'watch', 'stage-2-after-staging', ('change',), 'wrong', 'cut interrupted a different change'),
+            ('cut closes too soon', 'public', 'stage-2-before-staging-recovered', (*outcome, 'time'), 'different', 'closed the interrupted change'),
+            ('Help guard after early cut', 'caller', 'stage-2-before-staging-retry', ('routine', 'stdout'), '', 'unexpected stopped line'),
+            ('Help guard after late cut', 'caller', 'stage-2-after-staging-retry', ('routine', 'stdout'), '', 'unexpected stopped line'),
+            ('retry closes the cut', 'public', 'stage-2-after-staging-retry', (*outcome, 'change'), 'wrong', 'retry closed a different change'),
+            ('sudo really ended', 'caller', 'stage-2-sudo-term', ('routine', 'status'), 0, 'caller did not end after sudo'),
+            ('sudo caller lost STOP trap', 'caller', 'stage-2-sudo-term', ('routine', 'stdout'),
+             'PASS install\nPASS check\nSTOP in update\n', 'unexpected output when the sudo caller ended'),
+            ('sudo orphan log mode', 'extended', 'stage-2-sudo-term-owner-ended', ('mode',), 0o644, 'interrupted log is not private'),
+            ('sudo orphan log prefix', 'extended', 'stage-2-sudo-term-owner-ended', ('text',), 'lost the start', 'lost the caller output'),
+            ('sudo orphan final PASS', 'extended', 'stage-2-sudo-term-owner-ended', ('text',),
+             'SHA256SUMS: OK\nPASS install\nmanifest SHA256 fixture-v8\nPASS check\n', 'published line did not finish'),
+            ('sudo staged shape', 'shape', 'stage-2-sudo-term', ('rpm', 'deployments', 0, 'staged'), False, 'unexpected staged row'),
+            ('sudo sees the same change', 'watch', 'stage-2-sudo-term', ('change',), 'wrong', 'different update was staged after sudo ended'),
+            ('busy STOP', 'caller', 'stage-3-busy', ('routine', 'stdout'), '', 'unexpected stopped line'),
+            ('busy exit', 'caller', 'stage-3-busy', ('routine', 'status'), 1, 'busy lock did not return status 75'),
+            ('busy records', 'state', 'stage-3-busy-after', ('records',), ['new'], 'wrote a private record'),
+            ('superseded STOP', 'caller', 'stage-3-superseded', ('routine', 'stdout'), '', 'unexpected stopped line'),
+            ('superseded records', 'state', 'stage-3-superseded-after', ('records',), ['new'], 'wrote a private record'),
+            ('owner stopped safely', 'caller', 'stage-3-owner-term', ('routine', 'stdout'), 'PASS check\n', 'unexpected stopped line'),
+            ('owner stop outcome', 'public', 'stage-3-owner-term', (*outcome, 'status'), 'open', 'unexpected public outcome'),
+            ('owner stops same change', 'watch', 'stage-3-owner-term', ('change',), 'wrong', 'signal stopped a different change'),
+            ('caller lost before readiness', 'extended', 'stage-3-caller-lost-log-complete', ('status',), 1, 'losing Claude ended the update'),
+            ('caller lost staging evidence', 'extended', 'stage-3-caller-lost-log-complete', ('stdout',),
+             'PASS check\nPASS update again\n', 'did not report the signed staging'),
+            ('staged stock pin', 'shape', 'stage-3-caller-lost', ('rpm', 'deployments', -1, 'pinned'), False, 'stock identity or pin lost'),
+            ('staged refusal', 'caller', 'stage-3-already-staged', ('routine', 'stdout'), '', 'unexpected stopped line'),
+            ('staged rerun changed outcome', 'public', 'stage-3-already-staged', ('outcome.json', 'mtime_ns'), 2,
+             'staged rerun changed the public outcome'),
+            ('inhibitor refusal', 'reboot', 'stage-4-blocked', ('stdout',), '', 'not refused with the inhibitor'),
+            ('inhibitor preserved staging', 'shape', 'stage-4-still-staged', ('bootc', 'status', 'staged'), None, 'unexpected pending state'),
+            ('owner command still runs', 'probe', 'stage-4-reboot-owner-idle', ('owner_command',), True, 'command or tools stick is still present'),
+            ('password window at restart', 'probe', 'stage-4-reboot-windows', (), ['ksshaskpass'], 'password window is open at restart'),
+            ('Windows boot priority', 'firmware', 'stage-4-reboot', (), False, 'Windows did not remain first'),
+            ('finalizer', 'probe', 'stage-4-prior-boot', ('finalizer',), 'Finalized deployment', 'finalizer has no clean end'),
+            ('guardian', 'probe', 'stage-4-prior-boot', ('guard',), 'the home was left open', 'guardian did not save and close'),
+            ('guardian reply', 'probe', 'stage-4-prior-boot', ('game',),
+             'GUARDIAN_GAME save_asked id=9\nGUARDIAN_GAME save_answered id=8', 'guardian did not save and close'),
+            ('booted shape', 'shape', 'candidate-first-start', ('bootc', 'status', 'rollback', 'pinned'), True,
+             'bootc reference or pin disagrees with rollback'),
+            ('wrong booted release', 'booted', 'candidate-first-start', (), 'sha256:' + 'b' * 64, 'wrong booted release'),
+            ('reader observer', 'probe', 'stage-5-pending', ('active',), 'inactive', 'no reader sample while the one-shot was running'),
+            ('one-shot', 'probe', 'stage-5-one-shot', ('unit', 'Result'), 'exit-code', 'after-start unit failed'),
+            ('one-shot no sudo', 'probe', 'stage-5-one-shot', ('sudo',), 'sudo used', 'one-shot used sudo'),
+            ('one-shot SELinux', 'probe', 'stage-5-one-shot', ('avcs',), 'avc: denied comm="python3"', 'SELinux refused a check'),
+            ('health record', 'public', 'stage-5', (*health, 'change'), 'wrong', 'health and change do not agree'),
+            ('health check', 'public', 'stage-5', (*health, 'lines'), [], 'health pass lacks the check'),
+            ('health journal', 'probe', 'stage-5-one-shot', ('pending',), True, 'private journal and public outcome disagree'),
+            ('daily write denial', 'probe', 'stage-5-daily-denials', ('files', 'health.json write'), False, 'daily user could change'),
+            ('daily start denial', 'probe', 'stage-5-daily-denials', ('start',), 0, 'daily user could start'),
+            ('denials preserved files', 'public', 'stage-5-after-denials', ('health.json', 'mtime_ns'), 2, 'denials changed a public file'),
+            ('parked home bytes', 'parked', 'stage-5-parked-home', ('stdout',), '{".":{"sha256":"changed"}}', 'saved-world contents'),
+            ('nothing due', 'probe', 'stage-6-one-shot', ('journal',), 'check due:', 'second start tried another check'),
+            ('second start pending', 'probe', 'stage-6-one-shot', ('pending',), True, 'second start has an open journal'),
+            ('second start rewrote records', 'public', 'stage-6', ('health.json', 'mtime_ns'), 2, 'rewrote a public file'),
+            ('previous queues', 'console', 'stage-7-previous', (), [], 'previous reported the wrong release'),
+            ('return PASS', 'caller', 'stage-7-returned', ('routine', 'stdout'), '', 'published line did not finish'),
+            ('return confirmation', 'caller', 'stage-7-returned', ('routine', 'stdout'), 'PASS check\n', 'check did not confirm the return'),
+            ('return outcome', 'public', 'stage-7-returned', (*outcome, 'digest'), 'wrong', 'unexpected public outcome'),
+            ('return home', 'home', 'stage-7-home', ('worlds', 'Release28Rehearsal/level.dat', 'sha256'), 'changed', 'saved-world contents'),
+            ('forward queues', 'console', 'stage-8-forward', (), [], 'forward reported the wrong release'),
+            ('finish unit', 'probe', 'stage-8-failed-one-shot', ('boot_complete', 'Result'), 'success', 'boot-complete did not fail'),
+            ('finish marker', 'probe', 'stage-8-failed-one-shot', ('boot_complete_log',), '', 'did not consume the marker'),
+            ('finish error STOP', 'public', 'stage-8-failed', (*health, 'lines'), [], 'health lacks the shutdown finish STOP'),
+            ('finish error record', 'public', 'stage-8-failed', (*outcome, 'finish', 'text'), '', 'did not record the shutdown finish error'),
+            ('finish error survived', 'public', 'stage-8-closed', (*outcome, 'finish', 'text'), 'changed', 'lost the original finish error'),
+        ]
+        for name, probe, stage, path, value, message in cases:
+            with self.subTest(wrong=name), self.assertRaisesRegex(AssertionError, message):
+                self.run_model('release-qualify', wrong=(probe, stage, path, value))
+        with self.subTest(wrong='trial candidate home'), self.assertRaisesRegex(AssertionError, 'saved-world contents'):
+            self.run_model('release-trial', wrong=('home', 'one-password-booted', ('worlds',), {}))
 
-    def test_stage_three_rejects_a_lost_stock_pin(self):
-        mode = 'release-trial'
-        with self.assertRaisesRegex(AssertionError, 'stock identity or pin lost'):
-            self.model(mode, 'unpin-stock').run(mode)
+    def test_each_bad_reader_answer_stops_at_its_boot(self):
+        shared = ['stage-1-cancel', 'stage-1-unanswered', 'stage-1-wrong',
+                  *(f'stage-2-{cut}-{point}' for cut in ('before-staging', 'after-staging')
+                    for point in ('before', 'frozen', 'recovered', 'retry')),
+                  'stage-2-sudo-term', 'stage-3-early-refusals', 'stage-3-owner-term',
+                  'stage-3-caller-lost', 'stage-3-already-staged', 'stage-4-blocked', 'stage-7-returned']
+        for mode, stages in (
+                ('release-qualify', [*shared, 'stage-5-pending', 'stage-5', 'stage-6', 'stage-8-forward',
+                                     'stage-8-failed', 'stage-8-closed']),
+                ('release-trial', ['trial-before-manual', 'trial-manual'])):
+            for stage in stages:
+                with self.subTest(reader=stage), self.assertRaisesRegex(AssertionError, 'reader exit differs at ' + stage):
+                    self.run_model(mode, wrong=('reader', stage, ('status',), 99))

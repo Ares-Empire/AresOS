@@ -129,13 +129,14 @@ print(json.dumps(dict(status=done.returncode, stdout=done.stdout, stderr=done.st
     return probes.capture(guest, stage, vm, command)
 
 
-def verify_reader(answer, running, status, reason):
-    assert answer['stderr'] == '' and answer['status'] == status, 'STOP: reader exit differs: ' + json.dumps(answer)
+def verify_reader(answer, running, status, reason, stage='result'):
+    assert answer['stderr'] == '' and answer['status'] == status, f'STOP: reader exit differs at {stage}: {answer}'
     lines = answer['stdout'].splitlines()
     assert len(lines) == 2 and lines[0] == {0: 'confirmed', 11: 'under way, or waiting for the restart',
-        12: 'did not finish', 13: 'stopped before any change', 14: 'not confirmed yet'}[status]
+        12: 'did not finish', 13: 'stopped before any change', 14: 'not confirmed yet'}[status], \
+        f'STOP: reader answer differs at {stage}: {answer}'
     assert reason in lines[1] and lines[1].endswith(f'The running release digest is {running}.'), \
-        'STOP: reader reason or running digest differs: ' + json.dumps(answer)
+        f'STOP: reader reason or running digest differs at {stage}: {answer}'
 
 
 class WindowWalk(r28.Walk):
@@ -243,6 +244,7 @@ def verify_pass(result, passes):
 
 
 def verify_refusal(result, refusal):
+    # docs/INSTALL.md, "Read the password result", describes sudo's refusal.
     text = result['stdout'] + result['stderr']
     assert result['status'] != 0 and 'PASS ' not in text and refusal in text, \
         'STOP: the password refusal ran the line or changed its reason: ' + json.dumps(result)
@@ -284,7 +286,7 @@ class UpdateWalk:
                          running or self.before.digest, self.identities if retained is None else retained, **options)
 
     def reader(self, walk, stage, running, status, reason):
-        verify_reader(walk.read(stage, self.after.digest), running, status, reason)
+        verify_reader(walk.read(stage, self.after.digest), running, status, reason, stage)
 
     def action(self, entry):
         actions = {'update-routine': 'update to AresOS ' + self.after.number,
@@ -303,8 +305,8 @@ class UpdateWalk:
     def refused(self, walk):
         self.shape(walk, 'stage-1-initial')
         initial = walk.state('stage-1-initial')
-        assert initial['entry'] == 'tools-' + baseline.V7_FINGERPRINT + '/at'
-        assert walk.public('stage-1-initial') == {}
+        assert initial['entry'] == 'tools-' + baseline.V7_FINGERPRINT + '/at', 'STOP: initial tools are not version 7'
+        assert walk.public('stage-1-initial') == {}, 'STOP: the initial boot already has public update records'
         for case, answer in [('cancel', 'escape'), ('unanswered', None), ('wrong', 'wrong')]:
             stage = 'stage-1-' + case
             with self.times.stage(stage):
@@ -319,26 +321,32 @@ class UpdateWalk:
                 result = walk.checked_result(stage, out, lines, seconds=60)
                 verify_refusal(result, '3 incorrect password attempts' if case == 'wrong' else 'no password was provided')
                 if case == 'unanswered':
-                    assert result['signalled'] == [prompt['helper']] and result['helper_gone']
+                    assert result['signalled'] == [prompt['helper']] and result['helper_gone'], \
+                        'STOP: unanswered window did not stop only its own password helper'
                 else:
-                    assert result['signalled'] == []
+                    assert result['signalled'] == [], 'STOP: the caller signalled a helper during a password refusal'
                 final = walk.state(stage)
-                assert {k: v for k, v in final.items() if k != 'folder'} == {k: v for k, v in initial.items() if k != 'folder'}
-                assert walk.public(stage) == {}
+                assert {k: v for k, v in final.items() if k != 'folder'} == {k: v for k, v in initial.items() if k != 'folder'}, \
+                    'STOP: a password refusal changed installed tools or private records'
+                assert walk.public(stage) == {}, 'STOP: a password refusal left public update records'
                 self.shape(walk, stage)
                 self.reader(walk, stage, self.before.digest, 14, 'outcome.json is missing')
 
     def verify_staged(self, walk, stage, result, *, repeat=False):
+        # Tools.update() and Tools.standing() supply the details after main()'s PASS.
         expected = ['PASS check', 'PASS update again'] if repeat else ['PASS install', 'PASS check', 'PASS update']
         lines = verify_pass(result, expected)
-        assert 'Signed exact release staged ' + self.after.reference in lines
-        assert 'Running release stays as rollback ' + self.before.reference in lines
+        assert not any(line.startswith('STOP') for line in lines), 'STOP: the staged log contains a STOP'
+        assert 'Signed exact release staged ' + self.after.reference in lines, 'STOP: update did not report the signed staging'
+        assert 'Running release stays as rollback ' + self.before.reference in lines, 'STOP: update reported the wrong rollback'
         if not repeat:
-            assert 'manifest SHA256 ' + self.candidate['fingerprint'] in lines
+            assert 'manifest SHA256 ' + self.candidate['fingerprint'] in lines, 'STOP: install reported the wrong tools fingerprint'
         retired = [line for line in lines if line.endswith(' is removed when the update finishes at shutdown')]
         assert len(retired) == 1 and self.order[1] in retired[0], 'STOP: update has the wrong retirement'
         orders = [line for line in lines if line.startswith('Boot menu after the update finishes at shutdown (expected):')]
-        assert len(orders) == 1 and all(digest[7:19] in row for digest, row in zip(self.new_order, orders[0].split('; '), strict=True))
+        menu = orders[0].split('; ') if len(orders) == 1 else []
+        assert len(menu) == len(self.new_order) and all(digest[7:19] in row for digest, row in zip(self.new_order, menu)), \
+            'STOP: update reported the wrong boot menu'
         self.staged = self.shape(walk, stage, [self.after.digest, *self.order], staged=True)
         self.reader(walk, stage, self.before.digest, 11, 'the update is still open in this boot')
 
@@ -398,7 +406,7 @@ class UpdateWalk:
             guest.command('stage-4-release-inhibitor', 'kill -TERM ' + str(int(holder['pid'])))
         walk.capture('stage-4-inhibitor-gone', INHIBITOR_GONE)
         self.session_reboot(walk, 'stage-4-reboot')
-        assert self.audit.windows_default is True
+        assert self.audit.windows_default is True, 'STOP: Windows did not remain first'
 
     def finish_evidence(self, walk):
         facts = walk.capture('stage-4-prior-boot', FINALIZER)
@@ -410,20 +418,21 @@ class UpdateWalk:
         self.vm.td.save('stage-5-reader-while-running', pending)
         reason = pending['reader']['stdout']
         waiting = 'health.json is missing' if 'health.json is missing' in reason else "check after the start hasn't finished yet"
-        verify_reader(pending['reader'], self.after.digest, 14, waiting)
+        verify_reader(pending['reader'], self.after.digest, 14, waiting, 'stage-5-pending')
         evidence = after_start(walk, 'stage-5')
         self.confirmed_public = walk.public('stage-5')
         verify_health(self.confirmed_public, evidence, 'update', 'confirmed', self.after.digest, 'pass')
         self.reader(walk, 'stage-5', self.after.digest, 0, 'update outcome and health pass agree')
         refused = walk.capture('stage-5-daily-denials', DAILY_DENIALS)
         verify_denials(refused)
-        assert walk.public('stage-5-after-denials') == self.confirmed_public
-        walk.guest.command('stage-5-reader-observer-cleanup', 'rm -- ' + READER_UNIT_FILES)
+        assert walk.public('stage-5-after-denials') == self.confirmed_public, 'STOP: the denials changed a public file'
+        walk.guest.command('stage-5-reader-observer-cleanup', 'rm -- ' + READER_UNIT_FILES + ' ' + READER_PROGRAM)
 
     def second_start(self, walk):
         evidence = after_start(walk, 'stage-6')
-        assert 'nothing due:' in evidence['journal'] and 'check due:' not in evidence['journal']
-        assert not evidence['pending']
+        assert 'nothing due:' in evidence['journal'] and 'check due:' not in evidence['journal'], \
+            'STOP: the second start tried another check or gave no reason'
+        assert not evidence['pending'], 'STOP: the second start has an open journal'
         assert walk.public('stage-6') == self.confirmed_public, 'STOP: the second start rewrote a public file'
         self.shape(walk, 'stage-6', self.new_order, self.after.digest, self.retained)
         self.reader(walk, 'stage-6', self.after.digest, 0, 'update outcome and health pass agree')
@@ -432,7 +441,7 @@ class UpdateWalk:
         stage = 'stage-8-forward'
         console = baseline.console_login(self.vm, walk.guest, self.password, stage, self.candidate['commands'])
         lines = self.vm.result_lines(console.run('forward', stage))
-        assert 'Newest installed AresOS starts next ' + self.after.reference in lines
+        assert 'Newest installed AresOS starts next ' + self.after.reference in lines, 'STOP: forward reported the wrong release'
         self.shape(walk, stage, self.new_order, self.before.digest, self.retained, queued=True)
         self.reader(walk, stage, self.before.digest, 14, 'the latest change is forward, with no current update outcome')
         walk.capture(stage + '-inject', FINISH_MARKER)
@@ -445,21 +454,24 @@ class UpdateWalk:
             verify_finish_error(evidence)
             self.shape(walk, 'stage-8-failed', self.new_order, self.after.digest, self.retained)
             outcome = verify_health(walk.public('stage-8-failed'), evidence, 'forward', 'open', self.after.digest, 'stop')
-            assert outcome['finish']['boot_complete'] == 'failed' and outcome['finish']['text']
+            assert outcome['finish']['boot_complete'] == 'failed' and outcome['finish']['text'], \
+                'STOP: the change did not record the shutdown finish error'
             self.reader(walk, 'stage-8-failed', self.after.digest, 14, 'outcome.json records a shutdown finish error')
         with self.times.stage('stage-8-second-start'), self.boot('stage-8-second-start', terminal=False) as walk:
             evidence = after_start(walk, 'stage-8-closed')
             self.shape(walk, 'stage-8-closed', self.new_order, self.after.digest, self.retained)
             closed = verify_health(walk.public('stage-8-closed'), evidence, 'forward', 'confirmed-with-finish-error',
                                    self.after.digest, 'pass')
-            assert closed['change'] == outcome['change'] and closed['finish'] == outcome['finish']
+            assert closed['change'] == outcome['change'] and closed['finish'] == outcome['finish'], \
+                'STOP: the second start lost the original finish error'
             self.reader(walk, 'stage-8-closed', self.after.digest, 14, 'the latest change is forward, with no current update outcome')
 
     def return_to_old(self, walk):
         stage = 'stage-7-previous'
         console = baseline.console_login(self.vm, walk.guest, self.password, stage, self.candidate['commands'])
         lines = self.vm.result_lines(console.run('previous', stage))
-        assert 'Previous AresOS queued for the next start ' + self.before.reference in lines
+        assert 'Previous AresOS queued for the next start ' + self.before.reference in lines, \
+            'STOP: previous reported the wrong release'
         self.shape(walk, stage, self.back_order, self.after.digest, self.retained, queued=True)
         r29.save_gate(self.vm, walk.guest, stage)
         console.run('reboot', stage + '-reboot')
@@ -469,7 +481,8 @@ class UpdateWalk:
         self.shape(walk, stage, self.back_order, self.before.digest, self.retained)
         result = self.line(walk, stage, 'check-routine')
         lines = verify_pass(result, ['PASS check'])
-        assert 'Return to ' + self.before.reference + ' confirmed after the restart' in lines
+        assert 'Return to ' + self.before.reference + ' confirmed after the restart' in lines, \
+            'STOP: check did not confirm the return'
         verify_outcome(walk.public(stage), 'previous', 'confirmed', self.before.digest)
         self.reader(walk, stage, self.before.digest, 14, 'the latest change is previous, with no current update outcome')
 
@@ -535,11 +548,9 @@ class UpdateWalk:
             done = walk.finished_caller(stage, out, lines, 60)
             proof = walk.extended_capture(stage + '-owner-ended',
                 r28.program(ORPHAN_LOG, log=walk.log(stage), seconds=2100), 2100)
-            verify_sudo_term(done, proof)
-            self.shape(walk, stage, [self.after.digest, *self.order], staged=True)
+            self.verify_staged(walk, stage, verify_sudo_term(done, proof))
             opened = verify_outcome(walk.public(stage), 'update', 'open', self.after.digest)
             assert opened['change'] == seen['change'], 'STOP: a different update was staged after sudo ended'
-            self.reader(walk, stage, self.before.digest, 11, 'the update is still open in this boot')
             # Discard this branch while it is staged. Guest shutdown would run the finalizer.
             walk.guest.hard_reset(stage)
 
@@ -547,14 +558,14 @@ class UpdateWalk:
         stage = 'stage-2-' + cut
         with self.boot(stage) as walk:
             self.shape(walk, stage + '-clean')
-            verify_reader(walk.read(stage + '-before', self.after.digest), self.before.digest, 14, 'outcome.json is missing')
+            self.reader(walk, stage + '-before', self.before.digest, 14, 'outcome.json is missing')
             out, _, _ = self.open(walk, stage, 'update-routine')
             seen = watch_update(walk, stage, out, cut, self.after.digest)
             if cut == 'after-staging':
                 self.shape(walk, stage + '-frozen', [self.after.digest, *self.order], staged=True)
             opened = verify_outcome(walk.public(stage + '-frozen'), 'update', 'open', self.after.digest)
             self.reader(walk, stage + '-frozen', self.before.digest, 11, 'the update is still open in this boot')
-            assert seen['change'] == opened['change']
+            assert seen['change'] == opened['change'], 'STOP: the cut interrupted a different change'
             walk.guest.hard_reset(stage)
         with self.boot(stage + '-recovered') as walk:
             self.shape(walk, stage + '-recovered')
@@ -565,7 +576,7 @@ class UpdateWalk:
             verify_stop(result, ['PASS install', 'PASS check'], 'Help decides a repeat; nothing was changed')
             self.shape(walk, stage + '-retry')
             closed = verify_outcome(walk.public(stage + '-retry'), 'update', 'not-applied', self.after.digest)
-            assert closed['change'] == opened['change']
+            assert closed['change'] == opened['change'], 'STOP: the retry closed a different change'
             self.reader(walk, stage + '-retry', self.before.digest, 12, 'update was not applied')
 
     def early_refusals(self, walk):
@@ -575,7 +586,7 @@ class UpdateWalk:
         try:
             reply = self.line(walk, stage, 'check-routine')
             verify_stop(reply, [], 'Another owner command is running')
-            assert reply['status'] == 75
+            assert reply['status'] == 75, 'STOP: the busy lock did not return status 75'
             verify_no_private_record(state, walk.state(stage + '-after'))
         finally:
             walk.guest.command(stage + '-unlock', 'kill -TERM ' + str(int(holder['pid'])))
@@ -602,7 +613,7 @@ class UpdateWalk:
         verify_stop(result, ['PASS check'], 'was stopped safely')
         self.shape(walk, stage)
         stopped = verify_outcome(walk.public(stage), 'update', 'stopped-not-applied', self.after.digest)
-        assert stopped['change'] == seen['change']
+        assert stopped['change'] == seen['change'], 'STOP: the signal stopped a different change'
         self.reader(walk, stage, self.before.digest, 13, 'stopped and left the deployment unchanged')
 
         stage = 'stage-3-caller-lost'
@@ -621,7 +632,7 @@ class UpdateWalk:
         result = self.line(walk, stage, 'update-routine')
         verify_stop(result, ['PASS install', 'PASS check'], 'waits for the restart: restart first')
         self.shape(walk, stage, [self.after.digest, *self.order], staged=True)
-        assert walk.public(stage) == before
+        assert walk.public(stage) == before, 'STOP: the staged rerun changed the public outcome'
         self.reader(walk, stage, self.before.digest, 11, 'the update is still open in this boot')
 
     def run(self):
@@ -670,6 +681,9 @@ class UpdateWalk:
                 self.confirm_return(walk)
                 r28.home_unchanged(self.home, r28.home(walk.guest, 'stage-7-home', self.vm, write_saves=True),
                                    prism_started=True)
+                if self.route.checks_after_start:
+                    walk.guest.command('stage-7-clean-test-units',
+                                       'rm -- ' + ' '.join((READER_UNIT_FILES, PARK_LINK, PARK_FILE)))
             if 8 in stages:
                 with self.times.stage('stage-8-queue-forward'):
                     self.forward_with_error(walk)
@@ -732,6 +746,8 @@ def verify_inhibited(done):
 
 
 def verify_finalizer(facts, guardian):
+    # owner.py's observe_finish() reads these same finalizer messages. The save reply
+    # comes from GuardianGame.java and the stop acknowledgement from aresos-desktop.
     assert all(text in facts['finalizer'] for text in ('Finalized deployment', 'Cleanup complete')), \
         'STOP: shutdown finalizer has no clean end'
     if guardian:
@@ -843,6 +859,7 @@ def target_branch(td, stage, source, overlay):
 
 
 def verify_stop(result, passes, reason):
+    # owner.py's cli() prints the reason; bootstrap.py's ERR traps add a separate STOP.
     lines = result['stdout'].splitlines()
     assert result['status'] != 0 and [line for line in lines if line.startswith('PASS ')] == passes \
         and any(line.startswith('STOP') and reason in line for line in lines), \
@@ -957,12 +974,17 @@ print(json.dumps(dict(uid=info.st_uid,mode=stat.S_IMODE(info.st_mode),text=log.r
 
 
 def verify_sudo_term(done, proof):
-    assert done['routine']['status'] != 0, 'STOP: the caller did not end after sudo got SIGTERM'
-    assert (proof['uid'], proof['mode']) == (1001, 0o600), 'STOP: the interrupted log is not private'
-    assert proof['text'].startswith(done['folder']['stdout'] + done['routine']['stdout'])
-    lines = proof['text'].splitlines()
+    routine = done['routine']
+    assert routine['status'] != 0, 'STOP: the caller did not end after sudo got SIGTERM'
+    lines = routine['stdout'].splitlines()
     assert [line for line in lines if line.startswith('PASS ')] == ['PASS install', 'PASS check'] \
-        and not any(line.startswith('STOP') for line in lines), 'STOP: the shell cut did not leave an unfinished log'
+        and not any(line.startswith('STOP') for line in lines), 'STOP: unexpected output when the sudo caller ended'
+    assert (proof['uid'], proof['mode']) == (1001, 0o600), 'STOP: the interrupted log is not private'
+    assert proof['text'].startswith(done['folder']['stdout'] + routine['stdout']), \
+        'STOP: the interrupted log lost the caller output'
+    # The surviving owner.py writes the final PASS through its inherited log
+    # descriptor. The caller's exit status describes the cut, so judge the log on its own.
+    return dict(status=0, stdout=proof['text'], stderr='')
 
 
 LOST_CALLER_LOG = r'''import json, pathlib, time
@@ -990,7 +1012,7 @@ READER_SAMPLE = '/run/aresos-walk-reader.json'
 READER_UNIT = '/etc/systemd/system/aresos-walk-observer.service'
 READER_LINK = '/etc/systemd/system/graphical.target.wants/aresos-walk-observer.service'
 READER_PROGRAM = '/var/lib/aresos-walk-observer.py'
-READER_UNIT_FILES = ' '.join((READER_LINK, READER_UNIT, READER_PROGRAM))
+READER_UNIT_FILES = ' '.join((READER_LINK, READER_UNIT))
 
 
 READER_OBSERVER = '''import json, pathlib, subprocess, time
@@ -1015,6 +1037,7 @@ def arm_reader(walk, digest):
     source = r28.program(READER_OBSERVER, sample=READER_SAMPLE, unit=UNIT, command=r28.AS_ARES +
                         ['/usr/bin/python3', walk.bootstrap.CHECKOUT + '/os/owner-tools/result.py', digest])
     service = '[Unit]\nDescription=AresOS rehearsal reader observation\nBefore=' + UNIT + '\n' \
+        'ConditionPathExists=/usr/lib/systemd/system/' + UNIT + '\n' \
         '[Service]\nType=exec\nExecStart=/usr/bin/python3 ' + READER_PROGRAM + '\n'
     walk.guest.command('stage-5-arm-reader', '\n'.join([
         'set -e', f'printf %s {shlex.quote(source)} > {READER_PROGRAM}',
@@ -1036,12 +1059,11 @@ def arm_home_parking(walk):
 Description=Park the saved rehearsal home before login
 Before=greetd.service
 RequiresMountsFor={HOME_ROOT}
+ConditionPathExists=!{PARKED_HOME}
 [Service]
 User=ares
 Type=oneshot
 RemainAfterExit=yes
-ExecStartPre=/usr/bin/test ! -e {PARKED_HOME}
-ExecStartPre=/usr/bin/test ! -L {PARKED_HOME}
 ExecStart=/usr/bin/mv -T -- {LIVE_HOME} {PARKED_HOME}
 '''
     walk.guest.command('stage-4-arm-home-parking', '\n'.join([
@@ -1051,7 +1073,8 @@ ExecStart=/usr/bin/mv -T -- {LIVE_HOME} {PARKED_HOME}
 
 def parked_home(walk):
     stage = 'stage-5-parked-home'
-    walk.guest.command(stage + '-unit', f'set -e; systemctl --quiet is-active {PARK_UNIT}; test ! -e {LIVE_HOME}')
+    walk.guest.command(stage + '-unit', f'systemctl --quiet is-active {PARK_UNIT} && test ! -e {LIVE_HOME}'
+                       " || { echo 'STOP: the guardian home was not parked before login'; exit 1; }")
     source = r28.program('''import hashlib, json, os, pathlib, stat
 ''' + r28.HOME_SNAPSHOT + '''
 home=pathlib.Path(@HOME@)
@@ -1100,8 +1123,9 @@ def after_start(walk, stage):
 
 def verify_service(evidence):
     unit = evidence['unit']
-    assert (unit['Result'], unit['ExecMainStatus']) == ('success', '0')
-    assert 0 < int(unit['ExecMainStartTimestampMonotonic']) < int(unit['ExecMainExitTimestampMonotonic'])
+    assert (unit['Result'], unit['ExecMainStatus']) == ('success', '0'), 'STOP: the after-start unit failed'
+    assert 0 < int(unit['ExecMainStartTimestampMonotonic']) < int(unit['ExecMainExitTimestampMonotonic']), \
+        'STOP: the after-start unit did not run'
     assert not evidence['sudo'] and evidence['selinux'] == 'Enforcing', 'STOP: one-shot used sudo or SELinux is permissive'
     assert not re.search(r'aresos|owner\.py|dumpkeys|efibootmgr|sfdisk|ostree|bootc|comm="python3"', evidence['avcs'], re.I), \
         'STOP: SELinux refused a check operation'
@@ -1114,19 +1138,22 @@ def verify_health(public, evidence, word, outcome_status, digest, verdict):
     record = health['record']
     assert (record['change'], record['digest'], record['boot'], record['result'], record['check']) == (
         outcome['change'], digest, evidence['boot'], verdict, verdict), 'STOP: health and change do not agree'
-    assert outcome['made_in'] != evidence['boot']
+    assert outcome['made_in'] != evidence['boot'], 'STOP: the check ran in the boot that made the change'
     closing_boot = outcome['finish']['boot'] if outcome_status == 'open' else outcome['boot']
-    assert closing_boot == evidence['boot']
+    assert closing_boot == evidence['boot'], 'STOP: the outcome does not name this check boot'
     assert evidence['pending'] == (outcome_status == 'open'), 'STOP: the private journal and public outcome disagree'
     if verdict == 'pass':
-        assert 'PASS check after-start' in record['lines'] and record['guardian'] == 'active' and record['desktop'] == 'healthy'
+        assert 'PASS check after-start' in record['lines'] and record['guardian'] == 'active' and record['desktop'] == 'healthy', \
+            'STOP: health pass lacks the check, desktop or guardian evidence'
     else:
-        assert any(line.startswith('STOP') and 'finish' in line for line in record['lines'])
+        # Tools.title() reports "finishing it at the last shutdown reported an error".
+        assert any(line.startswith('STOP: ') and 'finishing it at the last shutdown reported an error:' in line
+                   for line in record['lines']), 'STOP: health lacks the shutdown finish STOP'
     return outcome
 
 
 def verify_finish_error(evidence):
-    assert evidence['boot_complete'] == dict(ActiveState='failed', Result='exit-code')
+    assert evidence['boot_complete'] == dict(ActiveState='failed', Result='exit-code'), 'STOP: boot-complete did not fail'
     assert 'B375 rehearsal finish marker' in evidence['boot_complete_log'], 'STOP: boot-complete did not consume the marker'
 
 
