@@ -18,9 +18,9 @@ journal. Record the actual elapsed time with the evidence.
 | Pick Picture | Guest runs the CLI as the session user with a 75 s limit, then waits up to 15 s for the old JVM to be gone and the existing lock to be acquirable. | Exact success sentence, status OFF/off, required settings and desktop files, closed saved stop with exit 143, and exactly one ordered ask, matching answer and SIGTERM from that JVM in the disk journal. Record Prism process count and per-process and total RSS without a threshold. | A reply could claim success while Java lives, the lock is held, the save was skipped, or a file is missing. Require positive reads and tie the record to the game that was seen running. |
 | Reboot to Picture and search | Guest schedules a normal reboot. Host waits up to 120 s for QEMU's guest-reset exit, then 180 s for a fresh channel on the same overlay. Guest waits for the native home and for the shipped after-update health verdict. Host sends Super and Escape using the existing bounded search checks. | Two different kernel boot IDs later found on disk, OFF/off, settings on disk, helper, active home scope and process, no Java or Prism and no increase in recorded launcher or JVM starts. Capture the picture home before Super. The shipped after-update code judges live OFF/off healthy and its actual boot unit completes. | Reconnecting to the old boot, defaulting on missing settings, observing a quiet moment after an unwanted start, treating a no-change unit exit as a desktop health verdict, or accepting old Super lines. |
 | Replace supervisor | Guest kills the known supervisor with SIGKILL and waits up to 60 s for a new child of the same keeper and the same labwc. Recheck Picture and start counts. | Old and new process identities, original process gone, same boot, keeper and labwc, OFF/off, live helper/home and no new starts. | Calling status before the kill landed, restarting the whole session, or overlooking a launch that already exited. |
-| Turn on, then try the wait | Guest connects the real launch route to the stand-in at the Prism executable boundary in boot two. Await each admitted JVM for up to 120 s. After another real Picture stop, attempt bounded guest PSI using the existing memory hog and a limited scope, measure the kernel's own avg10, and observe a full sample interval when it can stay high. Release the hog and allow up to 120 s for the sampler to admit the wait. | Free-memory reading and CLI reply, IN_WORLD with a new pinned JVM and held lock, one launcher command and one accepted JVM per admission, durable wait consumed. For pressure, verify OFF/waits, exact sentence and on-disk wait, no start during proven high PSI, then one start without a second request. Report a pressure source that cannot hold the threshold explicitly. | A manual launch might bypass world on, a count of one surviving PID can miss extra starts, an unmeasured hog can stand in for pressure, and a missing state file can look like a consumed wait. |
-| T645 and retry | Guest pauses the real helper so the first logout cannot get a fresh window reply. After Java exits, its close is accounted and the lock is free, SIGSTOP the supervisor. Confirm the stop in `/proc`, check the pending logout, then SIGKILL the supervisor and wait up to 60 s for keeper replacement. Resume the helper in cleanup if it is still there. Guest runs a second logout and awaits the old labwc and login scope ending. | First logout's game markers, evidence at the cut, same labwc after the replacement, live home/search, no unsolicited launch, a successful second CLI reply and disappearance of the original labwc and login scope. | Killing before save or after a completed or refused logout, a compositor already signalled, a new login mistaken for the old one, or a successful reply with the old session still alive. |
-| Ordinary power-off | Host sends the existing ACPI power key after the journal follower is ready (60 s) and awaits QEMU exit (120 s). Read both persistent boot journals offline from the overlay. | Guest shutdown QMP event, systemd power-off target, verified journal for both boot IDs, ordered fixture records and no failed AresOS unit. Keep status and allowlisted file fields, timing and one picture screenshot under the third pass's evidence directory. | Forced QEMU exit, reading the host or only the final boot, matching generic error text instead of failed-unit records, or accepting an empty or missing journal. |
+| Turn on, then prove the wait | Guest connects the real launch route to the stand-in at the Prism executable boundary in boot two. Await each admitted JVM for up to 120 s. After another real Picture stop, measure the kernel's own PSI avg10 using the existing memory hog in a limited scope and require high PSI for a full sample interval. Release the hog and allow up to 120 s for the sampler to admit the wait. | Free-memory reading and CLI reply, IN_WORLD with a new pinned JVM and held lock, one launcher command and one accepted JVM per admission, durable wait consumed. For pressure, verify OFF/waits, exact sentence and on-disk wait, no start during proven high PSI, then one start without a second request. Missing pressure proof fails the pass after the receipt is written. | A manual launch might bypass world on, a count of one surviving PID can miss extra starts, an unmeasured hog can stand in for pressure, and a missing state file can look like a consumed wait. |
+| T645 and retry | Guest pauses the real helper so the first logout cannot get a fresh window reply. After Java exits, its close is accounted and the lock is free, SIGSTOP the supervisor. Confirm the stop in `/proc`, check the pending logout, then SIGKILL the supervisor and wait up to 60 s for keeper replacement. Resume the helper in cleanup if it is still there. Capture the home after search closes. Guest runs a second logout and awaits the old labwc and login scope ending. | First logout's game markers, evidence at the cut, same labwc after the replacement, live home/search, a non-black `logout-home.png`, no unsolicited launch, a successful second CLI reply and disappearance of the original labwc and login scope. | Killing before save or after a completed or refused logout, a compositor already signalled, a new login mistaken for the old one, a surviving black cover, or a successful reply with the old session still alive. |
+| Ordinary power-off | Host sends the existing ACPI power key after the journal follower is ready (60 s) and awaits QEMU exit (120 s). Read both persistent boot journals offline from the overlay. | Guest shutdown QMP event, systemd power-off target, verified journal for both boot IDs, ordered fixture records and no failed `aresos-*` unit, `greetd.service` or session user manager. Keep status and allowlisted file fields, timing and both home screenshots under the third pass's evidence directory. | Forced QEMU exit, reading the host or only the final boot, matching generic error text instead of failed-unit records, or accepting an empty or missing journal. |
 
 The VM stays on the hosted runner. Local tests replay the recorded protocol and
 journal shapes, perturb the host's evidence and run the guest logic with fake
@@ -48,20 +48,22 @@ launch, wrapper and helper without an account or Mojang data.
   stops the supervisor as soon as Java has exited, the lock is free, and the
   saved close and accounting are on disk. It confirms the first logout is
   still pending and labwc is unsignalled before killing the stopped supervisor.
-  The same labwc survives the replacement and shows search. The second logout
-  signals it once and the old login scope goes away.
+  The same labwc survives the replacement and shows search. A non-black frame
+  after Escape shows the screen is visible before the second logout signals
+  labwc once and the old login scope goes away.
 - The bounded memory hog reuses the guardian allocator in the guest. The
   positive result requires measured kernel PSI above ten percent across a
   sampler interval, a persisted wait and zero starts while high, then one start
-  when clear. If pressure is unstable, the receipt gives the reason and the
-  pass still reaches T645 using an ordinary admitted start.
-- Evidence goes to `evidence/vm-pass-3/`. It includes the picture frame,
+  when clear. If pressure proof is unavailable, the pass still collects T645
+  and both boot journals. It writes the reason into `world-off.json` and fails.
+- Evidence goes to `evidence/vm-pass-3/`. It includes both home frames,
   allowlisted status and settings/desktop fields, each key result, both
   offline boot journals, the QMP events and `world-off.json`. The latter
   records elapsed time, the pressure outcome, the launch and save records,
   and surviving Prism count and RSS in KiB, with per-process readings. RSS
   counts shared pages for each process. The power-off gate requires the actual
-  ACPI shutdown, the logind path and no failed AresOS unit in either journal.
+  ACPI shutdown, the logind path and no failed `aresos-*` unit, greeter or
+  session user manager in either journal.
 
 ## Verified
 
@@ -127,7 +129,7 @@ recorded. The next run has to show the wait.
 4. An ordinary settings write flushes the file and renames it as before. Only `home` syncs its folders, including the parents of an existing settings file and writes made by replay.
 5. After-update requires a live helper and a live, non-rotating native home at least sixty seconds old for OFF. The second boot waits for that verdict before taking the Picture snapshot. Package 366's beat detects silence only while search holds the keyboard. Process age catches restart loops. The VM's Super and Escape checks exercise the interactive home separately.
 
-The next hosted run still needs to show both switchless guardian proofs, credential import and the labelled bind mount on both Picture boots, the frozen T645 evidence and successful retry, and the healthy Picture boot and search. It also needs to show the memory-pressure wait if the guest can hold PSI long enough. The prior run did not verify these changes.
+The next hosted run still needs to show both switchless guardian proofs, credential import and the labelled bind mount on both Picture boots, the frozen T645 evidence and successful retry, the healthy Picture boot and search, and the memory-pressure wait. The prior run did not verify these changes.
 
 Local tests ran one at a time with `nice -n 15 bash .work/372/run-one.sh <module>`, using
 `sweep-runner.sh` for `test_aresos_desktop`.
@@ -148,6 +150,15 @@ The settings regression also ran with the previous writer and printed `FAILED (f
 The patched run skipped two nested namespace tests and the desktop suite skipped the real user systemd test.
 The pending binding command printed `pending: 37 bound files differ from the active bindings, 0 removed`.
 Shell syntax and `git diff --check` passed. No file in `.work/` exceeded 500 MB.
+
+## Limits of this pass
+
+- **K1.** The orderly reboot shows the files survived shutdown. Local tests cover whether they were synced to disk before the CLI reply.
+- **K2.** Boot one brings in a stand-in game by hand through the wrapper. Boot two substitutes for Prism, so its account, sign-in, instance settings, hand-off and lifetime are untested. The game answers saves without writing a world.
+- **K3.** The two screenshots check for visible pixels. The scope, steady process and working search provide the separate evidence for the home.
+- **K5.** The live `world off` checks status, files, the lock and start counts. The home scope, search and screen are checked after reboot.
+- **K6.** The power key is tested at the greeter. Reboot covers shutdown with a live Picture supervisor, and the pass ends before another login.
+- **K7.** `desktop.log` and `shell.log` stay in the guest. The disk journals are read after power-off, so an earlier failure can leave little diagnostic evidence beyond the serial log and guest traceback.
 
 # 372f, after its review
 
