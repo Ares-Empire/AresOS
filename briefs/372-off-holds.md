@@ -530,3 +530,27 @@ A fresh reviewer said SAFE at `d46695f2` (`reviews/372-off-holds/REVIEW-F1.md`):
 
 **End** as before: the nine modules, this round's mutations, `rebind.py pending`, a chapter "372f, after its review" in `PROGRESS.md`, commit, push, stop. The laptop has to be quiet from 17:00: if you aren't done by 16:30, commit what stands and stop.
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Check after it (the lead):** one fresh reviewer confirms these fixes only.
+
+## 372g: the VM pass
+
+**What.** Step 7 of the note's section 12, its "VM pass" at the end of section 11. One pass in the throwaway test image (never published, never pushed) shows on a real boot, with the real session, labwc, systemd and the keeper, what the tests show with stand-ins. Nothing under `os/config` changes.
+If the pass finds a fault there, stop and report it: the fix is its own small package with its own review.
+
+**The test image** is the one of `check_build=build`: the overlay already installs the switch file and the guardian's stand-in game (`os/ci/overlay/guardian.py`, `GuardianGame.java`). Reuse them. No Microsoft account and no Mojang file is needed or allowed.
+
+**The pass,** a third kind beside the guardian's `save` and `hang`, on a fresh overlay of the same disk:
+1. Boot, the session up, the stand-in game IN_WORLD. `aresos-desktop world off` as the session's user. Check: exit 0 and its sentence; the stand-in's own log shows one save and one SIGTERM after it; its PID is gone; the wrapper's lock is free; `settings.json` says picture; `desktop.json` has no open record;
+   `status` says OFF (`off`). Count the Prism processes and their memory and write both into the report: package 7 needs the number (the note's open question). No assertion on it.
+2. Reboot. The helper and `aresos-home.scope` run, no Prism, no Java, `status` says OFF (`off`), and the search opens with the Super key. `aresos-after-update`'s own judgement of this boot is healthy.
+3. Kill the supervisor with SIGKILL. The keeper starts a new one: still OFF (`off`), nothing started.
+4. `world on`. With free memory: IN_WORLD, one start, `waits` gone from the disk. Then `world off` again, put the VM under memory pressure with the tool `memory_pressure()` already has, `world on`: OFF (`waits`), its sentence, no start while the pressure lasts, exactly one start after it has gone. If the pressure can't be held steadily on the hosted
+   runner, drop this half, say so in the report, and leave it to the tests.
+5. T645: `logout` cut after Java's exit and before labwc gets its signal (kill the supervisor there, as the loop test does). The home and the search work, and a second `logout` ends the session.
+6. One ordinary power-off at the end. The journal shows no failed unit of ours.
+
+**Rules.** Each wait has a limit and says what it waited for. Evidence goes where the guardian's does: the journal from the disk, `status`, the two files, one screenshot of the picture home. Nothing secret is printed. The job's limits (`os-image.yml`) stay: measure the pass, and if it doesn't fit, make it a `check_build` kind of its own instead of raising a limit.
+`os/tests` gets the pure parts (parsing, the order of the checks) as the guardian's host side has them. A pass that fails on the runner's speed is worse than none: no assertion on seconds except the limits.
+
+**End:** the tests that bind these files, `rebind.py pending`, a chapter "372g" in `PROGRESS.md`, commit, push, stop. The lead dispatches the hosted run. Expect two or three rounds, one finding each.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Review:** one fresh Claude reviewer, after the first green run, with one question above all: could this pass be green although the thing it names is broken?
