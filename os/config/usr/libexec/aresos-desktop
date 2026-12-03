@@ -2844,6 +2844,7 @@ class Supervisor:
         launch.failed = True
         launch.jvm_pid = launch.jvm_ticks = launch.jvm_ended = None
         launch.ready = False
+        launch.watch_at = None
         self.healthy_since = None
         self.lock_by = self.clock() + LOST_HANDOFF_WAIT  # its wrapper lets go of the lock only after its report
         self.persisted.accounted = launch.id
@@ -4006,6 +4007,8 @@ class Supervisor:
             if wait > 0 and self.runner.system_stopping(wait) is False:
                 LOG.info('systemd says the system is not stopping: a plain stop')
                 kind = 'stop'
+        if self.launch is not None and self.launch.jvm_status is not None:
+            self.on_jvm_gone()  # the wrapper's report proves exit even before the pidfd event
         waiting = self.launch is not None and (self.launch.jvm_ended is not None
                                                or self.in_handoff() and self.launch.wrapper_gone is not None)
         record = self.open_stop()
@@ -4031,6 +4034,7 @@ class Supervisor:
         self.disarm()  # nothing starts by itself (2.8); a stop that is called off has its game
         if waiting:
             stop.phase = 'prior'
+            self.close_early(kind)
             return  # the exit or hand-off timer will settle it; rest() cannot start over this request
         self.begin_stop()
 
@@ -4042,6 +4046,7 @@ class Supervisor:
         now = self.clock()
         if lock == 'held' and now < min(self.lock_by, stop.deadline):
             stop.phase = 'prior'
+            self.close_early(kind)
             stop.lock_at = min(now + STOP_LOCK_CHECK, self.lock_by)
             return
         stop.phase, stop.before = 'save', self.persisted.choice
@@ -4086,6 +4091,13 @@ class Supervisor:
             return
         self.step_stop()
 
+    def close_early(self, kind):
+        """A replacement must see his choice while this request waits for the previous launch."""
+        if kind != 'restart' and self.chosen() != CLOSED:
+            self.choose(CLOSED)
+            if not self.keep(durable=True):
+                self.stop.recorded = False
+
     def join_stop(self, kind, done):
         """A request while a stop runs (2.8; GATE-2-OFF 6)."""
         stop = self.stop
@@ -4094,6 +4106,7 @@ class Supervisor:
             # Nothing belonging to the old launch can be changed until its end is settled.
             if stop.kind == 'restart' and kind != 'restart':
                 stop.kind, stop.restart = 'stop', 'dropped'
+            self.close_early(kind)
             if kind == 'shutdown':
                 stop.kind = kind
                 self.go_black(stop)
@@ -4254,6 +4267,10 @@ class Supervisor:
         stop = self.stop
         stop.save, stop.why = save, why
         self.log_phase(stop, f'the save is not confirmed ({save}): {why}')
+        if (stop.kind == 'shutdown' and self.live() and self.session_over is None and not self.labwc_gone
+                and self.clock() + SYSTEM_STATE_WAIT <= stop.deadline
+                and self.weigh_shutdown() is False):
+            stop.kind = 'stop'
         if stop.kind in CALLED_OFF_KINDS:
             self.call_off(why)
         else:
@@ -4450,7 +4467,9 @@ class Supervisor:
     def stop_overrun(self):
         """The deadline (2.7): the supervisor stops waiting and never kills. Java, or the lock, is still there."""
         stop = self.stop
-        if not stop.sigterm and not stop.ended and stop.kind in CALLED_OFF_KINDS:
+        launch = self.launch
+        gone = launch is not None and (launch.jvm_ended is not None or launch.jvm_status is not None)
+        if not stop.sigterm and not stop.ended and not gone and stop.kind in CALLED_OFF_KINDS:
             self.call_off(f'The stop ran out of its {int(STOP_BUDGET)} seconds before Minecraft was asked to close.')
             return
         if stop.save is None:
@@ -4485,9 +4504,10 @@ class Supervisor:
                 self.enter(STOPPING, 'overrun' if stop.close == 'overrun' else 'session')
             elif stop.close == 'called_off':
                 self.enter(RECOVERY, SAVE_FAILED[stop.kind], stop.why)
-            elif stop.close == 'overrun':
+            elif stop.close == 'overrun' and self.live():
                 self.enter(RECOVERY, 'stuck')
-            elif stop.kind == 'restart' and stop.restart is None and not self.persisted.latched and not self.ending():
+            elif (stop.kind == 'restart' and stop.close != 'overrun' and stop.restart is None
+                  and not self.persisted.latched and not self.ending()):
                 try:
                     stop.restart = self.start_again(stop)
                 except Exception:  # the callers still hear how the stop ended

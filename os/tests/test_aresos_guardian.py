@@ -1642,6 +1642,203 @@ class ClosedTest(SessionBase):
 
         return mock.patch.object(desktop, 'write_atomic', write)
 
+    def test_a_request_waiting_for_a_report_keeps_its_choice_before_a_replacement(self):
+        for kind in ('stop', 'logout', 'shutdown', 'restart'):
+            with self.subTest(kind=kind):
+                sup, pid, _ = self.session()
+                self.runner.system = True
+                self.runner.processes.pop(pid)
+                self.runner.lock_held = True
+                sup.on_jvm_gone()
+                with mock.patch.object(desktop, 'write_durable', wraps=desktop.write_durable) as durable:
+                    replies = self.stop(sup, kind)
+                self.assertEqual((sup.stop.phase, replies, self.record()), ('prior', [], None))
+                if kind == 'restart':
+                    durable.assert_not_called()
+                    self.assertNotIn('choice', self.stored())
+                else:
+                    durable.assert_called_once()
+                    self.assertEqual(self.stored().get('choice'), self.closed(sup))
+                self.runner.system = False
+                self.write_record(launch=sup.launch.id, status=1, pid=pid, ticks=pid * 7)
+                self.runner.lock_held = False
+                again = self.successor()
+                self.assertEqual(again.reason, 'restarting' if kind == 'restart' else 'quit')
+
+    def test_a_request_waiting_for_the_old_lock_already_keeps_the_world_closed(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        self.runner.lock_held = True
+        replies = self.stop(sup)
+        self.assertEqual((sup.stop.phase, replies, self.record()), ('prior', [], None))
+        self.assertEqual(self.stored().get('choice'), self.closed(sup))
+        self.runner.lock_held = False
+        self.assertEqual(self.successor().reason, 'quit')
+
+    def test_a_stop_joining_a_restart_in_prior_drops_the_start_and_keeps_closed(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        self.runner.lock_held = True
+        restart = self.stop(sup, 'restart')
+        self.assertEqual(sup.stop.phase, 'prior')
+        stop = self.stop(sup)
+        self.assertEqual(self.stored().get('choice'), self.closed(sup))
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+        self.assertEqual((restart[0]['ok'], restart[0]['restart'], stop[0]['ok']), (False, 'dropped', True))
+        self.assertEqual((sup.reason, len(self.runner.prisms)), ('quit', 1))
+
+    def test_a_shutdown_joining_in_prior_finishes_as_a_shutdown(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 1)
+        self.runner.lock_held = True
+        first = self.stop(sup)
+        self.runner.system = True
+        shutdown = self.stop(sup, 'shutdown')
+        self.assertEqual((sup.stop.phase, sup.stop.kind, self.runner.black_up), ('prior', 'shutdown', True))
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+        self.assertEqual([reply[0]['kind'] for reply in (first, shutdown)], ['shutdown', 'shutdown'])
+        self.assertEqual(self.block()['kind'], 'shutdown')
+
+    def test_door_two_cancels_the_watch_of_an_ended_java_even_when_it_refuses_the_click(self):
+        sup, pid, _ = self.session()
+        with mock.patch.object(self.runner, 'watch_jvm', return_value=False):
+            again = self.successor()
+        self.assertIsNotNone(again.launch.watch_at)
+        self.runner.processes.pop(pid)
+        self.runner.lock_held = True
+        self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual(again.reason, 'killed')
+        with mock.patch.object(self.runner, 'watch_jvm') as watch:
+            self.advance(desktop.JVM_WATCH_AGAIN)
+            again.tick()
+        watch.assert_not_called()
+
+    def test_an_overrun_waiting_only_for_the_wrapper_does_not_show_stuck(self):
+        sup, pid, peer = self.session()
+        replies = self.stop(sup)
+        self.confirm(sup, peer)
+        self.runner.lock_held = True
+        self.end_game(sup, pid, 143)
+        self.assertFalse(sup.live())
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual((replies[0]['close'], sup.reason), ('overrun', 'quit'))
+
+    def test_a_reported_exit_before_the_pidfd_does_not_open_a_new_stop(self):
+        sup, pid, peer = self.session()
+        self.runner.processes.pop(pid)
+        sup.on_jvm_report(pid, 0)
+        replies = self.stop(sup)
+        self.assertEqual((sup.stop.phase, self.record(), peer.sent), ('prior', None, []))
+        sup.tick()
+        self.assertEqual((replies[0]['save'], replies[0]['close'], sup.reason), ('nothing', 'none', 'quit'))
+
+    def test_a_save_never_records_sigterm_while_java_is_unwatched(self):
+        sup, pid, _ = self.session()
+        with mock.patch.object(self.runner, 'watch_jvm', return_value=False):
+            again = self.successor()
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        self.stop(again)
+        self.confirm(again, peer)
+        self.assertEqual((again.stop.phase, self.record()['sigterm'], self.runner.signals), ('close', False, []))
+        self.advance(desktop.JVM_WATCH_AGAIN)
+        again.tick()
+        self.assertEqual((self.record()['sigterm'], self.runner.signals), (True, ['SIGTERM']))
+
+    def test_an_expired_stop_of_a_java_that_is_gone_keeps_the_choice(self):
+        sup, pid, _ = self.session()
+        self.stop(sup)
+        self.runner.processes.pop(pid)
+        self.runner.lock_held = True
+        self.advance(desktop.STOP_BUDGET)
+        again = self.successor()
+        replies = self.stop(again)
+        again.tick()
+        self.assertEqual((replies[0]['close'], self.record()['open'], self.stored().get('choice')),
+                         ('overrun', True, self.closed(again)))
+        self.assertNotIn('keeps running', replies[0]['message'])
+        self.runner.lock_held = False
+        again.on_jvm_report(pid, 1)
+        again.tick()
+        self.assertEqual((self.record()['open'], again.reason), (False, 'unsaved'))
+
+    def test_a_replacement_resumes_an_ended_stop_before_sigterm_for_the_join(self):
+        sup, pid, _ = self.session()
+        self.stop(sup)
+        self.runner.processes.pop(pid)
+        self.runner.lock_held = True
+        again = self.successor()
+        replies = self.stop(again)
+        self.assertTrue(self.record()['open'])
+        self.assertFalse(self.record()['sigterm'])
+        again.on_jvm_report(pid, 1)
+        self.runner.lock_held = False
+        again.tick()
+        self.assertEqual((replies[0]['result'], self.record()['open'], again.reason), ('unsaved', False, 'unsaved'))
+        self.assertEqual(again.status()['failures'], 0)
+
+    def test_a_shutdown_rechecks_systemd_before_closing_after_a_save_refusal(self):
+        for answer, seconds_left, evidence, calls in (
+                (False, 50, None, 1), (None, 50, None, 1), (True, 50, None, 1),
+                (False, desktop.SYSTEM_STATE_WAIT, None, 1),
+                (False, desktop.SYSTEM_STATE_WAIT / 2, None, 0),
+                (False, 50, 'signal', 0), (False, 50, 'labwc', 0)):
+            with self.subTest(answer=answer, seconds_left=seconds_left, evidence=evidence):
+                sup, pid, peer = self.session()
+                self.runner.system = True
+                replies = self.stop(sup, 'shutdown')
+                self.advance(desktop.STOP_BUDGET - seconds_left)
+                self.runner.system = answer
+                if evidence == 'signal':
+                    sup.session_over = 'SIGTERM'
+                elif evidence == 'labwc':
+                    sup.on_labwc_gone()
+                with mock.patch.object(self.runner, 'system_stopping', wraps=self.runner.system_stopping) as system:
+                    sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                    sup.tick()
+                self.assertEqual(system.call_count, calls)
+                if answer is False and calls:
+                    self.assertEqual((replies[0]['kind'], replies[0]['close'], sup.reason),
+                                     ('stop', 'called_off', 'save_failed'))
+                    self.assertEqual(self.runner.signals, [])
+                    self.assertFalse(sup.blocked() or self.runner.black_up or self.runner.lid_up)
+                    self.assertFalse(os.path.exists(self.paths.stop_block))
+                else:
+                    self.assertEqual((replies, self.runner.signals), ([], ['SIGTERM']))
+
+    def test_a_called_off_plain_stop_preserves_an_earlier_shutdown_reminder(self):
+        sup, pid, _ = self.session()
+        sup.block_admission('shutdown')
+        self.runner.system = None
+        again = self.successor()
+        self.assertEqual(again.block_kind, desktop.UNCONFIRMED)
+        peer = FakePeer(pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        replies = self.stop(again)
+        again.on_lifecycle_message(peer, self.refused(1, 'error'))
+        again.tick()
+        self.assertEqual(replies[0]['close'], 'called_off')
+        self.assertEqual(again.block_kind, desktop.UNCONFIRMED)
+        self.assertEqual(self.block()['kind'], 'shutdown')
+
+    def test_door_two_reads_the_exit_record_for_an_unresolved_end(self):
+        sup, pid, _ = self.session()
+        launch = sup.launch.id
+        self.runner.processes.pop(pid)
+        sup.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        sup.tick()
+        self.assertEqual(sup.reason, 'killed')
+        self.write_record(launch=launch, status=1, pid=pid, ticks=pid * 7)
+        self.runner.lock_held = True
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual(sup.status()['failures'], 1)
+
     def test_logout_deadlines_survive_prisms_grace_and_the_other_session_timers(self):
         histories = ('hub grace', 'setup grace', 'crash deadline', 'lock wait', 'lost wrapper', 'late exit', 'save')
         for history, reply_windows in itertools.product(histories, (False, True)):
