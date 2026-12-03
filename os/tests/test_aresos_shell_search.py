@@ -1041,6 +1041,102 @@ class NativeGrantTest(NativeBase):
                                                                   event='search_requested')])
 
 
+class ViewPingTest(NativeBase):
+    def setUp(self):
+        super().setUp()
+        self.helper = self.start()
+        self.helper.apply_session_state(shell.SessionState(1, None, False, 'off', style='picture'))
+        self.reports = []
+        self.helper.status = lambda **fields: self.reports.append(fields)
+
+    def ping_reports(self):
+        return [(r['ping'], r['alive']) for r in self.reports if r['event'] == 'view_alive']
+
+    def answer(self, conn, number):
+        return self.send(self.helper, conn, dict(protocol='aresos-shell/1.3', op='view_alive', id='reply',
+                                                  ping=number))
+
+    def test_without_a_style_the_old_wire_ignores_extra_beat_fields(self):
+        helper = self.helper
+        helper.apply_session_state(shell.SessionState(2, None, False, 'off'))
+        home = self.home(helper)
+        helper.ping_home(17)
+        self.assertEqual((home.events('view_ping'), self.ping_reports()), ([], []))
+        self.focus(helper, home, True, 'search')
+        self.now[0] += 1
+        self.assertTrue(self.answer(home, 'ignored extension')['ok'])
+        self.assertEqual(home.alive_at, self.now[0])
+
+    def test_absence_or_missing_search_grant_refuses_immediately(self):
+        self.helper.ping_home(1)
+        home, _ = self.view13(self.helper, capabilities=('views', 'view_alive'))
+        other, _ = self.view13(self.helper, name='other')
+        self.helper.ping_home(2)
+        self.assertEqual(self.ping_reports(), [(1, False), (2, False)])
+        for conn in (home, other):
+            self.assertEqual(conn.events('view_ping'), [])
+            self.assertEqual(self.answer(conn, 2)['error'], 'invalid_state')
+
+    def test_unfocused_home_answers_only_the_question_from_its_own_connection(self):
+        helper = self.helper
+        home = self.home(helper)
+        helper.ping_home(16)
+        new = self.home(helper)
+        self.answer(new, 16)
+        self.tick(helper)
+        self.assertEqual(self.ping_reports(), [(16, False)])
+        helper.ping_home(17)
+        examples = pathlib.Path(__file__).resolve().parents[2] / 'mod/src/test/resources/shell-1.3'
+        self.assertEqual(new.events('view_ping'), [json.loads((examples / 'view-ping-event.json').read_text())])
+        self.assertFalse(new.focused)
+        for wrong in (True, 16, 17.0, '17'):
+            self.answer(new, wrong)
+        self.answer(home, 17)
+        self.assertEqual(self.ping_reports(), [(16, False)])
+        reply = json.loads((examples / 'view-alive-ping-request.json').read_text())
+        self.assertTrue(self.send(helper, new, reply)['ok'])
+        self.answer(new, 17)
+        self.assertEqual(self.ping_reports(), [(16, False), (17, True)])
+        self.assertIsNone(new.alive_at)
+
+    def test_a_hung_home_or_a_late_answer_only_refuses_the_switch(self):
+        helper = self.helper
+        home = self.home(helper)
+        for number in (1, 2):
+            helper.ping_home(number)
+            self.now[0] += 1.01
+            if number == 1:
+                self.answer(home, number)  # arrived before the tick that would expire it
+            self.tick(helper)
+            self.assertFalse(home.closing)
+            self.assertFalse(home.silent)
+        self.assertEqual(self.ping_reports(), [(1, False), (2, False)])
+        self.assertEqual(helper.home_silent, 0)
+        self.assertIsNone(helper.native_request)
+
+    def test_focus_and_beats_cannot_answer_and_numbered_replies_cannot_mask_silence(self):
+        helper = self.helper
+        home = self.home(helper)
+        helper.ping_home(3)
+        self.focus(helper, home, True, 'search')
+        self.alive(helper, home)
+        self.assertEqual(self.ping_reports(), [])
+        beat = home.alive_at
+        self.now[0] += .9
+        self.answer(home, 3)
+        self.assertEqual(self.ping_reports(), [(3, True)])
+        self.assertEqual(home.alive_at, beat)
+        self.now[0] = beat + 3.01
+        self.tick(helper)
+        self.assertEqual(helper.home_silent, 1)
+        # The supervisor can have had no watched home to end. This connection can recover.
+        self.focus(helper, home, False, 'search')
+        helper.ping_home(4)
+        self.answer(home, 4)
+        self.assertEqual(self.ping_reports(), [(3, True), (4, True)])
+        self.assertEqual(helper.home_silent, 1)
+
+
 class NativeRouteTest(NativeBase):
     def test_route_1_asks_the_native_search_and_touches_nothing(self):
         helper, desktop, home = self.native()

@@ -125,6 +125,12 @@ means silent, once per connection: one log line, k goes up by one and an
 extra ack for the current seq goes out at once. The old laptop home, any
 other view name and a search that closed are never judged.
 
+On a switched image state also carries style (picture or minecraft) and boolean waits.
+The supervisor may ask {"op":"view_ping","ping":17}. Only the current search_view home
+receives that numbered event. It echoes ping in view_alive from GTK, focused or not.
+The helper has one second and returns {"event":"view_alive","ping":17,"alive":true}
+or false on absence or timeout. This exchange does not affect the keyboard watchdog.
+
 The supervisor's notice shares the socket, best effort, with no seq and no ack:
   {"op": "notice", "text": "The search stopped responding, so it was restarted."}
 The text has 1 to 200 characters and no control character; a malformed one is
@@ -274,7 +280,7 @@ DETAIL_CAPABILITIES = frozenset({'app_details', 'apps_changed', 'list_paging'})
 VIEW_CAPABILITIES = frozenset({'views', 'home_state', 'apps_running'})
 VIEW_OPERATIONS = frozenset({'hello', 'list_apps', 'open_app', 'get_home', 'view_focus'})
 VIEW_EVENTS = frozenset({'app_state', 'apps_changed', 'home_changed', 'apps_running', 'screens', 'search_requested',
-                         'notice'})
+                         'notice', 'view_ping'})
 # Package 366's named capabilities within 1.3, for views only. view_alive and notices go to a 1.3 view that asks;
 # search_view only to the view SEARCH_VIEW that also asks for view_alive, so a search that holds the keyboard always
 # has a beat the supervisor can act on.
@@ -283,6 +289,7 @@ SEARCH_VIEW = 'view:home'
 # view_focus's optional surface (1.3): "search" only from a search_view holder; "icons" is recorded only.
 VIEW_SURFACES = frozenset({'search', 'icons'})
 # Super's route 1: how long the native search has to report that it holds the keyboard before route 2 runs.
+VIEW_PING_WAIT = 1.0
 NATIVE_SEARCH_WAIT = 1.0
 # The native search's keyboard beat (package 366): more than this since the last beat the helper read, while its
 # search holds the keyboard, and the view is silent (home_silent on the ack).
@@ -481,6 +488,13 @@ class SessionState:
     keep_foreground: bool
     world: str
     search: str = 'world'
+    style: str | None = None
+    waits: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class ViewPing:
+    ping: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -499,7 +513,7 @@ def parse_notice(message):
 
 
 def parse_status(packet):
-    """Read a legacy windows request, a notice or a snapshot. Error messages describe fields only."""
+    """Read a windows request, notice, home ping or state. Error messages describe fields only."""
     if re.fullmatch(rb'windows [0-9a-f]{32}', packet):
         return packet[8:].decode('ascii')
     if len(packet) > MAX_STATUS_PACKET:
@@ -510,6 +524,11 @@ def parse_status(packet):
         raise ValueError('invalid UTF-8 JSON') from None
     if isinstance(message, dict) and message.get('op') == 'notice':
         return parse_notice(message)
+    if isinstance(message, dict) and message.get('op') == 'view_ping':
+        ping = message.get('ping')
+        if type(ping) is not int or not 1 <= ping < SEQUENCE_LIMIT:
+            raise ValueError('invalid ping')
+        return ViewPing(ping)
     if not isinstance(message, dict) or message.get('op') != 'state':
         raise ValueError('expected a state object')
     seq = message.get('seq')
@@ -521,16 +540,20 @@ def parse_status(packet):
     search = message.get('search', 'world')
     if search not in ('world', 'view', 'none'):
         raise ValueError('invalid search')
+    style = message.get('style')
+    waits = message.get('waits', False)
+    if ('style' in message and style not in ('picture', 'minecraft')) or type(waits) is not bool:
+        raise ValueError('invalid home style or wait')
     launch = message.get('launch')
     if launch is None and 'launch' in message:
-        return SessionState(seq, None, False, world, search)
+        return SessionState(seq, None, False, world, search, style, waits)
     if not isinstance(launch, dict):
         raise ValueError('invalid launch')
     nonce = launch.get('nonce')
     keep = launch.get('keep_foreground')
     if not isinstance(nonce, str) or not NONCE.fullmatch(nonce) or type(keep) is not bool:
         raise ValueError('invalid launch fields')
-    return SessionState(seq, nonce, keep, world, search)
+    return SessionState(seq, nonce, keep, world, search, style, waits)
 
 
 def read_status(fd):
@@ -572,7 +595,8 @@ def wait_first_state(fd, timeout=FIRST_STATE_WAIT, clock=time.monotonic, notices
                     if notices is not None:
                         notices.append((message, clock()))
                     continue
-                windows_request = message
+                if isinstance(message, str):  # before listen there is no home to ping
+                    windows_request = message
         return None, windows_request
     finally:
         # A malformed record must neither extend the wait nor force log IO during it.
@@ -3212,6 +3236,13 @@ class NativeSearchRequest:
     deadline: float
 
 
+@dataclasses.dataclass(frozen=True)
+class ViewQuestion:
+    conn: object
+    ping: int
+    deadline: float
+
+
 class WaylandError(Exception):
     pass
 
@@ -3693,6 +3724,9 @@ class Helper:
         self.nonce = nonce
         self.supervisor_world = supervisor_world
         self.supervisor_search = 'world'
+        self.supervisor_style = None
+        self.supervisor_waits = False
+        self.view_question = None
         if view_token and not VIEW_TOKEN.fullmatch(view_token):
             LOG.warning('ignoring a malformed ARESOS_VIEW_TOKEN')
             view_token = None
@@ -3779,9 +3813,16 @@ class Helper:
         else:
             self.report_windows()  # window tracking is off: the supervisor hears that the count is not known
 
-    def apply_session_state(self, state):
+    def apply_home_state(self, state):
         self.supervisor_world = state.world
         self.supervisor_search = state.search
+        self.supervisor_style = state.style
+        self.supervisor_waits = state.waits
+        if state.style is None:
+            self.view_question = None
+
+    def apply_session_state(self, state):
+        self.apply_home_state(state)
         if state.nonce is None or state.nonce != self.nonce:
             if self.desktop is not None:
                 self.desktop.close()
@@ -4074,7 +4115,7 @@ class Helper:
             return
         if event == 'screens' and not self.screens_capable(conn):
             return
-        if event == 'search_requested' and 'search_view' not in conn.granted:
+        if event in ('search_requested', 'view_ping') and 'search_view' not in conn.granted:
             return
         if event == 'notice' and 'notices' not in conn.granted:
             return
@@ -4131,23 +4172,28 @@ class Helper:
 
     def screens_snapshot(self):
         world = self.supervisor_world
+        snapshot = dict(world=world, screens=[])
+        if self.supervisor_style is not None:
+            snapshot['style'] = self.supervisor_style
+            if self.supervisor_waits:
+                snapshot['waits'] = 'memory'
         windows = self.windows
         names = windows.output_names
         # The compositor can send name events out of order. Object IDs were allocated in announcement order.
         outputs = sorted(output for output, name in names.items() if name is not None)
         if not outputs:
-            return dict(world=world, screens=[])
+            return snapshot
         world_windows = windows.of(Windows.SHELL)
         output = next((output for output in outputs if any(output in t.outputs for t in world_windows)), None)
         if output is None:
             output = next((output for output in outputs if names[output].startswith('eDP')), outputs[0])
         name = names[output]
         if not 1 <= len(name) <= 64 or re.search(r'[\x00-\x1f\x7f-\x9f]', name):
-            return dict(world=world, screens=[])
+            return snapshot
         world_here = world == 'awake' and any(not t.minimized and output in t.outputs for t in world_windows)
-        return dict(world=world, screens=[dict(name=name, home=True, world=world_here,
-                                              covered=bool(windows.covering(output=output)),
-                                              bar='none', reserve=False)])
+        snapshot['screens'].append(dict(name=name, home=True, world=world_here,
+                                        covered=bool(windows.covering(output=output)), bar='none', reserve=False))
+        return snapshot
 
     def report_screens(self, connections):
         listeners = [conn for conn in connections if self.screens_capable(conn)]
@@ -4345,10 +4391,20 @@ class Helper:
         return {}
 
     def view_alive(self, conn, request_id, message):
-        """The native search's keyboard beat (package 366), timed when it is read; tick judges it (judge_beat)."""
+        """Only an unnumbered request is a keyboard beat. A numbered echo belongs to one style pick."""
         if self.views.get(conn.client) is not conn or 'view_alive' not in conn.granted:
             raise Failure('invalid_state', 'only a view that holds view_alive can send it')
-        conn.alive_at = self.clock()
+        if self.supervisor_style is not None and 'ping' in message:
+            ping = message['ping']
+            if type(ping) is not int or not 1 <= ping < SEQUENCE_LIMIT:
+                raise Failure('malformed', 'invalid ping')
+            if conn is not self.search_view():
+                raise Failure('invalid_state', 'only the home search can answer a ping')
+            question = self.view_question
+            if question and conn is question.conn and ping == question.ping:
+                self.finish_view_ping(self.clock() < question.deadline)
+        else:
+            conn.alive_at = self.clock()
         return {}
 
     def publish_home(self, conn, request_id, message):
@@ -4974,6 +5030,9 @@ class Helper:
         self.search_expired(now)
         self.native_search_due(now)
         self.judge_beat(now if read_at is None else read_at)
+        question = self.view_question
+        if question and (now >= question.deadline or question.conn is not self.search_view()):
+            self.finish_view_ping(False)
         for conn in list(self.connections):
             if not conn.authenticated and now - conn.opened > HELLO_TIMEOUT:
                 conn.finish()
@@ -5399,6 +5458,20 @@ class Helper:
         if conn is None or conn.closing or 'search_view' not in conn.granted:
             return None
         return conn
+
+    def ping_home(self, ping):
+        if self.supervisor_style is None:
+            return
+        home = self.search_view()
+        if home is None:
+            self.status(event='view_alive', ping=ping, alive=False)
+            return
+        self.view_question = ViewQuestion(home, ping, self.clock() + VIEW_PING_WAIT)
+        self.emit_to(home, 'view_ping', ping=ping)
+
+    def finish_view_ping(self, alive):
+        question, self.view_question = self.view_question, None
+        self.status(event='view_alive', ping=question.ping, alive=alive)
 
     def native_search_answered(self, conn):
         """The native search reports that it holds the keyboard: Super's request is done, also when this answer comes
@@ -5863,7 +5936,7 @@ class Server:
         """Read every packet queued on the status socket. The newest state is applied and acknowledged once, so an
         older beat queued ahead of a change never decides what this round does (package 366: a beat with the old
         state ahead of STOPPING's `none` let Super uncover the world during a stop's save)."""
-        state = None
+        state = ping = None
         ended = False
         for _ in range(STATUS_DRAIN_PACKETS):
             try:
@@ -5884,6 +5957,8 @@ class Server:
             elif isinstance(message, Notice):
                 # In order, now; never a state or a windows request (package 366).
                 self.helper.notice(message.text)
+            elif isinstance(message, ViewPing):
+                ping = message
             elif state is None or message.seq > state.seq:
                 state = message
         if state is not None and state.seq >= self.seq:
@@ -5891,6 +5966,8 @@ class Server:
                 self.helper.apply_session_state(state)
                 self.seq = state.seq
             self.ack()
+        if ping is not None and not ended:
+            self.helper.ping_home(ping.ping)
         if ended:
             self.selector.unregister(fd)
             self.status_fd = None
@@ -6053,7 +6130,7 @@ def startup(search, argv):
     helper, wayland = build(args.registry, instance, nonce, os.path.join(os.path.dirname(path), 'shell-journal.json'),
                             status=status, keep_foreground=keep_foreground, supervisor_world=world)
     if initial is not None:
-        helper.supervisor_search = initial.search
+        helper.apply_home_state(initial)
     for notice, at in notices[-1:]:
         # A notice that came before the first state (package 366): held for the views from when it was read.
         helper.notice(notice.text, at)
