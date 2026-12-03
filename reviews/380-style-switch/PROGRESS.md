@@ -24,6 +24,14 @@ Each recovery proof has a case where it is insufficient alone.
 - A supervisor can die while Java still holds the game lock. A starting supervisor can also lack a listener. A full socket queue, permission error or accepted connection followed by silence gives no proof of absence.
 - A supervisor in Picture or still loading Prism can have a free game lock. Take the wrapper's actual lock without waiting, and keep it through the recovery write. A failed lock probe cannot authorize a pick.
 
+### Plan after the brief correction
+
+Keep the writer, exit-code and three-proof tables above. The supervisor takes the directory lock without waiting. Every writer syncs the settings directory before unlocking. Home writes also sync writable ancestors. This changes the older indicator test that required zero directory syncs. The indicator still runs after unlock. The command sends the world request before taking any lock. A refusal or missing socket at connect time alone allows the recovery checks to begin. A missed reply after connecting ends the command with exit 1.
+
+Serialize the keeper's note removal before spawn with the recovery transaction on the runtime directory. Inside recovery, check the note against this login's live labwc, probe the socket without waiting for a reply, and hold the free game lock. Under the settings lock read the open confirmed styled stop from desktop.json. If it names a launch, first sync the newer pick and that ID beside it, then read and merge settings. Replay uses a matching pick even across a crash between those writes. Keep the pick until the close and accounting are durable. A later supervisor home write retires it. An old or malformed pick supplies no authority. The matching keeper choice is itself an explicit pick. Neither command starts a world locally.
+
+The switched command's reply carries the pick outcome as well as the existing world operation status. A refused switch, including one refused while someone else's stop is in flight, is unchanged. The result text fits one line. Keep the published image's usage and recovery terminal as they were. The following conflict is the first builder's history, resolved by the revised brief.
+
 ### Stopped at a conflict with Gate 2 replay
 
 1. On a switched image the owner picks Picture. The supervisor durably records the confirmed save and SIGTERM. Java exits and its lock becomes free. The supervisor dies before closing the styled stop in `desktop.json`. This cut is possible even after Picture has reached disk.
