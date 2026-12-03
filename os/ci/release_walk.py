@@ -413,7 +413,7 @@ class UpdateWalk:
         verify_finalizer(facts, self.route.checks_after_start)
 
     def first_start(self, walk):
-        pending = walk.capture('stage-5-pending', tools_local.program(tools_local.WAIT, path=READER_SAMPLE, seconds=30))
+        pending = walk.extended_capture('stage-5-pending', tools_local.program(tools_local.WAIT, path=READER_SAMPLE, seconds=120), 120)
         assert pending['active'] == 'activating', 'STOP: no reader sample while the one-shot was running'
         self.vm.td.save('stage-5-reader-while-running', pending)
         reason = pending['reader']['stdout']
@@ -657,8 +657,10 @@ class UpdateWalk:
                 self.finish_evidence(walk)
             if 5 in stages:
                 with self.stage(5, 'after-start'):
-                    self.start_candidate(walk)
+                    # The check after the start stops when it meets another rpm-ostree or bootc client, and
+                    # shape() is one. Nothing asks for the deployments before that check has ended.
                     self.first_start(walk)
+                    self.start_candidate(walk)
                     current = r28.home(walk.guest, 'one-password-booted', self.vm, write_saves=True)
                     current['worlds'].update(parked_home(walk))
                     r28.home_unchanged(self.guard_home, current, prism_started=True)

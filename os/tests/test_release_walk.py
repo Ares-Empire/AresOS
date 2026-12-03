@@ -902,8 +902,6 @@ class RecordingGuest:
             return dict(finalizer='Finalized deployment\nCleanup complete',
                         game='GUARDIAN_GAME save_asked id=9\nGUARDIAN_GAME save_answered id=9',
                         guard='the home was saved first')
-        if stage == 'stage-5-pending':
-            return dict(active='activating' if self.observer_armed else 'inactive', reader=self.reader(stage, self.after))
         if stage == 'stage-5-daily-denials':
             return dict(files={f'{name} {action}': True for name in ('outcome.json', 'health.json')
                                for action in ('write', 'replace', 'rename')}, start=1, message='Access denied')
@@ -923,6 +921,9 @@ class RecordingGuest:
 
     def extended_capture(self, stage, source, seconds):
         self.note(stage)
+        if stage == 'stage-5-pending':
+            return self.answer('extended', stage, dict(active='activating' if self.observer_armed else 'inactive',
+                                                       reader=self.reader(stage, self.after)))
         details = staged_lines(self.route.before.reference, self.route.after.reference, 'image@' + self.order[1], self.order[-1])
         if stage.endswith('-owner-ended'):
             result = self.result(0, 'SHA256SUMS: OK', 'PASS install', 'manifest SHA256 fixture-v8',
@@ -1075,9 +1076,10 @@ class WalkRouteTest(unittest.TestCase):
                     *(['stage-4-arm-home-parking', 'stage-5-arm-reader'] if 5 in stages else []),
                     'caller:stage-4-blocked', 'shape:stage-4-still-staged', 'stage-4-inhibitor-gone',
                     'caller:stage-4-reboot', *(['arm-guardian'] if 5 in stages else []),
-                    'stage-4-reboot-windows', 'session-shutdown:stage-4-reboot', 'stage-4-prior-boot', 'shape:candidate-first-start',
-                    *(['stage-5-pending', 'stage-5-one-shot', 'stage-5-reader-observer-cleanup', 'stage-5-parked-home-cleanup',
-                       'public:stage-6'] if 5 in stages else ['manual-confirm']),
+                    'stage-4-reboot-windows', 'session-shutdown:stage-4-reboot', 'stage-4-prior-boot',
+                    *(['stage-5-pending', 'stage-5-one-shot', 'stage-5-reader-observer-cleanup', 'shape:candidate-first-start',
+                       'stage-5-parked-home-cleanup', 'public:stage-6'] if 5 in stages else
+                      ['shape:candidate-first-start', 'manual-confirm']),
                     'console:stage-7-previous', 'shape:stage-7-returned',
                     *(['stage-7-clean-test-units'] if 5 in stages else []),
                     *(['stage-8-forward-inject', 'stage-8-failed-one-shot', 'stage-8-closed-one-shot'] if 8 in stages else []),
@@ -1151,7 +1153,7 @@ class WalkRouteTest(unittest.TestCase):
             ('booted shape', 'shape', 'candidate-first-start', ('bootc', 'status', 'rollback', 'pinned'), True,
              'bootc reference or pin disagrees with rollback'),
             ('wrong booted release', 'booted', 'candidate-first-start', (), 'sha256:' + 'b' * 64, 'wrong booted release'),
-            ('reader observer', 'probe', 'stage-5-pending', ('active',), 'inactive', 'no reader sample while the one-shot was running'),
+            ('reader observer', 'extended', 'stage-5-pending', ('active',), 'inactive', 'no reader sample while the one-shot was running'),
             ('one-shot', 'probe', 'stage-5-one-shot', ('unit', 'Result'), 'exit-code', 'after-start unit failed'),
             ('one-shot no sudo', 'probe', 'stage-5-one-shot', ('sudo',), 'sudo used', 'one-shot used sudo'),
             ('one-shot SELinux', 'probe', 'stage-5-one-shot', ('avcs',), 'avc: denied comm="python3"', 'SELinux refused a check'),

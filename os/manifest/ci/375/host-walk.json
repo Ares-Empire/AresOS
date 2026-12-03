@@ -114,7 +114,7 @@
       "path": "docs/INSTALL-REFERENCE.md"
     },
     {
-      "sha256": "3ebc42ef52f5eaebe64934fc5029fb96d6e8d1e6eb3f3479907ea4eab73afeee",
+      "sha256": "5e3e991b3ccb117a06ac5635d79b8f151c52e9a0eeb69167e66539180bb7a86b",
       "path": "docs/INSTALL.md"
     },
     {
@@ -302,7 +302,7 @@
       "path": "os/ci/release_baseline.py"
     },
     {
-      "sha256": "7930a4cb5747125033500eca569f6203b8a4e68982a837b1c0a121860ede30b6",
+      "sha256": "be0618ada53002bc036336d09729fe1d75441f99402279e6f6778f1af31509e4",
       "path": "os/ci/release_walk.py"
     },
     {
@@ -1294,7 +1294,7 @@
       "path": "os/tests/test_release_squash_binding.py"
     },
     {
-      "sha256": "4322a75ceb5bfd3168e04747b5f933dd6b072f28f703007f6bf991e730c0ff8f",
+      "sha256": "e89111682c57f50701d1f923555dca15039f85fac6f3a8b34b7b63375f34750d",
       "path": "os/tests/test_release_walk.py"
     },
     {
