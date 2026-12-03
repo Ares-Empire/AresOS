@@ -56,7 +56,8 @@
     "372f stages world on before committing Minecraft, consumes a memory wait durably before launch, and keeps published images on the existing start policy",
     "372e and 372f review fixes retry pending Picture writes, keep wait admission durable across replacement, and cover the reviewed stop replies and write ordering",
     "372f: a replacement starts an accepted world without a second durable write.",
-    "372d to 372f on main with 372c and 373b."
+    "372d to 372f on main with 372c and 373b.",
+    "372f rechecks waiting starts and shutdowns, keeps cancelled waits closed, and leaves Prism sign-in visible"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -101,7 +102,7 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "ce5cf6d2ea3df8cb9c14269e6c6644df779b2c72f95b0788b38a2f02db5e85c6",
+      "sha256": "c8db8ee8b9b72dd079ce93945cf5e4e20c64e2ed430cbf4e19759fc93d34e1a1",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {

@@ -516,7 +516,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 1 | Settings cannot be read at startup | Effective Minecraft, even if his home was Picture. Replay leaves the file alone. He can repair it with an explicit pick. |
 | 2 | He goes back to R29, then sets another setting there | R29 drops `home` (`aresos-settings:61-68,110-115`). He may need to pick Picture again after updating. |
 | 3 | Runtime file damaged or removed during this login | A new instance can lose his quit or wait. A live game's lock still prevents a second start (`:1966-1972`, `:2082-2088`). |
-| 4 | Replacement during a switch, or storage fails | The caller may get no reply. A failed write cannot promise what survived. Section 6 gives the pairs and the way to repeat a pick. |
+| 4 | Replacement during a switch, or storage fails | The caller may get no reply. A failed write cannot promise what survived. Section 6 gives the pairs and the way to repeat a pick. If the settings folder stays unwritable and the home already reads Minecraft, use `stop`, then `retry` to start the closed world. |
 | 5 | Supervisor dies after recording SIGTERM, either side of sending it | The game may run on. After the 60 s budget without teardown he gets `stuck`. There is no automatic resend. A hung Java can still report ready after receiving SIGTERM. The sender remembers delivery in memory and keeps the expired close. A replacement has no delivery observation. If the game reports ready, a later stop or shutdown asks for a new save. Otherwise a repeated `stop` can send SIGTERM again on the existing close. |
 | 6 | Stop while Prism is loading, before package 7 on a switchless image | "Nothing to stop" can be followed by the game. A forwarded launch and his own click send the same request without a launch ID (`aresos-desktop-java:238-242`). Do not refuse an arbitrary next wrapper. Door 2 closes this gap in OFF. |
 | 7 | `forget-hub`, then supervisor death before `retry` | With the missing-home latch cleared, a fresh setup may start a little early. It is the home he just asked to make (`:3137-3145`). |
@@ -543,6 +543,10 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 28 | A shutdown joins a pending Picture end and systemd gives no clear answer | STOPPING can hold after the pick finishes. In Picture, `retry` asks him to pick Minecraft before checking systemd. Use `stop` once systemd can confirm the system is staying up. |
 | 29 | With no game, Picture is renamed into place but the settings folder sync fails | The file can read Picture while the supervisor still uses Minecraft. An explicit `retry` can start the world once. The next login uses Picture if that setting survived. |
 | 30 | A write for a pending Picture end keeps failing | Logout is refused until the pick finishes. The supervisor tries again every minute. The power button and reboot still work. The next boot finishes the pick when the storage is writable. |
+| 31 | The world runs while the settings file reads Picture after a failed folder sync or a manual edit | `world on` says Minecraft is already running. The next login uses Picture if that setting survived. Package 7 sets the style in this case too. |
+| 32 | An accepted logout from a memory wait is waiting for labwc to exit | Status can still say that the world starts when there is room. The choice is already `closed` on disk and the sampler cannot start it. |
+| 33 | The first attempt to write an owed Picture pick fails, then the settings file cannot be read | The minute retry leaves the file alone and closes the pick. He can make the pick explicitly again to replace the unreadable file. |
+| 34 | A Picture pick reaches the supervisor before the exit event from his own quit, or the wrapper keeps the lock past the stop deadline | `unsaved` can latch and the pick can fail. Limit 16 covers the prolonged lock. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 

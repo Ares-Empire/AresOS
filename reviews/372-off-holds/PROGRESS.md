@@ -1,3 +1,153 @@
+# 372f, after its review
+
+## Reproduced before changing the supervisor
+
+`nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian`
+ran 304 tests in 3.756s and printed `FAILED (failures=5)` against the
+unchanged supervisor. The reproduction is commit `5a9629a0`.
+
+| Finding | What failed |
+|---|---|
+| S1 | An ordinary repeat after failed consumption returned the disk error and took no fresh sample. |
+| S2 | Under Picture, turning on after an unconfirmed shutdown made zero calls to systemd. |
+| S3 | A held lock called off a stop of the waiting start and put `waits` back on disk. |
+| S4 | Missing pressure was reported as nearly full memory. |
+| K3 | Turning on from Prism's sign-in window covered Prism. |
+
+## Done
+
+- A failed consumption or replacement sync still retries after a minute.
+  An ordinary repeat tries immediately and samples current pressure once
+  storage is confirmed. A high reading returns to the five-second sampler.
+  Recovery windows keep their own instructions, and a failed recovery
+  request reports the disk error without promising a timer.
+  An unreadable or unusable pressure sample says so and names
+  `world on --anyway`, using the same explanation as `retry` after a kill.
+- `world on` asks systemd again when a shutdown is unconfirmed. Silence
+  names the command to repeat. A clear answer that the system is staying up
+  restores the regular admission path. A confirmed shutdown still refuses.
+- A stop, logout or Picture request that is called off because of an
+  unavailable lock records `closed` if it was cancelling a wait and has no
+  managed game. The cancellation reply follows the durability of that
+  choice, including when it was saved before the lock check finished.
+  The supervisor then rests at the closed world instead of opening the
+  save-failure window for a running game.
+- The cover decision is shared by requested starts. Turning on from the
+  sign-in window leaves Prism visible, including after a memory wait in
+  the same supervisor.
+- Section 13 records K1, K4, K5 and K6. Limit 4 names `stop`, then
+  `retry`, if the settings folder stays unwritable and the home already
+  reads Minecraft.
+
+## Mutations
+
+All 23 variants failed a targeted guardian assertion. Each ran through
+`nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian` with
+one replacement supervisor file in `.work/372`.
+
+| Review survivor | Test evidence |
+|---|---|
+| The repick flag stays set after a successful repeat | A successful repeat with high pressure later admits the start at a clear sample. |
+| The sampler runs for an unconfirmed pick | A settings rename whose folder sync fails must leave the sampler ineligible until a repeat succeeds. |
+| The sampler runs beside a stop | Logout from a wait excludes the sampler while awaiting labwc. |
+| Every minute retry is explicit | The second attempt at an owed Picture pick preserves the unreadable file and closes the pick. |
+| `world on` skips the unconfirmed shutdown check | Under Picture, the test requires a fresh systemd call, an answer for silence and a start after a clear answer. |
+| A wait still samples over an unconfirmed shutdown | The inherited wait stays closed and takes zero samples until a request gets a clear answer. |
+| A closing game reads as running | After the JVM exit event and before accounting, turning on reports that it is closing. |
+| A missing settings folder counts as a sync failure | A replacement admits the wait with a clear sample and the default Minecraft settings. |
+| A restart claims it cancelled the wait | The restart consumes the wait, starts once and names no cancellation. |
+
+Of the six other survivors, two checks were removed. The request entry
+checks teardown before invoking admission. The timed entries require OFF
+(`waits`) and exclude an active stop. Session end either takes that stop
+path or leaves the waiting state before the next timer dispatch. The
+ending check inside `admit()` repeated those checks. Staging already
+clears the persisted window and deadline. Both results of the synchronous
+settings write go through `rest()`, which disarms the old launch timers
+before control returns to the loop. The disarm between the durable stage
+and the settings write repeated that work.
+
+| Other survivor kept | Test evidence |
+|---|---|
+| Consumption leaves the minute timer | An explicit retry or restart that consumes a wait must retire its scheduled disk retry. |
+| The minute timer runs beside a stop | Logout from a wait with a disk error also excludes the minute callback while awaiting labwc. |
+| The late settings sync leaves its mark unset | A replacement completes exactly one settings folder sync through admission and consumption. |
+| The old style error stays | After repair, a second Picture pick waiting on a lock shows only its current lock message. |
+
+Additional mutations removed the immediate repeat, the return to
+five-second sampling, the recovery-window and reply text guards,
+durable cancellation, the accurate cancellation reply, reuse of a
+recorded cancellation, and the closed state after a called-off wait.
+They also restored the misleading pressure sentence and the cover
+over Prism's sign-in.
+
+## Verified
+
+Each module ran alone with `nice -n 15 bash .work/372/<runner>.sh <module>`.
+
+| Module | Runner | Printed result |
+|---|---|---|
+| `test_aresos_guardian` | `sweep-runner` | `Ran 313 tests in 3.808s`, `OK` |
+| `test_aresos_stop_timelines` | `sweep-runner` | `Ran 7 tests in 4.425s`, `OK` |
+| `test_aresos_crash_sweep` | `sweep-runner` | `Ran 12 tests in 104.226s`, `OK` |
+| `test_aresos_guardian_loop` | `run-one` | `Ran 58 tests in 150.120s`, `OK` |
+| `test_aresos_desktop` | `run-one` | `Ran 238 tests in 278.963s`, `OK (skipped=1)` |
+| `test_aresos_prism_start` | `run-one` | `Ran 22 tests in 13.497s`, `OK` |
+| `test_after_update` | `run-one` | `Ran 101 tests in 15.550s`, `OK` |
+| `test_aresos_settings` | `run-one` | `Ran 27 tests in 0.386s`, `OK (skipped=2)` |
+| `test_aresos_indicator` | `run-one` | `Ran 24 tests in 0.347s`, `OK` |
+
+The nine modules ran 802 tests with 799 passes and 3 skips.
+The skips require a user systemd manager or a private namespace for settings integration.
+
+The switchless sweep ran 80 cases and 43,469 endings with its 25 D3 and 31 R3 observations.
+The marked-image sweeps printed the following.
+
+- Picture sweep 14 cases, 570 first and 3410 second replays.
+- World off sweep 17 cases, 2220 first and 22456 second replays.
+- World on sweep 42 cases, 1736 first and 21884 second replays, 318 distinct release 29 round trips.
+
+The first full sweep ran 12 tests in 94.343s and printed
+`FAILED (failures=13)`. Its reply assertion still expected full memory
+for an unreadable sample, including when an ordinary repeat echoed
+the unreadable reading that established the wait. The assertion now
+requires the unreadable wording and its explicit override in those
+cases. The crash cuts, write order, and launch checks are the same.
+
+Compiling the supervisor and both changed Python test modules passed.
+The closing size check found no file over 500 MB in `.work/`.
+
+`rebind.py pending` printed
+`pending: 20 bound files differ from the active bindings, 0 removed`.
+All 20 binding digests match the checkout. `git diff --check` passed.
+
+## Design readings and limits
+
+**PLAN-GAP.** Sections 5 and 7 describe `retry` as the shutdown recheck,
+which creates the dead end under Picture. The final brief adds
+`world on` to that same check. Sections 6 and 8 describe an ordinary
+repeat as reporting the current wait and any missing sample as full
+memory. The ordinary repeat still reports the current wait. A disk
+error or a newly disproved shutdown now lets it take a fresh sample,
+and a missing or unusable reading gets the unreadable-pressure text.
+
+**JUDGMENT-CALL.** Section 5 restores the old choice when a called-off
+stop leaves a game running. With a waiting choice and no managed launch,
+the request writes only the closed choice if the lock prevents a
+confirmed stop. This avoids opening a stop record for a launch that was
+never seen, and keeps any already-durable cancellation. The sign-in
+cover preference lives in the current supervisor. Bringing it across
+replacement would require retaining new information with the wait,
+whose stage is specified to retire the sign-in window. An inherited
+wait therefore follows the existing cover policy.
+
+Physical power loss around settings directory sync remains the least
+certain durability case. The tests model the old and new names and use
+fake process, memory and systemd evidence. Prism's real sign-in
+visibility and the boot, home and search checks remain for 372g.
+The four documented limits stay with their existing behavior. The lead's
+fresh review of these fixes comes before the 372g VM pass.
+
 # 372e and 372f, after the review
 
 ## Reproduced before changing the supervisor
