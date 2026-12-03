@@ -1,9 +1,9 @@
 {
   "package": {
-    "nevra": "java-25-openjdk-headless-1:25.0.5.0.8-3.1.fc44.x86_64",
-    "sha256": "28f00e524ecb699f35cc3347903e480ef5751dcff30205d5b55ffce6177acc00"
+    "nevra": "java-25-openjdk-headless-1:25.0.5.1.2-1.1.fc44.x86_64",
+    "sha256": "2bd6f1adbe89eb169cb0018325297e180217a793b17e76e2e1b577446b5f0768"
   },
-  "source": "reviews/23-minecraft-starts/runs/resolve-43466199049/candidate.txt:112-128 (pinned RPM postinstall scriptlet; four groups and twelve chains observed in release 28 dry runs 3 and 4, PROGRESS.md)",
+  "source": "reviews/368c-java-renewal/runs/resolve-47005533589/candidate.txt:85-101 (pinned RPM postinstall scriptlet; same as 25.0.5.0.8-3.1 but for the version and the priority, whose four groups and twelve chains were observed in release 28 dry runs 3 and 4)",
   "groups": {
     "java": {
       "links": {
@@ -19,7 +19,7 @@
       },
       "choices": [
         {
-          "priority": 25000508,
+          "priority": 25000522,
           "targets": {
             "java": "/usr/lib/jvm/java-25-openjdk/bin/java",
             "jre": "/usr/lib/jvm/java-25-openjdk",
@@ -40,7 +40,7 @@
       },
       "choices": [
         {
-          "priority": 25000508,
+          "priority": 25000522,
           "targets": {
             "jre_openjdk": "/usr/lib/jvm/java-25-openjdk"
           }
@@ -53,7 +53,7 @@
       },
       "choices": [
         {
-          "priority": 25000508,
+          "priority": 25000522,
           "targets": {
             "jre_25": "/usr/lib/jvm/java-25-openjdk"
           }
@@ -66,7 +66,7 @@
       },
       "choices": [
         {
-          "priority": 25000508,
+          "priority": 25000522,
           "targets": {
             "jre_25_openjdk": "/usr/lib/jvm/java-25-openjdk"
           }

@@ -2730,6 +2730,24 @@ class Classifier29(Classifier28):
                     theme=dict(image=crown, image_checks=pin, equal=crown == pin, **frame), rc_xml=rc, labwc=labwc), problems
 
 
+# Changes on main since release 29's cut. Release 30's profile takes them over, as Classifier29 has the guardian's:
+# the files and their reasons, the enable link and the unit's exact updater audit row (its name matches the audit's
+# pattern, so os/policy/updater-allowlist.json carries its review).
+AFTER_UPDATE_UNIT = 'usr/lib/systemd/system/aresos-after-update.service'
+AFTER_UPDATE_LINK = ('etc/systemd/system/graphical.target.wants/aresos-after-update.service', '/' + AFTER_UPDATE_UNIT)
+AFTER_UPDATE_AUDIT = dict(scope='system', name='aresos-after-update.service', state='enabled', suspicious=True,
+                          commands=['ExecStart=/usr/libexec/aresos-after-update'], sources=['/' + AFTER_UPDATE_UNIT],
+                          active_state=None, load_state=None, sub_state=None)
+AFTER_UPDATE_REASONS = {
+    AFTER_UPDATE_UNIT: '370: after every start, behind graphical.target, a time-limited root one-shot that nothing waits for',
+    'usr/libexec/aresos-after-update': "370: runs the installed owner tools' check after a change, asks the desktop and "
+                                       'writes /var/lib/aresos-change/health.json',
+    AFTER_UPDATE_LINK[0]: '370: systemctl enable links graphical.target to the check after an update',
+    'usr/share/aresos/policy/updater-allowlist.json': '370: the reviewed row for the check after an update; it installs nothing',
+    UPDATERS: '370: updater audit adds the enabled check after an update with its one command',
+}
+
+
 RELEASES = {
     '27': dict(previous=PREVIOUS, previous_release='13', previous_source=PREVIOUS_SOURCE, reasons=PACKAGE_REASONS,
                classifier=Classifier, executables=CHMOD_0755, previous_chrome=False, main_sources=False, package_files=False,

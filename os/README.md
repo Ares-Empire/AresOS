@@ -64,7 +64,8 @@ qualifies hardware Secure Boot.
 
 `packages.lock.json` records the NEVRAs and SHA-256 hashes of the Fedora RPMs
 added to the pinned base. `Containerfile` pins their copy in the private
-release package by digest. Hosted full image builds run
+release package by digest. That package is private, so the
+unmodified image builds only with read access to it. Hosted full image builds run
 `os/ci/pull-package-store.sh` first to pull that digest into rootful Podman
 with the read-only job token. The pull removes its sign-in before the build.
 The packages stage mounts the files read-only, checks the exact set, hashes,
@@ -88,7 +89,9 @@ To renew Fedora pins:
 3. Dispatch `check_build=package-store` on the same branch to fill the new
    store. The old digest stays available.
 4. Change the lock and the store digest in `os/Containerfile` in the same pull
-   request. A Java renewal may also need updates in `test_r29_image.py` and
+   request. Commit the resolve evidence and point `test_r29_image.py` at it.
+   For Java, also compare the postinstall scriptlet in `candidate.txt` with the
+   old one and update `os/ci/release28-alternatives.json` and
    `test_release28.py`.
 
 To renew Deskflow for a release:
@@ -124,6 +127,10 @@ Remove rows for exact RPMs already present in the new base before filling the
 store. If a redundant row remains, the build fails with
 `LOCKED_RPMS_REFUSED install did not add […]` naming that package, because
 the inventory comparison requires every lock row to be added by this build.
+If the new base has a newer version than the lock, the build refuses the
+downgrade with `LOCKED_RPMS_REFUSED unexpected removal …`: renew that row, or
+remove it if no image check reads it (`os/ci/image-checks.sh` looks Java up in
+the lock).
 
 If a store is lost, restore the deleted version in the GitHub package settings
 within 30 days. Otherwise remove the store pin from a recovery branch's

@@ -293,3 +293,24 @@ still accepts an older version left beside a new version of the same name and ar
 - Account for the removed `var/lib/dnf/repos/{fedora,updates}-*/countme` paths when adapting R29's image comparison
   in `release_diff.py`.
 - Add `os/locked_rpms.py` and `os/deskflow-stable.json` to the release source list.
+
+## Hosted results (lead, 2026-12-03)
+
+Merged as PR 205 from `0232e055`. Runs on that commit:
+
+| Run | Mode | Result |
+| --- | --- | --- |
+| 47005533589 | `check_build=resolve` | passed |
+| 47007763157 | `check_build=build` | failed before the package step: Maven Central answered the mod build with 429 |
+| 47008682637 | `checks_only` | 3270 tests, OK (56 skipped) |
+| 47016043576 | `check_build=build` | passed, VM included |
+
+The build printed `PACKAGE_STORE_PULLED` and `PACKAGE_STORE_READY` with the pinned digest,
+`LOCKED_RPMS_CHECKED 32 files … kind=throwaway`, `DESKFLOW_STABLE_RECEIPT run=46495770925`,
+`LOCKED_RPM_TRANSACTION 33 additions (including Chrome), 11 older replacements`, `LOCKED_RPM_LAYERS_PASSED 11 added layers`,
+`IMAGE_CHECKS_PASSED`, `CHECK_BUILD_VM_PASSED` and `CHECK_BUILD_PASSED`. An earlier build on `7d373e7b` (47000075937) passed too.
+
+Its `packages.txt` against the one on the owner's laptop, which runs R29: `deskflow` and `libportal` are new, `labwc` goes from aresos1 to
+aresos2, nothing else. An anonymous request for the store's digest is refused (HTTP 403, 2026-12-03 03:30).
+
+Still open: release 30's dry run in release mode, and a live renewal, which package 368c starts.
