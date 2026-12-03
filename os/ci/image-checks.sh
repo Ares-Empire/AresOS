@@ -787,16 +787,16 @@ pass 'ares has subordinate ID ranges; the boot service is enabled and idempotent
 
 # --- Package 311: labwc is our rebuild of Fedora's source package, the only labwc, unchanged since it was installed.
 # Package 321 (step 1c): check the installed binaries against the manifest lock, which check-image.sh also compares
-# to the checkout's lock. The manifest must name both patches in order.
+# to the checkout's lock. The manifest must name all three patches in order.
 labwc_nevra=$(python3 -c 'import json; print(json.load(open("/usr/share/aresos/manifest/labwc.lock.json"))["result"]["nevra"])')
-test "$labwc_nevra" = labwc-0.9.6-1.fc44.aresos2.x86_64
+test "$labwc_nevra" = labwc-0.9.6-1.fc44.aresos3.x86_64
 labwc_patches=$(python3 -c 'import json; print(" ".join(patch["file"] for patch in json.load(open("/usr/share/aresos/manifest/labwc.lock.json"))["patches"]))')
-test "$labwc_patches" = '0001-allow-constraints-for-layer-surfaces.patch 0002-no-bindings-for-the-capture-layer.patch'
+test "$labwc_patches" = '0001-allow-constraints-for-layer-surfaces.patch 0002-no-bindings-for-the-capture-layer.patch 0003-drag-after-click.patch'
 test "$(rpm -q --qf '%{NEVRA}\n' labwc)" = "$labwc_nevra"
 labwc_verify=$(rpm -V labwc)
 test -z "$labwc_verify"
 python3 -I "$(dirname -- "$0")/../labwc/stage.py" check-installed /usr/share/aresos/manifest
-pass "labwc has the locked NEVRA ($labwc_nevra), the manifest lists both patches ($labwc_patches), rpm -V labwc is clean, and /usr/bin/labwc and /usr/bin/labnag match both loaded-image and normalized SHA-256 pins"
+pass "labwc has the locked NEVRA ($labwc_nevra), the manifest lists all three patches ($labwc_patches), rpm -V labwc is clean, and /usr/bin/labwc and /usr/bin/labnag match both loaded-image and normalized SHA-256 pins"
 # labwc is built on fedora:44 and runs on this image: every library must be found here, and every Requires must be
 # met by a package of this image. labwc is the only package that comes from that stage. rpm -V above checks versions.
 python3 -I - <<'LABWC_RUNTIME'

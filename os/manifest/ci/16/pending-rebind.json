@@ -23,6 +23,8 @@
     "368b step 2 pulls the pinned Fedora store before building the image",
     "368d adds the source qualification job and the prebuilt release mod path",
     "370 step 1: the check after an update and its probe in the check build's VM pass",
+    "373b updates the labwc mouse configuration comment for the new compositor behavior",
+    "368d adds the source qualification job and the prebuilt release mod path",
     "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks",
     "371: a stop, logout or shutdown while the start waits for the internet ends that start, and a retry replaces it (aresos-desktop end_wait)",
     "371: that end leaves a launch alone that a game already took, and a full disk does not stop the stop",
@@ -35,23 +37,26 @@
     "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save.",
     "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save.",
     "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
+    "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
+    "373b merges 368d and main through cbc0279d (the prebuilt mod jar, a closed world stays closed); both sides' notes kept.",
     "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
-    "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
+    "373b merges 375a (the 90-minute limit, PR215); both sides' notes kept, and os-image.yml's hash is of the file with 368d's and 375a's changes.",
     "375a merges main through 063c39f2 (the prebuilt mod jar); both sides' notes kept.",
-    "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
     "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read.",
     "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close.",
     "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths.",
     "372c merges main through cbc0279d (his closed world stays closed).",
     "372c on main with PR208: the pins are read behind the doors.",
     "372c with the 90-minute limit of 375a (PR215).",
+    "373b merges 372c (PR214, with main through 063c39f2 and the 90-minute limit); both sides' notes kept.",
     "372d adds the home setting, the VM-only world switch, Picture OFF and post-update health, plus the 372c recovery and repeated-stop follow-ups.",
     "372d review fixes the image settings check, gates home writes on the shared image switch, hardens the settings fallback and restores Picture after a called-off stop without a game.",
     "372d: a switchless image never runs the settings program at the supervisor's start.",
     "372e: carry Picture on the ordinary world-off stop through save, exit, lock release and durable settings; gate quit and replay behind the image switch",
     "372f stages world on before committing Minecraft, consumes a memory wait durably before launch, and keeps published images on the existing start policy",
     "372e and 372f review fixes retry pending Picture writes, keep wait admission durable across replacement, and cover the reviewed stop replies and write ordering",
-    "372f: a replacement starts an accepted world without a second durable write."
+    "372f: a replacement starts an accepted world without a second durable write.",
+    "372d to 372f on main with 372c and 373b."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -104,7 +109,7 @@
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
-      "sha256": "9e3dbd8bed744c73379acedc78475eb82d29b3914e44f13b54b853550420812f",
+      "sha256": "367cbc1f2312bc4bf94e0bcd07d888431b4971b8bafa0ec3b4288e5d86021cef",
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {

@@ -130,7 +130,7 @@ class InputPortalLayersTest(unittest.TestCase):
                 path = intermediate / leak
                 path.parent.mkdir(parents=True)
                 path.write_bytes(data)
-                labwc = final / 'labwc-0.9.6-1.aresos2.x86_64.rpm'
+                labwc = final / 'labwc-0.9.6-1.fc44.aresos3.x86_64.rpm'
                 labwc.write_bytes(b'\xed\xab\xee\xdblocal build')
                 scan([final], locked)
                 with self.assertRaisesRegex(ValueError, 'Locked RPM store material.*' + leak):
