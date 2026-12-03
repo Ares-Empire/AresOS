@@ -249,8 +249,9 @@ exception while Prism loads on an image without the switch.
 - **Shutdown joins.** It changes the kind and can make the stop final, as at `:3783-3792`. Keep the style and
   original deadline. A confirmed stop still writes Picture, even if the next supervisor finishes it at boot.
 - **The close overruns.** At 60 s stop waiting for the caller. Never kill Java. Keep the open, confirmed pick.
-  Say "Your home changes when Minecraft has closed." Finish steps 3 to 5 when exit and lock release are known,
-  even without a stop caller.
+  While Java lives, say "Your home changes when Minecraft has closed." Once Java is gone, say the change is
+  pending only for a confirmed save and explain that it waits for Minecraft to let go of its files.
+  Finish steps 3 to 5 when exit and lock release are known, even without a stop caller.
 - **A request after SIGTERM was recorded,** while that record is open. Within the 60 s it joins the same close for the
   remaining time. After them the close goes on being settled, and the request is answered without another wait. Either
   way the record keeps its style, its save result and its own login's `closed`. No new save is asked for, and it is
@@ -269,7 +270,7 @@ exception while Prism loads on an image without the switch.
   rename the old style stands. After rename a new style may be visible even if the folder fsync failed. Keep the
   open styled stop until the write is durable. A failed record close can be replayed. Keep both start doors shut
   while that pick is unfinished. Leave home and search available. Once the game lock is free and exit is proven,
-  repeating the same pick can finish the failed write.
+  replay a failed write every minute. A repeated explicit pick can try immediately.
 - **The settings file cannot be read** when a replay wants to write the style. Tell a failure of the whole file
   (`aresos-settings:45-59`) from one ignored entry when reading it; today both come back in the same shape. The replay
   leaves the bytes alone, logs the failure, closes the stop without its style and goes on to `rest()`. If the file is
@@ -299,10 +300,12 @@ reports the wait without sampling.
 | 3. With no latch, test admission now, or take his explicit "Start anyway". If admitted, consume the request on disk before entering door 1. | Before consumption, still waiting. After it, rule 7 owes the accepted start, or the new game or its hand-off is adopted. Door 1's checks still apply. |
 | 4. No fresh, clear sample and no override | OFF (`waits`). Tell him "Memory is nearly full. The world starts when there is room." Package 7 adds the toast. |
 
-If the on-write fails, leave `waits` in place. An off request has already replaced it with `closed`. In either
-case do not start on the error path. Say which style can be read and whether the write is durable. A replacement
-that sees Picture drops the wait. One that sees Minecraft must still admit the start. If consumption fails, withhold
-the start and report the uncertainty. A saved latch still needs his attention. An accepted start uses the cover
+If the on-write fails, leave `waits` in place until another request or the login ends. Say which style can be
+read and ask him to repeat the pick. A replacement that sees Picture drops the wait. One that sees Minecraft
+and a wait must still admit the start. On a replacement, a consumed wait can be visible before its state write
+was durable. Confirm the recovered state durably before starting. If consumption or the replacement's settings
+sync fails, withhold the start, report the uncertainty and check again after a minute with a fresh memory sample.
+A saved latch still needs his attention. An accepted start uses the cover
 when no app is open and otherwise stays below the app in front, following `start_again()` (`:3983-3996`). With
 no home yet, first setup follows `:2048-2054`.
 
@@ -530,11 +533,15 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 19 | A single read of a live labwc or Java process's `/proc` identity fails | A replacement can miss the old login's choice if its labwc key differs. The first Java hand-off can be refused, which makes the wrapper end that Java. He can stop an unwanted start or use `retry` to start again. |
 | 20 | An adopted shutdown becomes a plain stop on systemd silence and that stop's save is called off | The game keeps running and the shutdown reminder goes. If the game later ends while systemd is still silent, a retry can start it, and after a crash it restarts by itself. He can leave the recovery window alone while the session is ending. |
 | 21 | A restart arrives between Prism's exit during setup and delivery of its exit event | The answer can say Minecraft is already starting, then show `setup_cancelled` without starting another Prism. He can restart or use `retry` from that window. |
-| 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home, behind the black screen for up to its own 90 s. Type `retry` to ask systemd again. A clear negative restores access and permits the requested start. |
+| 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home, behind the black screen for up to its own 90 s. A clear negative from systemd lets `stop` restore the home and keep the world closed, or lets `retry` request a start in the Minecraft style. |
 | 23 | A replacement adopts a working game but its pin file is unreadable | After 120 s it can show `slow_start` once because it cannot confirm the ready world. He can type `retry` to clear the window and keep playing. An update or rollback can repair the pins. |
 | 24 | The supervisor dies between recording and sending SIGTERM, the replacement cannot read pins, and the owner plays on | The replacement cannot mark the game ready. A later shutdown after the overrun can reuse the old recorded save even though there have been newer changes. Use Save and Quit inside Minecraft before shutting down, then repair the pins with an update or rollback. |
-| 25 | The session is ending with Picture as the current style | `retry`, `restart` and Play in Prism can say to pick Minecraft while the session is shutting down. Neither door starts the world. |
+| 25 | The session is ending with Picture as the current style | `retry`, `restart` and Play in Prism can say to pick Minecraft while the session is shutting down. If systemd says the session is staying up, use `stop` to get back to Picture. |
 | 26 | The disk is full when Picture clears this login's choice and kept window or deadline | Picture shows and discards the records in memory. The old records can survive on disk. A replacement in Picture clears them again and tries to save. |
+| 27 | A fresh save is refused after a ready game takes over an older Picture stop | The pick is called off and the older `closed` choice stays. A later crash rests in OFF (`quit`). Pick Minecraft to start it again. |
+| 28 | A shutdown joins a pending Picture end and systemd gives no clear answer | STOPPING can hold after the pick finishes. In Picture, `retry` asks him to pick Minecraft before checking systemd. Use `stop` once systemd can confirm the system is staying up. |
+| 29 | With no game, Picture is renamed into place but the settings folder sync fails | The file can read Picture while the supervisor still uses Minecraft. An explicit `retry` can start the world once. The next login uses Picture if that setting survived. |
+| 30 | A write for a pending Picture end keeps failing | Logout is refused until the pick finishes. The supervisor tries again every minute. The power button and reboot still work. The next boot finishes the pick when the storage is writable. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 
