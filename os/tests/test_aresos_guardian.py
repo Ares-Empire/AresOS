@@ -1722,6 +1722,132 @@ class ClosedTest(SessionBase):
             self.assertIn('could not be recorded', sup.retry()[1])
             self.assertEqual(sup.reason, 'inputs')
 
+    def test_a_clear_no_restores_the_latch_before_retry_can_refuse_for_pressure(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 137)
+        self.runner.system = None
+        self.stop(sup, 'shutdown')
+        self.assertEqual(sup.state, 'STOPPING')
+        self.runner.system = False
+        self.runner.pressure = None
+        self.assertFalse(sup.retry()[0])
+        self.assertEqual(self.shows(sup), ('RECOVERY', 'killed'))
+        self.assertTrue(sup.home_wanted())
+        self.assertIsNotNone(sup.view)
+
+    def test_prism_rechecks_a_shutdown_block_at_its_own_door(self):
+        sup, pid, peer = self.session()
+        self.runner.system = None
+        self.stop(sup, 'shutdown')
+        self.close_game(sup, pid, peer)
+        self.assertFalse(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.system = False
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_a_shutdown_record_outlasts_a_missing_or_logout_block_and_a_failed_logout(self):
+        for previous in (None, 'logout'):
+            with self.subTest(previous=previous):
+                sup, pid, _ = self.session()
+                self.runner.system = None
+                if previous:
+                    self.stop(sup, previous)
+                with mock.patch.object(sup, 'block_admission'):  # replacement before the block write
+                    self.stop(sup, 'shutdown')
+                first = self.successor()
+                self.assertEqual(first.block_kind, desktop.UNCONFIRMED)
+                self.assertFalse(first.retry()[0])
+                peer = FakePeer(pid)
+                self.assertTrue(first.on_lifecycle_hello(peer, self.hello(first)))
+                first.tick()
+                self.close_game(first, pid, peer)
+                self.assertEqual(first.reason, 'quit')
+                again = self.successor()
+                self.assertIn('cannot tell whether', again.retry()[1])
+                again.on_helper_status(dict(event='windows', count=0, names=[]))
+                self.runner.request_windows = lambda request: False
+                self.assertFalse(self.stop(again, 'logout')[0]['ok'])
+                for current in (again, self.successor()):
+                    self.assertIn('cannot tell whether', current.retry()[1])
+                self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_shutdown_answers_inside_one_budget_including_systemds_silence(self):
+        sup, _, _ = self.session()
+        def silent():
+            self.advance(desktop.SYSTEM_STATE_WAIT)
+            return None
+        self.runner.system_stopping = silent
+        started = sup.clock()
+        replies = []
+        sup.request_stop('shutdown', lambda reply: replies.append((sup.clock() - started, reply)))
+        self.advance(started + desktop.STOP_BUDGET - sup.clock())
+        sup.tick()
+        self.assertEqual(replies[0][0], desktop.STOP_BUDGET)
+        self.assertEqual(replies[0][1]['close'], 'overrun')
+
+    def test_joined_callers_get_their_own_exit_status(self):
+        for shutdown in (True, False):
+            with self.subTest(shutdown=shutdown):
+                sup, pid, peer = self.session()
+                self.runner.system = shutdown
+                logout = self.stop(sup, 'logout')
+                restart = self.stop(sup, 'restart')
+                plain = self.stop(sup)
+                if shutdown:
+                    self.stop(sup, 'shutdown')
+                self.close_game(sup, pid, peer)
+                self.advance(desktop.STOP_BUDGET)
+                sup.tick()
+                self.assertEqual([r[0]['ok'] for r in (logout, restart, plain)], [shutdown, False, True])
+
+    def test_restart_after_cancelled_setup_starts_prism_again(self):
+        shutil.rmtree(os.path.join(self.paths.worlds, self.lock['world']))
+        sup, _, _ = self.session(game=False)
+        sup.on_prism_exit(0)
+        self.advance(desktop.PRISM_GRACE)
+        sup.tick()
+        self.stop(sup)
+        self.assertEqual(sup.reason, 'setup_cancelled')
+        reply, = self.stop(sup, 'restart')
+        self.assertEqual((reply['restart'], len(self.runner.prisms), sup.chosen()), ('started', 2, None))
+
+    def test_restart_that_waits_for_the_wrapper_reports_starting(self):
+        sup, pid, _ = self.session()
+        self.end_game(sup, pid, 0)
+        with mock.patch.object(self.runner, 'jvm_lock_state', side_effect=['free', 'held']):
+            reply, = self.stop(sup, 'restart')
+        self.assertEqual((reply['restart'], reply['ok']), ('starting', True))
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+        self.assertEqual(len(self.runner.prisms), 2)
+
+    def test_failed_last_stop_writes_are_reported_and_replayable(self):
+        for phase in ('ended', 'overrun', 'called_off'):
+            with self.subTest(phase=phase):
+                sup, pid, peer = self.session()
+                replies = self.stop(sup)
+                if phase != 'called_off':
+                    self.confirm(sup, peer)
+                with self.full_disk():
+                    if phase == 'ended':
+                        self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=143)
+                        self.end_game(sup, pid, 143)
+                    elif phase == 'overrun':
+                        self.advance(desktop.STOP_BUDGET)
+                        sup.tick()
+                    else:
+                        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+                        sup.tick()
+                self.assertFalse(replies[0]['recorded'])
+                self.assertIn('could not be recorded', replies[0]['message'])
+                self.assertTrue(self.record()['open'])
+                self.assertEqual(self.runtime()['jvm_pid'], pid)
+                again = self.successor()
+                if phase == 'overrun':
+                    self.end_game(again, pid, 143)
+                self.assertFalse(self.record()['open'])
+                self.assertEqual(self.record()['save'], None if phase == 'called_off' else 'saved')
+
     # -- the records
 
     def test_every_record_of_one_login_names_it(self):

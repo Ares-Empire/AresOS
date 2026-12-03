@@ -1537,11 +1537,11 @@ def stop_text(stop, confirmed, asked):
         lead = 'Not a confirmed stop' if not (confirmed and stop.close == 'exited') else (
             'Logged out' if logged_out else 'Stopped')
         text = f'{lead}: {saved}; {closed}.' + ('' if confirmed or not stop.why else ' ' + stop.why)
-    if stop.close == 'called_off':
-        return text  # nothing was closed, so there is nothing more to say (a stop that could not be recorded said so)
-    if not stop.recorded:
+    if not stop.recorded and 'could not be recorded' not in text:
         text += (' That it stays closed could not be recorded on the disk.' if stop.close == 'none' else
                  ' The stop could not be recorded on the disk.')
+    if stop.close == 'called_off':
+        return text
     if asked == 'restart' or stop.restart is not None or stop.kind == 'restart':
         text += {'started': ' Minecraft is starting again.', 'starting': ' Minecraft is already starting.',
                  'failed': ' Minecraft was not started again; the AresOS window says why.'}.get(
@@ -2008,8 +2008,6 @@ class Supervisor:
         says that the system is not stopping."""
         if self.labwc_gone or self.session_over is not None:
             return True
-        if self.block_kind == 'shutdown':
-            self.weigh_shutdown()
         return self.blocked()
 
     def rest(self, cover=None):
@@ -2625,7 +2623,7 @@ class Supervisor:
 
     def on_jvm_start(self, request):
         """The wrapper asks for its launch: (ok, reply fields). Every JVM passes the same gate."""
-        if self.stop is not None or self.blocked():
+        if self.stop is not None:
             return False, {'message': 'AresOS is stopping, so Minecraft is not started now.'}
         refusal = self.start_refusal()
         if refusal is not None:
@@ -3850,6 +3848,8 @@ class Supervisor:
         try:
             self.persisted.save(self.paths.state_file, durable=True)
         except OSError as error:
+            if self.stop is not None:
+                self.stop.recorded = False
             LOG.error('the stop record could not be written: %s', error)
             return False
         return True
@@ -3879,8 +3879,11 @@ class Supervisor:
         stop, counts on systemd's `stopping` and is over on its clear no; without an answer it is UNCONFIRMED. systemd
         is asked in any case: a shutdown can have begun and left nothing yet."""
         left, record = self.left_block(), self.open_stop()
-        if (left is None and record is not None and record.get('login') == self.login
+        if (record is not None and record.get('login') == self.login
                 and record.get('kind') == 'shutdown'):
+            if left != 'shutdown':
+                # The record can reach disk before its block (even over the previous logout's).
+                self.block_admission('shutdown')
             left = 'shutdown'
         if self.labwc_gone:
             return  # evidence enough
@@ -3909,8 +3912,13 @@ class Supervisor:
     def start_refusal(self):
         """Why a start he asks for is not accepted because of the session's end, or None. This is where a shutdown
         that nobody could confirm is looked at again; no timer asks."""
-        if self.block_kind == UNCONFIRMED:
-            self.weigh_shutdown()
+        if self.block_kind in (UNCONFIRMED, 'shutdown'):
+            lifted = self.weigh_shutdown() is False
+            if lifted and self.state == STOPPING and not self.ending():
+                if self.live():
+                    self.show_running()
+                else:
+                    self.rest()
         if self.ending():
             if self.state != STOPPING:
                 self.rest()
@@ -3923,6 +3931,9 @@ class Supervisor:
     def block_admission(self, kind):
         """Written when a stop that ends the session begins, after his choice and before its launch's record can close.
         A logout's block that a shutdown joins becomes a shutdown's."""
+        if kind == 'logout' and self.block_kind == UNCONFIRMED:
+            # The active logout itself excludes starts. Its failure must leave the shutdown reminder on disk.
+            return
         if self.blocked() and (kind != 'shutdown' or self.block_kind == 'shutdown'):
             return
         self.block_kind = kind  # this supervisor holds it even if the file cannot be written
@@ -3967,6 +3978,8 @@ class Supervisor:
         no second stop, no second save, the deadline stays, and a `shutdown` makes it one that cannot be called
         off. His choice `closed` goes with the act that closes the world (the table in GATE-2-OFF 5): in the write that
         opens the record, or alone when nothing runs, and before a block is published or anyone is answered."""
+        now = self.clock()
+        # A guard that lost its connection asks afresh, even when the replacement resumed a plain stop.
         if kind == 'shutdown' and self.session_over is None and self.runner.system_stopping() is False:
             # A session that ends under the supervisor (3.2) is never asked about: it cannot be called off.
             LOG.info('a shutdown stop was asked for, but systemd says the system is not stopping: a plain stop')
@@ -3983,7 +3996,6 @@ class Supervisor:
                 LOG.info('logout refused, nothing is stopped: %s', refusal['message'])
                 call_back(done, refusal)
                 return
-        now = self.clock()
         stop = self.stop = Stop(kind, now, now + STOP_BUDGET, now + STOP_SAVE_WAIT, callers=[(kind, done)],
                                 before=self.persisted.choice)
         # First what he would notice (3.4): a lid closed right now must not suspend, and the screens go black.
@@ -4281,12 +4293,13 @@ class Supervisor:
         (a window says why) or `refused` (the session may be ending; the reply says why). Only here is the new start
         accepted: until then `closed` stands, and a replacement never revives it."""
         launch = self.launch
-        if stop.close == 'none' and launch is not None and not launch.failed and self.state in (SETUP, STARTING):
-            return 'starting'
         refusal = self.start_refusal()
         if refusal is not None:
             stop.note = refusal
             return 'refused'
+        if (stop.close == 'none' and launch is not None and not launch.failed and launch.prism is not None
+                and launch.prism_exit is None and self.state in (SETUP, STARTING)):
+            return 'starting'
         if not self.accept_start():
             stop.note = 'That it starts again could not be recorded on the disk.'
         if self.app_windows() == []:
@@ -4294,6 +4307,8 @@ class Supervisor:
             self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
         else:
             self.begin(automatic=True)
+        if self.lock_at is not None:
+            return 'starting'
         return 'started' if self.launch is not launch and self.state in (SETUP, STARTING) else 'failed'
 
     # The session ends under the supervisor (3.2).
@@ -4366,7 +4381,7 @@ class Supervisor:
         self.log_phase(stop, 'called off; Minecraft keeps running')
         if self.open_stop() is not None:
             self.withdraw_stop(stop.before, save=stop.save, why=why)
-        if self.block_kind == UNCONFIRMED:
+        if self.block_kind == UNCONFIRMED and (self.persisted.stop or {}).get('kind') == 'shutdown':
             self.lift_block()  # the shutdown it stood for ended as a plain stop that was called off
         self.finish_stop()
 
@@ -4408,6 +4423,9 @@ class Supervisor:
                 # Still a logout at its end (a session that really ends made it final): the session stays.
                 self.unblock_admission()
                 self.exit_by = None
+            if (self.block_kind == 'shutdown' and self.session_over is None and not self.labwc_gone
+                    and self.clock() + SYSTEM_STATE_WAIT <= stop.deadline):
+                self.weigh_shutdown()
             if stop.close in ('called_off', 'overrun') and self.ending():
                 # Java is still there: the system's teardown ends it (2.7), and the supervisor exits with the session.
                 self.enter(STOPPING, 'overrun' if stop.close == 'overrun' else 'session')
@@ -4449,15 +4467,15 @@ class Supervisor:
     @staticmethod
     def happened(stop, asked):
         """Whether the world started again, or the session ended, for a caller who asked for that."""
-        if 'logout' in (asked, stop.kind) or stop.logout is not None:
+        if asked == 'logout':
             return stop.logout in ('exited', 'ending')
-        return 'restart' not in (asked, stop.kind) or stop.restart in ('started', 'starting')
+        return asked != 'restart' or stop.restart in ('started', 'starting')
 
     # The launch's end, and the record across supervisors.
 
     def close_record(self, end, save, why, known=False):
         """The launch the open stop record names is gone: the record closes with what the stop came to, in the
-        same write as the accounting. Returns (save, close, why). `known`: this supervisor had the launch, not only
+        same write as the accounting. Returns (save, close, why, recorded). `known`: this supervisor had the launch, not only
         its record."""
         status = end.status if end is not None else None
         if save is None and end is not None and end.reason is not None:
@@ -4473,9 +4491,9 @@ class Supervisor:
             why = why or 'Minecraft ended before your home was confirmed as saved.'
             # The latch `unsaved` (2.9), persisted here; whether a window shows it is the caller's.
             self.set_latch('unsaved', why)
-        self.record_stop(open=False, phase='ended', save=save, why=why, close=close, status=status,
-                         ended=self.wall())
-        return save, close, why
+        recorded = self.record_stop(open=False, phase='ended', save=save, why=why, close=close, status=status,
+                                    ended=self.wall())
+        return save, close, why, recorded
 
     def conclude_stopped(self, end, failed_start=None):
         """conclude() for a launch that an open stop record names (2.7): `stopped`. Never counted, never restarted
@@ -4496,11 +4514,12 @@ class Supervisor:
             save, why = stop.save, stop.why
         if failed_start is not None and self.persisted.record_failure(self.wall())[0]:
             self.set_latch('crashes', failed_start)
-        save, close, why = self.close_record(end, save, why, known=True)
+        save, close, why, recorded = self.close_record(end, save, why, known=True)
         LOG.info('launch %s ended: stopped (%s%s); save %s, close %s', launch.id,
                  describe_status(end.status if end is not None else None),
                  f'; {end.reason}' if end is not None and end.reason else '', save, close)
-        self.save_runtime()
+        if recorded:
+            self.save_runtime()
         if mine:
             stop.ended, stop.phase, stop.save, stop.why, stop.close = True, 'close', save, why or '', close
         else:
