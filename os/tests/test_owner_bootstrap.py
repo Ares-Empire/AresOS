@@ -281,6 +281,34 @@ class BootstrapTest(unittest.TestCase):
                 self.assertEqual(result.stdout.splitlines()[-2:],['STOP '+fails+' refused','STOP after install: check or title refused'])
                 self.assertNotIn('STOP bootstrap',result.stdout)
 
+    def test_the_published_tools_line_accepts_exactly_this_payload(self):
+        """The line in commands.json itself, over the payload in this tree. Only the laptop's three paths and the
+        install are stand-ins: sudo, the password window and the real install are a rehearsal's."""
+        line=json.loads((common.ROOT/'os/owner-tools/commands.json').read_text())['tools-routine']
+        for change in (None,'owner.py','history.json'):
+            with self.subTest(change=change),tempfile.TemporaryDirectory(dir=common.ROOT/'os/tests') as temporary:
+                root=pathlib.Path(temporary); private=root/'private'; private.mkdir()
+                fingerprint=common.fixture_bundle(root/'ares-tools')
+                self.assertEqual(line,bootstrap.tools_routine(fingerprint))
+                if change:(root/'ares-tools'/change).write_bytes((root/'ares-tools'/change).read_bytes()+b'\n')
+                script=shlex.split(line)[9]
+                for old,new in (('/run/ares-bootstrap.XXXXXX',str(private/'ares-bootstrap.XXXXXX')),(bootstrap.FOLDER,shlex.quote(str(root/'ares-tools'))),
+                                ('bash ./at install','echo "install in $PWD"')):
+                    self.assertEqual(script.count(old),1,old)
+                    script=script.replace(old,new)
+                script=script.replace(bootstrap.INSTALLED,'echo installed')
+                result=subprocess.run(['/bin/bash','-c',script],text=True,capture_output=True,timeout=15)
+                if change:
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn('STOP bootstrap: verification or install refused',result.stdout)
+                    self.assertNotIn('install',result.stdout.replace('STOP bootstrap: verification or install refused',''))
+                    continue
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                copy,=private.iterdir()
+                self.assertEqual(result.stdout.splitlines()[-3:],['install in '+str(copy/'ares-tools'),'installed check','installed title'])
+                files=lambda folder:{name:state for name,state in self.snapshot(folder).items() if state[0]=='file'}
+                self.assertEqual(files(copy/'ares-tools'),files(root/'ares-tools'))
+
     def test_claudes_folder_line_takes_only_a_commit_on_origin_main_from_a_matching_checkout(self):
         """Decision 5: fetch, the commit on origin/main, this checkout's os/owner-tools equal to it,
         git archive into a fresh folder, the payload's fingerprint; any failure stops first."""
@@ -305,6 +333,8 @@ class BootstrapTest(unittest.TestCase):
             git('add','side',cwd=work); git('commit','--quiet','-m','S',cwd=work); git('push','--quiet','origin','side',cwd=work)
             side=git('rev-parse','HEAD',cwd=work)
             fingerprint=hashlib.sha256((work/'os/owner-tools/payload/SHA256SUMS').read_bytes()).hexdigest()
+            # This payload's own line, as it is published.
+            self.assertEqual(json.loads((common.ROOT/'os/owner-tools/commands.json').read_text())['tools-folder'],bootstrap.tools_folder(fingerprint))
             folder=root/'home/ares-tools'; folder.mkdir(parents=True); (folder/'old').write_text('an earlier folder')
             def run(commit,pinned=fingerprint):
                 words=shlex.split(bootstrap.tools_folder(pinned))

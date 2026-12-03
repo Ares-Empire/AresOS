@@ -293,7 +293,16 @@ class EqualityTest(unittest.TestCase):
     def test_every_documented_owner_pass_equals_captured_entry_stdout(self):
         entry.check_documented_pass_lines({name:(ROOT/'docs'/name).read_text() for name in entry.OWNER_PAGES})
 
-    def test_every_owner_command_equals_the_command_physically_typed_by_ci(self):
+    def test_every_owner_command_equals_one_that_ci_typed_the_routine_lines_as_version_7s(self):
+        """What was walked, and what that covers of today's commands:
+
+        - the words themselves and the stick block: typed by the modelled walks below, over today's tools;
+        - the routine lines: version 7's command, run as R29's rehearsal ran it, and 22d's export line
+          (version 4). No rehearsal has run version 8's own lines. Today's are those lines with only the
+          fingerprint replaced, which is all that this test shows. test_owner_bootstrap runs version 8's
+          own folder and tools lines in bash over this payload, without sudo, the window and the install;
+          R30's walk (B370, step 7) runs them whole and replaces the substitution here.
+        """
         commands=json.loads((ROOT/'os/owner-tools/commands.json').read_text())
         result=walk.walk()
         # Package 27's update route types update and previous on top of the qualification;
@@ -302,8 +311,6 @@ class EqualityTest(unittest.TestCase):
         ways_back=walk.walk(route='ways-back')
         typed={text.rstrip('\n') for text,profile in result['visible_blocks']+update['visible_blocks']+ways_back['visible_blocks']}
         # Walk the desktop caller with R29's bundle as it was published (version 7), as the qualifying VM did.
-        # The tools have changed since, and no rehearsal has walked them yet (R30's will): of these lines only
-        # the fingerprint moves with the payload.
         from test_release29_rehearsal import CandidateRouteTest
         route = CandidateRouteTest()
         route.setUpClass()
