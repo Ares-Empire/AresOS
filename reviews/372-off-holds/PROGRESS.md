@@ -1,3 +1,92 @@
+# 372b, second fix round
+
+## Result
+
+| Finding | What changed |
+|---|---|
+| 2c N1 | A stop, logout or shutdown writes this login's `closed` durably when it enters or joins `prior`, whether it waits for an exit report or for the old lock. A restart by itself leaves the choice alone. |
+| 2c, stale watch | Concluding the launch disarms its JVM watch retry. Door 2 can settle the old launch and still refuse the click without leaving a watch on the cleared PID. |
+| 2c, stale `stuck` window | An overrun shows `stuck` only while the launch is still being watched or accounted for. If only the lock wait remains, the settled state picks the window. An overrun owes no restart. |
+| 2a, report before pidfd | A request treats the matching wrapper exit status as proof of exit. It joins the open close or waits in `prior` for accounting, then answers without asking the dead game to save. |
+| 2a, deadline after exit | A known-dead JVM cannot make an expired stop look called off. The overrun keeps `closed` and the open stop until the exit accounting closes it. |
+| 2a B1 | Before closing on an unconfirmed save, shutdown rechecks systemd once if two seconds fit and neither a session signal nor labwc's exit already proves teardown. A clear negative lifts the block and calls off a plain stop. Silence or `stopping` lets the close proceed. |
+
+Guardian now pins the six surviving lines from 2c. A stop joining a pending restart drops the start. A shutdown
+joining in `prior` takes effect. An unwatched JVM gets no SIGTERM record. A replacement joins a known-ended
+stop that had no SIGTERM mark. An unrelated called-off stop preserves a shutdown reminder. Door 2 reads the
+exit record for an unresolved end.
+
+Section 13 of [the design](../../docs/design/GATE-2-OFF.md#13-known-limits) records limits 13–22. The lead's
+rejected failed-hand-off finding from 2a stays outside this round.
+
+## Verified
+
+All commands ran serially from the worktree root at `nice -n 15`.
+
+| Module | Runner | Result |
+|---|---|---|
+| `test_aresos_crash_sweep` | `bash .work/372/sweep-runner.sh` | `Ran 9 tests in 28.124s`, `OK`. |
+| `test_aresos_guardian` | `bash .work/372/sweep-runner.sh` | `Ran 178 tests in 2.835s`, `OK`. |
+| `test_aresos_stop_timelines` | `bash .work/372/sweep-runner.sh` | `Ran 1 test in 3.353s`, `OK`, 1,207 timelines. |
+| `test_aresos_desktop` | `bash .work/372/run-one.sh` | `Ran 236 tests in 272.487s`, `OK (skipped=1)`. The JVM scope test needs a user systemd manager. |
+| `test_aresos_guardian_loop` | `bash .work/372/run-one.sh` | `Ran 53 tests in 135.528s`, `OK`. |
+| `test_aresos_prism_start` | `bash .work/372/run-one.sh` | `Ran 22 tests in 12.851s`, `OK`. |
+
+The sweep judged 43,469 replay endings across 80 cases. Its existing table still accounts for 25 D3 and 31 R3
+differences, all under limit 6. The test and fingerprint table needed no edits.
+
+The timeline suite has 600 ordinary cases from seed 1, 600 from seed 61 with new logins, changing systemd
+answers, state-disk failures and batched events, and seven named cases under seed 0. The judge uses replies,
+Prism starts, due callbacks, counts returned by `status`, and a final `retry`. Each failure names its events
+and replay key. For example, `ARESOS_STOP_TIMELINE=0:2 nice -n 15 bash .work/372/sweep-runner.sh test_aresos_stop_timelines`
+runs only the saved-close replay. The isolated runner forwards the replay variable.
+
+Mounted the supervisor from `c8accaee` through `ARESOS_SWEEP_DESKTOP`. Each of three one-case runs failed.
+`0:1` left `prism_gave_up` due and never answered logout. `0:2` returned a close without the recorded save.
+`0:3` admitted Play without counting the previous crash.
+
+## Mutations
+
+Each scratch supervisor was mounted read-only through `ARESOS_SWEEP_DESKTOP`. Every mutation below failed
+guardian, the named timeline, or both. The five timeline failures include four checks of the first fix round's rule 1.
+
+| Mutation | Check that failed |
+|---|---|
+| Drop the early choice while waiting for the exit report | Guardian's report-wait choice test and timeline `0:7`, which starts after the unanswered stop |
+| Drop the early choice while waiting for the lock | Guardian's old-lock choice test |
+| Drop the early choice for a join in `prior` | Guardian's stop joining a restart in `prior` |
+| Let a restart write the early choice | Guardian's report-wait choice test, restart case |
+| Leave the watch due after conclusion | Guardian's refused door 2 click after an unwatched Java ends |
+| Show `stuck` with only the wrapper lock left | Guardian's overrun waiting only for the wrapper |
+| Ignore the exit status until pidfd dispatch | Guardian's reported-exit test and timeline `0:4`, which tells a clean quit it lost the save |
+| Call off the expired stop after a known exit | Guardian's expired stop of a Java that is gone |
+| Skip the systemd recheck | Guardian's save refusal with a clear negative |
+| Recheck systemd with less than two seconds left | Guardian's save refusal with insufficient budget |
+| Keep the restart after a stop joins in `prior` | Guardian's prior restart join and timeline `0:5`, which starts again |
+| Ignore a shutdown joining in `prior` | Guardian's prior shutdown join and timeline `0:6`, which answers as a plain stop |
+| Record SIGTERM on unwatched Java | Guardian's save while the watch is pending |
+| Call off a known-ended stop on adoption | Guardian's replacement and join before SIGTERM |
+| Let any called-off stop erase the shutdown reminder | Guardian's unrelated plain stop under a reminder |
+| Skip the unresolved exit record at door 2 | Guardian's unresolved-end Play test |
+| Keep `step_stop` due immediately during a live exit wait | Guardian's logout deadline check and timeline `0:7`, which detects the loop |
+
+## Plan gaps and what remains
+
+- Section 5 lists the write at record open or with a free lock. Taken alone, that order loses the request at a
+  supervisor death in `prior`. The round writes the choice before an answer even if it is still waiting for the lock.
+- The first fix round listed B1 as a limit. The bounded recheck in this round covers a clear systemd reversal
+  before SIGTERM. Silence and a budget too short for the query still leave the shutdown final.
+- A full disk plus an exit and request in the same batch can yield a failed open write before the pidfd event.
+  The reply can say Minecraft keeps running while also saying the stop could not be recorded. The judge treats
+  this precise case under limit 4 and section 5 row 15. The older write errors in `ready()`, live `retry()`
+  and late reconciliation still follow their socket or keeper error paths.
+- Least certain is the timing of the final systemd query relative to real Java and the wrapper releasing its
+  lock. The clock, disk errors and event order here are simulated. VM save and timeout proofs remain with the
+  lead, then 372c.
+
+`python3 reviews/27-first-update-release/rebind.py pending "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save."`
+printed `pending: 17 bound files differ from the active bindings, 0 removed`. The closing inventory found no files over 500 MB in `.work/`.
+
 # 372b, first fix round
 
 ## Result

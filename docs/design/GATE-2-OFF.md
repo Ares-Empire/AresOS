@@ -513,6 +513,16 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 10 | Pin file unreadable on a world start | `inputs` stays latched even after an update repairs the pins. He must type `retry`. |
 | 11 | Prism stays open after Java exits | G2 stops the world. A surviving launcher can still use memory. Its button is refused in OFF. Package 7 checks its lifetime and sign-in (HOME-OUTSIDE section 12). |
 | 12 | Five supervisor failures within ten minutes | The keeper gives up into a terminal (`:309`, `:5329-5334`). Package 7 must let him pick Picture here with a free game lock. |
+| 13 | A requested restart saved the home, but Java ended with a status other than 143 | The answer says the close was not orderly. Once Java has gone and the lock is free, the restart he asked for can still start. |
+| 14 | Shutdown begins during the first login start, or systemd says `stopping` after the startup check and before the guard asks to stop | Prism can briefly start during teardown. The guard stops the game if it has started. He can sign in again after the system is back. |
+| 15 | The wrapper explains an uncounted crash only after a newer latch or `retry` superseded the unexplained end | The old crash may remain uncounted and allow one more automatic restart. The newer latch or his retry still governs what happens next. |
+| 16 | Java exits but its wrapper keeps the lock past the stop deadline | The window can still say `stuck`. A shutdown asked during the wait can report a saved home as unconfirmed. Once the lock is free, a fresh `stop` can restore *quit*, or `retry` can start again. |
+| 17 | The launch lock cannot be read | The stop reports the failed check and withholds confirmation. The window can still misdescribe the lock. Once it is readable, a fresh `stop` or `retry` settles it. |
+| 18 | Play in Prism starts the game but the disk does not take the write that consumes `closed` | The click can work without a visible warning. If a replacement later finds the old choice, the world may stay closed. He can use `retry` or Play again. |
+| 19 | A single read of a live labwc or Java process's `/proc` identity fails | A replacement can miss the old login's choice if its labwc key differs. The first Java hand-off can be refused, which makes the wrapper end that Java. He can stop an unwanted start or use `retry` to start again. |
+| 20 | An adopted shutdown becomes a plain stop on systemd silence and that stop's save is called off | The game keeps running and the shutdown reminder goes. If the game later ends while systemd is still silent, a retry can start it. He can leave the recovery window alone while the session is ending. |
+| 21 | A restart arrives between Prism's exit during setup and delivery of its exit event | The answer can say Minecraft is already starting, then show `setup_cancelled` without starting another Prism. He can restart or use `retry` from that window. |
+| 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home. Type `retry` to ask systemd again. A clear negative restores access and permits the requested start. |
 
 ## 14. Where this note departs from HOME-OUTSIDE
 
