@@ -28,10 +28,12 @@ of some of the apps to look a bit nicer. can we save that and make sure the bloc
    What can't be known then is a block he only took out of the picture: say so as a known limit. His world has none. Nothing has to be prepared in his world.
 9. **Back to an older release:** release 30's mod reads the new record, ignores what it doesn't know, and his blocks stay in the world. It may then move a logo again: a known limit, said in the report.
 
-**One more change, if the owner says yes** (the lead tells the builder): the doormat and the back of every doorway take the logo's own colours, as he did by hand at all seven. The back carries the picture on; where the picture has nothing there, it takes
+**Decided by the owner (2026-12-03: "Yes, for every app"):** the doormat and the back of every doorway take the logo's own colours, as he did by hand at all seven. The back carries the picture on; where the picture has nothing there, it takes
 the colour next to it. The doormat carries on the picture's lowest row. This needs a new converter number, so every logo is redrawn once. That redraw is the first real test of points 1 to 4: what he did by hand stays, block for block.
 
-**Putting them back in front, if the owner says yes:** his seven apps stood in the first rows until 2026-12-02 and were moved further out. The lead says how once the pieces stand; it uses point 5's move.
+**Decided by the owner (2026-12-03: "Yes, back to the front"):** his seven apps go back to the front rows, with his changes. They stood at N0L0 (Chrome), N0R0 (Discord), N1L0 (LocalSend), S0L0 (Notepad), S0R0 (Lan Mouse), S1L0 (Terminal) and
+E0L0 (Lunar Client), and stand now at N1R0, N1L1, N1R1, S1R1, S1R0, S1L1 and E0R0. A new command, `/aresos hub front`, gives every group's apps the nearest free places in the order of a first build (`Assignment` without the saved places), through point 5's move: checked as a
+whole first, all or nothing, one line at the end. He types it once after the update; nothing moves by itself. A place with something of his own that belongs to no logo is passed by, as today.
 
 ## How
 
@@ -48,6 +50,7 @@ Game tests as `TownGameTests` has them, each red without the code:
 - The same a second time with another converter, and after the world was saved and loaded in between.
 - A redraw whose new picture leaves one of his blocks standing alone in the air, one with a torch on a logo's block, one with sand, one with a chest in the doorway; and a place that is half loaded.
 - A swap and a move between two directions (the logo turns), with stairs or another block that has a facing. A refusal because of a chest changes nothing at all.
+- `hub front` with his seven places of today, changes in every entrance, two logos that take each other's place, and one place in front that is blocked.
 - An app that goes and comes back, with the same place free and with it taken.
 - A record without the new field (release 29's and 30's), and a crash between the blocks and the record: the next start must not take the mod's new blocks for his.
 - One test on a copy of the old record format from a real world, without any of his data in the repository.
@@ -60,7 +63,7 @@ Game tests as `TownGameTests` has them, each red without the code:
 |---|---|---|
 | 385a | Points 1 to 4, 7 and 8, with the record and the tests for them | Codex Astra |
 | 385b | Points 5 and 6 | Codex Astra |
-| 385c | The doorway's back and the way back to the front, if he says yes | Codex Sol |
+| 385c | The doormat and the doorway's back in the logo's colours, and `/aresos hub front` | Codex Sol |
 
 A miss here stays hidden until the next update and costs him what he built by hand. So the plan gets one check by another agent before 385a, each step a fresh Codex review, and the whole of it one Opus review before the merge.
 Rules as in `briefs/380-style-switch.md`, "Rules for every step", and `mod/README.md`: build and test only through `mod/dev/build.sh` and `mod/dev/client-test.sh`, one run at a time. No jar with a new converter number reaches a release without 385a.
