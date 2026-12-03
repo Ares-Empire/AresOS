@@ -1946,12 +1946,16 @@ class MainSmokeTest(unittest.TestCase):
         self.work = pathlib.Path(tempfile.mkdtemp(dir=ROOT / 'os/tests'))
         self.addCleanup(shutil.rmtree, self.work)
         # Release 28's package lock, as its record names it. Packages that main locks after release 28 (323's layer
-        # library) are no part of release 28, so release_diff reads this lock here instead of the working tree's.
-        lock_28 = base.released('28', 'os/packages.lock.json')
-        read_text = pathlib.Path.read_text
+        # library) are no part of release 28, so release_diff reads this lock here instead of the working tree's. The
+        # same holds for Chrome's pin, which 375d renewed for release 30.
+        lock_28, chrome_28 = (base.released('28', path) for path in ('os/packages.lock.json', 'os/google-chrome.lock.json'))
+        read_text, read_bytes = pathlib.Path.read_text, pathlib.Path.read_bytes
         def source_text(path, *args, **kwargs):
             return lock_28.decode() if str(path) == 'os/packages.lock.json' else read_text(path, *args, **kwargs)
+        def source_bytes(path):
+            return chrome_28 if str(path) == 'os/google-chrome.lock.json' else read_bytes(path)
         self.enterContext(patch.object(pathlib.Path, 'read_text', source_text))
+        self.enterContext(patch.object(pathlib.Path, 'read_bytes', source_bytes))
         source = rd.PREVIOUS_SOURCE_28
         show = lambda path: subprocess.check_output(['git', 'show', f'{source}:{path}'])
         policy = {f'usr/share/aresos/policy/{name}': (ROOT / 'os/policy' / name).read_bytes()
@@ -2005,7 +2009,7 @@ class MainSmokeTest(unittest.TestCase):
         for rel in changed:  # build.sh's chmod 0755 line, and os/config's own executables
             if rel in rd.CHMOD_0755_28 or os.access(ROOT / 'os/config' / rel, os.X_OK):
                 (self.roots['new'] / rel).chmod(0o755)
-        nevras = lambda raw: base.lock_nevras(raw) + [json.loads((ROOT / 'os/google-chrome.lock.json').read_text())['nevra']]
+        nevras = lambda raw: base.lock_nevras(raw) + [json.loads(chrome_28)['nevra']]
         self.rpms = dict(old=nevras(show('os/packages.lock.json')), new=nevras(lock_28))
         release = json.loads((ROOT / rd.PREVIOUS_28).read_text())
         self.images = {release['reference']: 'old', rd.NEW: 'new', json.loads((ROOT / 'os/manifest/base.json').read_text())['reference']: 'base'}
