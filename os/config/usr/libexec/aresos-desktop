@@ -557,8 +557,35 @@ def write_durable(path, data, mode=0o644):
 def load_lock(share=SHARE):
     with open(os.path.join(share, LOCK_NAME), encoding='utf-8') as source:
         lock = json.load(source)
+    if not isinstance(lock, dict):
+        raise ValueError('the desktop lock must be a JSON object')
     if lock.get('schema') != 1:
         raise ValueError(f'unknown desktop lock schema: {lock.get("schema")!r}')
+    for key in ('instance', 'world'):
+        if not plain_world_name(lock.get(key)):
+            raise ValueError(f'the desktop lock has no valid {key} name')
+    java = lock.get('java')
+    if (not isinstance(java, dict) or not isinstance(java.get('path'), str)
+            or not os.path.isabs(java['path']) or '\0' in java['path']):
+        raise ValueError('the desktop lock has no valid Java path')
+    loader = lock.get('fabric_loader')
+    if (not isinstance(lock.get('minecraft'), str) or not isinstance(loader, dict)
+            or not all(isinstance(loader.get(key), str) for key in ('version', 'main_class'))):
+        raise ValueError('the desktop lock has no valid Minecraft or Fabric Loader version data')
+    for entries, keys in (
+            (loader.get('libraries'), ('name', 'url', 'sha256')),
+            (lock.get('mods'), ('file', 'sha256')),
+            (lock.get('components'), ('file', 'sha256', 'uid', 'version'))):
+        if not isinstance(entries, list) or any(
+                not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) for key in keys)
+                for entry in entries):
+            raise ValueError(f'the desktop lock has invalid entries for {", ".join(keys)}')
+        if 'file' in keys and any(not plain_world_name(entry['file']) for entry in entries):
+            raise ValueError('the desktop lock has an invalid file name')
+    if any(not plain_world_name(library_file(library)) for library in loader['libraries']):
+        raise ValueError('the desktop lock has an invalid library file name')
+    if not {'net.minecraft', 'org.lwjgl3'} <= pinned_components(lock).keys():
+        raise ValueError('the desktop lock is missing Minecraft or LWJGL component pins')
     return lock
 
 
@@ -1400,7 +1427,7 @@ def parent_pid(pid, proc='/proc'):
 class SaveResult:
     """What one save request came to (1.3). Only `saved` is a save; everything else is not."""
     result: str         # saved, wrong_world, refused, timeout, lost, no_channel or invalid
-    world: str          # the active world the request was about
+    world: str | None   # the active world the request was about, if known
     reason: str = None  # the game's own reason when it refused (SAVE_REFUSALS)
     ms: int = None      # the save's own time in the game
     detail: str = ''
@@ -1453,7 +1480,8 @@ def save_text(result):
         why = {'no_world': 'no home is open in Minecraft right now (it is loading, switching homes or closing)',
                'not_desktop_world': 'the world open in Minecraft is not an AresOS home',
                'server_stopping': 'Minecraft is closing the world right now',
-               'error': f'Minecraft could not write {result.world} to the disk; its log says why'}[result.reason]
+               'error': f'Minecraft could not write {result.world or "the home"} to the disk; '
+                        'its log says why'}[result.reason]
     else:
         why = {'wrong_world': result.detail,
                'timeout': 'Minecraft did not answer in time',
@@ -1556,11 +1584,14 @@ def stop_text(stop, confirmed, asked):
 
 
 def instance_logs(lock):
+    if lock is None:
+        return '  ~/.local/state/aresos/desktop.log'
     base = f'~/.local/share/PrismLauncher/instances/{lock["instance"]}/minecraft'
     return f'  {base}/logs/latest.log\n  {base}/crash-reports/\n  ~/.local/state/aresos/desktop.log'
 
 
 RETRY = 'Type  retry  and press Enter to try again.'
+PINS_RETRY = 'Minecraft pins are not loaded. Type retry to run the Minecraft start checks.'
 
 
 def found_homes_text(homes):
@@ -1583,15 +1614,17 @@ def found_homes_text(homes):
 
 
 def message(state, reason, detail, lock, persisted, homes=None):
-    world = f'~/.local/share/aresos/worlds/{lock["world"]}'
+    world = f'~/.local/share/aresos/worlds/{lock["world"]}' if lock is not None else 'the home folder'
     if state == STOPPING:
         return 'AresOS is stopping Minecraft.\n'  # no window shows it; `status` and `explain` do
     if state == SETUP and reason == 'setup_unfinished':
+        aside = (f'as\n{lock["world"]}{HOME_UNFINISHED}<date> beside it'
+                 if lock is not None else 'under a dated name')
         return ('AresOS: your first home was not finished\n\n'
                 'Minecraft stopped while it was making your home, so this folder is only half made:\n'
                 f'  {world}\n  ({detail})\n\n'
-                'Type  retry  and press Enter: AresOS moves that folder aside, as\n'
-                f'{lock["world"]}{HOME_UNFINISHED}<date> beside it (nothing is deleted), and makes your home again.\n')
+                'Type  retry  and press Enter: AresOS moves that folder aside, '
+                f'{aside} (nothing is deleted), and makes your home again.\n')
     if state == SETUP:
         steps = ('1. Prism Launcher opens. Sign in there with your own Microsoft account.\n'
                  '2. Minecraft is downloaded (a few minutes the first time) and starts.\n'
@@ -1670,6 +1703,10 @@ def message(state, reason, detail, lock, persisted, homes=None):
                   f'is not running ({GUARD_UNIT}: {detail}), and without it a shutdown could cut a save short.\n\n'
                   + RETRY + '\nIf this window comes back, restart the laptop.'),
     }
+    if reason == 'inputs' and lock is None:
+        return ('AresOS: recovery\n\n'
+                f'AresOS could not check this image\'s Minecraft inputs, so Minecraft cannot start:\n{detail}\n\n'
+                f'After an AresOS update or rollback repairs them, {RETRY.lower()}\n')
     return 'AresOS: recovery\n\n' + texts.get(reason, f'{reason}: {detail}\n\n{RETRY}') + '\n'
 
 
@@ -1682,6 +1719,7 @@ class Supervisor:
     def __init__(self, paths, lock, runner, clock=time.monotonic, wall=time.time, nvidia=None, environ=None):
         self.paths = paths
         self.lock = lock
+        self.pins_error = None
         self.runner = runner
         self.clock = clock
         self.wall = wall
@@ -2079,7 +2117,8 @@ class Supervisor:
         self.start_helper()
         if adopted:
             self.save_runtime()
-        self.log_leftovers()
+        if self.lock is not None:
+            self.log_leftovers()
         self.watch_session()  # from here on the login has its name
         self.home_due = self.clock()
         self.home_attempt()
@@ -2198,6 +2237,20 @@ class Supervisor:
                              failed=True, login=unresolved.get('login'))
         self.reconcile(self.record_facts(self.launch.id, unresolved.get('pid'), unresolved.get('ticks')))
 
+    def load_pins(self):
+        """Return the read error, or cache the image's pins for the lifetime of this supervisor."""
+        if self.lock is not None:
+            return None
+        try:
+            self.lock = load_lock(self.paths.share)
+        except (OSError, ValueError, RecursionError) as error:
+            self.pins_error = f'could not read {LOCK_NAME}: {error}'
+            LOG.error('cannot read the Minecraft pins: %s', error)
+            return self.pins_error
+        self.pins_error = None
+        self.log_leftovers()
+        return None
+
     def validate(self, inputs=True):
         """The one gate before any game starts: (problem reason, detail) or (None, mode). Changes nothing."""
         if inputs:
@@ -2231,10 +2284,13 @@ class Supervisor:
         the startup cover over a hub launch; never over setup or an automatic restart (B2: a cover on top would hide
         the app in front). A start that replaces his choice was accepted before it came here (accept_start)."""
         self.disarm()
-        if self.stop is not None or self.blocked():
+        if self.stop is not None or self.ending():
             LOG.info('nothing is started: AresOS is stopping')  # 2.8, and the lead's fix 2
             if self.stop is None:
                 self.enter(STOPPING, 'session')
+            return
+        if self.persisted.latched or self.block_kind == UNCONFIRMED:
+            self.rest()
             return
         lock = self.runner.jvm_lock_state()
         if lock == 'held' and self.clock() < self.lock_by:
@@ -2252,6 +2308,10 @@ class Supervisor:
                 self.enter(RECOVERY, 'locked', 'the desktop lock is held')
             else:
                 self.enter(RECOVERY, 'lock_unknown', lock)
+            return
+        error = self.load_pins()
+        if error is not None:
+            self.refuse_start('inputs', error)
             return
         problem, detail = self.preflight()
         if problem:
@@ -2535,6 +2595,10 @@ class Supervisor:
     def ready(self, world, now):
         launch = self.launch
         self.last_heartbeat = now
+        if self.lock is None:
+            if self.pins_error is not None or self.load_pins() is not None:
+                return  # an adopted game runs on; its world has not been checked
+            self.note_first_home()
         home = world == self.lock['world']
         if not launch.ready or world != launch.active_world:
             # Checked when a world becomes the ready one, never at every heartbeat. A damaged hub is never declared
@@ -2636,29 +2700,52 @@ class Supervisor:
             return f'Only the managed instance in {root} runs through this wrapper.'
         return None
 
+    def wrapper_admission_refusal(self, *, default_start=False):
+        refusal = self.start_refusal(default_start=default_start)
+        if refusal is not None:
+            return 'AresOS is stopping, so Minecraft is not started now.' if self.ending() else refusal
+        if self.persisted.latched:
+            return 'The AresOS desktop is in recovery. Type retry in its window first.'
+        return None
+
     def on_jvm_start(self, request):
         """The wrapper asks for its launch: (ok, reply fields). Every JVM passes the same gate."""
-        stopping = 'AresOS is stopping, so Minecraft is not started now.'
         if self.stop is not None:
-            return False, {'message': stopping}
-        invalid = self.wrapper_refusal(request)
+            return False, {'message': 'AresOS is stopping, so Minecraft is not started now.'}
         launch = self.launch
         running = (launch is not None and launch.jvm_pid is not None and launch.jvm_ended is None
                    and self.runner.alive(launch.jvm_pid, launch.jvm_ticks))
+        cold = self.lock is None
+        was_stopping = self.state == STOPPING
+        if cold:
+            # A late explanation may clear its own latch. A request still needs pins before it can settle a
+            # different hand-off on the strength of the wrapper owning the lock.
+            if self.persisted.unresolved:
+                self.check_unresolved()
+            refusal = self.wrapper_admission_refusal()
+            if refusal is not None:
+                return False, {'message': refusal}
+            if running:
+                return False, {'message': 'The AresOS desktop is already running.'}
+            error = self.load_pins()
+            if error is not None:
+                self.refuse_start('inputs', error)
+                return False, {'message': f'The AresOS desktop is in recovery (inputs): {error}. {RETRY}'}
+        invalid = self.wrapper_refusal(request)
         # Door 2 already owns the exclusive lock. The old wrapper can leave no further exit facts.
         if not invalid and self.live() and not running:
             if self.in_handoff():
                 self.wrapper_ended()
             else:
                 self.finish_jvm()
-        elif self.persisted.unresolved:
+        elif self.persisted.unresolved and not cold:
             self.check_unresolved()
-        refusal = self.start_refusal(default_start=invalid is not None)
+        refusal = self.wrapper_admission_refusal(default_start=invalid is not None)
         if refusal is not None:
-            return False, {'message': stopping if self.ending() else refusal}
-        if self.persisted.latched:
-            return False, {'message': 'The AresOS desktop is in recovery. Type retry in its window first.'}
+            return False, {'message': refusal}
         if invalid:
+            if cold and was_stopping and self.state == STOPPING:
+                self.rest()  # a disproved shutdown still needs a resting state
             return False, {'message': invalid}
         if running:
             return False, {'message': 'The AresOS desktop is already running.'}
@@ -3350,6 +3437,7 @@ class Supervisor:
                            'for after a memory kill.')
                 return False, why + ' Close apps you do not need, then type retry again in a minute.'
         self.persisted.reset()
+        self.pins_error = None
         if running:
             # Only the window goes. A stop that ran out of its 60 s keeps its record, its save and his choice.
             self.save()
@@ -3370,6 +3458,8 @@ class Supervisor:
                    'setup' if launch.mode == 'setup' else None)
 
     def forget_hub(self):
+        if self.lock is None:
+            return False, PINS_RETRY
         world, _ = check_world(self.paths, self.lock)
         if world != 'missing':
             return False, f'{self.lock["world"]} still exists; move it away first if you want a new hub.'
@@ -3406,7 +3496,7 @@ class Supervisor:
         """4.1: while a setup launch that started with no home runs, remember the home's folder once it appears
         (its device and inode), in desktop.json. Looked for at each heartbeat and at the launch's end."""
         launch = self.launch
-        if (launch is None or launch.mode != 'setup' or not launch.accepted or launch.failed
+        if (self.lock is None or launch is None or launch.mode != 'setup' or not launch.accepted or launch.failed
                 or self.persisted.hub_seen):
             return  # `setup` at its authorization means: validate() found no home then
         try:
@@ -3433,7 +3523,7 @@ class Supervisor:
         without one (the same device and inode) and no home was ever ready. Whether it reads damaged is the
         caller's check. Only reads."""
         kept = self.persisted.first_home
-        if self.persisted.hub_seen or not isinstance(kept, dict):
+        if self.lock is None or self.persisted.hub_seen or not isinstance(kept, dict):
             return False
         try:
             found = os.lstat(os.path.join(self.paths.worlds, self.lock['world']))
@@ -3599,6 +3689,8 @@ class Supervisor:
     def use_home(self, name):
         """`aresos-desktop use-home <folder>` (4.2): a dated folder that passes the home checks becomes the home,
         only while no home exists. (ok, message)."""
+        if self.lock is None:
+            return False, f'Not moved: the home folder could not be checked. {PINS_RETRY}'
         world = self.lock['world']
         if dated_home(name, world) is None:
             return False, ('Not moved: use-home takes the name of a dated home in ~/.local/share/aresos/worlds: '
@@ -3617,9 +3709,34 @@ class Supervisor:
             return False, f'Not moved: {why}'
         return True, f'{name} is your home {world} now (the folder was renamed; nothing was deleted). Type retry.'
 
+    def reset_instance(self):
+        if self.lock is None:
+            return False, f'Instance reset refused. {PINS_RETRY}'
+        try:
+            fd = take_desktop_lock(self.paths)
+        except OSError as error:
+            return False, f'Instance reset refused: AresOS could not check the desktop lock ({error}).'
+        if fd is None:
+            return False, 'The desktop is running. Close Minecraft first.'
+        try:
+            root = self.paths.instance(self.lock['instance'])
+            if not os.path.lexists(root):
+                return True, 'There is no desktop instance; the next start creates one.'
+            aside = root + '.aside-' + time.strftime('%Y-%m-%d_%H-%M-%S')
+            os.rename(root, aside)
+            # The old instance must not keep opening the same worlds.
+            saves = os.path.join(aside, 'minecraft/saves')
+            if os.path.islink(saves):
+                os.unlink(saves)
+            return True, f'Moved the old instance to {aside} (nothing deleted). Type retry to start with a new one.'
+        finally:
+            os.close(fd)
+
     def found_homes(self):
         """4.3: where the home most likely is while it is missing: (the newest <world>-<date> that passes the home
         checks, the newest <world>-new-<date> that does), None for one that is not there. Only reads."""
+        if self.lock is None:
+            return None, None
         homes = dated_homes(self.paths, self.lock)
         return (newest_home(self.paths, self.lock, homes['archive']),
                 newest_home(self.paths, self.lock, homes['staging']))
@@ -3627,6 +3744,8 @@ class Supervisor:
     def leftovers(self):
         """4.5: the new homes that never became the home (<world>-new-<date>), newest first. Never deleted: one may
         be the home he just made."""
+        if self.lock is None:
+            return []
         return dated_homes(self.paths, self.lock)['staging']
 
     def log_leftovers(self):
@@ -3647,7 +3766,9 @@ class Supervisor:
         """The folder a save is about (1.3): the one the helper last reported ready and the home checks passed, or
         the locked world while none was reported, so a dead helper never stops saving."""
         launch = self.launch
-        return (launch.active_world if launch is not None else None) or self.lock['world']
+        if launch is None or launch.jvm_pid is None:
+            return None
+        return launch.active_world or (self.lock['world'] if self.lock is not None else None)
 
     def note_ready_world(self, world, checked=False):
         """ready(): the helper reported `world` ready. It becomes the active world only as a plain folder inside the
@@ -3748,6 +3869,8 @@ class Supervisor:
         was active when the request went out and still is."""
         ok = message.get('ok')
         if ok is True:
+            if request.world is None:
+                return self.save_result('invalid', request, detail='the home could not be checked without Minecraft pins')
             answered = message.get('world')
             if not isinstance(answered, dict) or not isinstance(answered.get('id'), str):
                 return self.save_result('invalid', request, detail='the answer names no world')
@@ -3764,7 +3887,11 @@ class Supervisor:
         return self.save_result('invalid', request, detail='the answer is neither a save nor a known refusal')
 
     def save_result(self, result, request=None, **fields):
-        world = request.world if request is not None and request.world else self.active_world()
+        world = None
+        if request is not None and request.id is not None:
+            world = request.world
+        elif self.launch is not None and self.launch.jvm_pid is not None:
+            world = self.active_world()
         return SaveResult(result, world, **fields)
 
     def request_save(self, reason, done, wait=None):
@@ -3792,6 +3919,8 @@ class Supervisor:
         if peer is None:
             self.answer_callers(request, self.save_result('no_channel'))
             return
+        if self.lock is None and self.pins_error is None:
+            self.load_pins()  # try the flush even when the expected world cannot be checked
         self.save_ids += 1
         request.id, request.world, request.peer = self.save_ids, self.active_world(), peer
         self.save_flight = request
@@ -5229,7 +5358,7 @@ class Peer:
 class Loop:
     """selectors-based event loop around one Supervisor."""
 
-    def __init__(self, paths, lock, environ=None, nvidia=None):
+    def __init__(self, paths, lock=None, environ=None, nvidia=None):
         self.paths = paths
         self.environ = os.environ if environ is None else environ
         self.selector = selectors.DefaultSelector()
@@ -5468,6 +5597,9 @@ class Loop:
         if op == 'use_home':
             ok, text = supervisor.use_home(request.get('folder'))
             return {'ok': ok, 'message': text}
+        if op == 'reset_instance':
+            ok, text = supervisor.reset_instance()
+            return {'ok': ok, 'message': text}
         if op == 'hide_cover':
             return {'ok': True, 'message': supervisor.owner_hides_cover()}
         if op == 'search':
@@ -5692,16 +5824,7 @@ def setup_logging(paths, foreground):
 
 def supervise(paths):
     setup_logging(paths, foreground=True)
-    try:
-        lock = load_lock(paths.share)
-    except (OSError, ValueError) as error:
-        LOG.error('cannot read the pinned inputs: %s', error)
-        lock = None
-    if lock is None:
-        show_failure(paths, 'This AresOS image has no readable Minecraft pins '
-                            f'({os.path.join(paths.share, LOCK_NAME)}), so the desktop cannot start.')
-        return 1
-    loop = Loop(paths, lock)
+    loop = Loop(paths)
     # 3.2: each of these ends the session under the supervisor. The stop routine runs before it exits.
     loop.watch_signals((signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
     loop.run()
@@ -5882,27 +6005,6 @@ def use_home_command(paths, folder):
     return 0 if done else 1
 
 
-def reset_instance(paths):
-    lock = load_lock(paths.share)
-    state = desktop_lock_state(paths)
-    if state != 'free':
-        print('The desktop is running. Close Minecraft first.' if state == 'held' else
-              f'Instance reset refused: AresOS could not check the desktop lock ({state}).', file=sys.stderr)
-        return 1
-    root = paths.instance(lock['instance'])
-    if not os.path.lexists(root):
-        print('There is no desktop instance; the next start creates one.')
-        return 0
-    aside = root + '.aside-' + time.strftime('%Y-%m-%d_%H-%M-%S')
-    os.rename(root, aside)
-    # The old copy must not keep opening the same worlds: drop only its link to them (the link, not a world).
-    saves = os.path.join(aside, 'minecraft/saves')
-    if os.path.islink(saves):
-        os.unlink(saves)
-    print(f'Moved the old instance to {aside} (nothing deleted). Type retry to start with a new one.')
-    return 0
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='aresos-desktop', description='AresOS desktop supervisor (package 23)')
     parser.add_argument('command', choices=['session', 'supervise', 'status', 'retry', 'forget-hub',
@@ -5930,8 +6032,6 @@ def main(argv=None):
         return session(paths)
     if args.command == 'supervise':
         return supervise(paths)
-    if args.command == 'reset-instance':
-        return reset_instance(paths)
     if args.command == 'save':
         return save_command(paths, args.reason)
     if args.command == 'stop' and args.reason == 'shutdown':
@@ -5939,7 +6039,7 @@ def main(argv=None):
     if args.command in ('stop', 'restart', 'logout'):
         return stop_command(paths, args.command, args.reason)
     op = {'status': 'status', 'explain': 'status', 'retry': 'retry', 'forget-hub': 'forget_hub',
-          'hide-cover': 'hide_cover'}[args.command]
+          'hide-cover': 'hide_cover', 'reset-instance': 'reset_instance'}[args.command]
     try:
         reply = request(paths, {'op': op})
     except (OSError, ValueError) as error:
@@ -5955,7 +6055,8 @@ def main(argv=None):
     if args.command == 'explain':
         print(reply.get('message', ''), end='')
         return 0
-    print(reply.get('message', ''))
+    print(reply.get('message', ''), file=sys.stderr if args.command == 'reset-instance' and not reply.get('ok')
+          else sys.stdout)
     return 0 if reply.get('ok') else 1
 
 

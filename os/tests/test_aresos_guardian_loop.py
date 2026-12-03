@@ -309,6 +309,7 @@ HELPER = textwrap.dedent('''\
 WINDOW = textwrap.dedent('''\
     #!/bin/sh
     if [ "${ARESOS_VIEW_TOKEN+x}" ]; then touch "$(dirname "$0")/../control/token-in-view"; fi
+    echo "$$" >> "$(dirname "$0")/../control/view-starts"
     trap 'exit 0' TERM
     while :; do sleep 0.05; done
 ''')
@@ -1214,6 +1215,46 @@ class GuardianLoopTest(base.Base):
         self.wait(self.game_ready)
         self.assertEqual(self.games(), 1)
         self.assertIn('the shutdown guard (aresos-guardian.service) is not active (inactive)', self.log())
+
+    def test_missing_pins_keep_the_socket_helper_and_home_up_and_open_one_view(self):
+        pins = pathlib.Path(self.paths.share, desktop.LOCK_NAME)
+        original = pins.read_bytes()
+        pins.unlink()
+        shutil.rmtree(self.paths.prism_data)
+        (self.control / 'home-enabled').touch()
+        self.start(keeper=True, wait=False)
+        self.wait(lambda: self.status()['reason'] == 'inputs')
+        self.wait(self.native_homes)
+        self.first_helper()
+        views = self.control / 'view-starts'
+        self.wait(views.is_file)
+        status = self.status()
+        self.assertEqual((status['state'], status['latched'], status['helper'], status['labwc'],
+                          status['leftovers'], self.games()), ('RECOVERY', True, True, True, [], 0))
+        self.assertEqual(self.save()['result'], 'no_channel')
+        self.assertEqual(self.command('reset-instance')[0], 1)
+        self.assertFalse(pathlib.Path(self.paths.prism_data).exists())
+        self.assertFalse((self.control / 'prism.pids').exists())
+
+        pins.write_bytes(original)
+        self.assertIn('retry', self.command('explain')[1])
+        self.assertEqual(len(views.read_text().splitlines()), 1)
+        self.assertEqual(self.status()['reason'], 'inputs')
+        self.assertEqual(self.command('retry')[0], 0)
+        self.wait(self.game_ready)
+        self.assertEqual(self.games(), 1)
+
+    def test_reset_instance_uses_the_supervisors_pins_and_preserves_the_world(self):
+        self.start()
+        self.assertEqual(self.command('reset-instance')[0], 1)
+        self.assertEqual(self.command('stop')[0], 0)
+        pathlib.Path(self.paths.share, desktop.LOCK_NAME).unlink()
+        self.assertEqual(self.command('reset-instance')[0], 0)
+        root = pathlib.Path(self.paths.instance(self.lock['instance']))
+        aside, = root.parent.glob(root.name + '.aside-*')
+        self.assertFalse(root.exists())
+        self.assertFalse((aside / 'minecraft/saves').is_symlink())
+        self.assertTrue(pathlib.Path(self.paths.worlds, self.lock['world'], 'level.dat').is_file())
 
     def test_the_guards_command_ends_at_once_when_nothing_runs_and_passes_a_stop_on(self):
         # No supervisor and nobody holds the desktop lock: nothing is running. No waiting at a shutdown.

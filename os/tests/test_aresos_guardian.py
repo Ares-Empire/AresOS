@@ -201,6 +201,229 @@ class GuardianBase(base.Base):
         return base.make_world(self.paths, dict(self.lock, world=name), **changes)
 
 
+class PinsTest(GuardianBase):
+    def cold(self):
+        sup = self.supervisor(environ={'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
+                                       'LABWC_PID': '77'})
+        sup.lock = None
+        return sup
+
+    @contextlib.contextmanager
+    def bad_pins(self, fault):
+        path = pathlib.Path(self.paths.share, desktop.LOCK_NAME)
+        original = path.read_bytes()
+        path.unlink()
+        if fault == 'unreadable':
+            path.mkdir()
+        elif fault == 'malformed':
+            path.write_text('{')
+        elif fault == 'wrong shape':
+            path.write_text('[]')
+        elif fault == 'incomplete':
+            path.write_text('{"schema": 1}')
+        try:
+            yield
+        finally:
+            if path.is_dir():
+                path.rmdir()
+            path.write_bytes(original)
+
+    def test_boot_settles_and_answers_without_reading_pins_before_door_one(self):
+        sup = self.cold()
+        begin = sup.begin
+        with mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+            def at_door(**kwargs):
+                read.assert_not_called()
+                self.assertTrue(self.runner.helper_alive)
+                self.assertTrue(self.runner.labwc_watches)
+                self.assertTrue(self.runner.home_steps)
+                self.assertFalse(sup.left_open)
+                self.assertEqual(self.runner.covers, [])
+                return begin(**kwargs)
+
+            with mock.patch.object(sup, 'begin', side_effect=at_door):
+                sup.start()
+            read.assert_called_once_with(self.paths.share)
+        self.assertEqual((len(self.runner.prisms), self.runner.covers), (1, [False]))
+
+    def test_status_and_folder_commands_need_no_pins_or_world_reads(self):
+        sup = self.cold()
+        sup.latch('world_missing')
+        with mock.patch.object(desktop, 'load_lock', side_effect=AssertionError('read pins')), \
+                mock.patch.object(desktop, 'dated_homes', side_effect=AssertionError('listed worlds')), \
+                mock.patch.object(desktop, 'check_world', side_effect=AssertionError('checked world')), \
+                mock.patch.object(desktop, 'take_desktop_lock', side_effect=AssertionError('took lock')):
+            sup.start()
+            status = sup.status()
+            self.assertEqual((status['state'], status['latched'], status['leftovers']), ('RECOVERY', True, []))
+            self.assertIn('home folder', status['message'])
+            self.assertNotIn(self.lock['world'], status['message'])
+            for operation in (sup.forget_hub, lambda: sup.use_home(DATED), sup.reset_instance):
+                ok, message = operation()
+                self.assertFalse(ok)
+                self.assertIn('retry', message)
+            self.assertEqual((sup.reason, sup.persisted.latched), ('world_missing', True))
+            with mock.patch.object(sup, 'active_world', side_effect=AssertionError('resolved world name')):
+                self.assertEqual(self.ask(sup), [desktop.SaveResult('no_channel', None)])
+
+    def test_door_one_latches_bad_pins_and_a_repaired_file_still_needs_retry(self):
+        for fault in ('missing', 'unreadable', 'malformed', 'wrong shape', 'incomplete'):
+            with self.subTest(fault=fault):
+                pathlib.Path(self.paths.state_file).unlink(missing_ok=True)
+                pathlib.Path(self.paths.runtime_file).unlink(missing_ok=True)
+                starts, covers, views = len(self.runner.prisms), len(self.runner.covers), len(self.runner.views)
+                with self.bad_pins(fault):
+                    sup = self.cold()
+                    sup.start()
+                    self.assertEqual((sup.state, sup.reason, self.stored()['reason']),
+                                     ('RECOVERY', 'inputs', 'inputs'))
+                    self.assertIn(desktop.LOCK_NAME, sup.status()['message'])
+                    self.assertIn('retry', sup.status()['message'])
+                    self.assertEqual((len(self.runner.prisms), len(self.runner.covers), len(self.runner.views)),
+                                     (starts, covers, views + 1))
+                again = self.cold()
+                with mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+                    again.start()
+                    self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+                    self.assertEqual((again.reason, len(self.runner.prisms)), ('inputs', starts))
+                    read.assert_not_called()
+                    self.assertTrue(again.retry()[0])
+                    read.assert_called_once()
+                    self.assertEqual(len(self.runner.prisms), starts + 1)
+
+    def test_door_one_checks_the_guard_and_free_lock_before_reading_pins(self):
+        for guard, held, ending, reason in ((False, False, False, 'guard'), (True, True, False, 'locked'),
+                                            (True, False, True, 'session')):
+            with self.subTest(reason=reason):
+                sup = self.cold()
+                self.runner.guard, self.runner.lock_held = (guard, 'fixture'), held
+                sup.labwc_gone = ending
+                with mock.patch.object(desktop, 'load_lock') as read:
+                    sup.begin()
+                    read.assert_not_called()
+                self.assertEqual(sup.reason, reason)
+
+    def test_door_two_checks_stop_shutdown_and_latch_before_a_cold_read(self):
+        sup = self.cold()
+        request = self.jvm_request()
+        with mock.patch.object(desktop, 'load_lock') as read:
+            sup.stop = object()
+            self.assertFalse(sup.on_jvm_start(request)[0])
+            sup.stop = None
+            sup.block_kind, self.runner.system = desktop.UNCONFIRMED, None
+            self.assertIn('cannot tell', sup.on_jvm_start(request)[1]['message'])
+            sup.block_kind = None
+            sup.set_latch('inputs')
+            self.assertFalse(sup.on_jvm_start(request)[0])
+            read.assert_not_called()
+
+    def test_cold_door_two_reads_pins_once_and_checks_the_wrapper(self):
+        sup = self.cold()
+        with mock.patch.object(sup, 'begin'), mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+            sup.start()
+            self.assertFalse(sup.on_jvm_start(self.jvm_request(instance='another'))[0])
+            self.assertIsNone(sup.launch)
+            pid, _ = self.run_game(sup)
+            self.assertEqual(sup.launch.jvm_pid, pid)
+            read.assert_called_once()
+
+    def test_cold_door_two_latches_a_read_error_without_accepting_java(self):
+        sup = self.cold()
+        with mock.patch.object(sup, 'begin'), self.bad_pins('missing'):
+            sup.start()
+            ok, reply = sup.on_jvm_start(self.jvm_request())
+            self.assertFalse(ok)
+            self.assertIn(desktop.LOCK_NAME, reply['message'])
+            self.assertEqual((sup.reason, sup.launch, self.stored()['reason']), ('inputs', None, 'inputs'))
+
+    def test_a_wrong_wrapper_cannot_end_a_hand_off_while_the_pins_are_cold(self):
+        old = self.supervisor()
+        old.start()
+        self.assertTrue(old.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        again = self.cold()
+        again.start()
+        self.assertTrue(again.in_handoff())
+        self.assertIsNone(again.lock)
+        ok, reply = again.on_jvm_start(self.jvm_request(instance='another'))
+        self.assertFalse(ok)
+        self.assertIn('Only the', reply['message'])
+        self.assertEqual(again.launch.id, old.launch.id)
+        self.assertTrue(again.in_handoff())
+
+    def test_a_second_start_keeps_the_pins_cached_until_replacement(self):
+        for fault in ('missing', 'unreadable', 'malformed'):
+            with self.subTest(fault=fault):
+                for path in (self.paths.runtime_file, self.paths.state_file):
+                    pathlib.Path(path).unlink(missing_ok=True)
+                sup = self.cold()
+                sup.start()
+                pid, _ = self.run_game(sup)
+                self.end_game(sup, pid, 0)
+                starts = len(self.runner.prisms)
+                with self.bad_pins(fault), mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+                    self.assertTrue(sup.retry()[0])
+                    read.assert_not_called()
+                    self.assertEqual(len(self.runner.prisms), starts + 1)
+                    again = self.cold()
+                    again.start()
+                    read.assert_called_once()
+                    self.assertEqual((again.reason, len(self.runner.prisms)), ('inputs', starts + 1))
+
+    def test_an_adopted_java_can_save_or_report_ready_first(self):
+        for first in ('save', 'ready'):
+            with self.subTest(first=first):
+                old, pid = self.game()
+                again = self.cold()
+                with mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+                    again.start()
+                    self.assertEqual(again.launch.id, old.launch.id)
+                    read.assert_not_called()
+                    peer = FakePeer(pid)
+                    self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+                    if first == 'ready':
+                        self.ready(again)
+                    reply = self.ask(again)
+                    again.on_lifecycle_message(peer, self.saved(1))
+                    self.assertEqual(reply, [desktop.SaveResult('saved', self.lock['world'], ms=12)])
+                    self.ready(again)
+                    self.assertTrue(again.status()['ready'])
+                    read.assert_called_once()
+
+    def test_bad_pins_leave_an_adopted_game_running_and_its_flush_unconfirmed(self):
+        for fault, first in itertools.product(('missing', 'unreadable', 'malformed'), ('ready', 'save')):
+            with self.subTest(fault=fault, first=first):
+                old, pid = self.game()
+                again = self.cold()
+                with self.bad_pins(fault), mock.patch.object(desktop, 'load_lock', wraps=desktop.load_lock) as read:
+                    again.start()
+                    self.assertTrue(again.launch.adopted)
+                    self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+                    read.assert_not_called()
+                    peer = FakePeer(pid)
+                    self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+                    if first == 'ready':
+                        self.ready(again)
+                    replies = self.ask(again)
+                    self.assertEqual(peer.sent[0]['op'], 'save_world')
+                    again.on_lifecycle_message(peer, self.saved(1))
+                    self.ready(again)
+                    self.assertEqual((replies[0].result, replies[0].world), ('invalid', None))
+                    self.assertIn('could not be checked', replies[0].detail)
+                    self.assertEqual((again.launch.id, again.status()['jvm_pid'], again.status()['ready']),
+                                     (old.launch.id, pid, False))
+                    self.assertEqual(self.runner.signals, [])
+                    stops = []
+                    again.request_stop('stop', stops.append)
+                    again.on_lifecycle_message(peer, self.saved(2))
+                    again.tick()
+                    self.assertEqual((stops[0]['result'], stops[0]['ok']), ('called_off', False))
+                    read.assert_called_once()
+                self.assertTrue(again.retry()[0])
+                self.ready(again)
+                self.assertTrue(again.status()['ready'])
+
+
 class GateTest(GuardianBase):
     """1.1: only the game gets ARESOS_DESKTOP_LIFECYCLE=1, and only from the supervisor."""
 
@@ -364,7 +587,7 @@ class SavedTest(GuardianBase):
     def test_without_an_accepted_hello_nothing_is_saved(self):
         sup, pid = self.game()
         self.assertEqual(self.ask(sup), [desktop.SaveResult('no_channel', 'AresHub')])
-        self.assertEqual(self.ask(self.supervisor()), [desktop.SaveResult('no_channel', 'AresHub')])
+        self.assertEqual(self.ask(self.supervisor()), [desktop.SaveResult('no_channel', None)])
 
     def test_every_answer_that_is_not_a_save(self):
         cases = {
@@ -638,9 +861,9 @@ class StopTest(StopBase):
         sup = self.supervisor()
         sup.start()
         self.assertEqual((sup.reason, self.runner.prisms), ('lock_unknown', []))
-        with contextlib.redirect_stderr(io.StringIO()) as errors:
-            self.assertEqual(desktop.reset_instance(self.paths), 1)
-        self.assertIn('could not check the desktop lock', errors.getvalue())
+        ok, message = sup.reset_instance()
+        self.assertFalse(ok)
+        self.assertIn('could not check the desktop lock', message)
         self.assertTrue(pathlib.Path(self.paths.instance(self.lock['instance'])).is_dir())
 
     def test_a_stop_records_saves_closes_and_waits_for_the_exit_and_the_lock(self):
@@ -3715,8 +3938,8 @@ class UseHomeTest(HomeBase):
         self.assertEqual(re.findall(r'shutil\.\w+\((.*?)\)', source), ['staging'])
         # Step 7 added one: the shutdown guard's fallback record, removed once the start has applied it.
         self.assertEqual(re.findall(r'os\.(?:unlink|remove)\((.*?)\)', source),
-                         ['temporary', 'self.paths.guard_file', 'self.paths.stop_block', 'path', 'self.paths.socket',
-                          'saves'])
+                         ['temporary', 'self.paths.guard_file', 'saves', 'self.paths.stop_block', 'path',
+                          'self.paths.socket'])
         for call in ('os.rmdir(', 'os.removedirs(', 'os.renames(', '.rmtree(self', '.unlink()', '.rmdir()',
                      'os.truncate(', 'os.system('):
             self.assertNotIn(call, source)
