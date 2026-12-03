@@ -255,6 +255,8 @@ class Driver:
         self.install(s)
         tools, host = self.tools, self.host
         word, self.phase = event
+        if word == 'check after-start':
+            word = 'check'
         self.word = word
         self.restored = set()
         host.cut = self.phase
@@ -839,6 +841,20 @@ class RevertTest(unittest.TestCase):
 
 
 class EquivalenceTest(unittest.TestCase):
+    def test_check_after_start_has_the_same_transition_and_effect_as_check(self):
+        check, after = ('check', 'full'), ('check after-start', 'full')
+        start = starts()[-1]
+        staged = transition(start, ('update', 'full')).state
+        with driver() as d, patch.object(owner, 'utc_now', return_value='2026-12-03T00:00:00Z'):
+            for state in (start, staged, transition(staged, ('restart', 'default')).state,
+                          transition(staged, ('power-off', 'default')).state):
+                expected = transition(state, check)
+                self.assertEqual(transition(state, after), expected)
+                d.step(state, check, expected)
+                observed = d.observed
+                d.step(state, after, expected)
+                self.assertEqual(d.observed, observed)
+
     def restoration_variants(self):
         for old in PROFILES:
             for new in PROFILES:

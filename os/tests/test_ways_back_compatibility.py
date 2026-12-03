@@ -155,9 +155,9 @@ def installation(state, *, stick=None):
 
 
 def v5_stick():
-    # Replacing the data and the two programs that version 8 changed must reconstruct the exact historical v5 bundle.
+    # Use v5's own bytes for every file that changed, including its launcher.
     files = {name: r28.git('show', TOOLS_V5_COMMIT + ':' + PAYLOAD + '/' + name, source=ROOT)
-             for name in ('history.json', 'release.json', 'owner.py', 'media.py')}
+             for name in ('at', 'history.json', 'release.json', 'owner.py', 'media.py')}
     return None, None, (), files
 
 

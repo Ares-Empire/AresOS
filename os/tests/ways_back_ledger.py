@@ -105,6 +105,8 @@ def transition(s, event):
     repeat = word == 'update again'
     if repeat:
         word = 'update'
+    elif word == 'check after-start':
+        word = 'check'
     t, j = s.trial, s.journal
     if word in ('restart', 'power-off'):
         rows = s.rows

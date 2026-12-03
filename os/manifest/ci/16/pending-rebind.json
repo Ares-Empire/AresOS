@@ -20,7 +20,8 @@
     "370 step 2: the owner tools keep a record of how each change ended (tools version 8)",
     "370 step 2 fixes: the latest change is kept privately (last-change.json) and copied from there, a failed copy is a line, archives carry the change's id, an existing folder's mode stays, the neutral boot accepts only the dated last-change line",
     "370 step 3: the repeat guard and the finish error",
-    "B370 tools step 3 review fixes: save finish evidence before deployment and log reads, and check archive acknowledgements"
+    "B370 tools step 3 review fixes: save finish evidence before deployment and log reads, and check archive acknowledgements",
+    "B370 step 4: pin owner commands to the installed entry and add the boot check"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -29,11 +30,11 @@
       "path": ".github/workflows/os-image.yml"
     },
     {
-      "sha256": "5436f69768b2987a79e57ba05cef09a109953c40c27f28947df8dde60150764c",
+      "sha256": "31e49b07ae2d7e28777fd97605c54dc8601855a4e02e0b83ed6941c9ff0bfc66",
       "path": "docs/EMERGENCY.md"
     },
     {
-      "sha256": "ce36ebbe7643031746d27581cce0bebc9f870da281ae7df2942875c88f40cbd8",
+      "sha256": "9db7d723108881496a611f2655376fb76a50eaa9d595332c5e8120ac6a7f287a",
       "path": "docs/INSTALL.md"
     },
     {
@@ -81,7 +82,11 @@
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {
-      "sha256": "cfe6d13d572ba2993460d7b6f83904718db3e89999742fb6eccfe224749c25a4",
+      "sha256": "0b9f63421fbb059dfd561780381264e8f324f4234a0ebbe2e4663dbc5c1d838c",
+      "path": "os/owner-tools/at"
+    },
+    {
+      "sha256": "98c99cd61ed4463865feaadf9b35413ca48fa830fa002eb7b414ac750da3c167",
       "path": "os/owner-tools/commands.json"
     },
     {
@@ -93,16 +98,20 @@
       "path": "os/owner-tools/media.py"
     },
     {
-      "sha256": "34b6914520fe742f18aecb5efe23f67c3ee80e150a47d74553359443331ed18b",
+      "sha256": "e2db830be99e0d896d862d0af613a2323d3a4b60ce791e6041f4c6b00eaabb5e",
       "path": "os/owner-tools/owner.py"
     },
     {
-      "sha256": "333d5fe597f4e3f56b19ac021a7f5f63e71577b01dc7dfcf77a2ad2e2e8db369",
+      "sha256": "b55070594efc2e70d0b6e40cc956d988187c26503842c6787111bdddc36c3e30",
       "path": "os/owner-tools/payload/SHA256.json"
     },
     {
-      "sha256": "2a645a85f7a2966b2986be65a2d24faa8782bccf1b4f65c62dd5e152ff478e66",
+      "sha256": "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82",
       "path": "os/owner-tools/payload/SHA256SUMS"
+    },
+    {
+      "sha256": "0b9f63421fbb059dfd561780381264e8f324f4234a0ebbe2e4663dbc5c1d838c",
+      "path": "os/owner-tools/payload/at"
     },
     {
       "sha256": "2af1ee4905d8f751a9ef7fa6dffe651587a939ac3bfd28d3e17d2b20c1e1cfb4",
@@ -113,7 +122,7 @@
       "path": "os/owner-tools/payload/media.py"
     },
     {
-      "sha256": "34b6914520fe742f18aecb5efe23f67c3ee80e150a47d74553359443331ed18b",
+      "sha256": "e2db830be99e0d896d862d0af613a2323d3a4b60ce791e6041f4c6b00eaabb5e",
       "path": "os/owner-tools/payload/owner.py"
     },
     {
@@ -137,11 +146,11 @@
       "path": "os/tests/test_owner_path.py"
     },
     {
-      "sha256": "e162c5b7339ec2d0670cea121b8881ec11a489799cd2778808fb4c643a8be499",
+      "sha256": "6068b3f077fc1c10bc51e15ce6ae3fb7ec2283fa2e5ef1a220ec602cacdb75e5",
       "path": "os/tests/test_owner_update.py"
     },
     {
-      "sha256": "a21164fccf3ab47d22eea4c5fbae2e0d5a062e0670f9fca68a625cabc9c5516d",
+      "sha256": "72d5bc139f5f3c12c7c852d3233b211894ef2f245bdd26331afd5afa72813f2f",
       "path": "os/tests/test_owner_walk.py"
     },
     {

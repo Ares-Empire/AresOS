@@ -1,5 +1,16 @@
 # B370 owner tools progress
 
+## Step 4 — Entry and boot check
+
+- The installed fingerprint is checked under the owner lock before recovery and again after ordinary recovery. A superseded toolset leaves the entry, tools and records untouched. `install` can still recover an interrupted tools installation.
+- `check after-start` uses the ordinary system checks and records. It skips tools recovery and refuses an unfinished, unreadable or mismatched tools journal before writing any records. The one-shot’s actual reader accepted status 0, the exact PASS line and the private record after a modelled restart. Only contention on the owner lock exits 75. Existing callers either check for any nonzero status or use status 1 for a specific refusal such as sudo cancellation or the stale-entry STOP.
+- `check` requires the desktop supervisor on images that ship it and keeps the `foot` check on older images. The physical typing reminder is gone from `check`. `at` resolves its path before changing to `/`. The ways-back ledger and driver map `check after-start` to the existing `check` transition without adding an edge.
+- **PLAN-GAP.** The guide walk supplied a synthetic copy of the deleted typing line. The fixture now matches version 8 output. The guides and their physical typing directions still belong to step 6. Only the version 8 fingerprint pins changed in the guides.
+- The hosted `test_owner_update.py` fixture now expects the pinned old toolset to refuse after an interrupted entry switch, then follows the live entry to recover. The module was used as a fixture library here. The real-entry test and R30 rehearsal remain for hosted runs.
+- Version 8 payload refresh printed `PASS bundle manifest SHA256 186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82`. Rebinding reported 34 differing files and zero removals. The compatibility fixture uses version 5’s own `at` to preserve its historical bundle. `git diff --check` passed. No files in `.work/` exceed 500 MB.
+- Individual discovery with `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s os/tests -p '<module>.py'` passed 50 modules and 979 tests in those modules. The 62 owner-change, 41 guide-walk, two session-program and one launcher tests passed. With `ARESOS_MODEL_SCOPE=slice`, all 27 model tests passed in 203.819 seconds. The traversal processed 120,000 states, discovered 176,600 and checked 3,190,670 edges.
+- Seven modules repeated step 3’s local failures. Python 3.14 and root-only fixtures affected `test_owner_commands` (5 errors), `test_owner_diagnostics` (1 error), `test_owner_export` (1 failure, 2 errors), `test_owner_retained` (1 error) and `test_owner_setup_resume` (6 errors). Sandbox sockets affected `test_owner_equality` (1 failure in 12 tests) and `test_release29_rehearsal` (36 failures and 9 errors across 44 tests and their subtests). `test_inherited_homebrew.py` and `test_sysusers.py` were excluded.
+
 ## Step 3 fix round
 
 - The first deployment read probes boot-complete for an open change from an earlier boot. A failed result reaches the private journal before any log read. A second save adds available log text, using this boot’s boot-complete log if the old finalizer log is gone. The deployment list still decides the ending.

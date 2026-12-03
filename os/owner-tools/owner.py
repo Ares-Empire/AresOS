@@ -110,7 +110,7 @@ def owner_lock():
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Stop('Another owner command is running; let it finish, then run this one again') from None
+            raise Busy('Another owner command is running; let it finish, then run this one again') from None
     except BaseException:
         os.close(descriptor)
         raise
@@ -118,6 +118,10 @@ def owner_lock():
 
 
 class Stop(ValueError):
+    pass
+
+
+class Busy(Stop):
     pass
 
 
@@ -2292,13 +2296,18 @@ class Tools:
                 and ('wheel' in self.host.read('id', '-nG', 'ares').split()) is wheel,
                 'Daily account identity/privilege differs from this release record')
             self.host.read('pgrep', '-u', 'ares', '-x', 'labwc')
-            self.host.read('pgrep', '-u', 'ares', '-x', 'foot')
+            if pathlib.Path('/usr/libexec/aresos-desktop').exists():
+                found = self.host.read('pgrep', '-u', 'ares', '-x', 'aresos-desktop', allowed=(0, 1))
+                require(found.strip(), "The desktop's own program (aresos-desktop) is not running for ares: "
+                    'the session did not start it, or it gave up after repeated failures. '
+                    'This is about the running session, not about the tools; nothing was changed')
+            else:
+                self.host.read('pgrep', '-u', 'ares', '-x', 'foot')
         else:
             require(booted == BASE, 'Unknown booted image; get help')
             self.script('stock-session')
         return ['System console ' + profile + '; X11 ' + settings['X11Layout'] + ' variant ' + settings['X11Variant'],
-                'Loaded y/z map, cmdline and all retained BLS maps passed', *self.title(),
-                'Also prove yz-/!ü by physical typing in the console and labwc terminal']
+                'Loaded y/z map, cmdline and all retained BLS maps passed', *self.title()]
 
     def logs(self):
         self.host.read('journalctl', '-b', '-1', '-u', 'systemd-logind.service',
@@ -2649,6 +2658,11 @@ def entry_toolset():
     return match.group(1) if match else None
 
 
+def require_current_tools(payload, action, current):
+    require(current == payload.name, 'These tools are not the installed entry '
+        '(the tools update was undone or superseded); run ' + typed(*action) + ' again')
+
+
 def process_absent(process):
     """Nothing of the thread group can act any more; anything less is doubt.
 
@@ -2759,20 +2773,8 @@ def installed_commands(home):
     return found
 
 
-def settle_tools():
-    """Recovery first: leave exactly one verified toolset in tools/, then return the journal.
-
-    Every entry into the tools (the bootstrap and each installed command) and
-    every refusal or exception of a tools update ends here, before any
-    fallible check, so this decides from the tools update journal and the
-    files beside it alone. Before publication (phases copy and publish) the
-    previous toolset is current: a first-install tools/ held aside goes back
-    when it is missing, and the entry is pointed at it again. From
-    publication on (the journal at retire or later) the new toolset is
-    current and the entry points at it. Anything else lies outside the
-    journal's model and STOPs with nothing moved. Returns None when no tools
-    update is journalled: the first-install route has its own journal.
-    """
+def tools_intent():
+    """Read the private tools update journal, if present."""
     journal = HOME / (TOOLS_JOURNAL + '.json')
     if HOME.is_symlink() or not HOME.is_dir() or not (journal.exists() or journal.is_symlink()):
         return None
@@ -2788,6 +2790,29 @@ def settle_tools():
         and isinstance(intent.get('previous_directory'), str) and re.fullmatch(TOOLSET, intent['previous_directory'])
         and intent['previous_directory'] in ('tools', 'tools-' + intent['previous']),
         'Invalid tools update journal; get help')
+    return intent
+
+
+def check_tools_after_start():
+    message = 'A tools installation is unfinished; the update line or Help finishes it'
+    try:
+        intent = tools_intent()
+    except (OSError, ValueError):
+        raise Stop(message) from None
+    require(intent is None or (intent['phase'] == 'complete' and entry_toolset() == 'tools-' + intent['manifest']),
+        message)
+
+
+def settle_tools():
+    """Restore the entry and any held tools to the side chosen by the journal.
+
+    Before publication (copy and publish) the previous toolset is current.
+    From retire on, the new toolset is current. Anything outside the model
+    STOPs. A first installation has its own journal.
+    """
+    intent = tools_intent()
+    if intent is None:
+        return None
 
     def verified(path):
         # The copy's fingerprint, or why it is no verified toolset.
@@ -3171,7 +3196,7 @@ def main():
         'keep-stock', 'export', 'layout', 'reboot', 'check', 'logs', 'update', 'forward', 'previous'}
     command = sys.argv[1] if len(sys.argv) >= 2 and sys.argv[1] in known else 'invalid'
     # Never record arbitrary argv: an accidentally pasted credential is not a
-    # command. Only the documented layout choices and update again accept extra arguments.
+    # command. Record only the recognized extra arguments.
     action = [command]
     if command == 'layout' and sys.argv[2:] in ([a] for a in ('proof', 'revert', 'finish', 'abandon')):
         action += sys.argv[2:]
@@ -3179,14 +3204,27 @@ def main():
         action += sys.argv[2:]
     elif command == 'update' and sys.argv[2:] == ['again']:
         action.append('again')
+    elif command == 'check' and sys.argv[2:] == ['after-start']:
+        action.append('after-start')
     result = dict(status='stopped', command=action, manifest=None, trace=host.trace)
     lock = tools = None
+    record_refusal = True
     try:
         # Held until this command ends, so two owner commands never interleave.
         lock = owner_lock()
-        # Recovery first: an interrupted tools update is settled before any check.
-        settle_tools()
+        # A stale entry and a boot check's installation preflight leave the tools tree untouched.
+        record_refusal = False
         payload = pathlib.Path(__file__).resolve().parent
+        if command != 'install' and re.fullmatch(TOOLSET, payload.name) and payload.name != 'tools':
+            current = entry_toolset()
+            if current is not None:
+                require_current_tools(payload, action, current)
+        after_start = action == ['check', 'after-start']
+        if after_start:
+            check_tools_after_start()
+        record_refusal = True
+        if not after_start:
+            settle_tools()
         fingerprint = checked_bundle(payload)
         result['manifest'] = fingerprint
         require(command != 'invalid', 'Choose a documented owner command')
@@ -3199,8 +3237,8 @@ def main():
             # rule); a versioned toolset runs only while the entry points at it.
             require((payload == HOME / 'tools' or payload == HOME / ('tools-' + fingerprint)) and HOME.stat().st_uid == 0
                     and stat.S_IMODE(HOME.stat().st_mode) == 0o700, 'Run the installed root-only tools')
-            require(payload == HOME / 'tools' or entry_toolset() == payload.name, 'These tools are not the installed entry '
-                    '(the tools update was undone or superseded); run ' + typed(*action) + ' again')
+            if payload != HOME / 'tools':
+                require_current_tools(payload, action, entry_toolset())
             private_tree(payload)
             private_tree(HOME / 'records')
             if STOP_RECORDS.exists():
@@ -3218,6 +3256,8 @@ def main():
             stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
             tools.save(stamp + '-' + command, result)
     except (Stop, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, AssertionError, EOFError, KeyboardInterrupt) as error:
+        if not record_refusal or isinstance(error, Busy):
+            raise
         for line in getattr(tools, 'notes', None) or []:
             say(line)  # what rule 5 resolved before the STOP
         result['status'] = 'stopped'
@@ -3235,10 +3275,15 @@ def main():
     print('Full diagnostics: /var/lib/ares/records (private)')
 
 
-if __name__ == '__main__':
+def cli():
     try:
         main()
     except (Stop, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, AssertionError, EOFError, KeyboardInterrupt) as error:
         say('STOP: ' + str(error))
         say('Keep the current administrator session open. Preserve diagnostics; do not reboot or retry a different target. See EMERGENCY / get help.')
-        sys.exit(1)
+        return 75 if isinstance(error, Busy) else 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(cli())

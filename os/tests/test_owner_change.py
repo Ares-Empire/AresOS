@@ -1016,6 +1016,165 @@ class AfterUpdateTest(unittest.TestCase):
             self.assertEqual((latest(store)['change'], latest(store)['status']), (OldJournalTest.expected_id(stored), 'confirmed'))
 
 
+class EntryTest(unittest.TestCase):
+    UNFINISHED = 'A tools installation is unfinished; the update line or Help finishes it'
+
+    def version(self, home, version):
+        folder = home / 'fixture-tools'
+        manifest = base.write_bundle(folder, base.history(H21, version), H21[-1])
+        payload = home / ('tools-' + manifest)
+        folder.rename(payload)
+        payload.chmod(0o700)
+        for name in ('at', 'history.json'):
+            (payload / name).chmod(0o600)
+        return payload, manifest
+
+    @contextlib.contextmanager
+    def entry(self):
+        with base.LockTest().entry(base.pair()) as (tools, host, store, command):
+            home = store.parent
+            previous = home / 'tools'
+            payload, manifest = self.version(home, 8)
+            home.chmod(0o700)
+            store.chmod(0o700)
+            (home / 'at').symlink_to(payload.name + '/at')
+            tools_intent = home / (owner.TOOLS_JOURNAL + '.json')
+            lstat = pathlib.Path.lstat
+
+            def metadata(path):
+                info = lstat(path)
+                return SimpleNamespace(st_uid=0, st_mode=info.st_mode) if path in (home, tools_intent) else info
+
+            def intent(phase, fingerprint=manifest, old=previous):
+                writer = object.__new__(owner.Tools)
+                writer.store = home
+                writer.save(owner.TOOLS_JOURNAL, dict(schema='tools-update1', phase=phase, manifest=fingerprint,
+                    previous=owner.checked_bundle(old), previous_directory=old.name))
+
+            with patch.object(owner, '__file__', str(payload / 'owner.py')), \
+                    patch.object(pathlib.Path, 'lstat', metadata), \
+                    patch.object(owner, 'finalizer_masks', return_value=[]), \
+                    patch.object(owner, 'boot_id', side_effect=lambda: AfterUpdateTest.boot(tools.boot[0])):
+                yield tools, host, store, command, payload, intent
+
+    def snapshot(self, home):
+        return base.ToolsUpdateTest().snapshot(home)
+
+    def test_superseded_tools_stop_without_settling_or_writing(self):
+        for phase in ('publish', 'complete'):
+            with self.subTest(phase=phase), self.entry() as (_, host, store, command, payload, intent):
+                self.assertIn('PASS check\n', command('check'))
+                home = store.parent
+                newer, manifest = self.version(home, 9)
+                owner.switch_entry(newer.name)
+                intent(phase, manifest, payload)
+                before, trace = self.snapshot(home), list(host.trace)
+                with patch.object(owner, 'settle_tools', wraps=owner.settle_tools) as settle:
+                    status, output = command('update', cli=True)
+                self.assertEqual(status, 1, output)
+                self.assertIn('STOP: These tools are not the installed entry (the tools update was undone or '
+                              'superseded); run sudo /var/lib/ares/at update again', output.splitlines())
+                settle.assert_not_called()
+                self.assertEqual((self.snapshot(home), host.trace), (before, trace))
+
+    def test_ordinary_entry_checks_again_after_settlement_switches_the_entry(self):
+        with self.entry() as (_, _, store, command, _, intent), patch.object(owner, 'refusal_record'):
+            intent('publish')
+            status, output = command('check', cli=True)
+            self.assertEqual(status, 1, output)
+            self.assertIn(base.ToolsUpdateTest.BOUNCE, output.splitlines())
+            self.assertEqual(os.readlink(store.parent / 'at'), 'tools/at')
+
+    def test_install_can_run_with_a_different_entry(self):
+        with self.entry() as (_, host, store, command, payload, _), \
+                patch.object(owner, 'install', return_value=['Fixture installed']) as install:
+            owner.switch_entry('tools')
+            self.assertIn('PASS install\n', command('install'))
+            install.assert_called_once_with(payload, host, 'folder')
+
+    def test_after_start_refuses_an_unfinished_or_unusable_intent_without_writes(self):
+        for form in ('copy', 'publish', 'retire', 'records', 'wrong-toolset', 'missing-entry', 'unreadable'):
+            with self.subTest(form=form), self.entry() as (_, host, store, command, _, intent):
+                home = store.parent
+                if form == 'wrong-toolset':
+                    intent('complete', '9' * 64)
+                elif form == 'missing-entry':
+                    intent('complete')
+                    (home / 'at').unlink()
+                elif form == 'unreadable':
+                    intent('complete')
+                    (home / (owner.TOOLS_JOURNAL + '.json')).write_text('{')
+                else:
+                    intent(form)
+                before, trace = self.snapshot(home), list(host.trace)
+                with patch.object(owner, 'settle_tools', wraps=owner.settle_tools) as settle:
+                    status, output = command('check', 'after-start', cli=True)
+                self.assertEqual(status, 1, output)
+                self.assertIn('STOP: ' + self.UNFINISHED, output.splitlines())
+                settle.assert_not_called()
+                self.assertEqual((self.snapshot(home), host.trace), (before, trace))
+
+    def test_boot_check_and_its_private_result_pass_the_one_shot_reader(self):
+        for journalled in (False, True):
+            with self.subTest(journalled=journalled), self.entry() as (tools, host, store, command, payload, intent):
+                if journalled:
+                    intent('complete')
+                command('update')
+                restart(tools, host)
+                host.wheel = True
+                reader = after_update()
+                reader.ROOT, reader.HOME = store.stat().st_uid, str(store.parent)
+                before = {p.name: p.read_bytes() for p in store.parent.glob('tools-update-intent.json')}
+
+                def invoke(argv, *args, **options):
+                    self.assertEqual(argv, ['/usr/bin/bash', str(payload / 'at'), 'check', 'after-start'])
+                    status, output = command(*argv[2:], cli=True)
+                    return status, output.encode()
+
+                read = owner.tools_intent
+                def under_lock():
+                    with self.assertRaises(owner.Busy):
+                        owner.owner_lock()
+                    return read()
+
+                with patch.object(reader, 'run', side_effect=invoke), patch.object(owner, 'tools_intent', under_lock), \
+                        patch.object(owner, 'settle_tools') as settle:
+                    verdict, lines = reader.run_check(reader.time.monotonic())
+                self.assertEqual(verdict, 'pass', lines)
+                settle.assert_not_called()
+                self.assertEqual([line for line in lines if line.startswith('PASS ')], ['PASS check after-start'])
+                found = reader.read_latest()
+                self.assertEqual((found, found['status']), (latest(store), 'confirmed'))
+                self.assertEqual(reader.result_of(verdict, reader.HEALTHY, 'active', found, found['digest'], owner.boot_id()), 'pass')
+                self.assertFalse((store / (owner.OUTCOME + '.json')).exists())
+                self.assertEqual({p.name: p.read_bytes() for p in store.parent.glob('tools-update-intent.json')}, before)
+
+    def test_busy_lock_is_the_only_stop_with_status_75(self):
+        with self.entry() as (_, _, _, command, _, _), patch.object(owner, 'refusal_record') as refused:
+            descriptor = owner.owner_lock()
+            try:
+                status, output = command('check', 'after-start', cli=True)
+                self.assertEqual(status, 75, output)
+                self.assertIn('STOP: Another owner command is running; let it finish, then run this one again', output.splitlines())
+                refused.assert_not_called()
+            finally:
+                os.close(descriptor)
+            with patch.object(owner.Tools, 'check', side_effect=owner.Failed('Fixture failure', 75)):
+                status, output = command('check', 'after-start', cli=True)
+            self.assertEqual(status, 1, output)
+            self.assertIn('STOP: Fixture failure', output.splitlines())
+            refused.assert_called_once()
+
+    def test_only_the_exact_extra_word_is_accepted(self):
+        with self.entry() as (_, _, _, command, _, _), patch.object(owner, 'refusal_record') as refused:
+            for args in (('check', 'after-start', 'extra'), ('check', 'after'), ('title', 'after-start')):
+                with self.subTest(args=args):
+                    status, output = command(*args, cli=True)
+                    self.assertEqual(status, 1, output)
+                    self.assertIn('STOP: Unexpected arguments; tokens are accepted only at the hidden login prompt', output.splitlines())
+                    self.assertEqual(refused.call_args.args[1]['command'], [args[0]])
+
+
 class ToolsInstallTest(unittest.TestCase):
     """The install reads the journal with the new rules before publication and writes nothing then."""
 

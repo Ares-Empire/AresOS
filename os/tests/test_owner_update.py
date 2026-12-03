@@ -971,10 +971,12 @@ class LockTest(unittest.TestCase):
             stack.enter_context(patch.object(pathlib.Path, 'lstat', lambda p:
                 SimpleNamespace(st_uid=0, st_mode=real_lstat(p).st_mode) if p in (changes, changes / 'outcome.json') else real_lstat(p)))
 
-            def run(*argv):
+            def run(*argv, cli=False):
                 out = io.StringIO()
                 with patch.object(owner.sys, 'argv', ['at', *argv]), contextlib.redirect_stdout(out), common.kept_umask():
-                    owner.main()
+                    status = owner.cli() if cli else owner.main()
+                if cli:
+                    return status, out.getvalue()
                 return out.getvalue()
             yield tools, host, store, run
 
@@ -1614,10 +1616,14 @@ class ToolsUpdateTest(unittest.TestCase):
             with patch.object(pathlib.Path, 'replace', new=record), self.power_cut_after(4), self.assertRaises(OSError):
                 run()  # cut right after the entry switch, before publication
             self.assertEqual(os.readlink(home / 'at'), 'tools-' + fingerprint + '/at')
-            # Run through their own directory, the old tools settle the state: before
-            # publication they are current, so the entry is theirs again and they answer.
-            self.assertEqual(self.reached(self.entry_run(home, 'check', path='tools-' + old + '/at')), 'new')
+            # The pinned old tools refuse without settling. Through the entry, the new
+            # tools can still settle the cut and send the command back to the old ones.
+            before = self.snapshot(home)
+            self.refused(self.entry_run(home, 'check', path='tools-' + old + '/at'), self.BOUNCE)
+            self.assertEqual(self.snapshot(home), before)
+            self.refused(self.entry_run(home, 'check'), self.BOUNCE)
             self.assertEqual(os.readlink(home / 'at'), 'tools-' + old + '/at')
+            self.assertEqual(self.reached(self.entry_run(home, 'check')), 'new')
             self.assertEqual(json.loads((home / 'tools-update-intent.json').read_text())['phase'], 'publish')
             with patch.object(pathlib.Path, 'replace', new=record), self.power_cut_after(2), self.assertRaises(OSError):
                 run()  # resumed: entry switch, checks, then the journal to retire: published
