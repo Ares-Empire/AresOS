@@ -74,6 +74,27 @@ About four seconds after login, all in one flow of dots:
 3. They fly apart to the marble head, the icons, the edge of the dock and the clock, and take the colour of the place they
    land on. Then the sharp picture fades in under them.
 
+### Motion is what makes it unique
+
+Wherever it fits, AresOS uses motion like the start: dots that gather into things, or scenes made in Blender. Pieces may
+be designed around such a motion (the owner, 2026-12-03). Every one of them can be turned off in the settings.
+
+Ideas so far:
+
+- **Opening an app for the first time:** its logo stands in the middle and spreads into the window. This can play while the
+  app loads, so it hides the wait instead of adding one.
+- **Minimizing:** the window breaks into dots that fly to its icon in the dock.
+- Others to look at: login, lock, shutdown, all apps, search.
+
+Advice for building:
+
+- Rare moments may take seconds. What happens many times a day stays under about 0.3 seconds and never holds up a click.
+- Dots are drawn live, so they can use the real logo, colours and places. Blender scenes are rendered beforehand and played
+  as pictures, so they fit fixed moments (login, shutdown) and not a window of any size.
+- Motion around a window needs to know where the window is, and minimizing also needs its picture. labwc 0.9.6 gives
+  our programs neither. The first version can cover apps that open full, where the place is known. The rest needs a labwc change.
+- Nothing of it runs while a game is in front.
+
 ### The glass
 
 - A wide edge (about 12 px) that bends what is behind it, a thin bright line around it and two sharp lights on opposite
