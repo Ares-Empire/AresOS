@@ -4644,10 +4644,7 @@ class ModJarPinTest(unittest.TestCase):
         self.assertEqual(jobs['check-build']['steps'][0]['with'], {'persist-credentials': 'false'})
         callers = sorted(name for name, job in jobs.items()
                          if any('os/ci/check-build.sh' in step.get('run', '') for step in job.get('steps', [])))
-        # Package 42's and package 331's release jobs and their dry runs build as releases too: the dry run must build
-        # what would publish.
-        self.assertEqual(callers, ['check-build', 'release-27', 'release-28', 'release-28-dry-run', 'release-29',
-                                   'release-29-dry-run'])
+        self.assertEqual(callers, ['check-build', 'release-dry-run', 'release-publish'])
         for name in ('ARESOS_BUILD_KIND', 'GITHUB_JOB'):
             self.assertNotIn(name, workflow, 'no job chooses the build kind by itself')
 

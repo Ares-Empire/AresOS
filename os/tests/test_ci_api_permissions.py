@@ -18,7 +18,10 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 # The package store and releases read the same package's visibility.
-SHELL_ENDPOINT = 'orgs/Ares-Empire/packages/container/aresos'
+SHELL_ENDPOINTS = {
+    'orgs/Ares-Empire/packages/container/aresos': 'packages',
+    'repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}': 'contents',
+}
 WORKFLOW = ROOT / '.github/workflows/os-image.yml'
 
 
@@ -39,14 +42,17 @@ def shell_api_permissions(text):
     for line in text.splitlines():
         if not re.search(r'\bgh\s+api\b', line):
             continue
-        words = shlex.split(line)
+        lexer = shlex.shlex(line, posix=True, punctuation_chars='()')
+        lexer.whitespace_split = True
+        lexer.commenters = ''
+        words = list(lexer)
         offset = words.index('gh')
         assert words[offset + 1] == 'api'
         endpoint = words[offset + 2]
-        assert endpoint == SHELL_ENDPOINT, 'Unreviewed shell API endpoint'
+        assert endpoint in SHELL_ENDPOINTS, 'Unreviewed shell API endpoint'
         assert not any(w in ('-f', '-F', '--field', '--raw-field', '--input', '-X', '--method')
                        or w.startswith(('--field=', '--raw-field=', '--input=', '--method=')) for w in words), 'Unreviewed API write/method'
-        required.add('packages')
+        required.add(SHELL_ENDPOINTS[endpoint])
     return required
 
 
@@ -79,6 +85,8 @@ def api_requirements(sources):
         ('read_only', "f'repos/{REPOSITORY}/{path}'"): 2,
         ('read_only', 'f"repos/{REPOSITORY}/actions/artifacts/{artifact[\'id\']}/zip"'): 1,
         ('api', 'RUN_HISTORY_PATH'): 1,
+        ('api', 'endpoint'): 1,  # Current release run proof.
+        ('api', "endpoint + '/attempts/1/jobs?per_page=100'"): 1,
         ('api', 'f"actions/runs/{run[\'id\']}/jobs?per_page=100"'): 2,
         # 22c review 4: model_gate reads the model job of a checks-only run on the same head (actions: read).
         ('api', 'f\'actions/runs/{record["run"]}/jobs?per_page=100\''): 1,
@@ -172,16 +180,16 @@ class CiApiPermissionsTest(unittest.TestCase):
         audit(self.workflow, self.sources)
 
     def test_missing_job_permissions_fail_closed(self):
-        for job, permission in (('regressions', 'packages'), ('image', 'actions'),
-                                ('switch', 'actions'), ('rehearsal', 'packages'), ('rehearsal', 'actions'),
+        for job, permission in (('regressions', 'packages'), ('release-publish', 'actions'),
+                                ('release-rehearsal', 'actions'), ('rehearsal', 'packages'), ('rehearsal', 'actions'),
                                 ('check-build', 'actions'), ('toolchain-cache', 'actions'), ('package-store', 'packages'),
-                                ('mod-store', 'packages'), ('release-28-dry-run', 'actions'), ('release-29-dry-run', 'actions')):
+                                ('mod-store', 'packages'), ('release-authorize', 'actions'), ('release-dry-run', 'actions')):
             changed = copy.deepcopy(self.workflow); changed['jobs'][job]['permissions'].pop(permission)
             with self.subTest(job=job, permission=permission), self.assertRaisesRegex(AssertionError, 'missing'):
                 audit(changed, self.sources)
 
     def test_shallow_checkout_in_either_verifier_job_refuses(self):
-        for job in ('switch', 'rehearsal'):
+        for job in ('release-rehearsal', 'rehearsal'):
             changed = copy.deepcopy(self.workflow)
             changed['jobs'][job]['steps'][0].pop('with')
             with self.subTest(job=job), self.assertRaisesRegex(AssertionError, 'full history'):
@@ -201,7 +209,8 @@ class CiApiPermissionsTest(unittest.TestCase):
                 audit(self.workflow, changed)
         for line in ('gh api repos/Ares-Empire/AresOS/pulls/12',
                      'gh api orgs/Ares-Empire/packages/container/aresos --method DELETE',
-                     'gh api orgs/Ares-Empire/packages/container/aresos/versions'):
+                     'gh api orgs/Ares-Empire/packages/container/aresos/versions',
+                     'gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/${GITHUB_REF#refs/}"'):
             with self.subTest(line=line), self.assertRaisesRegex(AssertionError, 'Unreviewed'):
                 shell_api_permissions(line)
 

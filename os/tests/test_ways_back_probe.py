@@ -32,71 +32,16 @@ import reorder_probe as rp
 import tools_local
 import test_owner_walk as walk
 import test_release27 as base
-from test_owner_staged_release import condition
 
 BRANCH = 'pkg/22c-ways-back-after-update'
 LEDGER = guard.PACKAGES['22c']
 VM_MODES = tuple(mode for mode in LEDGER['dispatch_caps'] if mode != 'checks')
 WORKFLOW = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Loader=yaml.BaseLoader)
 JOB = WORKFLOW['jobs']['rehearsal']
-OTHER_MODES = ('inspect', 'fixture', 'probe', 'part-b', 'keyboard', 'owner-tools', 'update', 'tools-local')
 
 
 def inputs(mode):
     return dict(base.UPDATE_INPUTS, **{'github.ref_name': BRANCH, 'inputs.rehearsal': mode})
-
-
-def job_steps(mode):
-    """Each step of the rehearsal job that runs for this mode on package 22c's branch, with its environment."""
-    world = inputs(mode)
-    github = dict(base.UPDATE_GITHUB, GITHUB_REF_NAME=BRANCH)
-    merged = {**WORKFLOW.get('env', {}), **JOB.get('env', {})}
-    environment = dict(github, **{k: base.workflow_text(v, world) for k, v in merged.items()})
-    for step in JOB['steps']:
-        if 'run' in step and base.workflow_expression(step.get('if', 'success()'), world):
-            yield step, dict(environment, **{k: base.workflow_text(v, world) for k, v in step.get('env', {}).items()})
-
-
-class DispatchTest(unittest.TestCase):
-    def test_the_ledger_names_the_probe_and_every_mode_is_a_workflow_option_with_its_title(self):
-        self.assertIn('reorder-probe', VM_MODES)
-        options = WORKFLOW['on']['workflow_dispatch']['inputs']['rehearsal']['options']
-        for mode in VM_MODES:
-            with self.subTest(mode=mode):
-                self.assertIn(mode, options)
-                self.assertEqual(LEDGER['titles'][mode], f'Two-disk rehearsal ({mode})')
-                self.assertIn("format('Two-disk rehearsal ({0})', inputs.rehearsal)", WORKFLOW['run-name'])
-        self.assertEqual(LEDGER['titles']['checks'], 'OS regressions only (no VM)')
-        self.assertEqual(base.workflow_expression(re.fullmatch(r'\$\{\{(.*)\}\}', WORKFLOW['env']['REHEARSAL_PACKAGE'].strip())[1],
-                                                  inputs(VM_MODES[0])), '22c')
-
-    def test_package_22c_modes_run_the_rehearsal_job_on_its_branch_and_nothing_else_runs_there(self):
-        on_branch = {'github.ref_name': BRANCH}
-        for name, job in WORKFLOW['jobs'].items():
-            for mode in VM_MODES:
-                with self.subTest(job=name, mode=mode):
-                    self.assertEqual(condition(job['if'], mode=mode, **on_branch), name == 'rehearsal')
-                    # Never together with another kind of dispatch.
-                    for other in ('inputs.release_13', 'inputs.release_27', 'inputs.checks_only',
-                                  'inputs.switch_from_run', 'inputs.probe_run'):
-                        self.assertFalse(condition(job['if'], mode=mode, **on_branch, **{other: True}) and name == 'rehearsal')
-                    self.assertFalse(condition(job['if'], mode=mode, **on_branch, **{'inputs.check_build': 'build'})
-                                     and name == 'rehearsal')
-            for mode in OTHER_MODES:
-                with self.subTest(job=name, other_mode=mode):
-                    self.assertFalse(condition(job['if'], mode=mode, **on_branch))
-            with self.subTest(job=name, checks=True):
-                # Checks only: the regressions and, beside them, the full ways-back model when its sources changed (22c, 1b).
-                self.assertEqual(condition(job['if'], mode='', **on_branch, **{'inputs.checks_only': True}), name in ('regressions', 'model'))
-                self.assertFalse(condition(job['if'], mode='', **on_branch))
-
-    def test_no_other_branch_can_run_a_package_22c_mode(self):
-        for branch in ('main', 'pkg/27-first-update-release', 'pkg/14-owner-tools', 'pkg/16-staged-release',
-                       'pkg/13-keyboard-layout', 'pkg/23-minecraft-starts', 'pkg/22d-tools-without-stick'):
-            for name, job in WORKFLOW['jobs'].items():
-                for mode in VM_MODES:
-                    with self.subTest(branch=branch, job=name, mode=mode):
-                        self.assertFalse(condition(job['if'], mode=mode, **{'github.ref_name': branch}))
 
 
 class SuiteJobsTest(unittest.TestCase):
@@ -121,56 +66,8 @@ class SuiteJobsTest(unittest.TestCase):
                 self.assertNotIn('if', steps[allow[0]])
                 self.assertEqual(steps[suite]['env']['ARESOS_MODEL_SCOPE'], 'slice')
             suites[name] = steps[suite]['name']
-        self.assertEqual(suites, {'regressions': 'Run regression and syntax checks', 'image': 'Install tools on disposable runner',
+        self.assertEqual(suites, {'regressions': 'Run regression and syntax checks',
                                   'rehearsal': guard.NATIVE_STEP})
-
-class JobGatesTest(unittest.TestCase):
-    """Every script the rehearsal job runs for a package 22c mode accepts the environment the job gives it
-    (test_release27.UpdateJobGatesTest's scan, for this branch: package 27's first runs died on such gates)."""
-
-    def test_every_step_script_accepts_the_package_22c_environment(self):
-        for mode in VM_MODES:
-            failures, evaluated = [], set()
-            for step, environment in job_steps(mode):
-                for script, argv, removed in base.step_runs(step, environment, inputs(mode)):
-                    scan = base.GateScan({k: v for k, v in environment.items() if k not in removed}, argv)
-                    for path, line, text, passed in scan.run(script):
-                        evaluated.add(path)
-                        if not passed:
-                            failures.append(f"{step['name']}: {path}:{line}: {text}")
-            with self.subTest(mode=mode):
-                self.assertEqual(failures, [])
-                self.assertLessEqual({'os/ci/owner_capabilities.py', 'os/ci/owner_devices.py', 'os/ci/owner_media.py',
-                                      'os/ci/registry_auth.py', 'os/ci/rehearsal_guard.py', 'os/ci/owner_vm.py'}, evaluated)
-
-    def test_the_steps_scripts_arguments_and_bounds_are_package_22cs(self):
-        for mode in VM_MODES:
-            steps = list(job_steps(mode))
-            runs = {(script, tuple(argv[1:])) for step, environment in steps
-                    for script, argv, _ in base.step_runs(step, environment, inputs(mode))}
-            bound = str(LEDGER['job_bounds'][mode])
-            with self.subTest(mode=mode):
-                self.assertEqual(steps[0][1]['REHEARSAL_PACKAGE'], '22c')
-                for expected in (('os/ci/owner_capabilities.py', ()), ('os/ci/rehearsal_guard.py', ('probe-budget-ci', bound)),
-                                 ('os/ci/rehearsal_guard.py', ('ci', bound)), ('os/ci/registry_auth.py', ('create',)),
-                                 ('os/ci/registry_auth.py', ('preflight',)), ('os/ci/registry_auth.py', ('pull',)),
-                                 ('os/ci/registry_auth.py', ('cleanup',)), ('os/ci/owner_devices.py', ()),
-                                 ('os/ci/owner_counter_kernel.py', ()), ('os/ci/installer_inspect.py', ()),
-                                 ('os/ci/prepare_two_disks.py', ()), ('os/ci/owner_vm.py', (mode,))):
-                    self.assertIn(expected, runs)
-                self.assertTrue(any(script == 'os/ci/registry_auth.py' and argv[:1] == ('signature',) for script, argv in runs))
-                # Neither another package's VM driver nor the owner-secret credential steps run.
-                self.assertFalse({script for script, _ in runs} & {'os/ci/keyboard_vm.py', 'os/ci/two_disk_vm.py',
-                                                                 'os/ci/rehearsal_auth.py'})
-                names = [step['name'] for step, _ in steps]
-                self.assertLess(names.index(guard.NATIVE_STEP), names.index('Require completed native preflight before any package 13 VM'))
-                # The job bound is the ledger's; the VM step ends before the job does; a hosted job ends at 360.
-                world = inputs(mode)
-                self.assertEqual(base.workflow_text(JOB['timeout-minutes'], world), bound)
-                vm, = [step for step, _ in steps if 'os/ci/owner_vm.py' in step['run']]
-                self.assertLess(int(base.workflow_text(vm['timeout-minutes'], world)), int(bound))
-                self.assertLessEqual(int(bound), 360)
-                self.assertTrue(all('secrets.GHCR_READ_TOKEN' not in json.dumps(step) for step, _ in steps))
 
 
 # Decisions where package 22c's probe deliberately differs from package 27's update rehearsal

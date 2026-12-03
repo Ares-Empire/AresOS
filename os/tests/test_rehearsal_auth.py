@@ -40,15 +40,7 @@ class OwnerAuthTest(unittest.TestCase):
                 if 'secrets.GHCR_READ_TOKEN' in json.dumps(step):
                     references.append((name, step))
                 self.assertNotIn('secrets.GHCR_READ_TOKEN', step.get('run', ''))
-        self.assertEqual(len(references), 2)
-        release_name, release_step = next((n,s) for n,s in references if n == 'image')
-        self.assertEqual(release_name, 'image')
-        for required in ("github.event_name == 'workflow_dispatch'", 'inputs.release_13', "github.ref_name == 'pkg/13-keyboard-layout'"):
-            self.assertIn(required, release_step['if'])
-        self.assertEqual(release_step['env']['REHEARSAL_MODE'], 'release-13')
-        self.assertNotIn('GH_TOKEN', release_step['env'])
-        self.assertEqual(release_step['run'], 'sudo -E python3 os/ci/rehearsal_auth.py create')
-        name, step = next((n,s) for n,s in references if n == 'rehearsal')
+        (name, step), = references
         self.assertEqual(name, 'rehearsal')
         self.assertIn("github.event_name == 'workflow_dispatch'", workflow['jobs'][name]['if'])
         for required in ("github.event_name == 'workflow_dispatch'", "inputs.rehearsal == 'probe'", "inputs.rehearsal == 'part-b'"):
@@ -62,9 +54,9 @@ class OwnerAuthTest(unittest.TestCase):
         workflow = yaml.load((ROOT / '.github/workflows/os-image.yml').read_text(), Loader=yaml.BaseLoader)
         steps = workflow['jobs']['rehearsal']['steps']
         index, cleanup = next((i, s) for i, s in enumerate(steps) if s.get('run') == 'sudo -E python3 os/ci/rehearsal_auth.py cleanup')
-        self.assertEqual(cleanup['if'], "always() && github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/14-owner-tools' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' && github.ref_name != 'pkg/42-release-28'")
+        self.assertEqual(cleanup['if'], "always() && github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/14-owner-tools' && github.ref_name != 'pkg/16-staged-release'")
         org_index, org_cleanup = next((i,s) for i,s in enumerate(steps) if s.get('run') == 'sudo -E python3 os/ci/registry_auth.py cleanup')
-        self.assertEqual(org_cleanup['if'], "always() && (github.ref_name == 'pkg/13-keyboard-layout' || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') || github.ref_name == 'pkg/27-first-update-release' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28'))")
+        self.assertEqual(org_cleanup['if'], "always() && (github.ref_name == 'pkg/13-keyboard-layout' || github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')")
         for i, step in enumerate(steps):
             if 'actions/upload-artifact@' in step.get('uses', ''):
                 self.assertGreater(i, index)

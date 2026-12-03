@@ -94,7 +94,8 @@ def guest_source():
 
 
 def native():
-    if (os.environ.get('REHEARSAL_PACKAGE') == '331'
+    import current_release
+    if (current_release.matches_context() or os.environ.get('REHEARSAL_PACKAGE') == '331'
             or os.environ.get('REHEARSAL_MODE') in ('release-29-baseline', 'release-29')):
         from owner_media import require_runner
         require_runner()

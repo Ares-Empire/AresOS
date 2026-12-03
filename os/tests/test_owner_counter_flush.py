@@ -69,7 +69,7 @@ class CounterFlushTest(unittest.TestCase):
         syntax('mandatory-counter-proof',vm.sw.framed('python3 -c '+shlex.quote(source)))
         guest=Mock();guest.capture_json.return_value=result()
         native=dict(status='guest-required',sha='a'*40,skipped=False)
-        with patch.object(pathlib.Path,'read_text',return_value=json.dumps(native)), patch.dict(vm.os.environ,GITHUB_SHA='a'*40), patch.object(vm.td,'save') as save:
+        with patch.object(pathlib.Path,'read_text',return_value=json.dumps(native)), patch.dict(vm.os.environ,GITHUB_SHA='a'*40,clear=True), patch.object(vm.td,'save') as save:
             vm.Guest.counter_kernel_proof(guest)
         guest.capture_json.assert_called_once()
         self.assertEqual(save.call_args.args[1]['location'],'guest-before-hidden-input')
@@ -80,7 +80,7 @@ class CounterFlushTest(unittest.TestCase):
         native=dict(result(),sha='a'*40,location='native')
         for change in ({},{'sha':'b'*40},{'skipped':True},{'status':'unknown'}):
             guest=Mock();receipt=dict(native,**change)
-            with patch.object(pathlib.Path,'read_text',return_value=json.dumps(receipt)), patch.dict(vm.os.environ,GITHUB_SHA='a'*40), patch.object(vm.td,'save'):
+            with patch.object(pathlib.Path,'read_text',return_value=json.dumps(receipt)), patch.dict(vm.os.environ,GITHUB_SHA='a'*40,clear=True), patch.object(vm.td,'save'):
                 if change:
                     with self.assertRaises(AssertionError): vm.Guest.counter_kernel_proof(guest)
                 else: vm.Guest.counter_kernel_proof(guest)
@@ -88,12 +88,12 @@ class CounterFlushTest(unittest.TestCase):
 
     def test_native_missing_device_defers_and_existing_device_failure_stops(self):
         with patch.object(pathlib.Path,'exists',return_value=False), patch.object(kernel,'prove') as prove, \
-                patch.object(pathlib.Path,'write_text') as write,patch.dict(kernel.os.environ,GITHUB_SHA='a'*40):
+                patch.object(pathlib.Path,'write_text') as write,patch.dict(kernel.os.environ,GITHUB_SHA='a'*40,clear=True):
             kernel.native()
         prove.assert_not_called()
         self.assertEqual(json.loads(write.call_args.args[0])['status'],'guest-required')
         with patch.object(pathlib.Path,'exists',return_value=True), patch.object(kernel,'prove',side_effect=AssertionError('STOP: kernel fixture')), \
-                patch.object(pathlib.Path,'write_text') as write,patch.dict(kernel.os.environ,GITHUB_SHA='a'*40):
+                patch.object(pathlib.Path,'write_text') as write,patch.dict(kernel.os.environ,GITHUB_SHA='a'*40,clear=True):
             with self.assertRaises(AssertionError):kernel.native()
         write.assert_not_called()
 

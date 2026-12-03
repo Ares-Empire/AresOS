@@ -49,6 +49,7 @@ case ${1-} in
             refs/heads/pkg/42-release-28|refs/heads/pkg/331-release-29)
                 refuse 'the mod store cannot be filled on a historical release branch' ;;
         esac
+        python3 -B os/ci/current_release.py check-fill-ref
         run=${GITHUB_RUN_ID:?} attempt=${GITHUB_RUN_ATTEMPT:?}
         [[ $run =~ ^[1-9][0-9]*$ && $attempt =~ ^[1-9][0-9]*$ ]]
         cmp -s "$jar" evidence/mod/aresos-2.jar || refuse 'the two qualified jars differ'

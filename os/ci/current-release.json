@@ -1,0 +1,8 @@
+{
+  "number": 30,
+  "package": 375,
+  "branch": "pkg/375-release-30",
+  "previous_record": "os/manifest/releases/29.json",
+  "previous_sha256": "10a31c283cc401ebf14b02d8fa58c5d32e343ec0677a3c5904cade4d71c271e7",
+  "caps_file": "os/ci/rehearsal-375-caps.json"
+}

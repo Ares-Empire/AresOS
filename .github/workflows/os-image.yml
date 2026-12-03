@@ -1,56 +1,34 @@
 name: OS image
-# Rejected package 331 selections fall back to OS image. Any release_29 selection spends a publish dispatch.
+# Every publish selection spends its dispatch, including one refused by the selector.
 run-name: >-
-  ${{ inputs.release_29 && 'Package 29 image release' ||
-  github.ref_name == 'pkg/331-release-29' &&
-  ((!inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-  !inputs.switch_from_run && !inputs.probe_run &&
-  (inputs.checks_only && !inputs.dry_run_29 && !inputs.rehearsal && inputs.check_build == '' && 'OS regressions only (no VM)' ||
-  !inputs.checks_only && !inputs.full_model &&
-  (inputs.dry_run_29 && !inputs.rehearsal && inputs.check_build == '' && 'Package 29 image dry run (never published)' ||
-  !inputs.dry_run_29 &&
-  ((inputs.rehearsal == 'release-29' || inputs.rehearsal == 'release-29-baseline') && inputs.check_build == '' && format('Two-disk rehearsal ({0})', inputs.rehearsal) ||
-  !inputs.rehearsal && inputs.check_build == 'resolve' && 'OS image check build (resolve, never published)')))) || 'OS image') ||
-  inputs.dry_run_29 && 'Package 29 image dry run (never published)' ||
+  ${{ inputs.release && 'Current release image publish' ||
+  github.ref_name == 'pkg/375-release-30' &&
+  ((inputs.checks_only && !inputs.release && !inputs.dry_run && inputs.rehearsal == '' &&
+      inputs.check_build == '' && inputs.probe_run == '' && inputs.bench_script == '' && 'OS regressions only (no VM)' ||
+  !inputs.checks_only && inputs.probe_run == '' && inputs.bench_script == '' && !inputs.full_model &&
+  (inputs.dry_run && inputs.rehearsal == '' && inputs.check_build == '' && 'Current release image dry run (never published)' ||
+   !inputs.dry_run && ((inputs.rehearsal == 'release-baseline' || inputs.rehearsal == 'release-trial' || inputs.rehearsal == 'release-qualify') && inputs.check_build == '' && format('Two-disk rehearsal ({0})', inputs.rehearsal) ||
+   inputs.rehearsal == '' && (inputs.check_build == 'resolve' || inputs.check_build == 'build' || inputs.check_build == 'deskflow') && format('OS image check build ({0}, never published)', inputs.check_build)))) || 'OS image') ||
   inputs.rehearsal && format('Two-disk rehearsal ({0})', inputs.rehearsal) ||
   inputs.check_build == 'mod-store' && 'Mod store fill (pushes one qualified jar, no AresOS image)' ||
   inputs.check_build == 'package-store' && 'Package store fill (pushes the locked Fedora RPMs, no AresOS image)' ||
   inputs.check_build && format('OS image check build ({0}, never published)', inputs.check_build) ||
-  inputs.checks_only && 'OS regressions only (no VM)' ||
-  inputs.release_13 && 'Package 13 image release' || inputs.release_27 && 'Package 27 image release' ||
-  inputs.dry_run_28 && 'Package 28 image dry run (never published)' || inputs.release_28 && 'Package 28 image release' ||
-  inputs.switch_from_run && 'OS published-image switch only' || 'OS image' }}
+  inputs.checks_only && 'OS regressions only (no VM)' || 'OS image' }}
 
 on:
   workflow_dispatch:
     inputs:
       rehearsal:
-        description: 'Package 11: inspect pinned ISO or rehearse installation; never build/publish'
+        description: 'Read-only live ISO inspection, probe or current release rehearsal'
         type: choice
-        options: ['', inspect, fixture, probe, part-b, keyboard, owner-tools, update, reorder-probe, ways-back, tools-local, release-28, release-29-baseline, release-29]
+        options: ['', inspect, fixture, probe, part-b, release-baseline, release-trial, release-qualify]
         default: ''
-      release_13:
-        description: 'One private org keyboard release; package 13 branch only'
+      release:
+        description: 'Publish the current private release (release branch only, both publish caps must be open)'
         type: boolean
         default: false
-      release_27:
-        description: 'One private org update release (packages 21, 22, 24); package 27 branch only'
-        type: boolean
-        default: false
-      release_28:
-        description: 'Publish private release 28 (package 42 branch only); its ledger stops it until step 5 raises the cap after the owner''s OK'
-        type: boolean
-        default: false
-      dry_run_28:
-        description: 'Release 28 dry run (package 42 branch only): build, check and diff against release 27; never published'
-        type: boolean
-        default: false
-      release_29:
-        description: 'Publish private release 29 (package 331 branch only, both publish caps must be open)'
-        type: boolean
-        default: false
-      dry_run_29:
-        description: 'Read-only release 29 dry run (package 331 branch only)'
+      dry_run:
+        description: 'Read-only current release build, checks and image comparison'
         type: boolean
         default: false
       checks_only:
@@ -59,10 +37,6 @@ on:
         default: false
       probe_run:
         description: '11l Part B requires the passing probe run ID at this exact commit'
-        type: string
-        default: ''
-      switch_from_run:
-        description: 'Optional prior run with successful image job; retry only its published-image switch test'
         type: string
         default: ''
       check_build:
@@ -83,24 +57,22 @@ permissions:
   contents: read
 
 env:
-  REHEARSAL_PACKAGE: ${{ github.ref == 'refs/heads/pkg/331-release-29' && '331' || github.ref_name == 'pkg/42-release-28' && '42' || github.ref_name == 'pkg/22d-tools-without-stick' && '22d' || github.ref_name == 'pkg/22c-ways-back-after-update' && '22c' || github.ref_name == 'pkg/27-first-update-release' && '27' || github.ref_name == 'pkg/16-staged-release' && '16' || github.ref_name == 'pkg/14-owner-tools' && '14' || github.ref_name == 'pkg/13-keyboard-layout' && '13' || '11c' }}
+  REHEARSAL_PACKAGE: ${{ github.ref == 'refs/heads/pkg/375-release-30' && '375' || github.ref == 'refs/heads/pkg/42-release-28' && '42' || github.ref == 'refs/heads/pkg/22d-tools-without-stick' && '22d' || github.ref == 'refs/heads/pkg/22c-ways-back-after-update' && '22c' || github.ref == 'refs/heads/pkg/27-first-update-release' && '27' || github.ref == 'refs/heads/pkg/16-staged-release' && '16' || github.ref == 'refs/heads/pkg/14-owner-tools' && '14' || github.ref == 'refs/heads/pkg/13-keyboard-layout' && '13' || '11c' }}
 
 concurrency:
   # Bench jobs build on disposable runners. Keep each commit's batch independent. A fill of the tool
   # mirror (package 367) or the package store (368b) has its own queue per ref, so a fill cannot replace
   # a waiting image run.
-  group: ${{ inputs.check_build == 'bench' && format('os-bench-{0}-{1}', github.ref, github.sha) || inputs.check_build == 'toolchain-cache' && format('os-toolchain-{0}', github.ref) || inputs.check_build == 'package-store' && format('os-package-store-{0}', github.ref) || inputs.check_build == 'mod-store' && format('os-mod-store-{0}', github.ref) || format('os-image-{0}', github.ref) }}
+  group: ${{ github.ref == 'refs/heads/pkg/375-release-30' && format('os-image-{0}', github.ref) || inputs.check_build == 'bench' && format('os-bench-{0}-{1}', github.ref, github.sha) || inputs.check_build == 'toolchain-cache' && format('os-toolchain-{0}', github.ref) || inputs.check_build == 'package-store' && format('os-package-store-{0}', github.ref) || inputs.check_build == 'mod-store' && format('os-mod-store-{0}', github.ref) || format('os-image-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
-  # Reserve the authorization job and both parallel checks jobs together.
-  checks-29-authorize:
+  # Reserve authorization and both parallel checks jobs together.
+  checks-authorize:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' &&
-      github.ref == 'refs/heads/pkg/331-release-29' && inputs.checks_only &&
-      !inputs.rehearsal && !inputs.release_29 && !inputs.dry_run_29 &&
-      !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-      !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == ''
+      github.ref == 'refs/heads/pkg/375-release-30' && inputs.checks_only && !inputs.release && !inputs.dry_run && inputs.rehearsal == '' &&
+      inputs.check_build == '' && inputs.probe_run == '' && inputs.bench_script == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -118,20 +90,18 @@ jobs:
         run: python3 os/ci/rehearsal_guard.py ci 130
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: 331-checks-authorization
-          path: evidence/331-dispatch-authorization.json
+          name: release-checks-authorization
+          path: evidence/release-dispatch-authorization.json
           retention-days: 3
           if-no-files-found: error
   regressions:
     name: Regression checks only (no image build or VM)
-    needs: checks-29-authorize
+    needs: checks-authorize
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' && !inputs.rehearsal &&
-      github.ref_name != 'pkg/16-staged-release' && !inputs.release_29 && !inputs.dry_run_29 &&
-      (github.ref_name != 'pkg/331-release-29' || github.ref == 'refs/heads/pkg/331-release-29' &&
-       !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-       !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '' &&
-       needs.checks-29-authorize.result == 'success')
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.checks_only && !inputs.release && !inputs.dry_run && inputs.rehearsal == '' &&
+      inputs.check_build == '' && inputs.probe_run == '' && inputs.bench_script == '' &&
+      github.ref_name != 'pkg/16-staged-release' &&
+      (github.ref_name != 'pkg/375-release-30' || github.ref == 'refs/heads/pkg/375-release-30' && needs.checks-authorize.result == 'success')
     runs-on: ubuntu-24.04
     # The suite explores a bounded slice of 22c's ways-back model; the full model
     # runs in the model job below (22c stage 1b, addition 1). Main's suite needs
@@ -148,6 +118,7 @@ jobs:
         with:
           # The suite reads files of earlier commits (git show, git diff).
           fetch-depth: 0
+          persist-credentials: false
       - name: Reserve checks budget
         if: github.ref_name == 'pkg/13-keyboard-layout' || github.ref_name == 'pkg/27-first-update-release' || github.ref_name == 'pkg/42-release-28'
         env:
@@ -224,14 +195,12 @@ jobs:
           retention-days: 3
   model:
     name: Full ways-back model when its sources changed (no image build or VM)
-    needs: checks-29-authorize
+    needs: checks-authorize
     if: >-
-      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.checks_only && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' && !inputs.rehearsal &&
-      github.ref_name != 'pkg/16-staged-release' && !inputs.release_29 && !inputs.dry_run_29 &&
-      (github.ref_name != 'pkg/331-release-29' || github.ref == 'refs/heads/pkg/331-release-29' &&
-       !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-       !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '' &&
-       needs.checks-29-authorize.result == 'success')
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.checks_only && !inputs.release && !inputs.dry_run && inputs.rehearsal == '' &&
+      inputs.check_build == '' && inputs.probe_run == '' && inputs.bench_script == '' &&
+      github.ref_name != 'pkg/16-staged-release' &&
+      (github.ref_name != 'pkg/375-release-30' || github.ref == 'refs/heads/pkg/375-release-30' && needs.checks-authorize.result == 'success')
     runs-on: ubuntu-24.04
     # 22c's exhaustive model took 12 to 21 minutes on hosted runners (1275 s in run
     # 43547375701); it runs beside the regressions job, not inside it.
@@ -243,6 +212,7 @@ jobs:
         with:
           # The decision needs the merge base with main.
           fetch-depth: 0
+          persist-credentials: false
       - name: Decide between the full model and the bounded slice
         id: scope
         env:
@@ -261,15 +231,13 @@ jobs:
   check-build:
     name: Throwaway image build and checks (never pushed, signed or published)
     if: >-
-      github.event_name == 'workflow_dispatch' &&
+      github.event_name == 'workflow_dispatch' && !inputs.release && !inputs.dry_run && inputs.rehearsal == '' && !inputs.checks_only &&
+      inputs.probe_run == '' && !inputs.full_model &&
+      (inputs.check_build == 'bench' || inputs.bench_script == '') &&
+      (inputs.check_build == 'resolve' || inputs.check_build == 'resolve-deskflow-stable' ||
+       inputs.check_build == 'build' || inputs.check_build == 'deskflow' || inputs.check_build == 'control' || inputs.check_build == 'bench') &&
       (github.ref_name != 'pkg/16-staged-release' || inputs.check_build == 'bench') &&
-      (inputs.check_build != 'bench' || !inputs.probe_run && !inputs.full_model) &&
-      inputs.check_build != '' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' &&
-      !inputs.rehearsal && !inputs.checks_only && !inputs.switch_from_run &&
-      !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-      !inputs.release_29 && !inputs.dry_run_29 &&
-      (github.ref_name != 'pkg/331-release-29' || github.ref == 'refs/heads/pkg/331-release-29' &&
-       (inputs.check_build == 'resolve' || inputs.check_build == 'bench') && !inputs.probe_run && !inputs.full_model)
+      (github.ref_name != 'pkg/375-release-30' || github.ref == 'refs/heads/pkg/375-release-30' && github.repository == 'Ares-Empire/AresOS' && (inputs.check_build == 'resolve' || inputs.check_build == 'build' || inputs.check_build == 'deskflow'))
     runs-on: ubuntu-24.04
     # check_build=control adds its own VM steps (below) after the build step:
     # tools 20 + build 80 + Control VM pass 16 + Control Chrome VM pass 25 + 15.
@@ -287,15 +255,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      # Package 42 (review 1, S3) and package 331 cap resolve dispatches. The
-      # guard stops a resolve beyond the cap, and any other check build on the
-      # branch, before the tools and the build.
-      - name: Reserve release resolve budget
-        if: inputs.check_build != 'bench' && (github.ref_name == 'pkg/42-release-28' || github.ref == 'refs/heads/pkg/331-release-29')
+      - name: Reserve the read-only release build budget
+        if: github.ref == 'refs/heads/pkg/375-release-30'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: resolve
-        run: python3 os/ci/rehearsal_guard.py ci 120
+          REHEARSAL_MODE: ${{ inputs.check_build }}
+        run: python3 os/ci/rehearsal_guard.py ci ${{ inputs.check_build == 'deskflow' && 150 || 120 }}
       - name: Refuse unsafe bench dispatches and exercise the evidence refusals
         if: inputs.check_build == 'bench'
         env:
@@ -399,7 +364,11 @@ jobs:
     # id-token, and only the fetch step gets the job token (actions: read lists and downloads artifacts).
     # 300 minutes: a first fill needs every file once from a snapshot server that may answer slowly or
     # with 503s (the design note expects 45 to 90 minutes). A fill that runs out of time starts over.
-    if: github.event_name == 'workflow_dispatch' && inputs.check_build == 'toolchain-cache' && !inputs.rehearsal && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && github.ref_name != 'pkg/16-staged-release' && !inputs.release_29 && !inputs.dry_run_29 && github.ref_name != 'pkg/331-release-29'
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' && startsWith(github.ref, 'refs/heads/') &&
+      inputs.check_build == 'toolchain-cache' && inputs.rehearsal == '' && !inputs.checks_only && !inputs.release && !inputs.dry_run &&
+      inputs.probe_run == '' && inputs.bench_script == '' && !inputs.full_model &&
+      github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/375-release-30'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     permissions:
@@ -460,14 +429,12 @@ jobs:
     # secret but the job token. Only the pull and the push step get that token, and the checkout keeps none. No action
     # runs here but the checkout: an action can read the job token without being given it.
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' &&
-      startsWith(github.ref, 'refs/heads/') && inputs.check_build == 'package-store' &&
-      !inputs.rehearsal && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-      !inputs.release_29 && !inputs.dry_run_29 && !inputs.checks_only && !inputs.probe_run &&
-      !inputs.switch_from_run && !inputs.bench_script && !inputs.full_model &&
+      github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' && startsWith(github.ref, 'refs/heads/') &&
+      inputs.check_build == 'package-store' && inputs.rehearsal == '' && !inputs.checks_only && !inputs.release && !inputs.dry_run &&
+      inputs.probe_run == '' && inputs.bench_script == '' && !inputs.full_model &&
       github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/16-staged-release' &&
       github.ref_name != 'pkg/27-first-update-release' && github.ref_name != 'pkg/42-release-28' &&
-      github.ref_name != 'pkg/331-release-29'
+      github.ref_name != 'pkg/331-release-29' && github.ref_name != 'pkg/375-release-30'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -503,14 +470,12 @@ jobs:
     name: Qualify and store the AresOS mod jar (publishes no OS image)
     # Package 368d. Only the push step gets the package credential.
     if: >-
-      github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' &&
-      startsWith(github.ref, 'refs/heads/') && inputs.check_build == 'mod-store' &&
-      !inputs.rehearsal && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-      !inputs.release_29 && !inputs.dry_run_29 && !inputs.checks_only && !inputs.probe_run &&
-      !inputs.switch_from_run && !inputs.bench_script && !inputs.full_model &&
+      github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' && startsWith(github.ref, 'refs/heads/') &&
+      inputs.check_build == 'mod-store' && inputs.rehearsal == '' && !inputs.checks_only && !inputs.release && !inputs.dry_run &&
+      inputs.probe_run == '' && inputs.bench_script == '' && !inputs.full_model &&
       github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/16-staged-release' &&
       github.ref_name != 'pkg/27-first-update-release' && github.ref_name != 'pkg/42-release-28' &&
-      github.ref_name != 'pkg/331-release-29'
+      github.ref_name != 'pkg/331-release-29' && github.ref_name != 'pkg/375-release-30'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -535,547 +500,13 @@ jobs:
       - name: Remove the registry sign-in
         if: always()
         run: bash os/ci/mod-store.sh sign-out
-  image:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_13 && github.ref_name == 'pkg/13-keyboard-layout' && inputs.check_build == '' && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.rehearsal && !inputs.release_29 && !inputs.dry_run_29
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Reserve package 13 release-13 budget
-        if: github.ref_name == 'pkg/13-keyboard-layout'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: release-13
-        run: python3 os/ci/rehearsal_guard.py ci 90
-      - name: Start quota measurements
-        run: |
-          mkdir -p evidence
-          date +%s > evidence/start-time.txt
-          python3 os/ci/metrics.py --sample &
-          echo "$!" > /tmp/aresos-metrics.pid
-      - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
-        with:
-          extra-squeeze: 'true'
-      # test_owner_update.ToolsUpdateTest runs the tools' update as root in an
-      # unprivileged user and mount namespace (unshare -Urm). Ubuntu 24.04's
-      # AppArmor refuses that by default (uid_map: Operation not permitted) and
-      # the tests skip (27c; this job since 22c stage 1b).
-      - name: Allow unprivileged user namespaces on disposable runner
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          unshare -Urm true
-      # Package 367: see the check build's fetch step. The install step holds no token.
-      - name: Fetch the signed tool mirror (never fails the job)
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
-      - name: Install tools on disposable runner
-        env:
-          ARESOS_MODEL_SCOPE: slice
-        run: |
-          set -euo pipefail
-          bash os/ci/install-tools.sh
-          sudo modprobe nbd max_part=8
-          df -B1 / > evidence/post-cleanup-disk.txt
-          env -u REHEARSAL_PACKAGE python3 -m unittest discover -s os/tests -v
-          python3 -m py_compile os/ci/*.py os/ci/overlay/*.py os/owner-tools/*.py
-          bash -n os/owner-tools/at
-          for script in os/ci/*.sh os/release/*.sh; do bash -n "$script"; done
-          python3 -m py_compile os/ci/*.py os/ci/overlay/*.py os/tests/audit.py os/tests/power-events.py
-          for script in os/ci/*.sh os/release/*.sh os/ci/overlay/updater-generator os/build.sh os/tests/*.sh os/config/usr/bin/aresos-session os/config/usr/bin/aresos-terminal; do
-            bash -n "$script"
-          done
-          { podman --version; skopeo --version; qemu-system-x86_64 --version; dpkg-query -W ovmf; } > evidence/tool-versions.txt
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        with:
-          cosign-release: v2.6.1
-      - name: Verify pinned upstream image
-        run: |
-          set -euo pipefail
-          image=$(jq -r .reference os/manifest/base.json)
-          test "$(awk '/^FROM / {print $2; exit}' os/Containerfile)" = "$image"
-          printf '%s\n' "$image" | tee evidence/base-reference.txt
-          cosign verify --key os/keys/bazzite.pub "$image" > evidence/base-signature.json
-          openssl pkey -pubin -in os/keys/bazzite.pub -outform DER | sha256sum > evidence/base-key-sha256.txt
-          skopeo inspect "docker://$image" > evidence/base-inspect.json
-          skopeo inspect --raw "docker://$image" > evidence/base-oci-manifest.json
-          df -B1 / | tee evidence/runner-disk.txt
-      - name: Resolve all privileged host tools before credentials
-        env:
-          REHEARSAL_MODE: release-13
-        run: python3 os/ci/build_tools.py resolve evidence/build-tools.json
-      - name: Authorize only the historical private image read for comparison
-        if: github.event_name == 'workflow_dispatch' && inputs.release_13 && github.ref_name == 'pkg/13-keyboard-layout'
-        env:
-          GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
-          REHEARSAL_MODE: release-13
-        run: sudo -E python3 os/ci/rehearsal_auth.py create
-      - name: Build the keyboard overlay and fail closed on the complete image diff
-        timeout-minutes: 30
-        env:
-          REHEARSAL_MODE: release-13
-        run: |
-          set -euo pipefail
-          date +%s > evidence/build-start-time.txt
-          python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"
-      - name: Remove historical image credentials
-        if: always()
-        env:
-          REHEARSAL_MODE: release-13
-        run: sudo -E python3 os/ci/rehearsal_auth.py cleanup
-      - name: Build isolated test overlay and prove release excludes it
-        run: |
-          set -euo pipefail
-          sudo podman run --rm --entrypoint /usr/bin/bash localhost/aresos:ci -ec '
-            test ! -e /usr/libexec/aresos-ci
-            test ! -e /usr/libexec/aresos-bench
-            test ! -L /usr/libexec/aresos-bench
-            test ! -e /usr/lib/systemd/system/aresos-bench.service
-            test ! -L /usr/lib/systemd/system/aresos-bench.service
-            test ! -e /usr/lib/systemd/system/multi-user.target.wants/aresos-bench.service
-            test ! -L /usr/lib/systemd/system/multi-user.target.wants/aresos-bench.service
-            test ! -e /usr/lib/systemd/system/aresos-ci.service
-            test ! -e /usr/lib/systemd/system-generators/aresos-ci-updater-regression
-            test ! -e /etc/systemd/system/aresos-ci-routine.service
-            test ! -e /etc/systemd/system/aresos-ci-routine.timer
-            test ! -e /etc/systemd/system/aresos-ci-static-canary.service
-            test ! -e /usr/lib/systemd/system/multi-user.target.wants/aresos-ci.service
-            test ! -e /tmp/aresos
-            test ! -e /etc/systemd/system/systemd-logind.service.d/90-aresos-ci.conf
-            test ! -e /etc/systemd/journald.conf.d/99-aresos-ci.conf
-            test "$(systemd-analyze cat-config systemd/journald.conf | sed -n "s/^Storage=//p" | tail -1)" = persistent
-            for user in root ares; do
-              case "$(getent shadow "$user" | cut -d: -f2)" in
-                \!*|\**) ;;
-                *) echo "Unlocked image account: $user"; exit 1 ;;
-              esac
-            done
-            echo "Release excludes CI service and credentials; both passwords locked"
-          ' | tee evidence/release-isolation.txt
-          sudo podman build --format=oci --tag localhost/aresos:vm --file os/ci/overlay/Containerfile .
-          sudo skopeo inspect --raw containers-storage:localhost/aresos:vm > evidence/vm-image-oci-manifest.json
-          sha256sum evidence/vm-image-oci-manifest.json > evidence/vm-image-digest.txt
-          sudo podman image inspect localhost/aresos:vm > evidence/vm-image-inspect.json
-      - name: Build file-backed UEFI VM disk
-        timeout-minutes: 30
-        run: |
-          set -euo pipefail
-          python3 os/ci/prepare-disk.py
-          mkdir -p vm-work/output
-          builder=$(jq -r .builder os/manifest/base.json)
-          sudo podman run --rm --privileged --security-opt label=type:unconfined_t \
-            -v "$PWD/vm-work/config.toml:/config.toml:ro" \
-            -v "$PWD/vm-work/output:/output" \
-            -v /var/lib/containers/storage:/var/lib/containers/storage \
-            "$builder" --type raw --rootfs btrfs --use-librepo=True localhost/aresos:vm
-          sudo chmod -R a+rX vm-work/output
-      - name: Boot QEMU and assert session, policy and recovery
-        timeout-minutes: 20
-        run: |
-          set -euo pipefail
-          for pass in 1 2; do
-            sudo -E env ARESOS_VM_PASS="$pass" python3 os/ci/vm.py
-          done
-      - name: Publish the tested private release and sign with GitHub OIDC
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: release-13
-        run: bash os/ci/publish.sh
-      - name: Measure and bound evidence
-        id: evidence
-        if: always()
-        run: |
-          python3 os/ci/metrics.py
-          sudo chown -R "$(id -u):$(id -g)" evidence
-          test "$(du -sb evidence | cut -f1)" -lt 180000000
-          echo 'safe=true' >> "$GITHUB_OUTPUT"
-          cat evidence/metrics.json >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && steps.evidence.outputs.safe == 'true'
-        with:
-          name: os-image-evidence
-          path: evidence/
-          retention-days: 3
-          if-no-files-found: error
-  release-27:
-    name: Package 27 release build, image diff, VM and publish
-    if: github.ref_name == 'pkg/27-first-update-release' && github.event_name == 'workflow_dispatch' && inputs.release_27 && !inputs.release_13 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.rehearsal && inputs.check_build == '' && !inputs.release_29 && !inputs.dry_run_29
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-      - name: Reserve package 27 release budget
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: release-27
-        run: python3 os/ci/rehearsal_guard.py ci 180
-      - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
-        with:
-          extra-squeeze: 'true'
-      # Package 367: see the check build's fetch step. The install step holds no token.
-      - name: Fetch the signed tool mirror (never fails the job)
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
-      - name: Install pinned tools on disposable runner
-        # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
-        # 500/504 answers; this job retries longer than the shared default.
-        timeout-minutes: 40
-        env:
-          ARESOS_APT_RETRIES: '5'
-          ARESOS_APT_TIMEOUT: '60'
-        run: |
-          set -euo pipefail
-          mkdir -p evidence
-          bash os/ci/install-tools.sh
-          { podman --version; skopeo --version; qemu-system-x86_64 --version; dpkg-query -W ovmf; node --version; } > evidence/tool-versions.txt
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        with:
-          cosign-release: v2.6.1
-      - name: Verify pinned upstream image
-        run: |
-          set -euo pipefail
-          image=$(jq -r .reference os/manifest/base.json)
-          test "$(awk '/^FROM / {print $2; exit}' os/Containerfile)" = "$image"
-          printf '%s\n' "$image" | tee evidence/base-reference.txt
-          cosign verify --key os/keys/bazzite.pub "$image" > evidence/base-signature.json
-      - name: Resolve all privileged host tools before credentials
-        env:
-          REHEARSAL_MODE: release-27
-        run: python3 os/ci/build_tools.py resolve evidence/build-tools.json
-      - name: Build with the reviewed check build, run the image checks and the first VM pass
-        timeout-minutes: 90
-        run: bash os/ci/check-build.sh build
-      - name: Prove the release excludes the CI layer and keeps both passwords locked
-        run: |
-          set -euo pipefail
-          sudo podman run --rm --entrypoint /usr/bin/bash localhost/aresos:ci -ec '
-            test ! -e /usr/libexec/aresos-ci
-            test ! -e /usr/libexec/aresos-bench
-            test ! -L /usr/libexec/aresos-bench
-            test ! -e /usr/lib/systemd/system/aresos-bench.service
-            test ! -L /usr/lib/systemd/system/aresos-bench.service
-            test ! -e /usr/lib/systemd/system/multi-user.target.wants/aresos-bench.service
-            test ! -L /usr/lib/systemd/system/multi-user.target.wants/aresos-bench.service
-            test ! -e /usr/lib/systemd/system/aresos-ci.service
-            test ! -e /usr/lib/systemd/system-generators/aresos-ci-updater-regression
-            test ! -e /etc/systemd/system/aresos-ci-routine.service
-            test ! -e /etc/systemd/system/aresos-ci-routine.timer
-            test ! -e /etc/systemd/system/aresos-ci-static-canary.service
-            test ! -e /usr/lib/systemd/system/multi-user.target.wants/aresos-ci.service
-            test ! -e /tmp/aresos
-            test ! -e /etc/systemd/system/systemd-logind.service.d/90-aresos-ci.conf
-            test ! -e /etc/systemd/journald.conf.d/99-aresos-ci.conf
-            test "$(systemd-analyze cat-config systemd/journald.conf | sed -n "s/^Storage=//p" | tail -1)" = persistent
-            for user in root ares; do
-              case "$(getent shadow "$user" | cut -d: -f2)" in
-                \!*|\**) ;;
-                *) echo "Unlocked image account: $user"; exit 1 ;;
-              esac
-            done
-            echo "Release excludes CI service and credentials; both passwords locked"
-          ' | tee evidence/release-isolation.txt
-      - name: Prepare job-token credentials for release 13
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: release-27
-        run: sudo -E python3 os/ci/registry_auth.py create
-      - name: Verify release 13 and fail closed on the complete image diff
-        timeout-minutes: 60
-        env:
-          REHEARSAL_MODE: release-27
-        run: python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"
-      - name: Remove release 13 credentials
-        if: always()
-        env:
-          REHEARSAL_MODE: release-27
-        run: sudo -E python3 os/ci/registry_auth.py cleanup
-      - name: Publish the tested private release and sign with GitHub OIDC
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: release-27
-        run: bash os/ci/publish.sh
-      - name: Bound evidence
-        id: evidence
-        if: always()
-        run: |
-          sudo chown -R "$(id -u):$(id -g)" evidence
-          test "$(du -sb evidence | cut -f1)" -lt 180000000
-          echo 'safe=true' >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && steps.evidence.outputs.safe == 'true'
-        with:
-          name: os-image-evidence
-          path: evidence/
-          retention-days: 3
-          if-no-files-found: error
-  release-28:
-    name: Package 28 release build, image diff, VM and publish
-    # Package 42 (brief 42, A.4): release_27's reviewed shape for release 28. Only this job can publish, only on
-    # the package 42 branch and only for release_28, which is dispatched after the owner's OK. The dry run below
-    # builds, checks and diffs exactly like it, without its write permissions and without its publish step.
-    if: github.ref_name == 'pkg/42-release-28' && github.event_name == 'workflow_dispatch' && inputs.release_28 && !inputs.dry_run_28 && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.rehearsal && inputs.check_build == '' && !inputs.release_29 && !inputs.dry_run_29
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-      - name: Reserve package 42 release budget
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: publish-28
-        run: python3 os/ci/rehearsal_guard.py ci 180
-      - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
-        with:
-          extra-squeeze: 'true'
-      # Package 367: see the check build's fetch step. The install step holds no token.
-      - name: Fetch the signed tool mirror (never fails the job)
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
-      - name: Install pinned tools on disposable runner
-        # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
-        # 500/504 answers; this job retries longer than the shared default.
-        timeout-minutes: 40
-        env:
-          ARESOS_APT_RETRIES: '5'
-          ARESOS_APT_TIMEOUT: '60'
-        run: |
-          set -euo pipefail
-          mkdir -p evidence
-          bash os/ci/install-tools.sh
-          { podman --version; skopeo --version; qemu-system-x86_64 --version; dpkg-query -W ovmf; node --version; } > evidence/tool-versions.txt
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        with:
-          cosign-release: v2.6.1
-      - name: Verify pinned upstream image
-        run: |
-          set -euo pipefail
-          image=$(jq -r .reference os/manifest/base.json)
-          test "$(awk '/^FROM / {print $2; exit}' os/Containerfile)" = "$image"
-          printf '%s\n' "$image" | tee evidence/base-reference.txt
-          cosign verify --key os/keys/bazzite.pub "$image" > evidence/base-signature.json
-      - name: Resolve all privileged host tools before credentials
-        env:
-          REHEARSAL_MODE: publish-28
-        run: python3 os/ci/build_tools.py resolve evidence/build-tools.json
-      - name: Build with the reviewed check build, run the image checks and the first VM pass
-        timeout-minutes: 90
-        run: bash os/ci/check-build.sh build
-      - name: Prove the release excludes the CI layer and keeps both passwords locked
-        run: |
-          set -euo pipefail
-          sudo podman run --rm --entrypoint /usr/bin/bash localhost/aresos:ci -ec '
-            test ! -e /usr/libexec/aresos-ci
-            test ! -e /usr/libexec/aresos-bench
-            test ! -L /usr/libexec/aresos-bench
-            test ! -e /usr/lib/systemd/system/aresos-bench.service
-            test ! -L /usr/lib/systemd/system/aresos-bench.service
-            test ! -e /usr/lib/systemd/system/multi-user.target.wants/aresos-bench.service
-            test ! -L /usr/lib/systemd/system/multi-user.target.wants/aresos-bench.service
-            test ! -e /usr/lib/systemd/system/aresos-ci.service
-            test ! -e /usr/lib/systemd/system-generators/aresos-ci-updater-regression
-            test ! -e /etc/systemd/system/aresos-ci-routine.service
-            test ! -e /etc/systemd/system/aresos-ci-routine.timer
-            test ! -e /etc/systemd/system/aresos-ci-static-canary.service
-            test ! -e /usr/lib/systemd/system/multi-user.target.wants/aresos-ci.service
-            test ! -e /tmp/aresos
-            test ! -e /etc/systemd/system/systemd-logind.service.d/90-aresos-ci.conf
-            test ! -e /etc/systemd/journald.conf.d/99-aresos-ci.conf
-            test "$(systemd-analyze cat-config systemd/journald.conf | sed -n "s/^Storage=//p" | tail -1)" = persistent
-            for user in root ares; do
-              case "$(getent shadow "$user" | cut -d: -f2)" in
-                \!*|\**) ;;
-                *) echo "Unlocked image account: $user"; exit 1 ;;
-              esac
-            done
-            echo "Release excludes CI service and credentials; both passwords locked"
-          ' | tee evidence/release-isolation.txt
-      - name: Prepare job-token credentials for release 27
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: publish-28
-        run: sudo -E python3 os/ci/registry_auth.py create
-      - name: Verify release 27 and fail closed on the complete image diff
-        timeout-minutes: 60
-        env:
-          REHEARSAL_MODE: publish-28
-        run: python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"
-      - name: Remove release 27 credentials
-        if: always()
-        env:
-          REHEARSAL_MODE: publish-28
-        run: sudo -E python3 os/ci/registry_auth.py cleanup
-      - name: Publish the tested private release and sign with GitHub OIDC
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: publish-28
-        run: bash os/ci/publish.sh
-      - name: Bound evidence
-        id: evidence
-        if: always()
-        run: |
-          sudo chown -R "$(id -u):$(id -g)" evidence
-          test "$(du -sb evidence | cut -f1)" -lt 180000000
-          echo 'safe=true' >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && steps.evidence.outputs.safe == 'true'
-        with:
-          name: os-image-evidence
-          path: evidence/
-          retention-days: 3
-          if-no-files-found: error
-  release-28-dry-run:
-    name: Package 28 dry run, build, image diff and VM (never published)
-    # Package 42, step 1: release 28 built, checked, booted once and diffed against release 27 before the owner's
-    # OK; it can never reach publishing.
-    if: github.ref_name == 'pkg/42-release-28' && github.event_name == 'workflow_dispatch' && inputs.dry_run_28 && !inputs.release_28 && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.rehearsal && inputs.check_build == '' && !inputs.release_29 && !inputs.dry_run_29
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    # Read-only on purpose: no packages: write and no id-token: write, so this job can neither push to GHCR nor
-    # sign, and it has no publish step. It reads release 27 with the job token (packages: read) and its branch's
-    # run history for the guard (actions: read). test_release28 keeps its steps equal to release-28's but publishing.
-    permissions:
-      contents: read
-      packages: read
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-      - name: Reserve package 42 release budget
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: dry-run-28
-        run: python3 os/ci/rehearsal_guard.py ci 180
-      - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
-        with:
-          extra-squeeze: 'true'
-      # Package 367: see the check build's fetch step. The install step holds no token.
-      - name: Fetch the signed tool mirror (never fails the job)
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
-      - name: Install pinned tools on disposable runner
-        # Runs 42831158090 and 42835704653 stopped here on snapshot.ubuntu.com
-        # 500/504 answers; this job retries longer than the shared default.
-        timeout-minutes: 40
-        env:
-          ARESOS_APT_RETRIES: '5'
-          ARESOS_APT_TIMEOUT: '60'
-        run: |
-          set -euo pipefail
-          mkdir -p evidence
-          bash os/ci/install-tools.sh
-          { podman --version; skopeo --version; qemu-system-x86_64 --version; dpkg-query -W ovmf; node --version; } > evidence/tool-versions.txt
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        with:
-          cosign-release: v2.6.1
-      - name: Verify pinned upstream image
-        run: |
-          set -euo pipefail
-          image=$(jq -r .reference os/manifest/base.json)
-          test "$(awk '/^FROM / {print $2; exit}' os/Containerfile)" = "$image"
-          printf '%s\n' "$image" | tee evidence/base-reference.txt
-          cosign verify --key os/keys/bazzite.pub "$image" > evidence/base-signature.json
-      - name: Resolve all privileged host tools before credentials
-        env:
-          REHEARSAL_MODE: dry-run-28
-        run: python3 os/ci/build_tools.py resolve evidence/build-tools.json
-      - name: Build with the reviewed check build, run the image checks and the first VM pass
-        timeout-minutes: 90
-        run: bash os/ci/check-build.sh build
-      - name: Prove the release excludes the CI layer and keeps both passwords locked
-        run: |
-          set -euo pipefail
-          sudo podman run --rm --entrypoint /usr/bin/bash localhost/aresos:ci -ec '
-            test ! -e /usr/libexec/aresos-ci
-            test ! -e /usr/libexec/aresos-bench
-            test ! -L /usr/libexec/aresos-bench
-            test ! -e /usr/lib/systemd/system/aresos-bench.service
-            test ! -L /usr/lib/systemd/system/aresos-bench.service
-            test ! -e /usr/lib/systemd/system/multi-user.target.wants/aresos-bench.service
-            test ! -L /usr/lib/systemd/system/multi-user.target.wants/aresos-bench.service
-            test ! -e /usr/lib/systemd/system/aresos-ci.service
-            test ! -e /usr/lib/systemd/system-generators/aresos-ci-updater-regression
-            test ! -e /etc/systemd/system/aresos-ci-routine.service
-            test ! -e /etc/systemd/system/aresos-ci-routine.timer
-            test ! -e /etc/systemd/system/aresos-ci-static-canary.service
-            test ! -e /usr/lib/systemd/system/multi-user.target.wants/aresos-ci.service
-            test ! -e /tmp/aresos
-            test ! -e /etc/systemd/system/systemd-logind.service.d/90-aresos-ci.conf
-            test ! -e /etc/systemd/journald.conf.d/99-aresos-ci.conf
-            test "$(systemd-analyze cat-config systemd/journald.conf | sed -n "s/^Storage=//p" | tail -1)" = persistent
-            for user in root ares; do
-              case "$(getent shadow "$user" | cut -d: -f2)" in
-                \!*|\**) ;;
-                *) echo "Unlocked image account: $user"; exit 1 ;;
-              esac
-            done
-            echo "Release excludes CI service and credentials; both passwords locked"
-          ' | tee evidence/release-isolation.txt
-      - name: Prepare job-token credentials for release 27
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: dry-run-28
-        run: sudo -E python3 os/ci/registry_auth.py create
-      - name: Verify release 27 and fail closed on the complete image diff
-        timeout-minutes: 60
-        env:
-          REHEARSAL_MODE: dry-run-28
-        run: python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"
-      - name: Remove release 27 credentials
-        if: always()
-        env:
-          REHEARSAL_MODE: dry-run-28
-        run: sudo -E python3 os/ci/registry_auth.py cleanup
-      - name: Bound evidence
-        id: evidence
-        if: always()
-        run: |
-          sudo chown -R "$(id -u):$(id -g)" evidence
-          test "$(du -sb evidence | cut -f1)" -lt 180000000
-          echo 'safe=true' >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && steps.evidence.outputs.safe == 'true'
-        with:
-          name: release-28-dry-run-evidence
-          path: evidence/
-          retention-days: 3
-          if-no-files-found: error
-  release-29-authorize:
+  release-authorize:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' &&
-      github.ref == 'refs/heads/pkg/331-release-29' &&
-      inputs.release_29 && !inputs.dry_run_29 && !inputs.rehearsal &&
-      !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-      !inputs.checks_only && inputs.check_build == '' && !inputs.switch_from_run && !inputs.probe_run && !inputs.full_model
+      github.run_attempt == '1' &&
+      github.ref == 'refs/heads/pkg/375-release-30' && inputs.release && !inputs.dry_run &&
+      inputs.rehearsal == '' && !inputs.checks_only && inputs.check_build == '' &&
+      inputs.probe_run == '' && inputs.bench_script == '' && !inputs.full_model
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -1085,29 +516,26 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Authorize R29 publish-29 dispatch
+      - name: Authorize the current publish dispatch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: publish-29
+          REHEARSAL_MODE: publish
         run: python3 os/ci/rehearsal_guard.py ci 185
-  release-29:
-    needs: release-29-authorize
+  release-publish:
+    needs: release-authorize
     # Its authorization's exact selector again, so the publishing job stays exclusive on its own.
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' &&
-      github.ref == 'refs/heads/pkg/331-release-29' &&
-      inputs.release_29 && !inputs.dry_run_29 && !inputs.rehearsal &&
-      !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-      !inputs.checks_only && inputs.check_build == '' && !inputs.switch_from_run && !inputs.probe_run && !inputs.full_model &&
-      needs.release-29-authorize.result == 'success'
+      github.run_attempt == '1' &&
+      github.ref == 'refs/heads/pkg/375-release-30' && inputs.release && !inputs.dry_run &&
+      inputs.rehearsal == '' && !inputs.checks_only && inputs.check_build == '' &&
+      inputs.probe_run == '' && inputs.bench_script == '' && !inputs.full_model &&
+      needs.release-authorize.result == 'success'
     runs-on: ubuntu-24.04
-    # 180 minutes plus the 5 of release-29-authorize: publish-29's 185-minute reservation.
+    # 180 minutes plus the 5 of release-authorize: publish's 185-minute reservation.
     timeout-minutes: 180
-    # Package 331 (brief 331, item 6): the only R29 job that can publish. Its dependency checks the case-sensitive
-    # full ref, both publish caps and the reservation with a read-only token. It repeats the dry run's gates, then
-    # publishes once: publish.sh checks the ledger again and repeats the prospective record and shipment checks
-    # before the upload. test_release29_workflow keeps the dry run equal to it without the publish step.
     permissions:
       contents: read
       packages: write
@@ -1118,6 +546,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require the comparison profile and pinned previous record
+        env:
+          REHEARSAL_MODE: publish
+        run: python3 os/ci/build_tools.py ready
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
@@ -1151,15 +583,23 @@ jobs:
           cosign verify --key os/keys/bazzite.pub "$image" > evidence/base-signature.json
       - name: Resolve all privileged host tools before credentials
         env:
-          REHEARSAL_MODE: publish-29
+          REHEARSAL_MODE: publish
         run: python3 os/ci/build_tools.py resolve evidence/build-tools.json
+      - name: Pull the pinned Fedora RPM store
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash os/ci/pull-package-store.sh
+      - name: Pull the pinned prebuilt mod jar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash os/ci/pull-mod-store.sh
       - name: Build with the reviewed check build, run the image checks and both guardian VM passes
         timeout-minutes: 90
-        run: bash os/ci/check-build.sh build
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bash os/ci/check-build.sh build
       - name: Require both guardian boot receipts
         env:
-          REHEARSAL_MODE: publish-29
-        run: python3 -B os/ci/release29_gates.py guardian evidence
+          REHEARSAL_MODE: publish
+        run: python3 -B os/ci/release_gates.py guardian evidence
       - name: Prove the release excludes the CI layer and keeps both passwords locked
         run: |
           set -euo pipefail
@@ -1194,30 +634,34 @@ jobs:
             done
             echo "Release excludes CI service and credentials; both passwords locked"
           ' | tee evidence/release-isolation.txt
-      - name: Prepare job-token credentials for release 28
+      - name: Prepare job-token credentials for the previous release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: publish-29
+          REHEARSAL_MODE: publish
         run: sudo -E python3 os/ci/registry_auth.py create
-      - name: Verify release 28 and fail closed on the complete image diff
+      - name: Verify the previous release and fail closed on the complete image diff
         timeout-minutes: 60
         env:
-          REHEARSAL_MODE: publish-29
-        run: python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"
-      - name: Remove release 28 credentials
+          REHEARSAL_MODE: publish
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"
+      - name: Remove previous release credentials
         if: always()
         env:
-          REHEARSAL_MODE: publish-29
+          REHEARSAL_MODE: publish
         run: sudo -E python3 os/ci/registry_auth.py cleanup
       - name: Dry-run the release record and the Chrome shipment on a ledger copy
         env:
-          REHEARSAL_MODE: publish-29
-        run: python3 -B os/ci/release29_gates.py prospective evidence
+          REHEARSAL_MODE: publish
+        run: env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN python3 -B os/ci/release_gates.py prospective evidence
       - name: Publish the tested private release and sign with GitHub OIDC
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: publish-29
+          REHEARSAL_MODE: publish
         run: bash os/ci/publish.sh
+      - name: Complete the release record and record the Chrome shipment
+        env:
+          REHEARSAL_MODE: publish
+        run: env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN python3 -B os/ci/release_gates.py record evidence
       - name: Bound evidence
         id: evidence
         if: always()
@@ -1234,19 +678,15 @@ jobs:
           path: evidence/
           retention-days: 30
           if-no-files-found: error
-  release-29-dry-run:
+  release-dry-run:
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' &&
-      github.ref == 'refs/heads/pkg/331-release-29' &&
-      inputs.dry_run_29 && !inputs.release_29 && !inputs.rehearsal &&
-      !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-      !inputs.checks_only && inputs.check_build == '' && !inputs.switch_from_run && !inputs.probe_run && !inputs.full_model
+      github.ref == 'refs/heads/pkg/375-release-30' && !inputs.release && inputs.dry_run &&
+      inputs.rehearsal == '' && !inputs.checks_only && inputs.check_build == '' &&
+      inputs.probe_run == '' && inputs.bench_script == '' && !inputs.full_model
     runs-on: ubuntu-24.04
-    # dry-run-29's 180-minute reservation, authorization included.
+    # dry-run's 180-minute reservation, authorization included.
     timeout-minutes: 180
-    # Read-only on purpose: no packages: write and no id-token: write, so this job can neither push to GHCR nor
-    # sign, and it has no publish step. It reads release 28 with the job token (packages: read) and its branch's
-    # run history for the guard (actions: read). Its gates are release-29's, in the same order.
     permissions:
       contents: read
       packages: read
@@ -1256,11 +696,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Authorize R29 dry-run-29 dispatch
+      - name: Authorize the current dry run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: dry-run-29
+          REHEARSAL_MODE: dry-run
         run: python3 os/ci/rehearsal_guard.py ci 180
+      - name: Require the comparison profile and pinned previous record
+        env:
+          REHEARSAL_MODE: dry-run
+        run: python3 os/ci/build_tools.py ready
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
@@ -1294,15 +738,23 @@ jobs:
           cosign verify --key os/keys/bazzite.pub "$image" > evidence/base-signature.json
       - name: Resolve all privileged host tools before credentials
         env:
-          REHEARSAL_MODE: dry-run-29
+          REHEARSAL_MODE: dry-run
         run: python3 os/ci/build_tools.py resolve evidence/build-tools.json
+      - name: Pull the pinned Fedora RPM store
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash os/ci/pull-package-store.sh
+      - name: Pull the pinned prebuilt mod jar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash os/ci/pull-mod-store.sh
       - name: Build with the reviewed check build, run the image checks and both guardian VM passes
         timeout-minutes: 90
-        run: bash os/ci/check-build.sh build
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN bash os/ci/check-build.sh build
       - name: Require both guardian boot receipts
         env:
-          REHEARSAL_MODE: dry-run-29
-        run: python3 -B os/ci/release29_gates.py guardian evidence
+          REHEARSAL_MODE: dry-run
+        run: python3 -B os/ci/release_gates.py guardian evidence
       - name: Prove the release excludes the CI layer and keeps both passwords locked
         run: |
           set -euo pipefail
@@ -1337,25 +789,25 @@ jobs:
             done
             echo "Release excludes CI service and credentials; both passwords locked"
           ' | tee evidence/release-isolation.txt
-      - name: Prepare job-token credentials for release 28
+      - name: Prepare job-token credentials for the previous release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: dry-run-29
+          REHEARSAL_MODE: dry-run
         run: sudo -E python3 os/ci/registry_auth.py create
-      - name: Verify release 28 and fail closed on the complete image diff
+      - name: Verify the previous release and fail closed on the complete image diff
         timeout-minutes: 60
         env:
-          REHEARSAL_MODE: dry-run-29
-        run: python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"
-      - name: Remove release 28 credentials
+          REHEARSAL_MODE: dry-run
+        run: env -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN python3 os/ci/build_tools.py launch "$PWD/evidence/build-tools.json"
+      - name: Remove previous release credentials
         if: always()
         env:
-          REHEARSAL_MODE: dry-run-29
+          REHEARSAL_MODE: dry-run
         run: sudo -E python3 os/ci/registry_auth.py cleanup
       - name: Dry-run the release record and the Chrome shipment on a ledger copy
         env:
-          REHEARSAL_MODE: dry-run-29
-        run: python3 -B os/ci/release29_gates.py prospective evidence
+          REHEARSAL_MODE: dry-run
+        run: env -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_ID_TOKEN_REQUEST_TOKEN python3 -B os/ci/release_gates.py prospective evidence
       - name: Bound evidence
         id: evidence
         if: always()
@@ -1366,19 +818,17 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && steps.evidence.outputs.safe == 'true'
         with:
-          name: release-29-dry-run-evidence
+          name: release-dry-run-evidence
           path: evidence/
           retention-days: 3
           if-no-files-found: error
-  release-29-rehearsal:
-    name: ${{ inputs.rehearsal == 'release-29-baseline' && 'Historical R29 baseline preflight' || 'R29 qualifying rehearsal' }}
+  release-rehearsal:
+    name: ${{ inputs.rehearsal == 'release-baseline' && 'Historical release baseline preflight' || inputs.rehearsal == 'release-trial' && 'Release trial rehearsal' || 'Release qualifying rehearsal' }}
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'Ares-Empire/AresOS' &&
-      github.ref == 'refs/heads/pkg/331-release-29' &&
-      (inputs.rehearsal == 'release-29-baseline' || inputs.rehearsal == 'release-29') &&
-      !inputs.release_29 && !inputs.dry_run_29 &&
-      !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 &&
-      !inputs.checks_only && inputs.check_build == '' && !inputs.switch_from_run && !inputs.probe_run && !inputs.full_model
+      github.ref == 'refs/heads/pkg/375-release-30' && (inputs.rehearsal == 'release-baseline' || inputs.rehearsal == 'release-trial' || inputs.rehearsal == 'release-qualify') &&
+      !inputs.release && !inputs.dry_run && !inputs.checks_only && inputs.check_build == '' &&
+      inputs.probe_run == '' && inputs.bench_script == '' && !inputs.full_model
     runs-on: ubuntu-24.04
     timeout-minutes: 345
     permissions:
@@ -1390,44 +840,38 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Authorize the R29 walk and require same-head checks and full model
+      - name: Require this rehearsal's driver before runner setup
+        env:
+          REHEARSAL_MODE: ${{ inputs.rehearsal }}
+        run: python3 os/ci/current_release.py walk-ready "$REHEARSAL_MODE"
+      - name: Authorize the walk (qualification also requires same-head checks and full model)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
         run: python3 os/ci/rehearsal_guard.py ci 345
-      - name: Fetch any missing pinned historical source commits
+      - name: Read the exact current release publish run ID
+        id: release-source
+        if: inputs.rehearsal == 'release-qualify'
+        env:
+          REHEARSAL_MODE: ${{ inputs.rehearsal }}
         run: |
           set -euo pipefail
-          PYTHONPATH=os/ci python3 - <<'PY'
-          import owner_vm
-          import release29_walk
-          release29_walk.fetch_historical_sources(owner_vm)
-          PY
-      - name: Read the exact R29 publish run ID
-        id: r29-publish
-        if: inputs.rehearsal == 'release-29'
-        run: |
-          set -euo pipefail
-          run_url=$(jq -er .run os/manifest/releases/29.json)
-          if [[ ! "$run_url" =~ ^https://github\.com/Ares-Empire/AresOS/actions/runs/([1-9][0-9]*)$ ]]; then
-            echo 'STOP: invalid R29 publish run URL'
-            exit 1
-          fi
-          [[ ! -e .work/r29-publish && ! -L .work/r29-publish ]]
-          echo "run-id=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          [[ ! -e .work/release-publish && ! -L .work/release-publish ]]
+          run_id=$(python3 os/ci/current_release.py publish-run)
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: inputs.rehearsal == 'release-29'
+        if: inputs.rehearsal == 'release-qualify'
         with:
           name: os-image-evidence
-          path: .work/r29-publish
-          run-id: ${{ steps.r29-publish.outputs.run-id }}
+          path: .work/release-publish
+          run-id: ${{ steps.release-source.outputs.run-id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify the recorded R29 publish before the qualifying walk
-        if: inputs.rehearsal == 'release-29'
+      - name: Verify the recorded publish before the qualifying walk
+        if: inputs.rehearsal == 'release-qualify'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REHEARSAL_MODE: release-29
-          RELEASE_RUN: ${{ steps.r29-publish.outputs.run-id }}
+          REHEARSAL_MODE: ${{ inputs.rehearsal }}
+          RELEASE_RUN: ${{ steps.release-source.outputs.run-id }}
         run: python3 os/ci/verify_release.py "$RELEASE_RUN"
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
@@ -1472,7 +916,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
-        run: sudo -E python3 os/ci/registry_auth.py baseline "$(command -v cosign)"
+        run: sudo -E python3 os/ci/registry_auth.py release-walk "$(command -v cosign)"
       - name: Inspect the exact pinned live ISO
         timeout-minutes: 20
         run: python3 os/ci/installer_inspect.py
@@ -1484,122 +928,57 @@ jobs:
           set -euo pipefail
           export PLAYWRIGHT_BROWSERS_PATH="$PWD/.work/browsers"
           sudo python3 os/ci/prepare_two_disks.py
-          sudo -E .work/browser-env/bin/python os/ci/owner_vm.py release-29
+          sudo -E .work/browser-env/bin/python3 os/ci/owner_vm.py "$REHEARSAL_MODE"
       - name: Bound retained evidence
         id: evidence
         if: always()
         run: |
           set -euo pipefail
-          test -f evidence/331-dispatch-authorization.json
+          test -f evidence/release-dispatch-authorization.json
           sudo chown -R "$(id -u):$(id -g)" evidence
           test "$(du -sb evidence | cut -f1)" -lt 450000000
           echo 'safe=true' >> "$GITHUB_OUTPUT"
-      - name: Validate the passing baseline receipt
-        if: inputs.rehearsal == 'release-29-baseline'
-        run: python3 os/ci/release29_walk.py check-receipt evidence/release-29-baseline.json
+      - name: Require this walk's passing receipt
+        env:
+          REHEARSAL_MODE: ${{ inputs.rehearsal }}
+        run: |
+          set -euo pipefail
+          jq -e --arg mode "$REHEARSAL_MODE" --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '.status == "passed" and (.mode // "release-baseline") == $mode and
+             .commit == $commit and .run_id == $run and .attempt == $attempt' \
+            "evidence/release-receipt/$REHEARSAL_MODE.json"
+          if [[ "$REHEARSAL_MODE" == release-qualify ]]; then
+            test -s "evidence/release-receipt/$REHEARSAL_PACKAGE-bound-sources.json"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: inputs.rehearsal == 'release-29-baseline'
         with:
-          name: release-29-baseline-receipt
-          path: evidence/release-29-baseline.json
-          retention-days: 30
-          if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: inputs.rehearsal == 'release-29'
-        with:
-          name: release-29-qualifying-receipt
-          path: |
-            evidence/two-disk/release-29-qualification.json
-            evidence/two-disk/331-bound-sources.json
+          name: ${{ inputs.rehearsal }}-receipt
+          path: evidence/release-receipt/
           retention-days: 30
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always() && steps.evidence.outputs.safe == 'true'
         with:
           name: ${{ inputs.rehearsal }}-evidence
-          path: evidence/
-          retention-days: 3
-          if-no-files-found: error
-  switch:
-    name: Published-image switch and rollback
-    needs: image
-    if: always() && !cancelled() && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.rehearsal && (needs.image.result == 'success' || inputs.switch_from_run != '') && !inputs.release_29 && !inputs.dry_run_29 && github.ref_name != 'pkg/331-release-29'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    permissions:
-      contents: read
-      packages: read
-      actions: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: os-image-evidence
-          path: evidence/
-          run-id: ${{ inputs.switch_from_run || github.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Require qualified release and unchanged runtime payload
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_RUN: ${{ inputs.switch_from_run || github.run_id }}
-          REHEARSAL_MODE: ${{ inputs.rehearsal }}
-        run: python3 os/ci/verify_release.py "$RELEASE_RUN"
-      - name: Start switch quota measurements
-        run: |
-          cp evidence/metrics.json evidence/image-metrics.json
-          : > evidence/disk-samples.jsonl
-          date +%s > evidence/start-time.txt
-          python3 os/ci/metrics.py --sample &
-      - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
-        with:
-          extra-squeeze: 'true'
-      # Package 367: see the check build's fetch step. The install step holds no token.
-      - name: Fetch the signed tool mirror (never fails the job)
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
-      - name: Install tools and construct stock upstream disk
-        timeout-minutes: 45
-        run: |
-          set -euo pipefail
-          bash os/ci/install-tools.sh
-          python3 os/ci/prepare-disk.py --stock
-          mkdir -p switch-work/output
-          base=$(jq -r .reference os/manifest/base.json)
-          builder=$(jq -r .builder os/manifest/base.json)
-          sudo podman pull "$base"
-          sudo podman run --rm --privileged --security-opt label=type:unconfined_t \
-            -v "$PWD/switch-work/config.toml:/config.toml:ro" \
-            -v "$PWD/switch-work/output:/output" \
-            -v /var/lib/containers/storage:/var/lib/containers/storage \
-            "$builder" --type raw --rootfs btrfs --use-librepo=True "$base"
-      - name: Switch to published digest, reboot, authenticate on tty3 and roll back
-        timeout-minutes: 27
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sudo -E python3 os/ci/switch_vm.py
-      - name: Measure switch evidence
-        if: always()
-        run: |
-          python3 os/ci/metrics.py
-          sudo chown -R "$(id -u):$(id -g)" evidence
-          test "$(du -sb evidence | cut -f1)" -lt 180000000
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: os-switch-evidence
-          path: evidence/
+          path: |
+            evidence/
+            !evidence/release-receipt/**
           retention-days: 3
           if-no-files-found: error
   rehearsal:
     name: Pinned live ISO inspection and two-disk rehearsal
-    if: github.event_name == 'workflow_dispatch' && inputs.check_build != 'bench' && inputs.check_build != 'toolchain-cache' && inputs.check_build != 'package-store' && inputs.check_build != 'mod-store' && inputs.rehearsal != '' && (github.ref_name != 'pkg/16-staged-release' || (inputs.rehearsal == 'probe' && !inputs.release_13 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run)) && (inputs.rehearsal == 'update') == (github.ref_name == 'pkg/27-first-update-release') && (github.ref_name == 'pkg/27-first-update-release' && !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run || github.ref_name != 'pkg/27-first-update-release') && (inputs.rehearsal == 'reorder-probe' || inputs.rehearsal == 'ways-back') == (github.ref_name == 'pkg/22c-ways-back-after-update') && (inputs.rehearsal == 'tools-local') == (github.ref_name == 'pkg/22d-tools-without-stick') && (inputs.rehearsal == 'release-28') == (github.ref_name == 'pkg/42-release-28') && (github.ref_name != 'pkg/42-release-28' || !inputs.release_13 && !inputs.release_27 && !inputs.release_28 && !inputs.dry_run_28 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && (github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' || !inputs.release_13 && !inputs.release_27 && !inputs.checks_only && !inputs.switch_from_run && !inputs.probe_run && inputs.check_build == '') && !inputs.release_29 && !inputs.dry_run_29 && github.ref_name != 'pkg/331-release-29' && inputs.rehearsal != 'release-29' && inputs.rehearsal != 'release-29-baseline'
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.release && !inputs.dry_run && !inputs.checks_only && inputs.check_build == '' &&
+      !inputs.full_model && inputs.bench_script == '' &&
+      (inputs.rehearsal == 'inspect' || inputs.rehearsal == 'fixture' || inputs.rehearsal == 'probe' || inputs.rehearsal == 'part-b') &&
+      (inputs.rehearsal == 'part-b' || inputs.probe_run == '') &&
+      (github.ref_name != 'pkg/16-staged-release' || inputs.rehearsal == 'probe') &&
+      github.ref_name != 'pkg/27-first-update-release' && github.ref_name != 'pkg/22c-ways-back-after-update' &&
+      github.ref_name != 'pkg/22d-tools-without-stick' && github.ref_name != 'pkg/42-release-28' &&
+      github.ref_name != 'pkg/331-release-29' && github.ref_name != 'pkg/375-release-30'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28') && 345 || inputs.rehearsal == 'update' && 300 || inputs.rehearsal == 'owner-tools' && 240 || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && inputs.rehearsal == 'probe' && 70 || (inputs.rehearsal == 'part-b' || inputs.rehearsal == 'keyboard') && 130 || 40 }}
+    timeout-minutes: ${{ (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && inputs.rehearsal == 'probe' && 70 || inputs.rehearsal == 'part-b' && 130 || 40 }}
     permissions:
       contents: read
       packages: read
@@ -1613,7 +992,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
           PROBE_RUN: ${{ inputs.probe_run }}
-        run: python3 os/ci/rehearsal_guard.py '${{ ((github.ref_name == 'pkg/13-keyboard-layout' || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')) && inputs.rehearsal == 'probe' || github.ref_name == 'pkg/27-first-update-release' && inputs.rehearsal == 'update' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')) && 'probe-budget-ci' || 'ci' }}' '${{ (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28') && 345 || inputs.rehearsal == 'update' && 300 || inputs.rehearsal == 'owner-tools' && 240 || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && inputs.rehearsal == 'probe' && 72 || (inputs.rehearsal == 'part-b' || inputs.rehearsal == 'keyboard') && 130 || 42 }}'
+        run: python3 os/ci/rehearsal_guard.py '${{ (github.ref_name == 'pkg/13-keyboard-layout' || github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && inputs.rehearsal == 'probe' && 'probe-budget-ci' || 'ci' }}' '${{ (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && inputs.rehearsal == 'probe' && 72 || inputs.rehearsal == 'part-b' && 130 || 42 }}'
       - uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
         with:
           extra-squeeze: 'true'
@@ -1625,13 +1004,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -B os/ci/toolchain_mirror.py fetch .work/toolchain-fetch
       - name: Install pinned rehearsal tools on disposable runner
-        # Package 27's update rehearsal (run 42933781975 took 16 of 20 minutes
-        # here) gets the release job's patience with the snapshot mirror; every
-        # other rehearsal keeps three retries, apt's own timeouts and 20 minutes.
-        timeout-minutes: ${{ (inputs.rehearsal == 'update' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')) && 40 || 20 }}
-        env:
-          ARESOS_APT_RETRIES: ${{ (inputs.rehearsal == 'update' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')) && '5' || '' }}
-          ARESOS_APT_TIMEOUT: ${{ (inputs.rehearsal == 'update' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')) && '60' || '' }}
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           mkdir -p evidence .work/installer
@@ -1639,7 +1012,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libarchive-tools squashfs-tools gnu-efi ntfs-3g dosfstools exfatprogs exfat-fuse gdisk mtools psmisc tesseract-ocr python3-venv
           dpkg-query -W > evidence/rehearsal-host-packages.txt
       - name: Prove package 14 native host capabilities before expensive downloads
-        if: (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') || github.ref_name == 'pkg/27-first-update-release' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')
+        if: (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')
         timeout-minutes: 3
         env:
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
@@ -1673,7 +1046,7 @@ jobs:
           .work/browser-env/bin/python -c 'import crypt, PIL, playwright.sync_api'
           dpkg-query -W > evidence/rehearsal-host-packages.txt
           env -u REHEARSAL_PACKAGE python3 -m unittest discover -s os/tests -v
-          if test "$GITHUB_REF_NAME" = pkg/14-owner-tools || test "$GITHUB_REF_NAME" = pkg/16-staged-release || test "$GITHUB_REF_NAME" = pkg/27-first-update-release || test "$GITHUB_REF_NAME" = pkg/22c-ways-back-after-update || test "$GITHUB_REF_NAME" = pkg/22d-tools-without-stick || test "$GITHUB_REF_NAME" = pkg/42-release-28; then
+          if test "$REHEARSAL_PACKAGE" = 14 || test "$REHEARSAL_PACKAGE" = 16; then
             sudo -E env -u GH_TOKEN python3 os/ci/owner_devices.py
             sudo -E env -u GH_TOKEN python3 os/ci/owner_counter_kernel.py
           fi
@@ -1681,43 +1054,45 @@ jobs:
           python3 -m py_compile os/ci/*.py os/ci/overlay/*.py os/owner-tools/*.py
           bash -n os/owner-tools/at
           for script in os/ci/*.sh os/release/*.sh; do bash -n "$script"; done
-          cp os/manifest/release.json evidence/release.json
-          python3 os/ci/verify_release.py "$(jq -r .run evidence/release.json | sed 's|.*/||')"
+          if [[ "$REHEARSAL_MODE" == probe || "$REHEARSAL_MODE" == part-b ]]; then
+            cp os/manifest/release.json evidence/release.json
+            python3 os/ci/verify_release.py "$(jq -r .run evidence/release.json | sed 's|.*/||')"
+          fi
       - name: Require completed native preflight before any package 13 VM
-        if: (github.ref_name == 'pkg/13-keyboard-layout' || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')) && inputs.rehearsal == 'probe' || github.ref_name == 'pkg/27-first-update-release' && inputs.rehearsal == 'update' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')
+        if: (github.ref_name == 'pkg/13-keyboard-layout' || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')) && inputs.rehearsal == 'probe'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
-        run: python3 os/ci/rehearsal_guard.py ci '${{ (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28') && 345 || inputs.rehearsal == 'update' && 300 || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && 72 || 42 }}'
+        run: python3 os/ci/rehearsal_guard.py ci '${{ (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') && 72 || 42 }}'
       - name: Create runner-temporary pinned-image credentials
-        if: github.event_name == 'workflow_dispatch' && github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/14-owner-tools' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && (inputs.rehearsal == 'probe' || inputs.rehearsal == 'part-b')
+        if: github.event_name == 'workflow_dispatch' && github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/14-owner-tools' && github.ref_name != 'pkg/16-staged-release' && (inputs.rehearsal == 'probe' || inputs.rehearsal == 'part-b')
         env:
           GHCR_READ_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
         run: sudo -E python3 os/ci/rehearsal_auth.py create
       - name: Prepare package 13 job-token credentials without owner-secret fallback
-        if: (github.ref_name == 'pkg/13-keyboard-layout' || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')) && (inputs.rehearsal == 'probe' || inputs.rehearsal == 'keyboard' || inputs.rehearsal == 'owner-tools') || github.ref_name == 'pkg/27-first-update-release' && inputs.rehearsal == 'update' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')
+        if: (github.ref_name == 'pkg/13-keyboard-layout' || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')) && inputs.rehearsal == 'probe'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
         run: sudo -E python3 os/ci/registry_auth.py create
       - name: Verify exact private manifest with scoped credentials
-        if: github.event_name == 'workflow_dispatch' && (inputs.rehearsal == 'probe' || inputs.rehearsal == 'part-b' || inputs.rehearsal == 'keyboard' || inputs.rehearsal == 'owner-tools' || inputs.rehearsal == 'update' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28'))
+        if: inputs.rehearsal == 'probe' || inputs.rehearsal == 'part-b'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
         run: sudo -E python3 os/ci/registry_auth.py preflight
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        if: (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') || github.ref_name == 'pkg/27-first-update-release' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')
+        if: (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')
         with:
           cosign-release: v2.6.1
       - name: Verify the exact private signature natively for the offline guest
-        if: (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') || github.ref_name == 'pkg/27-first-update-release' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28')
+        if: (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')
         env:
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
         run: sudo -E python3 os/ci/registry_auth.py signature "$(command -v cosign)"
       - name: Qualify the exact pinned layer pull without installing
-        if: github.event_name == 'workflow_dispatch' && (inputs.rehearsal == 'probe' || inputs.rehearsal == 'part-b' || inputs.rehearsal == 'keyboard' || inputs.rehearsal == 'owner-tools' || inputs.rehearsal == 'update' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28'))
+        if: inputs.rehearsal == 'probe' || inputs.rehearsal == 'part-b'
         timeout-minutes: 9
         env:
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
@@ -1731,9 +1106,7 @@ jobs:
           python3 os/ci/installer_inspect.py
       - name: Prepare disposable file disks and qualify the real live environment
         if: inputs.rehearsal != 'inspect'
-        # Release 28 reserves 345 minutes. Leave 45 for runner setup and preflight (37 measured in
-        # rehearsals 2 and 3) and 10 for cleanup and upload: the walk itself is the scarce part.
-        timeout-minutes: ${{ github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28' && 290 || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick') && 315 || inputs.rehearsal == 'update' && 270 || inputs.rehearsal == 'owner-tools' && 200 || (inputs.rehearsal == 'part-b' || inputs.rehearsal == 'keyboard') && 106 || 80 }}
+        timeout-minutes: ${{ inputs.rehearsal == 'part-b' && 106 || 80 }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
@@ -1752,7 +1125,7 @@ jobs:
           pathlib.Path('evidence/native-fixture.json').write_text(json.dumps(result, indent=2) + '\n')
           print('Native file-backed GPT/EFI/MSR/NTFS/recovery and offline audit passed; no VM started')
           PY
-          elif test "$REHEARSAL_PACKAGE" = 14 || test "$REHEARSAL_PACKAGE" = 16 || test "$REHEARSAL_PACKAGE" = 27 || test "$REHEARSAL_PACKAGE" = 22c || test "$REHEARSAL_PACKAGE" = 22d || test "$REHEARSAL_PACKAGE" = 42; then
+          elif test "$REHEARSAL_PACKAGE" = 14 || test "$REHEARSAL_PACKAGE" = 16; then
             sudo -E .work/browser-env/bin/python os/ci/owner_vm.py '${{ inputs.rehearsal }}'
           elif test "$REHEARSAL_PACKAGE" = 13; then
             sudo -E .work/browser-env/bin/python os/ci/keyboard_vm.py '${{ inputs.rehearsal }}'
@@ -1760,25 +1133,20 @@ jobs:
             sudo -E .work/browser-env/bin/python os/ci/two_disk_vm.py '${{ inputs.rehearsal }}'
           fi
       - name: Remove owner registry credentials
-        if: always() && github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/14-owner-tools' && github.ref_name != 'pkg/16-staged-release' && github.ref_name != 'pkg/27-first-update-release' && github.ref_name != 'pkg/22c-ways-back-after-update' && github.ref_name != 'pkg/22d-tools-without-stick' && github.ref_name != 'pkg/42-release-28'
+        if: always() && github.ref_name != 'pkg/13-keyboard-layout' && github.ref_name != 'pkg/14-owner-tools' && github.ref_name != 'pkg/16-staged-release'
         env:
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
         run: sudo -E python3 os/ci/rehearsal_auth.py cleanup
       - name: Remove package 13 job-token credentials
-        if: always() && (github.ref_name == 'pkg/13-keyboard-layout' || (github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release') || github.ref_name == 'pkg/27-first-update-release' || (github.ref_name == 'pkg/22c-ways-back-after-update' || github.ref_name == 'pkg/22d-tools-without-stick' || github.ref_name == 'pkg/42-release-28' && inputs.rehearsal == 'release-28'))
+        if: always() && (github.ref_name == 'pkg/13-keyboard-layout' || github.ref_name == 'pkg/14-owner-tools' || github.ref_name == 'pkg/16-staged-release')
         env:
           REHEARSAL_MODE: ${{ inputs.rehearsal }}
         run: sudo -E python3 os/ci/registry_auth.py cleanup
       - name: Bound retained evidence
         if: always()
-        env:
-          # Package 22c's rehearsal of every way back types about 90 owner commands over 21 boots.
-          # Each command's private record repeats the tools' reads (a check about 3 MB, run
-          # 43470161858), and that run's 13 boots already held 121 MB.
-          EVIDENCE_BOUND: ${{ inputs.rehearsal == 'ways-back' && '450000000' || '180000000' }}
         run: |
           sudo chown -R "$(id -u):$(id -g)" evidence
-          test "$(du -sb evidence | cut -f1)" -lt "$EVIDENCE_BOUND"
+          test "$(du -sb evidence | cut -f1)" -lt 180000000
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

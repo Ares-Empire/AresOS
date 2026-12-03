@@ -13,6 +13,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'os/ci'))
 import build_tools
+import current_release
 import image_diff
 import rehearsal_auth
 import registry_auth
@@ -80,9 +81,9 @@ class BuildToolsTest(unittest.TestCase):
             self.assertEqual(argv[:3],[tools['sudo'],'-E',tools['bash']])
             self.assertEqual(argv[-2:],[tools['python3'],str(manifest)])
         workflow=yaml.load((ROOT/'.github/workflows/os-image.yml').read_text(),Loader=yaml.BaseLoader)
-        steps=workflow['jobs']['image']['steps']
+        steps=workflow['jobs']['release-publish']['steps']
         resolve,= [i for i,s in enumerate(steps) if s.get('run')=='python3 os/ci/build_tools.py resolve evidence/build-tools.json']
-        auth,=[i for i,s in enumerate(steps) if s.get('run')=='sudo -E python3 os/ci/rehearsal_auth.py create']
+        auth,=[i for i,s in enumerate(steps) if s.get('run')=='sudo -E python3 os/ci/registry_auth.py create']
         self.assertLess(resolve,auth)
 
     def test_r29_build_modes_require_the_exact_dispatch_branch_before_registry_access(self):
@@ -133,23 +134,43 @@ class BuildToolsTest(unittest.TestCase):
                 registry_auth.create()
             write.assert_not_called()
 
-    def test_r29_publish_script_checks_the_exact_job_and_its_gates_before_credentials(self):
-        branch = registry_auth.BASELINE_BRANCH
-        with tempfile.TemporaryDirectory(dir=ROOT/'os/tests') as directory:
+    def test_current_publish_script_checks_the_exact_job_and_its_gates_before_credentials(self):
+        definition = current_release.load()
+        branch = definition['branch']
+        with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             calls = root / 'calls'
-            env = dict(GITHUB_ACTIONS='true', REHEARSAL_PACKAGE='331', REHEARSAL_MODE='publish-29', GITHUB_JOB='release-29',
+            env = dict(GITHUB_ACTIONS='true', REHEARSAL_PACKAGE=str(definition['package']), REHEARSAL_MODE='publish', GITHUB_JOB='release-publish',
                        GITHUB_REPOSITORY='Ares-Empire/AresOS', GITHUB_REF_NAME=branch, GITHUB_REF='refs/heads/' + branch,
-                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA='a' * 40, GH_TOKEN='fixture-token', RUNNER_TEMP=str(root),
-                       PATH=str(root), FIXTURE_CALLS=str(calls))
-            # Stand-ins for every command publish.sh may reach. The guard and the gates answer as the fixture says;
-            # any other command logs itself and stops the script, so nothing past the first one runs.
+                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA='a' * 40, GITHUB_ACTOR='fixture',
+                       GH_TOKEN='fixture-token', RUNNER_TEMP=str(root),
+                       ACTIONS_ID_TOKEN_REQUEST_URL='fixture-url', ACTIONS_ID_TOKEN_REQUEST_TOKEN='fixture-oidc',
+                       PATH=f"{root}:{os.defpath}", FIXTURE_CALLS=str(calls))
+            (root / 'evidence').mkdir()
             stand_ins = {
                 'python3': 'case "$*" in\n'
+                           f'  "-B os/ci/current_release.py publish-number") exec "{sys.executable}" -B "{ROOT}/os/ci/current_release.py" publish-number ;;\n'
                            '  "os/ci/rehearsal_guard.py publish-ci 0") echo FIXTURE_GUARD; exit "${FIXTURE_GUARD_EXIT:-0}" ;;\n'
-                           '  "-B os/ci/release29_gates.py prospective evidence") exit "${FIXTURE_GATE_EXIT:-0}" ;;\n'
+                           '  "-B os/ci/release_gates.py prospective evidence")\n'
+                           '    [[ -z "${GH_TOKEN+set}${ACTIONS_ID_TOKEN_REQUEST_URL+set}${ACTIONS_ID_TOKEN_REQUEST_TOKEN+set}" ]] || exit 5\n'
+                           f'    [[ ! -e "$RUNNER_TEMP/aresos-{definition["number"]}-publish" ]] || exit 5\n'
+                           '    exit "${FIXTURE_GATE_EXIT:-0}" ;;\n'
                            'esac\nexit 2\n',
-                'jq': 'echo "${FIXTURE_DIFF:-passed}"\n',
+                'jq': 'if [[ "$2" == .visibility ]]; then echo private; else echo "${FIXTURE_DIFF:-passed}"; fi\n',
+                'mkdir': f'[[ -v FIXTURE_HEAD ]] || exit 3\nexec "{shutil.which("mkdir")}" "$@"\n',
+                'sudo': 'case "$1 $2" in\n'
+                        '  "podman login") : > "$DOCKER_CONFIG/config.json" ;;\n'
+                        '  chown*) exit 0 ;;\n'
+                        '  "skopeo copy") exit 4 ;;\n'
+                        '  *) exit 99 ;;\n'
+                        'esac\n',
+                'gh': 'case "$2" in\n'
+                      '  orgs/Ares-Empire/packages/container/aresos) echo \'{"visibility":"private"}\' ;;\n'
+                      '  "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}")\n'
+                      '    if [[ -z "$FIXTURE_HEAD" ]]; then exit 6; fi; echo "$FIXTURE_HEAD" ;;\n'
+                      '  *) exit 99 ;;\n'
+                      'esac\n',
+                'skopeo': 'echo "manifest unknown" >&2\nexit 1\n',
             }
             for name in ('python3', 'jq', 'mkdir', 'sudo', 'skopeo', 'gh', 'cosign', 'podman'):
                 stub = root / name
@@ -158,18 +179,19 @@ class BuildToolsTest(unittest.TestCase):
 
             def publish(**changes):
                 calls.write_text('')
-                result = subprocess.run(['/bin/bash', 'os/ci/publish.sh'], cwd=ROOT, capture_output=True, text=True,
-                                        env=env | changes)
+                result = subprocess.run(['/bin/bash', str(ROOT / 'os/ci/publish.sh')], cwd=root,
+                                        capture_output=True, text=True, env=env | changes, timeout=5)
                 return result, calls.read_text().splitlines()
 
             for wrong in ({'GITHUB_REF': 'refs/tags/' + branch}, {'GITHUB_REF': 'refs/heads/' + branch.upper()},
-                          {'REHEARSAL_PACKAGE': '42'}, {'REHEARSAL_MODE': 'dry-run-29'},
-                          {'GITHUB_JOB': 'release-29-authorize'}, {'GITHUB_ACTIONS': 'false'}):
+                          {'REHEARSAL_PACKAGE': '42'}, {'REHEARSAL_MODE': 'dry-run'},
+                          {'GITHUB_JOB': 'release-authorize'}, {'GITHUB_ACTIONS': 'false'}):
                 with self.subTest(wrong=wrong):
                     result, ran = publish(**wrong)
-                    self.assertEqual((result.returncode, result.stdout, ran), (1, '', []), result)
+                    self.assertEqual((result.returncode, result.stdout, ran), (1, '', ['python3 -B os/ci/current_release.py publish-number']), result)
+            context = 'python3 -B os/ci/current_release.py publish-number'
             guard = 'python3 os/ci/rehearsal_guard.py publish-ci 0'
-            gate = 'python3 -B os/ci/release29_gates.py prospective evidence'
+            gate = 'python3 -B os/ci/release_gates.py prospective evidence'
             diff = 'jq -r .status evidence/image-diff/result.json'
             for changes, expected in (({'FIXTURE_GUARD_EXIT': '1'}, [guard]),
                                       ({'FIXTURE_DIFF': 'stopped'}, [guard, diff]),
@@ -177,11 +199,50 @@ class BuildToolsTest(unittest.TestCase):
                 with self.subTest(refused=changes):
                     result, ran = publish(**changes)
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertEqual(ran, expected)
+                    self.assertEqual(ran, [context, *expected])
             # With every gate passing, the first command after them prepares the registry credentials.
             result, ran = publish()
             self.assertEqual(result.returncode, 3)
-            self.assertEqual(ran, [guard, diff, gate, f'mkdir -m 0700 {root}/aresos-29-publish'])
+            config = root / f"aresos-{definition['number']}-publish"
+            self.assertEqual(ran, [context, guard, diff, gate, f'mkdir -m 0700 {config}'])
+            ref, sha = env['GITHUB_REF'], env['GITHUB_SHA']
+            head_call = f"gh api repos/{env['GITHUB_REPOSITORY']}/git/ref/{ref.removeprefix('refs/')} --jq "
+            for head, code in ((f'{ref} {sha}', 4), (f'{ref} {"b" * 40}', 1),
+                               (f'refs/tags/{branch} {sha}', 1), ('', 6)):
+                with self.subTest(head=head):
+                    result, ran = publish(FIXTURE_HEAD=head)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertFalse(config.exists())
+                    last = -2 if code == 4 else -1
+                    self.assertTrue(ran[last].startswith(head_call), ran)
+                    if code == 4:
+                        self.assertTrue(ran[-1].startswith('sudo skopeo copy '), ran)
+                    if code == 1:
+                        self.assertIn('live release branch head differs from the dispatch SHA', result.stderr)
+
+    def test_current_build_reads_only_the_pinned_predecessor_after_exact_dispatch_validation(self):
+        release = current_release.load()
+        env = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY='Ares-Empire/AresOS',
+                   GITHUB_REF='refs/heads/' + release['branch'], GITHUB_REF_NAME=release['branch'],
+                   REHEARSAL_PACKAGE=str(release['package']))
+        previous = current_release.previous()
+        for mode in current_release.BUILD_MODES:
+            with self.subTest(mode=mode), patch.dict(os.environ, env | {'REHEARSAL_MODE': mode}, clear=True), \
+                    patch.object(registry_auth, 'RELEASE', {'reference': 'unrelated active pin'}), \
+                    patch.object(registry_auth, 'write_auth') as write, \
+                    patch.object(registry_auth, 'require_private_package') as private, \
+                    patch.object(registry_auth, 'inspect_digest') as inspect:
+                registry_auth.create()
+                registry_auth.preflight()
+                write.assert_called_once_with(previous['reference'].split('@')[0])
+                private.assert_called_once()
+                inspect.assert_called_once_with(previous['reference'])
+                for wrong in ({'GITHUB_REF': 'refs/tags/' + release['branch']}, {'GHCR_READ_TOKEN': 'fixture'},
+                              {'GITHUB_REPOSITORY': 'fixture/AresOS'}, {'REHEARSAL_MODE': 'release-trial'}):
+                    write.reset_mock()
+                    with patch.dict(os.environ, wrong), self.assertRaises(AssertionError):
+                        registry_auth.create()
+                    write.assert_not_called()
 
 
 if __name__=='__main__':
