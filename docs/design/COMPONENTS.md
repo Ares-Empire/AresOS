@@ -1,5 +1,8 @@
 # The desktop's pieces: how they look and how they behave
 
+**Newer decisions:** what the owner chose on 2026-12-03 for each look is in [LOOKS.md](LOOKS.md) and wins over this study.
+The behaviour, measurements and limits below stay useful for building.
+
 **Status:** a finished design study (package 312, `briefs/312-component-study.md`, four steps on 2026-11-19 and
 2026-11-20). It covers the theme layer, version A's colours and font, the grid, version B's runtime contract, the
 brightness and volume indicator, the window frame, window layouts, app switching, the app overview, the password

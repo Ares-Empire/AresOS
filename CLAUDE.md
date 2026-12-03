@@ -41,6 +41,7 @@ I only build things myself when writing the brief would cost more than doing it 
 | `AGENTS.md` | Rules for Codex in every run. |
 | `docs/WORKFLOW.md`, `docs/REVIEW.md` | How a package gets built, reviewed and merged, and how councils run. |
 | `docs/design/OS-BASE.md` | The Linux layer design (council-approved). Long, so read the section you need. |
+| `docs/design/LOOKS.md` | The looks the owner chose (Minecraft, the dark Ares look): pieces, defaults, settings, what is still open. |
 | `docs/design/HUB.md` | The home screen, version 1: the flat world, the logos and where they stand, "My apps", short names, and the `aresos-shell/1.1` additions (section 3.8). The hub packages (briefs 32 to 37) build it. |
 | `docs/INSTALL.md` | The owner's install guide for AresOS on its own SSD (briefs 10 and 10b). The same-drive fallback is `docs/INSTALL-SAME-DRIVE.md`. Physical install stays NOT RELEASED until the remaining gates in its "Maintainer release gate" section pass (brief 06's image gate is done). |
 | `docs/EMERGENCY.md` | The owner's one-page "If something goes wrong" card (escape routes back to Windows, recovery, rollback). Keep it in line with INSTALL.md. |
