@@ -45,7 +45,7 @@ sequence in `reviews/380-style-switch/PROGRESS.md` and stops.
 | 380c | What he sees in OFF: the home in place of the quit window, no black screen at shutdown, the notices | `aresos-desktop` | Codex Astra |
 | 380d | Outside: `set_setting`, `wake_world` and the search's rows | `aresos-shell`, `aresos_home/` | Codex Sol |
 | 380e | In the world: the row in the AresOS menu and the styles in the world's search | `mod/` | Codex Sol |
-| 380f | Prism after the world: whether it can be closed without costing him his sign-in | a study, then `aresos-desktop` | the lead, then Codex Sol |
+| 380f | Prism after the world: studied, nothing to build | | done |
 | 380g | The switch file goes, the VM pass runs as a published image does, the documents | `os/config`, `os/ci`, `docs/` | Codex Astra |
 
 a, b and c make one pull request, d to g the next. Each step gets one fresh reviewer from another family (Opus). It looks for
@@ -156,19 +156,23 @@ become known limits.
 - Build and test through `mod/dev/build.sh` and `mod/dev/client-test.sh` only, one run at a time. Restore the tracked screenshots afterwards.
   The next release needs a new jar in the store; `linux-aresos` makes it.
 
-## 380f: Prism
+## 380f: Prism (studied, nothing to build)
 
-After `world off` Prism stays in memory: about 418 MiB on the laptop while the game ran, 66 MiB for its sign-in window in the VM.
+The question was whether Prism stays in memory after `world off` and can be closed without costing the owner his sign-in. It closes by itself, so the
+supervisor never signals it. From the source of the packaged version, 11.1.1 (`launcher/Application.cpp`, `LaunchController.cpp`, `launch/LaunchTask.cpp`,
+`minecraft/launch/LauncherPartLaunch.cpp`), read by the lead on 2026-12-03:
 
-- **The question:** does SIGTERM to an idle Prism, after Java has gone and the lock is free, ever cost him his sign-in or leave a broken file?
-  The lead answers it from Prism's source at the packaged version (how and when `accounts.json` and the instance files are written,
-  what a token refresh does meanwhile) and from what the hosted VM can show without an account. `QuitAfterGameStop`
-  is the other candidate: Prism then ends by itself.
-- **The second question:** what else is in Prism's scope? Only the managed game has its own. A browser that Prism's sign-in opened, or another Minecraft
-  started from Prism's window, can live in it, and ending the scope would take his work with it.
-- **If it is safe:** after a world off, a quit and a plain stop, once Java has gone and the lock is free, the supervisor ends Prism itself, by the process it
-  knows, and only when the scope holds nothing but Prism. It never signals a whole scope. Not after a restart, not during setup or sign-in, not in recovery.
-- **If it isn't, or it can't be shown:** Prism stays, and that is a known limit with its size. Nothing is guessed about his account.
+- AresOS starts it with `--launch` and without `--show-window`, so `performMainStartupAction` returns before a main window is made.
+  `instance_config` keeps the console window off, after an error too.
+- When the wrapper's process ends, whatever its exit code, the launch finishes and `controllerFinished` runs. With no instance running and no
+  window open it calls `exit()`, which saves the instance's state first. That is Prism's ordinary end.
+- It stays only with a window of its own open: one he opened himself, or the sign-in it is waiting in. Those are his, and stay. The 66 MiB
+  measured in the VM were such a sign-in window: the stand-in game there isn't started by Prism.
+- `accounts.json` is written through `QSaveFile`, so a write that is cut off leaves the old file.
+
+So neither a signal nor `QuitAfterGameStop` (which would also close a window he has open) is needed, and what else lives in Prism's scope no longer matters.
+**Not observed yet:** no run has shown Prism ending after a real game. The lead looks at it on the laptop after the owner's first `world off`
+(step g's last point). If Prism is still there without a window, this section opens again.
 
 ## 380g: the switch goes
 
@@ -180,11 +184,11 @@ After `world off` Prism stays in memory: about 418 MiB on the laptop while the g
 - **The status field `home_healthy` and the after-update check stay.**
 - **The VM.** Passes 1 and 2 (the guardian's) run in the Minecraft style and show that nothing starts in Picture by itself. Pass 3 picks
   Picture through `aresos-settings set home picture`, the way he would by command. Everything it shows today stays.
-- **Documents:** HOME-OUTSIDE and GATE-2-OFF say what is built. `docs/EMERGENCY.md` gets short additions: how to get a home back from the keeper's
+- **Documents:** HOME-OUTSIDE and GATE-2-OFF say what is built, and known limit 11 (Prism stays open) says what 380f found. `docs/EMERGENCY.md` gets short additions: how to get a home back from the keeper's
   terminal, and that a return to the previous release starts the world again. Its recovery part also says that an unreadable settings file means
   the Minecraft world until he picks again. Don't touch `docs/EMERGENCY.md`, `docs/INSTALL.md`,
   `docs/OWNER-TOOLS.md`, `os/owner-tools/` or `os/manifest/release*` before `linux-aresos` has said that release 30 is pinned.
-- **On the laptop, with the owner, after the release that carries it:** the lead measures the memory of the helper, the supervisor, the native home and Prism in both styles.
+- **On the laptop, with the owner, after the release that carries it:** the lead measures the memory of the helper, the supervisor and the native home in both styles, and looks whether Prism has ended by itself.
 
 ## Tell the owner when it ships
 
