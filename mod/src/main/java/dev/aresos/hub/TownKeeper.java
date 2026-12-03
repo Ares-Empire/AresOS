@@ -183,7 +183,7 @@ public final class TownKeeper {
         int logos = hub.logos().size();
         return Optional.of("The town trusts its records again" + (logos == 0 ? "; they hold no logo." : " and keeps their "
                 + (logos == 1 ? "logo" : logos + " logos") + " in step with your apps.")
-                + " Anything of a logo they do not hold is yours from now on, and the town may build that app a logo of its own.");
+                + " The town checks each recorded entrance for your changes before drawing. An app missing from the records may get another logo.");
     }
 
     /** Any thread: a complete program list from the system went into the apps file. From now on the town may follow. */

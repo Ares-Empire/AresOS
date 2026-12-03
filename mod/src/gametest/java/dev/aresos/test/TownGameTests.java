@@ -409,7 +409,7 @@ public final class TownGameTests {
         final GatePicture ring = picture();
         final Map<String, GatePicture> pictures = new HashMap<>();
         final List<Map<String, AppsConfig.Spot>> saves = new ArrayList<>();
-        final TownKeeper keeper = new TownKeeper();
+        TownKeeper keeper = new TownKeeper();
         HubData previous;
         BlockPos home, planks;
         Set<Long> far = Set.of();
@@ -560,49 +560,19 @@ public final class TownGameTests {
                         if (removalWaits) delayed.add(loadingMarker(original, home));
                         TownLoading.delayed = (world, pos) -> world == level && delayed.contains(pos)
                                 && (removalWaits || hub.logo(id).isEmpty());
-                        if (operation == ReplacementOperation.RENEWAL) {
-                            // Delay a cell in the entrance, or only the sign space examined after the cell scan.
+                        boolean redraw = operation == ReplacementOperation.RENEWAL;
+                        var originalLogo = hub.logo(id).orElseThrow();
+                        if (redraw) {
+                            // Delay either the entrance scan or just the larger sign-space check.
                             var source = Town.plan(hub, fake.get(id), original, fake.ring);
                             var marker = removalWaits ? loadingMarker(original, home) : source.signSpace().getLast();
-                            TownLoading.delayed = (world, pos) -> world == level && pos.equals(marker);
-                            var old = hub.logo(id).orElseThrow();
-                            for (int retry = 0; retry < 3; retry++) {
-                                var waiting = fake.pass(server);
-                                check(waiting.pending() && waiting.lines().size() == (retry == 0 ? 1 : 0)
-                                        && hub.logo(id).orElseThrow().equals(old), row + ": partial redraw " + waiting);
-                            }
-                            TownLoading.delayed = null;
-                            if (destination == ReplacementDestination.OBSTRUCTED)
-                                level.setBlock(obstruction, Blocks.GLASS.defaultBlockState(), 2);
-                            if (destination == ReplacementDestination.DIFFERENT)
-                                fake.change(id, app -> app.withSpot(other.name(), AppGroup.GAMES.key()));
-                            var returning = fake.get(id);
-                            if (outcome != ReplacementOutcome.COMPLETES) {
-                                fake.change(id, app -> app.withMine(false));
-                                if (outcome == ReplacementOutcome.RETURNS_BEFORE_RETRY) {
-                                    check(fake.pass(server, false).lines().isEmpty(), row + ": incomplete catalogue");
-                                } else {
-                                    var left = fake.pass(server);
-                                    boolean edited = destination == ReplacementDestination.OBSTRUCTED && !removalWaits;
-                                    check(hub.logo(id).isPresent() == edited && left.lines().size() == 1, row + ": cancellation " + left);
-                                    check(fake.pass(server).lines().isEmpty(), row + ": repeated cancellation");
-                                    if (outcome == ReplacementOutcome.CANCELLED) { cases++; continue; }
-                                }
-                                fake.change(id, app -> returning);
-                            }
-                            var complete = fake.pass(server);
-                            var logo = hub.logo(id).orElseThrow();
-                            check(logo.place().equals(destination == ReplacementDestination.DIFFERENT ? other.name() : original.name())
-                                    && logo.picture().equals(fake.pictures.get(id).hash()) && !complete.lines().isEmpty(), row + ": " + complete);
-                            if (destination == ReplacementDestination.OBSTRUCTED)
-                                check(level.getBlockState(obstruction).is(Blocks.GLASS), row + ": the redraw took the glass");
-                            check(fake.pass(server).lines().isEmpty(), row + ": repeated completion");
-                            cases++;
-                            continue;
+                            TownLoading.delayed = (world, pos) -> world == level && !delayed.isEmpty() && pos.equals(marker);
                         }
                         for (int retry = 0; retry < 3; retry++) {
                             var waiting = fake.pass(server);
-                            check(waiting.lines().isEmpty() && waiting.pending() && hub.logo(id).isPresent() == removalWaits,
+                            var messages = waiting.lines();
+                            check(waiting.pending() && (redraw ? hub.logo(id).equals(Optional.of(originalLogo)) : hub.logo(id).isPresent() == removalWaits)
+                                    && (redraw && retry == 0 ? messages.size() == 1 && messages.getFirst().contains("loaded") : messages.isEmpty()),
                                     row + ": waiting " + retry + ": " + waiting);
                         }
 
@@ -614,6 +584,8 @@ public final class TownGameTests {
                                 .withSystem(new dev.aresos.config.SystemInfo("user", null, List.of(category), null, null, null, null, null)));
                         if (destination == ReplacementDestination.OBSTRUCTED) level.setBlock(obstruction, Blocks.GLASS.defaultBlockState(), 2);
 
+                        // An edit made in the still-standing source pins it. A blocked empty destination is still skipped.
+                        boolean edited = redraw && destination == ReplacementDestination.OBSTRUCTED && !removalWaits;
                         boolean cancelled = outcome == ReplacementOutcome.CANCELLED || outcome == ReplacementOutcome.CANCELLED_THEN_RETURNS;
                         if (cancelled || outcome == ReplacementOutcome.RETURNS_BEFORE_RETRY) {
                             var returning = fake.get(id);
@@ -630,13 +602,15 @@ public final class TownGameTests {
                             };
                             if (cancelled) {
                                 var cancellation = fake.pass(server);
-                                check(cancellation.lines().equals(removalWaits ? List.of() : List.of(down)), row + ": cancellation " + cancellation);
+                                String retained = "The logo of Replacement app stays because you built on it. Use /aresos hub clear " + id + " to take it down.";
+                                check(cancellation.lines().equals(removalWaits ? List.of() : List.of(edited ? retained : down)),
+                                        row + ": cancellation " + cancellation);
                                 for (int retry = 0; retry < 3; retry++) check(fake.pass(server).lines().isEmpty(), row + ": cancellation repeated");
                                 // If removal was refused, the standing logo's ordinary removal path speaks when loaded.
                                 if (outcome == ReplacementOutcome.CANCELLED) {
                                     delayed.clear();
                                     check(fake.pass(server).lines().equals(removalWaits ? List.of(down) : List.of()), row + ": final removal");
-                                    check(hub.logo(id).isEmpty(), row + ": cancelled logo still stands");
+                                    check(hub.logo(id).isPresent() == edited, row + ": wrong standing logo after cancellation");
                                     for (int retry = 0; retry < 3; retry++) check(fake.pass(server).lines().isEmpty(), row + ": removal repeated");
                                     cases++;
                                     continue;
@@ -653,17 +627,17 @@ public final class TownGameTests {
                         var complete = fake.pass(server);
                         var at = Place.parse(hub.logo(id).orElseThrow().place()).orElseThrow();
                         boolean moved = !at.equals(original);
-                        check(destination == ReplacementDestination.ORIGINAL ? !moved : moved, row + ": wrong destination " + at);
+                        check(moved == (destination != ReplacementDestination.ORIGINAL && !edited), row + ": wrong destination " + at);
                         if (destination == ReplacementDestination.DIFFERENT) check(at.equals(other), row + ": category destination " + at);
                         if (destination == ReplacementDestination.OBSTRUCTED) check(level.getBlockState(obstruction).is(Blocks.GLASS), row + ": obstruction removed");
-                        boolean fresh = outcome == ReplacementOutcome.CANCELLED_THEN_RETURNS && !removalWaits;
+                        boolean fresh = outcome == ReplacementOutcome.CANCELLED_THEN_RETURNS && !removalWaits && !edited;
                         boolean unchanged = removalWaits && operation == ReplacementOperation.MOVE && !moved;
                         String expected = fresh ? "Replacement app stands in " + at.group().title() + ", " + at.group().outward().getSerializedName() + "."
                                 : moved ? "Replacement app moved to " + at.group().title() + ", " + at.group().outward().getSerializedName() + "."
                                 : "The logo of Replacement app was renewed.";
                         var ordinary = complete.lines().stream().filter(line -> !line.contains("blocked by something of yours")).toList();
                         check(ordinary.equals(unchanged ? List.of() : List.of(expected)), row + ": completion " + complete);
-                        check(complete.lines().size() == ordinary.size() + (destination == ReplacementDestination.OBSTRUCTED ? 1 : 0),
+                        check(complete.lines().size() == ordinary.size() + (destination == ReplacementDestination.OBSTRUCTED && !edited ? 1 : 0),
                                 row + ": unexpected WAY lines " + complete);
                         for (int retry = 0; retry < 3; retry++) check(fake.pass(server).lines().isEmpty(), row + ": completion repeated");
                         cases++;
@@ -1384,8 +1358,8 @@ public final class TownGameTests {
             // He looks the logos over (the block he wants to keep, he changes: it is his) and trusts the records. The
             // pass runs: Discord stays with his edit, Chrome is renewed and Mail gets a logo.
             level.setBlockAndUpdate(his, Blocks.DIAMOND_BLOCK.defaultBlockState());
-            check(TownKeeper.trust(server).equals(Optional.of("The town trusts its records again and keeps their 2 logos in step with your apps. Anything of a logo"
-                    + " they do not hold is yours from now on, and the town may build that app a logo of its own."))
+            check(TownKeeper.trust(server).equals(Optional.of("The town trusts its records again and keeps their 2 logos in step with your apps."
+                    + " The town checks each recorded entrance for your changes before drawing. An app missing from the records may get another logo."))
                     && !HubData.get(server).frozen() && TownKeeper.trust(server).isEmpty() && TownKeeper.notice(server).isEmpty(), "Trust");
             var trusted = fake.pass(server);
             check(trusted.lines().containsAll(List.of("The logo of Discord stays because you built on it. Use /aresos hub clear seal-discord to take it down.", "The logo of Chrome Browser was renewed."))
@@ -1646,6 +1620,9 @@ public final class TownGameTests {
             server.saveAllChunks(true, true, true);
             var reopened = reopen(server, server.getWorldPath(LevelResource.ROOT));
             HubData.store(server, reopened);
+            fake.keeper = new TownKeeper();
+            check(fake.pass(server).lines().stream().anyMatch(line -> line.contains("/aresos hub clear " + id))
+                    && fake.pass(server).lines().isEmpty(), "A fresh keeper did not retain the missing app across a visit");
             check(reopened.logo(id).orElseThrow().zone().equals(original.zone()) && !returning.place().equals(fake.get("another-app").place()), "Lost the absent app's doorway");
             // Release 30 decodes only its eight logo fields and fingerprints their re-encoding.
             // Save that representation on the same seal, then open it in the newer game.
@@ -1737,20 +1714,32 @@ public final class TownGameTests {
             var fake = new Fake();
             String id = "partial-app";
             fake.apps.add(app(id, "Partial", null, AppGroup.INTERNET, false, true));
+            var pixels = new String[HubLayout.SIZE * HubLayout.SIZE];
+            Arrays.fill(pixels, "blue_concrete");
+            pixels[6 * HubLayout.SIZE + 2] = null;
+            fake.pictures.put(id, GatePicture.ofBlocks(pixels, HubLayout.SIZE));
             fake.pass(server);
             var old = hub.logo(id).orElseThrow();
             var place = Place.parse(old.place()).orElseThrow();
-            var next = GatePicture.plain("lime_concrete", HubLayout.SIZE);
+            Arrays.fill(pixels, "lime_concrete");
+            pixels[6 * HubLayout.SIZE + 1] = null;
+            var next = GatePicture.ofBlocks(pixels, HubLayout.SIZE);
             var plan = Town.plan(hub, fake.get(id), place, next);
             var done = plan.at(0, 0, 6);
+            var cleared = plan.at(0, 1, 6);
+            var filled = plan.at(0, 2, 6);
             var his = plan.at(-1, 1, 6);
             level.setBlockAndUpdate(his, Blocks.GLASS.defaultBlockState());
             level.setBlockAndUpdate(done, block("lime_concrete"));
+            level.setBlockAndUpdate(cleared, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(filled, block("lime_concrete"));
             hub.remove(id);
             hub.add(old); // Simulate the old town.dat with one already-written chunk.
             fake.pictures.put(id, next);
             fake.pass(server);
             check(place.name().equals(place(server, id)) && hub.holds(level, done), "Rule 6 did not reclaim the partial drawing in place");
+            check(level.getBlockState(cleared).isAir() && !hub.holds(level, cleared) && hub.holds(level, filled)
+                    && hub.logo(id).orElseThrow().his().orElseThrow().equals(List.of(his)), "Partial air or new solid mistaken for his edit");
             check(level.getBlockState(his).is(Blocks.GLASS) && !hub.holds(level, his), "Claimed his front block during recovery");
             dismantleFixture(level, hub, hub.logo(id).orElseThrow());
         });

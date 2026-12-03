@@ -56,6 +56,8 @@ final class Neighbors {
         }
     };
 
+    private enum Operation { BUILD, REMOVE, REDRAW }
+
     private Neighbors() { }
 
     static Block block(String name) { return BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(name)); }
@@ -74,7 +76,7 @@ final class Neighbors {
      * Cells in {@code changing} are the build's own and are not looked at.
      */
     static void check(ServerLevel level, Set<BlockPos> changing, Collection<BlockPos> around, int reach) throws IOException {
-        check(level, changing, around, reach, false, GateBuilder.Gone.NONE);
+        check(level, changing, around, reach, Operation.BUILD, GateBuilder.Gone.NONE);
     }
 
     /**
@@ -83,28 +85,23 @@ final class Neighbors {
      * signs they leave standing his.
      */
     static void check(ServerLevel level, Set<BlockPos> changing, Collection<BlockPos> around, int reach, GateBuilder.Gone gone) throws IOException {
-        check(level, changing, around, reach, false, gone);
+        check(level, changing, around, reach, Operation.BUILD, gone);
     }
 
     /** Retained blocks need no full-cube shape, but must survive neighbour updates without side effects. */
     static void checkRemoval(ServerLevel level, Set<BlockPos> changing) throws IOException {
-        check(level, changing, changing, 2, true, GateBuilder.Gone.NONE);
+        check(level, changing, changing, 2, Operation.REMOVE, GateBuilder.Gone.NONE);
     }
 
     static void checkRedraw(ServerLevel level, Set<BlockPos> writes, Collection<BlockPos> lights) throws IOException {
-        check(level, writes, writes, 2, false, GateBuilder.Gone.NONE, true);
-        if (!lights.isEmpty()) check(level, writes, lights, GateBuilder.LIGHT_MELTS, false, GateBuilder.Gone.NONE, true);
+        check(level, writes, writes, 2, Operation.REDRAW, GateBuilder.Gone.NONE);
+        if (!lights.isEmpty()) check(level, writes, lights, GateBuilder.LIGHT_MELTS, Operation.REDRAW, GateBuilder.Gone.NONE);
     }
 
-    private static void check(ServerLevel level, Set<BlockPos> changing, Collection<BlockPos> around, int reach, boolean removal,
+    private static void check(ServerLevel level, Set<BlockPos> changing, Collection<BlockPos> around, int reach, Operation operation,
                               GateBuilder.Gone gone) throws IOException {
-        check(level, changing, around, reach, removal, gone, false);
-    }
-
-    private static void check(ServerLevel level, Set<BlockPos> changing, Collection<BlockPos> around, int reach, boolean removal,
-                              GateBuilder.Gone gone, boolean redraw) throws IOException {
         if (around.isEmpty()) return;
-        var signs = redraw ? Set.<UUID>of() : gone.exempt(signs(level.getServer()));
+        var signs = operation == Operation.REDRAW ? Set.<UUID>of() : gone.exempt(signs(level.getServer()));
         var owned = owned(level);
         for (var cell : around) {
             var entities = level.getEntities((Entity)null, new AABB(cell).inflate(1), entity -> !signs.contains(entity.getUUID())
@@ -122,7 +119,8 @@ final class Neighbors {
             if (changing.contains(pos) || !checked.add(pos)) continue;
             var state = gone.state(level, pos);
             boolean ours = !gone.disowned().contains(pos) && BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals(owned.get(pos));
-            if (redraw && state.is(Blocks.LIGHT) || inert(level, pos, state, ours) || removal && stableOnRemoval(state)) continue;
+            if (operation == Operation.REDRAW && state.is(Blocks.LIGHT)) continue;
+            if (inert(level, pos, state, ours) || operation == Operation.REMOVE && stableOnRemoval(state)) continue;
             throw new IOException("Logo could disturb neighboring " + BuiltInRegistries.BLOCK.getKey(state.getBlock()) + " at " + pos.toShortString()
                     + ". No blocks changed. Leave two cells clear of plants, circuits, fluids and blocks with special behavior, then retry.");
         }
