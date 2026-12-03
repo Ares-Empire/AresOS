@@ -302,9 +302,10 @@ reports the wait without sampling.
 
 If the on-write fails, leave `waits` in place until another request or the login ends. Say which style can be
 read and ask him to repeat the pick. A replacement that sees Picture drops the wait. One that sees Minecraft
-and a wait must still admit the start. On a replacement, a consumed wait can be visible before its state write
-was durable. Confirm the recovered state durably before starting. If consumption or the replacement's settings
-sync fails, withhold the start, report the uncertainty and check again after a minute with a fresh memory sample.
+and a wait must still admit the start. A replacement that sees the request consumed owes the start,
+also when that write was never confirmed: only a power cut can undo it, and then the wait has expired with its login.
+If consumption or the replacement's settings sync fails, withhold the start, report the uncertainty and check again
+after a minute with a fresh memory sample.
 A saved latch still needs his attention. An accepted start uses the cover
 when no app is open and otherwise stays below the app in front, following `start_again()` (`:3983-3996`). With
 no home yet, first setup follows `:2048-2054`.

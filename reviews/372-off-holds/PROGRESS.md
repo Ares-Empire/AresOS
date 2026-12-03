@@ -30,10 +30,10 @@ is `fdbdba17`.
   sync. It uses a fresh PSI sample and respects cancellation, latches and session teardown. The attempt that
   failed to save a new Minecraft pick asks the owner to repeat the pick. That explicit write can repair
   unreadable settings. A replacement follows the style it reads.
-- A replacement can see consumed `waits` between rename and directory sync. It durably writes the recovered
-  state before admitting an owed start. The test keeps storage failing across replacement and tries both
-  doors and explicit requests, then checks the owed launch after recovery. The world switch gates these
-  supervisor changes.
+- **Taken out again by the lead (Claude) after this round:** a check that made a replacement write its state durably
+  before any start, because it could see a consumed `waits` whose write was never confirmed. Only a power cut can undo
+  that write, and the wait has then expired with its login. The check could only withhold a start on a full disk. The
+  test from 372f is back as it was, and the row "on-no-state-confirmation" below is gone with the code.
 - Section 13 records K4, K5, K6 and the temporary logout refusal. Limits 22 and 25 give `stop` as the way
   back when systemd confirms that the session is staying up.
 
@@ -94,7 +94,6 @@ Additional variants exercised this round’s retry and first-write changes.
 | Variant | Detecting test or reason for removal | Printed result |
 |---|---|---|
 | off-no-retry Failed Picture write never retries | `test_failed_end_style_retries_by_itself_once_per_minute` | `FAILED (failures=2)` |
-| on-no-state-confirmation Replacement starts before confirming consumed waits | `test_state_directory_sync_failure_after_consumption_owes_start_only_on_replacement` | `FAILED (failures=1)` |
 | on-forget-retry Failed wait consumption stops sampling forever | `test_consumption_error_retries_with_a_fresh_sample_and_no_inherited_override` | `FAILED (failures=2)` |
 | on-reuse-override Retry inherits the failed request’s override | `test_consumption_error_retries_with_a_fresh_sample_and_no_inherited_override` | `FAILED (failures=1)` |
 | settings-sync-write-only First write tries to sync a write-only ancestor | `test_first_write_skips_sync_of_a_write_only_ancestor` | `FAILED (failures=1, skipped=2)` |

@@ -368,7 +368,6 @@ WAITS = 'waits'
 MEMORY_WAIT = 'Memory is nearly full. The world starts when there is room.'
 WAIT_RETRY = 'Use world on --anyway to try now.'
 WAIT_WRITE_FAILED = 'The start could not be confirmed on disk. ' + WAIT_RETRY
-RECOVERED_START_FAILED = 'The start could not be confirmed on disk. Try again when storage is writable.'
 # An admission block's kind for a shutdown that a previous supervisor began and nobody can confirm (GATE-2-OFF 5): it
 # holds nothing back, but the world stays closed, and the next start he asks for asks systemd again.
 UNCONFIRMED = 'unconfirmed'
@@ -1805,7 +1804,6 @@ class Supervisor:
         self.wait_error = ''
         self.wait_repick = False
         self.wait_style_synced = False
-        self.recheck_start = False
         self.style_explicit = False
         # On replacement a rename may be visible although its writer died before syncing the directory.
         self.stop_record_durable = False
@@ -2138,7 +2136,6 @@ class Supervisor:
             if waiting:
                 self.wait_error = ''
                 self.world_retry_at = None
-                self.recheck_start = False
             return True
         if waiting:
             self.persisted.choice, self.persisted.disposition = choice, disposition
@@ -2274,7 +2271,6 @@ class Supervisor:
         if self.world_switch:
             self.watch_session()  # identify the login before reading its style
             self.home_style = self.read_home_style()
-            self.recheck_start = not first and self.chosen() is None
         elif (self.persisted.choice or {}).get('what') == WAITS:
             # Returning to the published image can leave the test image's old wait on disk.
             # Ignore it now and omit it on the next ordinary state write.
@@ -2467,8 +2463,6 @@ class Supervisor:
         if (self.home_style == 'picture' or self.persisted.latched or self.block_kind == UNCONFIRMED
                 or self.styled_stop() or self.world_switch and self.chosen() is not None):
             self.rest()
-            return
-        if not self.confirm_recovered_start():
             return
         lock = self.runner.jvm_lock_state()
         if lock == 'held' and self.clock() < self.lock_by:
@@ -2886,7 +2880,7 @@ class Supervisor:
         if self.state == OFF and self.reason == WAITS:
             return 'The world is waiting for memory. Start it from home.'
         if self.state == OFF:
-            return self.detail or START_FROM_HOME
+            return START_FROM_HOME
         return None
 
     def wrapper_admission_refusal(self, *, default_start=False):
@@ -2944,8 +2938,6 @@ class Supervisor:
             return False, {'message': invalid}
         if running:
             return False, {'message': 'The AresOS desktop is already running.'}
-        if not self.confirm_recovered_start():
-            return False, {'message': RECOVERED_START_FAILED}
         launch = self.launch
         if not self.guard_armed():
             return False, {'message': 'AresOS could not save your home at a shutdown right now, so Minecraft is not '
@@ -3532,9 +3524,8 @@ class Supervisor:
         if self.stop is None and self.style_check_at is not None:
             items.append((self.style_check_at, self.finish_pending_style))
         retry_wait = (self.state, self.reason) == (OFF, WAITS) and not self.wait_repick
-        retry_start = self.state == OFF and self.detail == RECOVERED_START_FAILED and self.chosen() is None
         if (self.stop is None and self.world_retry_at is not None
-                and (self.style_end is not None or retry_wait or retry_start)):
+                and (self.style_end is not None or retry_wait)):
             items.append((self.world_retry_at, self.retry_world_write))
         if self.stop is not None:
             items.append((self.stop_due(), self.step_stop))
@@ -3656,8 +3647,6 @@ class Supervisor:
             return False, refusal
         if self.live() and not running:
             return False, 'Minecraft is starting or has just ended. Type retry again in a moment.'
-        if not running and self.chosen() != WAITS and not self.confirm_recovered_start():
-            return False, RECOVERED_START_FAILED
         record = self.open_stop()
         closing = running and record and record.get('launch') == launch.id and record.get('sigterm') is True
         if closing:
@@ -4245,19 +4234,6 @@ class Supervisor:
         written = settings['set_value']('home', 'picture', settings['path'](self.environ), replay=not explicit)
         self.home_style = 'picture' if written else 'minecraft'
         return written
-
-    def confirm_recovered_start(self):
-        """A replacement can see consumed waits after rename and before the state directory was synced."""
-        if not self.recheck_start:
-            return True
-        if not self.keep(durable=True):
-            self.defer_world_write()
-            self.enter(OFF, 'quit', RECOVERED_START_FAILED)
-            return False
-        self.recheck_start = False
-        if self.detail == RECOVERED_START_FAILED:
-            self.world_retry_at = None
-        return True
 
     def confirm_wait_style(self):
         """A replacement may see the settings rename before its directory sync. Finish that sync
@@ -4937,9 +4913,6 @@ class Supervisor:
                 and launch.prism_exit is None and self.state in (SETUP, STARTING)):
             return 'starting'
         waiting = self.chosen() == WAITS
-        if not waiting and not self.confirm_recovered_start():
-            stop.note = RECOVERED_START_FAILED
-            return 'refused'
         if not self.accept_start():
             if waiting:
                 self.rest()
@@ -5212,10 +5185,8 @@ class Supervisor:
         self.world_retry_at = None
         if self.style_end is not None:
             self.finish_pending_style()
-        elif self.chosen() == WAITS:
-            self.sample_wait()
         else:
-            self.rest()
+            self.sample_wait()
 
     def defer_world_write(self):
         self.world_retry_at = self.clock() + WORLD_WRITE_RETRY
