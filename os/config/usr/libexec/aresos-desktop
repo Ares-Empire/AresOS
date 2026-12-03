@@ -6525,8 +6525,11 @@ def setup_logging(paths, foreground):
 
 
 def supervise(paths):
-    setup_logging(paths, foreground=True)
-    loop = Loop(paths)
+    os.makedirs(paths.run_dir, mode=0o700, exist_ok=True)
+    with keeper_lock(paths, wait=True):
+        revoke_keeper_note(paths)
+        setup_logging(paths, foreground=True)
+        loop = Loop(paths)
     # 3.2: each of these ends the session under the supervisor. The stop routine runs before it exits.
     loop.watch_signals((signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
     loop.run()
@@ -6610,9 +6613,16 @@ def keeper_lock(paths, *, wait):
         os.close(fd)
 
 
+def revoke_keeper_note(paths):
+    try:
+        os.unlink(paths.keeper_note)
+    except FileNotFoundError:
+        pass
+
+
 @contextlib.contextmanager
 def keeper_recovery(paths, settings_lock):
-    # The next keeper must revoke the note before spawning. Exclude that hand-off until both writes finish.
+    # Exclude supervisor startup until both writes finish.
     with keeper_lock(paths, wait=False):
         note = read_object(paths.keeper_note, limit=4096)
         with settings_lock:
@@ -6670,10 +6680,7 @@ def session(paths):
         starts = [t for t in starts if now - t < KEEPER_BUDGET[1]] + [now]
         if switched:
             with keeper_lock(paths, wait=True):
-                try:
-                    os.unlink(paths.keeper_note)
-                except FileNotFoundError:
-                    pass
+                revoke_keeper_note(paths)
         child = subprocess.Popen([SELF, 'supervise'], env=session_environment(os.environ))
         if stopping and child.poll() is None:
             child.terminate()  # the signal came before `child` named this supervisor
