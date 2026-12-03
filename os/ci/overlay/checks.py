@@ -16,6 +16,7 @@ import console_keymap
 
 HERE = pathlib.Path(__file__).parent
 WORLD_SWITCH = pathlib.Path('/usr/share/aresos/desktop-world-switch')
+POWEROFF_COMMAND_WAIT = 30
 EXPORTS = {'backend.json': '/run/aresos-backend.json',
            'runtime-updaters.json': '/run/aresos-updaters.json',
            'updater-regressions.json': '/run/aresos-updater-regressions.json',
@@ -266,8 +267,8 @@ AS_ARES = ['runuser', '-u', 'ares', '--', 'env', '-i', 'HOME=/var/home/ares', 'X
 MIB, GIB = 1024 ** 2, 1024 ** 3
 
 
-def desktop_status():
-    result = run(*AS_ARES, '/usr/libexec/aresos-desktop', 'status')
+def desktop_status(*, timeout=300):
+    result = run(*AS_ARES, '/usr/libexec/aresos-desktop', 'status', timeout=timeout)
     checked_status(result, desktop_credentials())
     assert result['returncode'] == 0, result
     return json.loads(result['stdout'])
@@ -831,26 +832,27 @@ def check(action, request):
     if action == 'prepare-poweroff':
         # A separate cgroup without shutdown dependencies keeps the follower
         # alive after this check service stops. A cursor closes the startup gap.
-        journal = run('journalctl', '--lines=1', '--show-cursor', '--no-pager', '--output=cat')
+        command = functools.partial(run, timeout=POWEROFF_COMMAND_WAIT)
+        journal = command('journalctl', '--lines=1', '--show-cursor', '--no-pager', '--output=cat')
         assert journal['returncode'] == 0, journal
         cursor = journal['stdout'].rsplit('-- cursor: ', 1)[1].strip()
         assert cursor and '\n' not in cursor, journal
-        follower = run('systemd-run', '--quiet', '--unit=aresos-ci-journal',
-                       '--property=DefaultDependencies=no', '--property=IgnoreOnIsolate=yes',
-                       '--property=Type=exec', '--property=StandardOutput=tty',
-                       '--property=TTYPath=/dev/ttyS0', '/usr/bin/journalctl',
-                       '--follow', f'--after-cursor={cursor}', '--no-pager', '--output=short-monotonic')
+        follower = command('systemd-run', '--quiet', '--unit=aresos-ci-journal',
+                           '--property=DefaultDependencies=no', '--property=IgnoreOnIsolate=yes',
+                           '--property=Type=exec', '--property=StandardOutput=tty',
+                           '--property=TTYPath=/dev/ttyS0', '/usr/bin/journalctl',
+                           '--follow', f'--after-cursor={cursor}', '--no-pager', '--output=short-monotonic')
         assert follower['returncode'] == 0, follower
-        assert run('logger', '--tag', 'aresos-ci', 'ARESOS_JOURNAL_READY')['returncode'] == 0
+        assert command('logger', '--tag', 'aresos-ci', 'ARESOS_JOURNAL_READY')['returncode'] == 0
         boot_id = pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-', '')
-        assert run('logger', '--tag', 'aresos-ci', 'ARESOS_POWER_KEY_ARMED')['returncode'] == 0
+        assert command('logger', '--tag', 'aresos-ci', 'ARESOS_POWER_KEY_ARMED')['returncode'] == 0
         for operation in ('--flush', '--sync'):
-            result = run('journalctl', operation)
+            result = command('journalctl', operation)
             assert result['returncode'] == 0, result
         persistent = pathlib.Path('/var/log/journal')
         files = [str(path.relative_to(persistent)) for path in persistent.rglob('*.journal')]
         assert files, 'No persistent journal files before poweroff'
-        config = run('systemd-analyze', 'cat-config', 'systemd/journald.conf')
+        config = command('systemd-analyze', 'cat-config', 'systemd/journald.conf')
         assert config['returncode'] == 0, config
         return dict(returncode=0, journal_unit='aresos-ci-journal.service', after_cursor=cursor,
                     boot_id=boot_id, persistent_files=files, journald_config=config['stdout'])

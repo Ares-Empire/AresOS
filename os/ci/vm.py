@@ -188,7 +188,10 @@ def guardian_pass():
 
 def poweroff(boot_id=None, earlier_boot=None, *, guardian=None, armed=None):
     journal_start = (evidence / 'serial.log').stat().st_size
-    prepared = request('prepare-poweroff', limit=120) if earlier_boot is not None else request('prepare-poweroff')
+    if earlier_boot is not None:
+        prepared = request('prepare-poweroff', limit=world_off_host.PREPARE_POWEROFF_LIMIT)
+    else:
+        prepared = request('prepare-poweroff')
     deadline = time.monotonic() + 60
     while True:
         # Only a complete follower record whose message is exactly the token.

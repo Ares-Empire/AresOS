@@ -421,7 +421,7 @@ def logout_cut(jvm):
     before = wait('session before interrupted logout', 15, session)
     helper, supervisor, labwc = (before[key] for key in ('helper', 'supervisor', 'labwc'))
     assert still_in_world()['jvm'] == jvm, 'the fixture changed before logout'
-    assert checks.desktop_status()['windows'] == [], 'logout requires no open app windows'
+    assert checks.desktop_status(timeout=12)['windows'] == [], 'logout requires no open app windows'
     signals_before = labwc_signals()
     ended_before = LAUNCH_LOG.read_text().count('stop (logout) ended after ')
     with contextlib.ExitStack() as cleanup:

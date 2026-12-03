@@ -195,6 +195,19 @@ class HostWalkTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'Super never opened'):
             self.drive(search_opened=False)
 
+    def test_host_timeouts_leave_room_for_each_guest_super_wait(self):
+        home = self.stages['world-picture']['home']
+        limits = {}
+
+        def request(action, *, limit, **arguments):
+            limits[action] = limit
+            return dict(opened=True, lines=arguments['lines'])
+
+        host.search(home, request, mock.Mock(), 'picture')
+        self.assertGreater(limits['super-open'], 3 * guest.checks.SUPER_WAIT)
+        self.assertGreater(limits['super-closed'], guest.checks.SUPER_WAIT)
+        self.assertGreater(host.PREPARE_POWEROFF_LIMIT, 7 * guest.checks.POWEROFF_COMMAND_WAIT)
+
     def test_unaccounted_fixture_start_fails(self):
         self.second.extend(game_rows(BOOT2, 999, 110000000))
         with self.assertRaisesRegex(AssertionError, 'unexpected fixture JVM start'):

@@ -13,6 +13,23 @@ ON_REPLY = 'Minecraft is starting.'
 WAIT_REPLY = 'Memory is nearly full. The world starts when there is room.'
 LOGOUT_REPLY = 'Logged out: Minecraft was not running.'
 
+# Allow the guest to finish its own waits and commands, including the last poll's command and cleanup.
+SUPER_OPEN_LIMIT = 105    # Three SUPER_WAIT windows in super_opened.
+SUPER_CLOSED_LIMIT = 45   # One SUPER_WAIT window in super_closed.
+PREPARE_POWEROFF_LIMIT = 225  # Seven POWEROFF_COMMAND_WAIT commands.
+REQUEST_LIMITS = {
+    'world-arm': 425,          # 120 + 12 for setup, 20 to seed, 120 to launch, 120 + 12 for IN_WORLD
+    'world-off': 130,          # 12 for the first status, 75 for the CLI, 15 for exit, 12 for status
+    'world-reboot': 60,        # Three 15-second commands
+    'world-picture': 465,      # 272 for home, 150 for the boot unit, 25 for one health query
+    'world-replace': 365,      # 15 for the old supervisor, 60 for the new one, 272 for home
+    'world-on': 300,           # 15 to install, 60 for PSI, 75 for the CLI, 120 + 12 for IN_WORLD
+    'world-wait': 365,         # 30 + 75 + 12 + 6 to test pressure, 30 to clean up, 60 + 120 + 12 to admit
+    'world-logout-cut': 210,   # 15 + 12 + 12 + 3 to prepare, 60 + 10 + 3 to cut, 10 + 5 + 60 after
+    'world-logout-home': 290,  # 120 + 5 for steady home, 15 for the session, 120 for the scope, 12 for status
+    'world-logout-again': 190, # 15 to unmount, 15 for the session, 75 for the CLI, 60 + 10 for logout
+}
+
 
 def reboot_event(events):
     shutdowns = [event for event in events if event['event'] == 'SHUTDOWN']
@@ -137,7 +154,7 @@ def search(home, request, keys, label):
     lines = home['lines']
     for attempt in range(1, 6):
         keys(['meta_l'])
-        opened = request('super-open', label=f'{label}-super-open-{attempt}', limit=30, lines=lines)
+        opened = request('super-open', label=f'{label}-super-open-{attempt}', limit=SUPER_OPEN_LIMIT, lines=lines)
         lines = opened['lines']
         if opened['opened'] is True:
             break
@@ -146,22 +163,25 @@ def search(home, request, keys, label):
     else:
         raise AssertionError('Super never opened the native search')
     keys(['esc'])
-    request('super-closed', label=f'{label}-super-closed', limit=20, lines=lines, pid=home['pid'],
+    request('super-closed', label=f'{label}-super-closed', limit=SUPER_CLOSED_LIMIT, lines=lines, pid=home['pid'],
             started=home['started'])
 
 
 def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
-    armed = request('world-arm', limit=280)
+    def ask(action, **arguments):
+        return request(action, limit=REQUEST_LIMITS[action], **arguments)
+
+    armed = ask('world-arm')
     running(armed)
-    off = request('world-off', label='world-off-first', limit=105, jvm=armed['jvm'])
+    off = ask('world-off', label='world-off-first', jvm=armed['jvm'])
     assert off['boot_id'] == armed['boot_id']
     picture(off, armed, stopped=True)
     print(f'WORLD_OFF_PRISM count={off["prism"]["count"]} rss_kib={off["prism"]["rss_kib"]}', flush=True)
 
-    scheduled = request('world-reboot', limit=50)
+    scheduled = ask('world-reboot')
     assert scheduled['boot_id'] == armed['boot_id']
     reboot()
-    booted = request('world-picture', limit=235)
+    booted = ask('world-picture')
     boot2 = booted['boot_id']
     assert boot2 != armed['boot_id'], 'guest boot ID did not change'
     picture(booted, off)
@@ -171,20 +191,20 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
     screenshot('picture-home.png')
     search(booted['home'], request, keys, 'picture')
 
-    new = request('world-replace', limit=220, session=booted['session'])
+    new = ask('world-replace', session=booted['session'])
     assert new['boot_id'] == boot2 and new['before'] == booted['session'] and new['after'] == new['session']
     replaced(new['before'], new['after'])
     picture(new, booted)
     assert new['files'] == booted['files'], 'Picture records changed during keeper replacement'
 
-    on = request('world-on', label='world-on-free', limit=270, install_launcher=True)
+    on = ask('world-on', label='world-on-free', install_launcher=True)
     assert on['boot_id'] == boot2 and 0 <= on['psi'] <= 10
     command(on, ON_REPLY)
     running(on, admitted=True, before=new)
-    off_again = request('world-off', label='world-off-second', limit=105, jvm=on['jvm'])
+    off_again = ask('world-off', label='world-off-second', jvm=on['jvm'])
     assert off_again['boot_id'] == boot2
     picture(off_again, on, stopped=True)
-    pressure = request('world-wait', limit=340)
+    pressure = ask('world-wait')
     assert pressure['outcome'] in ('passed', 'unavailable'), pressure
     last = pressure
     if 'waited' in pressure:
@@ -199,7 +219,7 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
         assert pressure['command'] in (dict(returncode=0, stdout=ON_REPLY), dict(returncode=0, stdout=WAIT_REPLY))
     else:
         assert pressure['outcome'] == 'unavailable', 'missing pressure wait evidence'
-        last = request('world-on', label='world-on-after-pressure-attempt', limit=265)
+        last = ask('world-on', label='world-on-after-pressure-attempt')
         command(last, ON_REPLY)
     if pressure['outcome'] == 'passed':
         assert type(pressure['allocated_mib']) is int and pressure['hold_seconds'] >= 5 and min(pressure['hold_samples']) > 10, (
@@ -210,7 +230,7 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
     running(last, admitted=True, before=off_again)
     print(f'WORLD_OFF_PRESSURE {pressure["outcome"]}: {pressure.get("why") or "waited and started once"}', flush=True)
 
-    cut = request('world-logout-cut', limit=170, jvm=last['jvm'])
+    cut = ask('world-logout-cut', jvm=last['jvm'])
     assert cut['boot_id'] == boot2 and cut['before']['supervisor'] == new['session']['supervisor']
     assert cut['jvm'] == last['jvm'] and cut['jvm_gone'] is True and cut['lock'] == 'free'
     saved_close(cut, 'logout')
@@ -218,13 +238,13 @@ def run_pass(evidence, request, keys, screenshot, reboot, poweroff, *, began):
                   'labwc_unsignalled', 'logout_pending', 'helper_paused'):
         assert cut[field] is True, ('missing proof of a logout cut after accounting and before signalling labwc', field)
     replaced(cut['before'], cut['after'])
-    home = request('world-logout-home', limit=160)
+    home = ask('world-logout-home')
     assert home['boot_id'] == boot2 and home['session'] == cut['after']
     rest = status(home, 'OFF', 'quit')
     assert rest['jvm_pid'] is None and home['java'] == home['prism'] == [] and home['starts'] == last['starts']
     assert home['home_scope'] == 'active' and home['home']['pid'] > 0
     search(home['home'], request, keys, 'logout')
-    ended = request('world-logout-again', limit=155, labwc_signals=cut['labwc_signals'])
+    ended = ask('world-logout-again', labwc_signals=cut['labwc_signals'])
     assert ended['boot_id'] == boot2 and ended['session'] == cut['after']
     command(ended, LOGOUT_REPLY)
     assert ended['labwc_gone'] is True and ended['scope_gone'] is True
