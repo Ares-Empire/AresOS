@@ -4560,6 +4560,9 @@ class Supervisor:
                     self.rest(default_start=False)
                 retire_keeper_pick(self.paths, required=True)
                 if starting or running:
+                    # An earlier refused stop can still have renamed its open record before a failed sync.
+                    if not self.keep(durable=True):
+                        return False, None, 'Could not confirm the previous home change was finished. Repeat world on.'
                     write('minecraft', explicit=True)
                     return True, 'saved', 'Minecraft is already running.' if running else 'Minecraft is already starting.'
                 sample = self.stage_world_on(write, recheck)
@@ -4894,11 +4897,10 @@ class Supervisor:
         if asked == 'logout' and kind == 'stop':
             stop.note = 'Not logged out: Minecraft had to close first. Log out again.'
         stop.cancelled_wait = kind != 'restart' and self.chosen() == WAITS
-        # First what he would notice (3.4): a lid closed right now must not suspend, and the screens go black.
-        if not empty_off:
-            self.hold_lid()
-            self.go_black(stop)
         if asked != 'world':
+            if not empty_off:
+                self.hold_lid()
+                self.go_black(stop)
             self.disarm()
             if waiting:
                 self.close_early(kind)
@@ -4927,29 +4929,31 @@ class Supervisor:
         if fresh_pick:
             # Until the prior exit is accounted for, only a joining plain stop can choose closed.
             try:
-                if running:
-                    retire_keeper_pick(self.paths, required=True)
-                    self.style_explicit = True
-                elif lock == 'free':
-                    with self.home_writer() as write:
-                        retire_keeper_pick(self.paths, required=True)
-                        self.close_without_game(stop, write)
-                    self.after_close()
-                    return
-                else:
+                if not running and lock != 'free':
                     raise PickRefused('Minecraft still holds its files or its lock could not be checked.')
+                with (contextlib.nullcontext() if running else self.home_writer()) as write:
+                    retire_keeper_pick(self.paths, required=True)
+                    if len(stop.callers) == 1:  # a joining plain stop already holds it
+                        self.hold_lid()
+                    if running:
+                        self.disarm()
+                        self.style_explicit = True
+                    else:
+                        self.close_without_game(stop, write)
             except PickRefused as error:
                 _, done = stop.callers.pop(0)
                 call_back(done, dict(ok=False, pick='unchanged', message=f'{error} Nothing changed. Repeat the Picture pick.'))
                 stop.style = None
                 if not stop.callers:
                     self.stop = None
-                    self.release_lid()
                     # Accounting calls rest() while the prior stop still excludes it.
                     if stop.phase == 'prior' and self.retry_at is None and self.lock_at is None:
                         self.rest()
                     return
-            self.disarm()
+            else:
+                if not running:
+                    self.after_close()
+                    return
         stop.phase, stop.before = 'save', self.persisted.choice
         if lock == 'free':
             self.close_without_game(stop, None)
@@ -5035,6 +5039,9 @@ class Supervisor:
         if kind != 'restart' and self.chosen() == WAITS:
             stop.cancelled_wait = True
         if stop.phase == 'prior':
+            if len(stop.callers) == 2 and stop.callers[0][0] == 'world':
+                self.hold_lid()
+                self.disarm()
             # Nothing belonging to the old launch can be changed until its end is settled.
             if stop.kind == 'restart' and kind != 'restart':
                 stop.kind, stop.restart = 'stop', 'dropped'

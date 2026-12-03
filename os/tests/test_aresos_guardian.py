@@ -2285,6 +2285,33 @@ class WorldOffTest(StopBase):
         self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
         self.assertFalse(pathlib.Path(self.paths.keeper_pick).exists())
 
+    def test_saved_minecraft_handoff_supersedes_an_unconfirmed_stop_rename(self):
+        sup = self.supervisor()
+        self.start_with_home(sup)
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        launch = sup.launch.id
+        sync = desktop.sync_parent
+        def fail(path):
+            if path == self.paths.state_file:
+                raise OSError('open stop was renamed but its sync failed')
+            sync(path)
+        with mock.patch.object(desktop, 'sync_parent', fail):
+            refused, = self.off(sup)
+        self.assertFalse(refused['ok'])
+        self.assertIsNone(sup.open_stop())
+        self.assertTrue(self.record()['open'])
+
+        reply, = self.off(sup, 'on', None)
+        self.assertEqual(reply['pick'], 'saved')
+        facts, _ = wrapper.end_report(launch, sup.login, 'Java never ran', None, None, None, [])
+        wrapper.write_exit(self.paths.exit_file, facts)
+        self.runner = StopRunner()
+        again = self.supervisor()
+        again.start()
+        self.assertEqual(self.stored()['accounted'], launch)
+        self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+
     def test_confirmed_stop_without_launch_cannot_reverse_keeper_pick(self):
         pathlib.Path(self.paths.keeper_note).parent.mkdir(parents=True, exist_ok=True)
         record = self.saved_record()
@@ -2556,7 +2583,9 @@ class WorldOffTest(StopBase):
         self.hold_settings()
         replies = self.off(sup)
         self.assertEqual((sup.stop.phase, sup.chosen(), sup.retry_at), ('prior', None, None))
+        self.assertFalse(self.runner.lid_up)
         plain = self.stop(sup) if joined else []
+        self.assertEqual(self.runner.lid_up, joined)
         sup.on_jvm_report(pid, status)
         sup.tick()
         self.unlock(sup)
