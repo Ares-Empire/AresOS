@@ -32,7 +32,7 @@ sequence in `reviews/380-style-switch/PROGRESS.md`. If one reading is plainly th
    command read that file, so the rest hangs on them: the supervisor sends `style` and `waits` only with the switch, the helper
    offers `settings` and `world_power` only after it has received a `style`, and the home and the mod show their rows only with
    those two. The keeper's terminal names `aresos-settings set home` only with the switch. Each step has a test for an image without it.
-7. **A pick's answer says what became of the pick,** not whether a game runs: `saved`, `pending` (it is applied when Minecraft
+7. (Its answers are defined anew in 380a, "Revised after two reviews".) **A pick's answer says what became of the pick,** not whether a game runs: `saved`, `pending` (it is applied when Minecraft
    has closed) or `unchanged`, with one line of text. A world that can't start because of an earlier fault is still a saved pick
    of the Minecraft world, with the fault as its text.
 
@@ -95,6 +95,23 @@ become known limits.
   missing, one at a time; a crash between the temporary file and the rename; an unreadable file; the three results, with a latched
   fault, a close that overran after a confirmed save, and a world that runs while the file says Picture; the way out beside an open Picture stop in both directions, with a crash
   before and after the settings write, and the same stop without a way out, which still replays Picture.
+
+**Revised after two reviews (2026-12-03).** Both rounds found the same kind of gap: an answer promised what a power cut would leave, while the pick lives in up to three files that are written one after the other. The answers now promise less, and nothing is ever rolled back.
+The second reviewer checked these rules and changed three of them (`reviews/380-style-switch/REVIEW-AB2.md`). They replace what "Settled here", 7 and the points above say otherwise.
+
+1. **An unresolved exit comes first.** While a game has ended and its wrapper's report is outstanding, a pick of the picture puts nothing in place, no `closed` and no changed deadline. The exit is accounted for first, with what it says (his quit, a crash, a restart that is due); then the pick is handled as one without a game.
+   A plain stop that joins keeps its own effect. If the settings lock is busy then, the choice and the deadline are what the accounting made of them.
+2. **The answers.**
+   - `saved`: the settings file holds the pick, synced, and no styled stop is open.
+   - `pending`: accepted, and something still has a retry. It is not promised across a power cut. The text says that, and that `home` in `aresos-settings get` shows the setting as it is now.
+   - `unchanged`: refused before the first change, or called off with the game still running because its save failed. The text says which.
+   `pending` for a pick that is in fact already saved is harmless.
+3. **The newest pick wins.** When a running supervisor accepts a pick of his, a keeper's pick that is still there is removed first. If the removal doesn't even begin, the pick is refused; once the file is gone, the pick goes on, also when the sync failed. A repeat that contradicts an open stop is refused as in GATE-2-OFF.md.
+4. **The keeper's note holds for its login.** No start of the supervisor removes it, neither the keeper's nor a direct one. The runtime lock, held from before the state is loaded until the socket listens, keeps the way out away during a start, and the listener does while one serves. So a start that fails, at any point, leaves the way out working.
+   Another login's note counts for nothing, as before.
+5. **No start waits without an end:** ten seconds for the runtime lock, then it ends with an error as any failed start does. The look for another supervisor doesn't block; a full queue counts as occupied.
+
+Known limits, for GATE-2-OFF.md: a power cut or a failing disk between acceptance and `saved` can leave the older style, and so can an unreadable settings file together with a busy lock. He sees the home he got and picks again. Java is only told to stop after a confirmed save, as always, and there is always a home or the terminal.
 
 ## 380b: the home is alive, and knows the style
 
