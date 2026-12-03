@@ -25,6 +25,105 @@ session processes, files and commands. The first boot retains real Prism for the
 RSS measurement. The launch substitution on boot two tests the supervisor's
 launch, wrapper and helper without an account or Mojang data.
 
+## Done
+
+- The throwaway build boots a third overlay of the same disk. The guest asks
+  systemd to reboot and the host requires QMP's guest-reset exit before reopening
+  both channels on the same overlay and firmware variables. It then verifies
+  distinct kernel boot IDs. [QEMU shutdown reasons](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html)
+- The first boot uses real Prism for the process census and the pinned fixture
+  JVM for the game. The second boot verifies Picture, the helper, the home
+  scope, Super, Escape and the shipped after-update health judgement. The
+  keeper replacement has a new supervisor and the same keeper and labwc.
+- The guest binds a fixture over the Prism executable for the two requested
+  starts. Each launcher entry reads Minecraft and a consumed choice from the
+  actual files before it runs the wrapper. The host checks both launcher
+  entries and all three JVM starts in the offline journals. The first two JVMs
+  close through `world off`, and the third closes during the interrupted logout.
+  Each must have one matching save exchange and a SIGTERM in its own stream.
+- T645 pauses the real helper to withhold its fresh window reply. The cut
+  requires Java's pidfd to be readable, the wrapper lock to be free, the saved
+  close to be on disk, the first logout to still be in flight, and the original
+  labwc to be alive. The same labwc survives the new supervisor and shows
+  search. The second logout signals labwc once and the old login scope goes
+  away. The real Prism executable is back before that logout.
+- The bounded memory hog reuses the guardian allocator in the guest. The
+  positive result requires measured kernel PSI above ten percent across a
+  sampler interval, a persisted wait and zero starts while high, then one start
+  when clear. If pressure is unstable, the receipt gives the reason and the
+  pass still reaches T645 using an ordinary admitted start.
+- Evidence goes to `evidence/vm-pass-3/`. It includes the picture frame,
+  allowlisted status and settings/desktop fields, each key result, both
+  offline boot journals, the QMP events and `world-off.json`. The latter
+  records elapsed time, the pressure outcome, the launch and save records,
+  and surviving Prism count and RSS in KiB, with per-process readings. RSS
+  counts shared pages for each process. The power-off gate requires the actual
+  ACPI shutdown, the logind path and no failed AresOS unit in either journal.
+
+## Verified
+
+Read-only `gh run view 47056774965 --log | grep -a GUARDIAN` and
+`gh run download 47056774965 -D .work/372/run` supplied the last green
+run's log and artifacts. On that run the guardian saw a fixture in STARTING
+with an accepted lifecycle hello, and the journal attributed the game's
+stream to its wrapper PID. The new fixture includes its JVM PID in its
+records so the host can match it to the process it observed.
+
+Each module below ran alone with `nice -n 15 bash .work/372/run-one.sh <module>`.
+
+| Module | Printed result |
+|---|---|
+| `test_world_off_vm` | `Ran 23 tests in 0.030s`, `OK` |
+| `test_guardian_vm` | `Ran 21 tests in 0.544s`, `OK` |
+| `test_offline_journal` | `Ran 21 tests in 0.244s`, `OK` |
+| `test_vm_search_check` | `Ran 11 tests in 2.031s`, `OK` |
+| `test_after_update` | `Ran 101 tests in 14.058s`, `OK` |
+| `test_check_build` | `Ran 1 test in 0.011s`, `OK` |
+| `test_console_keymap` | `Ran 21 tests in 0.019s`, `OK` |
+| `test_release29_workflow` | `Ran 31 tests in 2.606s`, `OK` |
+| `test_release28` | `Ran 94 tests in 97.380s`, `OK` |
+| `test_aresos_desktop` | `Ran 238 tests in 280.426s`, `OK (skipped=1)` |
+| `test_checkout_sources` | `Ran 10 tests in 1.208s`, `OK` |
+
+The eleven modules ran 572 tests with 571 passes and one environment skip for
+the real user systemd scope. The tests reject missing files and journal
+records, an already-ended logout, a reused boot or supervisor identity, an
+extra launcher or JVM, a save/TERM in the wrong order, a wait that survives
+admission, and a failed unit in either scope. The guest checks also run
+against fake session processes and real fixture files and flock contention.
+
+Java 25 compiled `GuardianGame.java` with six warnings for the internal
+`sun.misc.Signal` API used to observe TERM. Python parsing, shell syntax and
+`git diff --check` passed. `rebind.py pending` printed
+`pending: 20 bound files differ from the active bindings, 0 removed`.
+The closing check found no file over 500 MB in `.work/`.
+
+## Design readings and what remains
+
+**PLAN-GAP.** The existing guardian fixture in the brief can answer a save in
+STARTING. It needs to send authenticated ready and heartbeat reports through
+the real helper for IN_WORLD. Real Prism can provide the first boot's memory
+census, but an account-free launch after `world on` needs the CI-only executable
+substitution. The test image already carries the CI overlay in addition to the
+switch described in section 11. The shipped after-update unit exits when
+there is no recorded update, so the pass also calls its own live desktop
+health check to obtain a verdict for this boot.
+
+**JUDGMENT-CALL.** T645 uses a blocked real window reply to create its cut.
+It observes the saved exit and free lock while the logout is still in flight
+and checks that it neither finished nor signalled labwc before replacement.
+The host pass makes no change to the supervisor or helper executables.
+
+The VM run remains with the lead. It will supply the actual elapsed time,
+Picture screenshot, Prism census and RSS, and both disk journals. The bounded
+hog's ability to sustain guest PSI is the least certain part. The other
+runner-sensitive point is observing the T645 cut before the two-second
+window-reply deadline. The pass is estimated at four to six minutes on a
+runner similar to 47056774965, which used 23m53s of the 80-minute build step
+and 26m43s of the 120-minute job. Using six minutes leaves about 50 minutes
+in the step and 87 minutes in the job. The lead can use the receipt to
+compare against those limits.
+
 # 372f, after its review
 
 ## Reproduced before changing the supervisor

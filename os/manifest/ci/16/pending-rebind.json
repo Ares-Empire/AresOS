@@ -57,7 +57,8 @@
     "372e and 372f review fixes retry pending Picture writes, keep wait admission durable across replacement, and cover the reviewed stop replies and write ordering",
     "372f: a replacement starts an accepted world without a second durable write.",
     "372d to 372f on main with 372c and 373b.",
-    "372f rechecks waiting starts and shutdowns, keeps cancelled waits closed, and leaves Prism sign-in visible"
+    "372f rechecks waiting starts and shutdowns, keeps cancelled waits closed, and leaves Prism sign-in visible",
+    "372g adds the throwaway two-boot VM pass for Picture, world on, and interrupted logout, with independent disk-journal evidence."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -98,7 +99,7 @@
       "path": "os/ci/toolchain_mirror.py"
     },
     {
-      "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
+      "sha256": "69bf8273887b98b7d0ee77095e2ef5e3f82393569466c951de727ae520461ddc",
       "path": "os/ci/vm.py"
     },
     {
