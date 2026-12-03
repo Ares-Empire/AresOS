@@ -7,6 +7,8 @@ setting he never chose. No file means the defaults; a broken file or value means
 (stderr). The indicator reads the settings through this program: `get`'s JSON, or this file loaded as a module.
 Not desktop.json: the supervisor keeps a different ~/.local/state/aresos/desktop.json.
 """
+import contextlib
+import fcntl
 import json
 import os
 import pathlib
@@ -14,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 VERSION = 1
 # The names and values are stable: the mod's set_setting will send them.
@@ -22,10 +25,12 @@ CHOICES = {
     'indicator-place': ('top', 'bottom'),
     'indicator-size': ('small', 'medium', 'large'),
     'home': ('minecraft', 'picture'),
+    'picture': ('black',),
 }
-DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium', 'home': 'minecraft'}
+DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium', 'home': 'minecraft', 'picture': 'black'}
 # Settings whose change shows the plate once, with the current volume, at the new place and size.
 SHOWN = ('indicator-place', 'indicator-size')
+LOCK_WAIT = 5.0
 LEVEL = '/usr/libexec/aresos-level'
 WORLD_SWITCH = '/usr/share/aresos/desktop-world-switch'
 LIMIT = 64 * 1024
@@ -96,10 +101,35 @@ def sync_folder(path):
         os.close(fd)
 
 
-def write(values, file=None, *, durable=False):
-    """Flush and replace the whole file. For a home choice, make the directory entries durable too."""
-    file = file or path()
+class SettingsBusy(BlockingIOError):
+    def __init__(self):
+        super().__init__('Another change is still being saved.')
+
+
+@contextlib.contextmanager
+def settings_lock(file, wait):
     file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(file.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise SettingsBusy() from None
+                time.sleep(min(left, 0.025))
+                if time.monotonic() >= deadline:
+                    raise SettingsBusy() from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def write(values, file, *, durable=False):
+    """Flush and replace under the directory lock. Home writes also sync writable ancestors."""
     if durable:
         # An ordinary write may have made these folders without syncing them.
         # An existing settings file is no proof that its parent entries survived.
@@ -115,8 +145,7 @@ def write(values, file=None, *, durable=False):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, file)
-        if durable:
-            sync_folder(file.parent)
+        sync_folder(file.parent)
     except BaseException:
         try:
             os.unlink(temporary)
@@ -136,7 +165,8 @@ def show_plate():
         log(f'saved, but the plate could not be shown ({error})')
 
 
-def set_value(name, value, file=None, *, replay=False):
+def merge_value(name, value, file, replay=False):
+    """Read, merge and replace with the settings directory already locked."""
     values, problems = chosen(file)
     if values is None:
         if replay:
@@ -146,28 +176,40 @@ def set_value(name, value, file=None, *, replay=False):
     if problems and not replay:
         log('replacing what is not a setting: ' + '; '.join(problems))
     values[name] = value
+    if name == 'home' and value == 'picture':
+        values.setdefault('picture', 'black')
     write(values, file, durable=name == 'home')
     if problems and replay:
         log('replacing what is not a setting: ' + '; '.join(problems))
+    return True
+
+
+def set_value(name, value, file=None, *, replay=False, wait=LOCK_WAIT):
+    file = file or path()
+    with settings_lock(file, wait):
+        written = merge_value(name, value, file, replay)
     if name in SHOWN:
         show_plate()
-    return True
+    return written
 
 
 def usage(home_enabled):
     return 'usage: aresos-settings get | set <name> <value>\n' + ''.join(
         f'  {name}: {" | ".join(values)} (default {DEFAULTS[name]})\n'
-        for name, values in CHOICES.items() if name != 'home' or home_enabled)
+        for name, values in CHOICES.items() if name not in ('home', 'picture') or home_enabled)
 
 
 def main(argv):
-    if argv == ['get']:
-        print(json.dumps(load(), sort_keys=True))
-        return 0
     home_enabled = os.path.isfile(WORLD_SWITCH)
+    if argv == ['get']:
+        values = load()
+        if not home_enabled:
+            del values['picture']
+        print(json.dumps(values, sort_keys=True))
+        return 0
     if len(argv) == 3 and argv[0] == 'set':
         name, value = argv[1], argv[2]
-        if name == 'home' and not home_enabled:
+        if name in ('home', 'picture') and not home_enabled:
             sys.stderr.write('Home styles are not part of this AresOS version yet.\n')
             return 2
         if name not in CHOICES or value not in CHOICES[name]:
