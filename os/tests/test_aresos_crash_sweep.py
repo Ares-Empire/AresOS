@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import unittest
+from unittest import mock
 
 import crash_sweep as sweep
 import test_aresos_guardian as guardian
@@ -429,6 +430,13 @@ class Results:
 
 
 class CrashSweepTest(unittest.TestCase):
+    def setUp(self):
+        # A power loss is the sweep's own copy of what was durable, never the real disk. Waiting for that one at every
+        # replay takes minutes and writes gigabytes.
+        no_wait = mock.patch.object(os, 'fsync', lambda fd: None)
+        no_wait.start()
+        self.addCleanup(no_wait.stop)
+
     def run_case(self, case):
         fixture = guardian.StopBase()
         fixture.setUp()
