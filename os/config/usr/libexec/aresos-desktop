@@ -1584,6 +1584,7 @@ class Stop:
     style: str = None
     style_message: str = ''
     style_applied: bool = False
+    style_pick: str = None
     cancelled_wait: bool = False
     before: dict = None   # the choice this stop's `closed` replaced, put back when the stop is called off
     restart: str = None   # a restart after its stop: started, starting (one was on its way), failed, refused or dropped
@@ -1626,7 +1627,7 @@ def stop_text(stop, confirmed, asked):
                              '(it never ends Minecraft by force)'}[stop.close]
         if stop.style and stop.ended and stop.close == 'overrun':
             closed = 'Minecraft closed'
-            if confirmed:
+            if confirmed and stop.style_pick not in ('saved', 'unchanged'):
                 closed += ', but the home change is still pending'
         lead = 'Not a confirmed stop' if not (confirmed and stop.close == 'exited') else (
             'Logged out' if logged_out else 'Stopped')
@@ -4300,8 +4301,7 @@ class Supervisor:
         return record if isinstance(record, dict) and record.get('open') is True else None
 
     def styled_stop(self):
-        record = self.open_stop()
-        return self.world_switch and record is not None and record.get('style') == 'picture'
+        return self.world_switch and styled_stop_launch(self.open_stop()) is not None
 
     @contextlib.contextmanager
     def home_writer(self):
@@ -4459,11 +4459,8 @@ class Supervisor:
                        'Minecraft is stopping. Wait for the stop to finish.')
         elif self.open_stop() is not None:
             if (action == 'off' and style == 'picture' and self.style_end is not None
-                    and self.runner.jvm_lock_state() == 'free'
-                    and keeper_style(self.paths, self.open_stop().get('launch')) != 'minecraft'):
-                self.style_explicit = True
-                ok, message = self.finish_pending_style()
-                pick = 'saved' if ok else 'pending' if self.styled_stop() else 'unchanged'
+                    and self.runner.jvm_lock_state() == 'free'):
+                ok, pick, message = self.finish_pending_style(requested=style)
                 call_back(done, dict(ok=ok, pick=pick, message=message))
                 return
             refusal = self.pending_style_message() if self.styled_stop() else 'Minecraft is still stopping.'
@@ -4996,7 +4993,7 @@ class Supervisor:
             stop.lock_at = now + STOP_LOCK_CHECK  # wait for positive evidence the lock was released
             return
         if self.style_end is not None:
-            stop.style_applied, stop.style_message = self.commit_style_end()
+            stop.style_applied, stop.style_pick, stop.style_message = self.commit_style_end()
         self.after_close()
 
     # What follows the close: a logout ends the session, a restart starts the game again (3.3).
@@ -5256,12 +5253,21 @@ class Supervisor:
             reply['restart'] = stop.restart
         if stop.logout is not None:
             reply['logout'] = stop.logout
+        if (stop.style and stop.style_pick is None and confirmed and stop.close == 'overrun'
+                and (stop.sigterm or self.style_end is not None)):
+            record = self.open_stop()
+            pending = (self.styled_stop() and self.stop_record_durable and record.get('launch') == stop.launch
+                       and record.get('save') in ('saved', 'nothing'))
+            stop.style_pick = 'pending' if pending else 'unchanged'
+            if not pending and not stop.style_message:
+                retry = ('AresOS tries again when Minecraft lets go of its files.' if stop.ended else
+                         'AresOS is still checking for Minecraft to close.')
+                stop.style_message = 'The save confirmation could not be recorded. ' + retry
         for asked, done in stop.callers:
             answer = dict(reply, ok=reply['ok'] and self.happened(stop, asked),
                           message=stop_text(stop, confirmed, asked))
             if asked == 'world':
-                pending = confirmed and self.styled_stop() and (stop.sigterm or self.style_end is not None)
-                answer['pick'] = 'saved' if stop.style_applied else 'pending' if pending else 'unchanged'
+                answer['pick'] = stop.style_pick or ('saved' if stop.style_applied else 'unchanged')
                 answer['message'] = ' '.join(answer['message'].split())
             call_back(done, answer)
         for done in stop.save_callers:
@@ -5293,7 +5299,8 @@ class Supervisor:
                 save, why = 'nothing', 'The worlds folder holds no folder at all.'
         overran = self.persisted.stop.get('close') == 'overrun'
         close = 'overrun' if overran else 'exited' if status == JAVA_SIGTERM_EXIT else 'failed'
-        if self.styled_stop() and save in ('saved', 'nothing'):
+        styled = self.styled_stop()
+        if styled and save in ('saved', 'nothing'):
             # Keep the runtime PID/ticks on disk until the style and accounting commit.
             self.style_end = SavedClose(save, why, status, close, failed_start)
             self.style_check_at = self.clock()
@@ -5311,6 +5318,8 @@ class Supervisor:
             self.set_latch('unsaved', why)
         recorded = self.record_stop(open=False, phase='ended', save=save, why=why, close=close, status=status,
                                     ended=self.wall())
+        if recorded and styled:
+            retire_keeper_pick(self.paths)
         return save, close, why, recorded
 
     def conclude_stopped(self, end, failed_start=None):
@@ -5373,29 +5382,31 @@ class Supervisor:
     def defer_world_write(self):
         self.world_retry_at = self.clock() + WORLD_WRITE_RETRY
 
-    def defer_style_end(self, detail, *, style_saved=False):
-        saving = '' if style_saved else ' ' + HOME_WRITE_PENDING
+    def defer_style_end(self, pick, detail):
+        saving = '' if pick == 'saved' else ' ' + HOME_WRITE_PENDING
         self.style_error = detail + saving + ' ' + WORLD_WRITE_AGAIN
         self.defer_world_write()
-        return False, self.style_error
+        return False, pick, self.style_error
 
-    def commit_style_end(self):
+    def commit_style_end(self, requested=None):
         end = self.style_end
-        self.style_check_at = self.world_retry_at = None
-        explicit, self.style_explicit = self.style_explicit, False
         record = self.open_stop()
+        launch_id = styled_stop_launch(record)
+        override = keeper_style(self.paths, launch_id)
+        style = override or record['style']
+        if requested is not None and requested != style:
+            return False, 'unchanged', self.pending_style_message()
+        self.style_check_at = self.world_retry_at = None
+        explicit, self.style_explicit = self.style_explicit or requested is not None or override is not None, False
         if ((record.get('save') != end.save or not self.stop_record_durable)
                 and not self.record_stop(save=end.save, why=end.why)):
             self.persisted.stop = record
-            return self.defer_style_end('The save confirmation could not be recorded.')
-        launch_id = record.get('launch')
-        override = keeper_style(self.paths, launch_id)
-        style = override or 'picture'
+            return self.defer_style_end('unchanged', 'The save confirmation could not be recorded.')
         try:
-            applied = self.write_home(style, explicit=explicit or override is not None, settling=True)
+            applied = self.write_home(style, explicit=explicit, settling=True)
         except (Exception, SystemExit) as error:
             LOG.error('Minecraft closed after a confirmed save, but %s could not be committed: %s', style, error)
-            return self.defer_style_end(self.style_write_error(style.capitalize(), error=error))
+            return self.defer_style_end('pending', self.style_write_error(style.capitalize(), error=error))
         previous = self.persisted
         self.persisted = dataclasses.replace(previous, accounted=launch_id)
         if (previous.unresolved or {}).get('launch') == launch_id:
@@ -5409,7 +5420,8 @@ class Supervisor:
         if not self.record_stop(open=False, phase='ended', save=end.save, why=end.why, close=close,
                                 status=end.status, ended=self.wall()):
             self.persisted = previous
-            return self.defer_style_end(outcome + ' The close could not be recorded on disk.', style_saved=applied)
+            return self.defer_style_end('saved' if applied else 'unchanged',
+                                        outcome + ' The close could not be recorded on disk.')
         retire_keeper_pick(self.paths)
         self.style_end = None
         self.style_error = ''
@@ -5417,15 +5429,16 @@ class Supervisor:
             self.save_runtime()
         except OSError as error:
             LOG.error('could not retire the accounted runtime launch: %s', error)
-        return applied, outcome
+        return applied, 'saved' if applied else 'unchanged', outcome
 
-    def finish_pending_style(self):
+    def finish_pending_style(self, requested=None):
         if self.runner.jvm_lock_state() != 'free':
             self.style_check_at = self.clock() + STOP_LOCK_CHECK
-            return False, self.pending_style_message()
-        ok, message = self.commit_style_end()
-        self.rest()
-        return ok, 'Minecraft closed after its save was confirmed. ' + message
+            return False, 'unchanged', self.pending_style_message()
+        ok, pick, message = self.commit_style_end(requested)
+        if self.style_end is None:
+            self.rest()
+        return ok, pick, 'Minecraft closed after its save was confirmed. ' + message
 
     def close_stale_stop(self):
         """2.9, at a start: a record still open whose launch is gone is closed. The launch is `stopped`, and
@@ -6550,33 +6563,44 @@ def read_object(path, *, limit=None):
     return data
 
 
+def styled_stop_launch(stop):
+    """Only an open styled stop tied to a launch can replay a home choice."""
+    if isinstance(stop, dict) and stop.get('open') is True and stop.get('style') == 'picture':
+        launch = stop.get('launch')
+        if isinstance(launch, str) and launch:
+            return launch
+    return None
+
+
 def record_keeper_pick(paths, style):
-    """The keeper never edits the supervisor's accounting. Bind the newer pick to the debt it supersedes."""
+    """Bind the newer pick to the open stop without editing the supervisor's accounting."""
     try:
         # The previous supervisor may have renamed a closed record and died before syncing it.
         # Make that observation survive power loss before deciding whether there is a debt.
         sync_parent(paths.state_file)
     except FileNotFoundError:
-        return
+        return None
     try:
         state = read_object(paths.state_file)
     except (FileNotFoundError, ValueError, RecursionError):
         state = {}  # no replayable state, as at supervisor startup
     stop = state.get('stop') if state.get('schema') == 1 else None
-    if (isinstance(stop, dict) and stop.get('open') is True and stop.get('style') == 'picture'
-            and stop.get('save') in ('saved', 'nothing') and isinstance(stop.get('launch'), str) and stop['launch']):
-        write_durable(paths.keeper_pick, json.dumps(dict(launch=stop['launch'], home=style)), 0o600)
-    else:
-        retire_keeper_pick(paths)
+    launch = styled_stop_launch(stop)
+    if launch is not None:
+        write_durable(paths.keeper_pick, json.dumps(dict(launch=launch, home=style)), 0o600)
+        return stop
+    retire_keeper_pick(paths)
+    return None
 
 
 def keeper_style(paths, launch):
+    if not isinstance(launch, str) or not launch:
+        return None
     try:
         pick = read_object(paths.keeper_pick, limit=4096)
     except (OSError, ValueError, RecursionError):
         return None
-    if (isinstance(launch, str) and launch and pick.get('launch') == launch
-            and pick.get('home') in ('minecraft', 'picture')):
+    if pick.get('launch') == launch and pick.get('home') in ('minecraft', 'picture'):
         return pick['home']
     return None
 

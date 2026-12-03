@@ -2233,6 +2233,24 @@ class WorldOffTest(StopBase):
         self.assertEqual((self.record()['open'], self.stored()['reason']), (False, 'unsaved'))
         self.assertEqual(self.file.read_bytes(), self.original)
 
+    def test_overrun_with_unrecorded_confirmation_describes_the_retry_without_a_promise(self):
+        sup = self.supervisor()
+        sup.start()
+        self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+        self.runner.lock_held = True
+        answers = self.off(sup)
+        sup.on_jvm_failed(sup.launch.id, desktop.End(None, 'Java never ran'))
+        self.advance(desktop.STOP_BUDGET)
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('confirmation write failed')):
+            sup.tick()
+        reply, = answers
+        self.assertIsNone(self.record()['save'])
+        self.assertEqual(reply['pick'], 'unchanged')
+        self.assertNotIn('still pending', reply['message'])
+        self.assertIn('tries again when Minecraft lets go', reply['message'])
+        self.unlock(sup)
+        self.assert_picture(sup)
+
     def test_picture_repeat_uses_one_keeper_read_for_the_write_and_reply(self):
         sidecar = pathlib.Path(self.paths.keeper_pick)
         sidecar.parent.mkdir(parents=True, exist_ok=True)
@@ -2256,6 +2274,24 @@ class WorldOffTest(StopBase):
             reply, = self.off(sup)
         self.assertEqual((reply['pick'], json.loads(self.file.read_bytes())['home']), ('saved', 'picture'))
         self.assertEqual(len(reads), 1)
+
+    def test_conflicting_repeat_leaves_scheduled_keeper_replay_for_its_own_attempt(self):
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        sidecar = pathlib.Path(self.paths.keeper_pick)
+        sidecar.write_text('{"launch":"old-game","home":"minecraft"}')
+        self.runner.lock_held = True
+        sup = self.supervisor()
+        sup.start()
+        self.assertIsNotNone(sup.style_check_at)
+        self.runner.lock_held = False
+        with mock.patch.object(desktop, 'keeper_style', wraps=desktop.keeper_style) as read:
+            reply, = self.off(sup)
+        self.assertEqual(reply['pick'], 'unchanged')
+        read.assert_called_once_with(self.paths, 'old-game')
+        self.assertTrue(self.record()['open'])
+        sup.tick()
+        self.assertFalse(self.record()['open'])
+        self.assertFalse(sidecar.exists())
 
     def test_keeper_pick_survives_either_cut_and_closes_only_its_launch(self):
         main = runpy.run_path(self.settings_program)['main']
