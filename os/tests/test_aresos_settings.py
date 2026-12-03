@@ -267,7 +267,10 @@ class OwnershipTest(unittest.TestCase):
 
     def test_home_switch_is_the_marker_installed_by_the_overlay(self):
         overlay = (ROOT / 'os/ci/overlay/Containerfile').read_text()
-        self.assertIn(f'install -m0644 /dev/null {load_program().WORLD_SWITCH} &&', overlay)
+        switch = load_program().WORLD_SWITCH
+        self.assertIn(f'install -m0644 /dev/null {switch} &&', overlay)
+        # The supervisor looks for the same marker without running this program.
+        self.assertIn(f"\nWORLD_SWITCH = '{switch}'", (ROOT / 'os/config/usr/libexec/aresos-desktop').read_text())
 
     def test_get_runs_as_a_command(self):
         with tempfile.TemporaryDirectory() as home:

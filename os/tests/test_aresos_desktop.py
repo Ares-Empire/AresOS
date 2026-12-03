@@ -357,6 +357,7 @@ class Base(unittest.TestCase):
         self.root = pathlib.Path(folder.name)
         self.settings_program = settings_program(self.root, self.root / 'world-switch')
         self.enterContext(mock.patch.object(desktop, 'SETTINGS', self.settings_program))
+        self.enterContext(mock.patch.object(desktop, 'WORLD_SWITCH', self.root / 'world-switch'))
         share, self.lock = fake_share(self.root / 'share')
         self.paths = desktop.Paths(str(self.root / 'home'), str(self.root / 'run'), share)
         os.makedirs(self.paths.home)
@@ -4218,6 +4219,10 @@ class MessagesTest(Base):
 
 
 class ImageBuildTest(unittest.TestCase):
+    """Review 1, finding 3: every image build builds the mod jar from its own commit and requires its pin. Run
+    42854477440 found the JDK stage calling curl, which the pinned JDK image does not have: now the source stage
+    (pinned base, with curl) fetches the commit and the JDK stage runs only Gradle, with only the image's tools."""
+
     def test_only_the_vm_overlay_enables_the_world_switch(self):
         switch = '/usr/share/aresos/desktop-world-switch'
         overlay = (ROOT / 'os/ci/overlay/Containerfile').read_text()
@@ -4228,10 +4233,6 @@ class ImageBuildTest(unittest.TestCase):
         self.assertIn('test ! -L "$world_switch"', checks)
         self.assertNotIn(switch, (ROOT / 'os/build.sh').read_text())
         self.assertFalse((CONFIG / switch.lstrip('/')).exists())
-
-    """Review 1, finding 3: every image build builds the mod jar from its own commit and requires its pin. Run
-    42854477440 found the JDK stage calling curl, which the pinned JDK image does not have: now the source stage
-    (pinned base, with curl) fetches the commit and the JDK stage runs only Gradle, with only the image's tools."""
 
     BUILDER = next(mod['builder'] for mod in LOCK['mods'] if mod['file'] == 'aresos.jar')
 

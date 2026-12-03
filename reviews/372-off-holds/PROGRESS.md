@@ -1,5 +1,8 @@
 # 372d
 
+**After the fix round, by the lead (Claude):** the supervisor looks for the switch file itself and runs the settings program only when it is there, in `read_home_style()`. The round had it run that program on every
+image to learn the file's name. A test keeps the two names equal, and another fails if a switchless start runs the program.
+
 ## Route audit before implementation
 
 | Route | Behavior under OFF (`off`) | Test |

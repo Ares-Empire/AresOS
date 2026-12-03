@@ -232,6 +232,7 @@ HELPER = '/usr/libexec/aresos-shell'
 WRAPPER = '/usr/libexec/aresos-desktop-java'
 SELF = '/usr/libexec/aresos-desktop'
 SETTINGS = '/usr/libexec/aresos-settings'
+WORLD_SWITCH = '/usr/share/aresos/desktop-world-switch'  # the settings program has the same name
 FOOT = '/usr/bin/foot'
 BASH = '/usr/bin/bash'
 VIEW_RC = '/usr/share/aresos/desktop-view.bashrc'
@@ -2017,6 +2018,18 @@ class Supervisor:
         """No start comes by itself any more, neither B2's restart nor one that waits for the desktop lock."""
         self.retry_at = self.lock_at = None
 
+    def read_home_style(self):
+        """His home from the settings program's own reader. Whatever is wrong with it or its file, the login comes up."""
+        try:
+            settings = runpy.run_path(SETTINGS)
+            style = settings['load'](settings['path'](self.environ))['home']
+            if style not in ('minecraft', 'picture'):
+                raise ValueError(f'unknown home style {style!r}')
+            return style
+        except (Exception, SystemExit) as error:
+            LOG.warning('cannot read the home style; using Minecraft (%r)', error)
+            return 'minecraft'
+
     def clear_picture_records(self):
         """Only this login's window, deadline and choice expire. The latch, stop and late facts are independent."""
         self.disarm()
@@ -2157,18 +2170,10 @@ class Supervisor:
             # Keep the adoption record intact even if this supervisor dies before it watches the game.
             runtime.update(instance=self.instance, view_token=self.view_token)
             self.write_runtime(runtime)
-        switch = False
-        try:
-            settings = runpy.run_path(SETTINGS)
-            switch = os.path.isfile(settings['WORLD_SWITCH'])
-            if switch:
-                self.watch_session()  # identify the login before reading its style
-                style = settings['load'](settings['path'](self.environ))['home']
-                if style not in ('minecraft', 'picture'):
-                    raise ValueError(f'unknown home style {style!r}')
-                self.home_style = style
-        except (Exception, SystemExit) as error:
-            LOG.warning('cannot read the home style; using Minecraft (%r)', error)
+        switch = os.path.isfile(WORLD_SWITCH)
+        if switch:
+            self.watch_session()  # identify the login before reading its style
+            self.home_style = self.read_home_style()
         adopted = self.adopt(runtime)
         self.start_helper()
         if adopted:

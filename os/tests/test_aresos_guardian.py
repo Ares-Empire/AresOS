@@ -822,7 +822,7 @@ class PictureTest(GuardianBase):
     def test_broken_settings_programs_leave_the_supervisor_running_with_minecraft(self):
         self.choose_picture()
         source = self.settings_program.read_text()
-        for program, failure in ((None, 'FileNotFoundError'), ('', "KeyError('WORLD_SWITCH')"),
+        for program, failure in ((None, 'FileNotFoundError'), ('', "KeyError('load')"),
                                  ('def (', 'SyntaxError'), (source + '\nload = lambda file: {}\n', "KeyError('home')"),
                                  (source + '\nload = lambda file: {"home": "video"}\n', 'unknown home style'),
                                  ('raise SystemExit(2)\n', 'SystemExit')):
@@ -844,6 +844,16 @@ class PictureTest(GuardianBase):
                 self.assertTrue(sup.status()['labwc'])
                 self.assertGreater(len(self.runner.home_steps), homes)
                 self.assertEqual(self.settings.read_text(), '{"version": 1, "home": "picture"}\n')
+
+    def test_without_the_switch_the_settings_program_is_never_run(self):
+        self.choose_picture()
+        self.switch.unlink()
+        self.settings_program.write_text('raise SystemExit(2)\n')
+        with mock.patch.object(desktop.runpy, 'run_path') as run:
+            sup = self.cold()
+            sup.start()
+        run.assert_not_called()
+        self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
 
     def test_broken_settings_stderr_does_not_stop_startup(self):
         self.choose_picture()

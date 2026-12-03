@@ -69,7 +69,7 @@ HARNESS = textwrap.dedent('''\
         config['prism-start'] + [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
     desktop.game_scope = lambda launch_id: []
     desktop.Runner.real = False
-    desktop.SETTINGS = config['settings']
+    desktop.SETTINGS, desktop.WORLD_SWITCH = config['settings'], config['world-switch']
     if (Path(config['control']) / 'no-minecraft-inputs').exists():
         def unexpected(*args, **kwargs):
             raise AssertionError('Picture consulted a Minecraft input')
@@ -484,6 +484,7 @@ class GuardianLoopTest(base.Base):
             'desktop': str(SUPERVISOR), 'share': self.paths.share, 'numbers': numbers,
             'control': str(self.control), 'cgroups': str(self.cgroups),
             'settings': str(base.settings_program(self.root, self.root / 'world-switch')),
+            'world-switch': str(self.root / 'world-switch'),
             'missing-home-layer': str(self.root / 'missing-home-layer.so'), 'prism-start': self.prism_start,
             **{name: str(self.bin / name) for name in ('prism', 'helper', 'cover', 'view', 'self', 'inhibit',
                                                         'systemctl', 'home-scope', 'home')}}))
