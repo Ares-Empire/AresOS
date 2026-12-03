@@ -26,9 +26,9 @@ class OfflineJournalUnavailable(RuntimeError):
     """An unsupported kernel mount AND explicitly absent userspace tools."""
 
 
-def check_offline_poweroff(disk, work, evidence, boot_id):
+def check_offline_poweroff(disk, work, evidence, boot_id, *, earlier_boot=None):
     try:
-        summary = read_offline_journal(disk, work, evidence, boot_id)
+        summary = read_offline_journal(disk, work, evidence, boot_id, earlier_boot=earlier_boot)
         result = dict(status='passed', boot_id=boot_id, evidence='offline-poweroff.json')
         assert summary['boot_id'] == boot_id, summary
         label = f'PASS: offline logind power-key path for boot {boot_id}'
@@ -129,10 +129,12 @@ def find_btrfs_root(nbd, run, commands, evidence):
     return root
 
 
-def read_offline_journal(disk, work, evidence, boot_id):
+def read_offline_journal(disk, work, evidence, boot_id, *, earlier_boot=None):
     disk, work = pathlib.Path(disk).resolve(), pathlib.Path(work).resolve()
     assert disk.is_file() and disk.is_relative_to(work), disk
     assert re.fullmatch(r'[0-9a-f]{32}', boot_id), boot_id
+    if earlier_boot is not None:
+        assert re.fullmatch(r'[0-9a-f]{32}', earlier_boot) and earlier_boot != boot_id, earlier_boot
     mountpoint = work / 'offline-root'
     mountpoint.mkdir(exist_ok=True)
     assert not mountpoint.is_mount(), 'Previous offline mount still active'
@@ -233,7 +235,14 @@ def read_offline_journal(disk, work, evidence, boot_id):
         require_reader(*journalctl, '--version', output='offline-journalctl-version.txt')
         run(*journalctl, '--verify', output='offline-verify.txt')
         boots = run(*journalctl, '--list-boots', output='offline-boots.txt')
-        assert boot_id in boots.decode().split(), f'Expected boot {boot_id} absent from verified journal: {boots!r}'
+        present = boots.decode().split()
+        assert boot_id in present, f'Expected boot {boot_id} absent from verified journal: {boots!r}'
+        if earlier_boot is not None:
+            assert earlier_boot in present, f'First boot {earlier_boot} absent from verified journal: {boots!r}'
+            (evidence / 'boot-1').mkdir(exist_ok=True)
+            earlier = run(*journalctl, f'--boot={earlier_boot}', '--all', '--output=json',
+                          output='boot-1/offline-boot.jsonl')
+            assert earlier.strip(), f'No journal records from first boot {earlier_boot}'
         boot = [*journalctl, f'--boot={boot_id}', '--all']
         raw = run(*boot, '--output=json', output='offline-boot.jsonl')
         run(*boot, '--output=short-monotonic', output='offline-boot.txt')
