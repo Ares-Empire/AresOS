@@ -48,7 +48,8 @@ sequence in `reviews/380-style-switch/PROGRESS.md` and stops.
 | 380f | Prism after the world: studied, nothing to build | | done |
 | 380g | The switch file goes, the VM pass runs as a published image does, the documents | `os/config`, `os/ci`, `docs/` | Codex Astra |
 
-a, b and c make one pull request, d to g the next. Each step gets one fresh reviewer from another family (Opus). It looks for
+a, b and c make one pull request, d, e and g the next. Each step gets a fresh Codex reviewer that isn't its builder, and each pull request one fresh
+Opus reviewer over the whole of it before its merge, so that the other family has looked once (the Claude week is short until 10 December). Both look for
 harm to the owner's work, a world that starts unasked or can't be started, and a home he can't leave. Rare, harmless cases
 become known limits.
 
