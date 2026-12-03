@@ -1,0 +1,51 @@
+# 385a — keeping hand-built entrances
+
+## Done
+
+- A standing logo saves an optional, sorted list of his positions in `town.dat`. The placement hook records edits, including air and light state. On a loaded visit the town also checks the actual entrance, including previous releases' missing fixed blocks.
+- An automatic pass reserves an edited entrance before assigning or saving any app's place. The same logo, display and doorway can stay through a category change, removal from My apps, uninstall and return. A missing catalogue entry still has a named doorway that explains why it cannot open. An installed program removed only from My apps gets that reason.
+- Converter, rendered picture, name, main short name and rebuild use an in-place comparison. The town checks the affected chunks, blocks, neighbours, entities, zones and sign first. A refusal keeps the doorway and schedules a retry. The intended state of an already-drawn cell is recognized without another write. Fresh builds and redraws share their material planner. Converter 3 and the rendered picture are unchanged.
+- The seal includes the list through the existing town codec. Release 30 decodes its eight fields and discards the additional field. The shorter fingerprint freezes the town. The compatibility fixture writes that representation back, sees the trust notice in the newer game, trusts it and rediscovers the missing app's entrance.
+- The design and tests now cover the new rules. The previous tests' expected loss of a working doorway on renewal has been replaced with assertions about its continued identity, the retry and the eventual outcome.
+
+## Verified
+
+Each build used `nice -n 15 mod/dev/build.sh`. A filter below means `JAVA_TOOL_OPTIONS='-Dfabric-api.gametest.filter=<filter>'` for that run.
+
+| Build run | Selection | Result |
+|---|---|---|
+| 1 | Full, before implementation | Server failed at rule 6, `Rule 6 did not reclaim the partial drawing in place`. |
+| 2 | `aresos-test:*old_entrance`, before implementation | Server failed at rule 1, `Rule 1 moved the edited entrance of edited-0`. |
+| 3 | `aresos-test:*absent_app`, before implementation | Server failed at rule 2, `Rule 2 moved a decorated logo on a group change`. |
+| 4 | `aresos-test:*old_entrance` | `All 1 required tests passed`. Build successful in 1m 29s. |
+| 5 | `aresos-test:town_game_tests*` | `All 10 required tests passed`, including all 48 replacement-table rows. Build successful in 1m 36s. |
+| 6 | `aresos-test:*disturb_his_build*` | `All 1 required tests passed`. Sand, torch, filled chest and written sign survived each refusal. Build successful in 1m 17s. |
+| 7 | `aresos-test:town_game_tests*` | `All 11 required tests passed`, including all seven entrance fixtures, the 48 deferred-replacement cases and a fresh keeper after restart. Build successful in 2m 29s. |
+| 8 | Full | Build failed in 2m 6s during the cleanup of the existing `/go` test. It had cleared its stone from Discord's front layer and called removal before a redraw reclaimed the air. The town refused with `You built on this entrance. Its edits must move with it.` |
+| 9 | `aresos-test:getting_around_game_tests*` | `All 4 required tests passed`. The test now checks the cleared cells are still marked, redraws the standing gates and checks that Discord has no edits before taking the fixture down. Build successful in 51s. |
+| 10 | Full | `All 110 required tests passed`. `BUILD SUCCESSFUL in 2m 20s`. Gradle reported the unit tests up to date. Their XML reports contain 47 suites, 360 passing cases, six skipped Windows catalogue cases and zero failures or errors. |
+
+Full client runs 1 and 2 used `nice -n 15 mod/dev/client-test.sh`, with 33 registered client tests. Both printed `BUILD SUCCESSFUL in 14m 35s` and returned exit code 0. Both times, after the saved world reopened, the client received the line naming the retained Chrome entrance and its clear command, then `Chrome isn't installed.` when it entered the doorway. The 67 tracked screenshots rewritten by these runs were restored and 25 generated, untracked screenshots were removed.
+
+`find .work -type f -size +500M -print` printed nothing at closeout.
+
+## Not verified
+
+The lead's comparison with a copy of the owner's world is still needed. The crash fixture reconstructs an older record beside partially updated blocks. The downgrade fixture uses the release 30 logo codec and a real sealed test save. Neither test runs a second Minecraft binary or cuts power to a running game.
+
+## JUDGMENT-CALL
+
+- A partly loaded entrance reserves its actual place until the whole entrance can be inspected. During that wait, keep the app's saved preference untouched. Treating an unseen chunk as empty could assign its place to someone else.
+- Unknown or reactive neighbours can refuse a redraw even when a particular arrangement would survive in practice. The checked write set is the actual difference. A sign-only change can proceed with a chest in the doorway. Narrowing a refusal later requires proving that the specific neighbour survives the update with its state and contents.
+- The existing move and swap preflight refuses to strand an edit. Carrying and explicit clearing belong to 385b. The absence notice already names the agreed clear command for the integrated release.
+- A rebuild leaves a retained unavailable entrance standing and marks it for redraw when the app returns. A missing catalogue entry has no current picture. Drawing a fallback over that entrance would change the last picture the owner saw.
+
+## PLAN-GAP
+
+A fresh gate can omit its mat if the surrounding floor is unsuitable. Only entries in its replaced-ground record establish that it actually laid mat there. Redraw keeps the original ground record and leaves an originally unlaid floor alone. A solid in an unlaid mat cell can therefore reserve the entrance even if it is natural ground. An old missing picture pixel cannot distinguish a mined hole from transparent artwork. A modern mined pixel has a saved position.
+
+The brief refers to `briefs/380-style-switch.md`, which is absent from this checkout. The direct instructions and the Linux scripts supplied the build and verification rules.
+
+## Open questions
+
+The copy-world check is the remaining acceptance evidence for the actual seven builds.
