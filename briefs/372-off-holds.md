@@ -245,3 +245,43 @@ the report which old one it makes unnecessary, or why none.
 finding: fixed, not reproduced, or limit; the numbers; what you are least sure about). Commit, push, stop.
 
 **Builder:** a fresh Codex `gpt-6.2-astra`, `high`: the supervisor's order of events is the hard part, and the first version came from the other family.
+
+### 372b, second and last fix round
+
+Two fresh reviewers checked `f52440e3`: `reviews/372-off-holds/REVIEW-2a.md` (Codex, NOT SAFE) and `REVIEW-2c.md` (Claude, SAFE, about 535,000 random timelines). What
+is left needs several failures at once or an order of events that a real game can't produce. The lead takes the small, cheap ones and ends the hunt.
+After this round only its own diff is confirmed.
+
+**Fix these, as small as they are written:**
+1. A `stop`, `logout` or shutdown that waits in `prior` has his choice on the disk from the start of the wait (REVIEW-2c, N1; the tried fix is `close_early()` in
+   `.work/372/probes/review-2/fix`). Not for `restart`.
+2. `conclude()` ends the watch: `launch.watch_at = None` (2c, small).
+3. The `stuck` window only over a launch that is still there: `stop.close == 'overrun' and self.live()` (2c, small).
+4. A launch whose end was already reported counts as ended for a request, also before its pidfd fires (2a, second row): the request waits in `prior`.
+5. A stop isn't called off over a Java that is gone (2a, third row): "Minecraft keeps running" would be untrue, and his choice would go. At the deadline it
+   ends as an overrun, and the record is closed by the accounting.
+6. A shutdown whose save is refused asks systemd once more before SIGTERM, if the 2 s fit in the budget and no other evidence of the session's end is
+   there. On a clear no the block goes and the stop ends as a plain one that is called off: the game keeps running (2a, B1). No answer or `stopping`: as now.
+
+**Tests** for each, and for the six survivors in 2c's "Missing tests", each failing without its line.
+
+**The timelines become a permanent test.** `.work/372/probes/review-2/zz_sim.py`, `zz_oracle.py` and `test_zz_fuzz2.py` are the second reviewer's simulator, judge and driver. Bring
+them in as `os/tests/stop_timelines.py` (machinery, no test class) and `os/tests/test_aresos_stop_timelines.py`:
+- Readable code in the style of `crash_sweep.py`, with names that say what they mean. The judge's meaning stays: it judges by answers, by starts, by timers
+  that stay due and by whether `retry` works at the end, never by the files. Where a limit of the note's section 13 or of the list below makes an
+  exception, the exception is written beside its number.
+- Fixed seeds and a fixed number of timelines, together at most 25 s on the laptop. Both the ordinary set and the set with a new login, changing systemd answers,
+  a full disk and events in one batch. A failure prints the seed, the number and the events, and one environment variable repeats that one.
+- It must catch: the supervisor of `c8accaee` (the Prism timer's hang, a lost save, an uncounted crash) and at least four mutations of rule 1. Show it in the report.
+
+**Known limits** (both reviewers agreed unless noted). Put them into the note's section 13 as rows 13 to 22, each with its trigger and what he can do, in the table's
+style: A8; A10, with the moment between systemd's `stopping` and the guard's request; A13; A16; A17; a click in Prism whose consumed choice the disk
+didn't take (half of B8; 2a wants the wrapper to say it, but he never sees the wrapper's output); one failed read of a live labwc's or Java's `/proc` entry (B3 and the
+first hand-over; 2a disagrees: for his own live process that read does not fail); the reminder of an adopted shutdown, gone with a called-off save while systemd
+stays silent; `restart` in the moment between Prism's end and its event; STOPPING without a window after a shutdown that overran, until `retry`.
+Rejected, not a limit: a save refused in a hand-off that failed (2a, first row). The wrapper ends that Java within seconds of starting it, so no world was open.
+
+**End** as in the first round: six modules green (the new one too), at least eight mutations, `rebind.py pending`, `PROGRESS.md` (a short chapter "372b, second fix round"
+above the first). Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`: small exact changes and a test module after a working model.
