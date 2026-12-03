@@ -34,7 +34,10 @@ public final class AppInput {
         boolean pressed = pendingUsePresses > 0;
         if (pressed) pendingUsePresses--;
         ItemStack app = heldApp(client);
-        if (app.isEmpty()) return false;
+        if (app.isEmpty()) {
+            if (pressed) HomePointer.worldPicked(client);
+            return false;
+        }
         if (pressed) AresOsClient.launch(app.get(AppItems.APP_ID));
         return true;
     }
@@ -45,8 +48,11 @@ public final class AppInput {
         pendingUsePresses = 0;
     }
 
-    public static void endTick() {
-        // Discard clicks vanilla ignored (for example, while using another item or opening a screen).
-        pendingUsePresses = 0;
+    public static void endTick(Minecraft client) {
+        // A mouse press that did not open an app still went to the world, even if vanilla skipped the item use.
+        while (pendingUsePresses > 0) {
+            pendingUsePresses--;
+            HomePointer.worldPicked(client);
+        }
     }
 }

@@ -52,6 +52,10 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
             try (var helper = new FakeHelper(sockets); var shell = helper.client(FakeHelper.fast());
                  var nativeApps = new NativeApps(context)) {
                 helper.launchState = "focused";
+                helper.minor = 3;
+                var capabilities = new ArrayList<>(helper.capabilities);
+                capabilities.addAll(List.of("apps_state", "world_picked"));
+                helper.capabilities = capabilities;
                 context.runOnClient(client -> {
                     AppsTestAccess.aresos$setApps(List.of(NOTES, TERMINAL));
                     AppsTestAccess.aresos$setShell(shell);
@@ -84,7 +88,7 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
                     nativeApps.activate("notepad");
                     checkEdges(context, helper, nativeApps);
                     reconnect(context, helper, shell, heardFocus);
-                    hotbar(context, world, helper, nativeApps);
+                    hotbar(context, world, helper, shell, nativeApps);
                     lostRelease(context, helper);
                     gates(context, world, helper);
                     nativeApps.activate("desktop");
@@ -178,7 +182,11 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
         });
     }
 
-    private static void hotbar(ClientGameTestContext context, TestSingleplayerContext world, FakeHelper helper, NativeApps nativeApps) {
+    private static void hotbar(ClientGameTestContext context, TestSingleplayerContext world, FakeHelper helper,
+                               ShellClient shell, NativeApps nativeApps) throws IOException {
+        helper.event("apps_state", Map.of("apps", List.of(
+                Map.of("id", "notepad", "windows", 1, "active", true, "hidden", false))));
+        context.waitFor(client -> shell.appWindows().containsKey("notepad"));
         nativeApps.pointAtSlot(3);
         context.waitTicks(2);
         context.runOnClient(client -> pointAtSlot(client, 3));
@@ -255,6 +263,8 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
             check(context.computeOnClient(HomeScreen::freePointer), "Native app-slot click captured the pointer");
             nativeApps.activate("terminal"); background(helper, "terminal"); context.waitTicks(2);
         }
+        check(helper.received("world_picked").isEmpty(), "An app-slot click reported choosing the world");
+        int worldPicks = 0;
         for (int slot : new int[]{1, 2, -1}) {
             background(helper, "notepad"); context.waitTicks(2);
             context.runOnClient(client -> {
@@ -264,6 +274,9 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
                 check(client.mouseHandler.isMouseGrabbed() && !HomeScreen.freePointer(client), "Non-app click did not enter the world");
                 check(!client.options.keyAttack.isDown() && !client.options.keyUse.isDown(), "Entry click leaked into item input");
             });
+            int expected = ++worldPicks;
+            context.waitFor(client -> helper.received("world_picked").size() >= expected);
+            check(helper.received("world_picked").size() == expected, "A world click reported more than once");
         }
         world.getConnection().waitForServerboundPackets();
         check(world.getServer().computeOnServer(server -> world.getConnection().getServerPlayer().getInventory().getItem(2).getCount()) == 8,

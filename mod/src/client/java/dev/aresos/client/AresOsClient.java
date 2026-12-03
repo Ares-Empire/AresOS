@@ -86,7 +86,7 @@ public final class AresOsClient implements ClientModInitializer {
         var home = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.aresos.home",
                 InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, category));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            AppInput.endTick();
+            AppInput.endTick(client);
             HomeOnboarding.tick(client);
             while (toggle.consumeClick()) {
                 if (client.gui.screen() == null) ModeSwitchClient.requestToggle();
