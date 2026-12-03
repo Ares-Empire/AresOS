@@ -291,3 +291,127 @@ Wayland round-trip latency on the owner's compositor still need the later image 
 
 **Left in order.** Fresh review of the 380b fixes, 380c, review of the first PR, 380d, 380e, then 380g and
 its VM pass.
+
+## 380c
+
+### Plan before implementation
+
+| No world runs | Live home with search | No home | Hung home | Home comes back |
+|---|---|---|---|---|
+| OFF (`off`), Picture | Picture and Super. A completed switch that closed a running world gets one closure notice. A Picture login gets none. | The existing spaced starts run. The third failed start or unanswered Super opens the command window once. | Super's unanswered request opens the same window. No kill from the new report. | A drawing-loop answer from the currently watched home closes the command window. |
+| OFF (`quit`), his quit or plain stop | Home and Super. One notice when a running world closes. | Today's quit window. After three failures or an unanswered Super it offers both commands. | Give the watched home a bounded drawing-loop check before showing the quit window. An unanswered Super offers both commands. | The supervisor closes either window on the current home's answer. |
+| OFF (`waits`), his requested start | Home and Super. One memory notice when the request actually waits. | The same backoff and command window as Picture. The accepted memory wait keeps its sampler. | Super can open the command window independently of the sampler and keyboard watchdog. | The supervisor closes the window on the current home's answer. An admitted start takes over through its existing start path. |
+| Closing the session from OFF (shutdown, system restart or logout) | Keep the home visible until the session ends. | Keep whichever OFF window is already showing until teardown. No cover or save wait for an absent game. | Keep the last display. No new home or world work during teardown. | Teardown owns the display. If the session stays up, return to its closed state and resume OFF presentation. |
+| Failed start or latched world fault | Today's fault window explains the failure over the home. | Same fault window. | Same fault window. | Keep the fault window until its existing recovery route resolves it. |
+
+The switched OFF presentation leaves world admission and earlier fault windows in charge. The legacy quit window retains its world retry. The two-command window's `retry` only brings forward a scheduled home attempt. With one already running or launching, it leaves it alone. Failed retries keep their backoff. `world on` goes through the existing stop, shutdown, fault and memory checks. Shutdown still needs proof there is no game, and logout still checks the owner's open apps before asking the compositor to end. Without the switch the helper and supervisor keep today's windows, commands and notices.
+
+### Built
+
+- **OFF windows.** The supervisor uses the existing drawing-loop exchange to check the watched home at a quit,
+  after a completed close, and while an OFF window is up. A quit without an answer uses the existing quit
+  window. The third failed home start or a missed Super search opens the two-command window. Its contents stay
+  the same through failed checks and spaced start attempts. A fresh echo from the current home closes it. A new
+  Super press can reopen a window the owner closed himself.
+- **Commands and teardown.** The two-command window's `retry` brings forward the next home attempt. The
+  same command can end a watched, unresponsive home and bring forward its replacement once it exits. It
+  leaves a replacement that is already starting alone. The command stays home-only even if the request arrives
+  after the window has closed. `world on` goes through
+  the same world admission checks as before. Once OFF and a free game lock establish an empty shutdown, the
+  supervisor cancels the memory wait, answers directly and leaves the display alone. App checks and the
+  compositor's exit still govern logout.
+- **Helper and notices.** The private ack has a separate `home_search_missed` count. Missing or hung search
+  triggers it, including a search that does not release the keyboard after a second Super. Its report signals
+  no home. The existing keyboard watchdog and legacy notices keep their old route. The new closure, wait and
+  style-refusal notices go to connected views once. The existing message window explains world faults.
+- **Designs.** HOME-OUTSIDE and GATE-2-OFF record the switched display, recovery commands and shutdown rules.
+  Gate 2's four shipping answers now use the words the owner will see.
+
+### Decisions and design gaps
+
+- HOME-OUTSIDE's state table listed OFF (`quit`) but omitted the memory wait, and described every STOPPING
+  display as black or apps. The same OFF rules now cover `waits`, and the game lock must be free before an
+  OFF shutdown uses the immediate path. An unreadable or held lock still goes through the existing stop checks.
+- Gate 2 used `retry` for starting Minecraft or bypassing the memory wait and refused it in Picture.
+  The two-command window gives it a different job. It uses a distinct request, so typing it just as the home
+  returns cannot start Minecraft. An older supervisor only sees an unknown request. The legacy quit window and world fault windows keep the original
+  retry. Closing a fault still follows its own recovery checks.
+- HOME-OUTSIDE originally gave Super no fallback after asking a focused search to close. In switched OFF,
+  this can strand the owner when that search is hung. The same bounded wait now covers that press. The
+  keyboard beat still decides independently whether to end the home.
+- The original table allowed the hung process to recover by itself. That option remains. Leaving it alone
+  after an explicit `retry` would leave that command with nothing to do. The command now uses the same
+  watched-process path as the keyboard watchdog and only starts again after the old process has exited.
+  A missed Super by itself still sends no signal.
+- A shutdown from proven OFF skips the system-state round trip as well as the game wait. If teardown was
+  cancelled, a later command rechecks the system before doing anything. This keeps the wait cancelled and
+  lets either command recover the display when the system confirms that the session is staying up.
+- The old notice packet retained its latest line across reconnects. The closure and wait describe a moment
+  that may already be over when a home reconnects. The new notices opt out of retention. Current views receive
+  the existing event shape, and older helpers keep their existing retention behavior.
+
+### Red checks
+
+The old supervisor and helper were run with the new tests in the isolated runners. When the old code lacked
+the whole path, a second check removed only the named behavior from the new supervisor.
+
+| Rule | What failed without it |
+|---|---|
+| Quit or plain stop with no home | The old supervisor showed no quit window in the no-home cases of `test_quit_and_stop_use_a_live_home_or_todays_quit_window`. |
+| Live home after quit or plain stop | Forcing the numbered check negative showed the old quit window over the live home. The same test also lost the closure notice. |
+| Missed Super, whether the home is absent or hung | The old helper emitted no `home_search_missed` ack in `MissedSearchTest`. With the keyboard held it did not even check an unanswered press. |
+| Third failure in each OFF state | The old supervisor opened no recovery window on the third failure in `test_three_failed_starts_in_each_kind_of_off_including_login`. |
+| One window per outage, a new Super can reopen a dismissed one | Counting a repeated ack as a new press reopened the dismissed window in `test_only_a_new_super_reopens_a_dismissed_window`. |
+| Close for a fresh live home | Forcing the liveness check negative left the recovery window up for both a replacement home and the original home after it recovered. |
+| Retry a failed home immediately | Removing the home retry branch made Picture refuse and Minecraft take the world retry path in the three-failure test. |
+| Retry a hung home once | Removing the watched-home retry left it running without an attempted restart. Removing the readiness guard killed the replacement while it was starting. Leaving the immediate retry armed brought forward the replacement's next failed start too. |
+| A late retry stays home-only | Routing the new request through ordinary retry started Minecraft after the window closed in the quit and memory-wait cases. |
+| Explicit world start from the escape window | The old supervisor never opened the two-command window in `test_super_with_no_home_and_an_explicit_world_start`. The current test also checks that only the explicit request starts Prism. |
+| World start fault keeps its own window | Keeping the escape window on entry to `RECOVERY` hid the saved Minecraft pick's fault in `test_a_failed_world_start_keeps_the_fault_window_with_or_without_home`. |
+| No black or game wait on teardown | The old supervisor queried system state on OFF shutdown and started the black cover for shutdown on a session signal or logout. The test matrix exercises all three OFF reasons. |
+| Keep the home until teardown | Removing the OFF shutdown guard from the keyboard watchdog let a queued ack signal the watched home while the session was ending. |
+| An explicit start after a cancelled shutdown | Removing the recheck left `world on` refused even after the system said the session was staying up, in `test_world_on_rechecks_a_shutdown_that_did_not_go_ahead`. |
+| One wait notice, one refusal notice | The old code sent no wait notice. Sending one from the sampler repeated it. Removing the style notice also lost the refusal line for an unavailable search and for an unconfirmed save. |
+| A transition notice is for current views | The old helper held and replayed the notice in `test_off_transition_notice_is_never_replayed_to_a_reconnected_view`. |
+| Switchless image | Forcing the switch on replaced the published quit state and window in `test_published_quit_and_shutdown_keep_their_legacy_windows_and_notices`. The helper test checks that a switchless ack has no new field. |
+
+### Verified locally
+
+Each module ran alone at `nice -n 15` using the worktree runner shown. The tests used fake windows, isolated sockets
+and stand-in processes.
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 361 in 4.676 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_search` | 82 in 0.351 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_guardian` | 31 in 0.154 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_views` | 45 in 1.620 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_protocol` | 22 in 0.749 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_home` | 17 in 0.053 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 61 in 33.357 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_stop_timelines` | 7 in 5.840 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_crash_sweep` | 12 in 135.264 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_desktop` | 240 in 267.137 s, OK (1 skipped) |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian_loop` | 59 in 150.865 s, OK |
+
+937 tests across 11 modules, with 936 passes and one skip. The skipped desktop JVM scope test needs a user
+systemd manager. The desktop rerun caught seven assertions about the watchdog's logging call format after
+the stop path was shared with home retry. The implementation restored the original format. The final rerun
+also printed the module's subprocess resource warning. The stand-in PID was gone at the end.
+
+The crash sweep matched its D3 (25) and R3 (31) baselines. It covered 22,456 second world-off replays and
+21,584 second world-on replays. The world-on count differs from 380b's 21,884. The sweep deduplicates cuts
+by observed state and time, and its admission and replay assertions still passed.
+
+The local Python was 3.14. All four changed Python sources parsed with the 3.12 grammar.
+`bash -n os/config/usr/share/aresos/desktop-view.bashrc` and `git diff --check` passed.
+The binding update printed `pending: 37 bound files differ from the active bindings, 0 removed`.
+All 37 hashes matched. No files over 500 MB remained under `.work/`.
+
+**What the code does not show.** The stand-ins verify which window the supervisor chooses, when it closes,
+and which commands run. Actual Wayland focus, whether the notices fit at the owner's display scale, and
+the last screen before a physical shutdown still need the later image pass. Existing view protocols were
+tested locally. A session combining old and new binaries was not run.
+
+**Left in order.** Fresh 380c review, the first PR review, 380d for the outside controls, 380e for the
+in-world controls, and 380g for the published-image and VM check. The brief records 380f as studied.

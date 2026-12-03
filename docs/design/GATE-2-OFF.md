@@ -364,9 +364,9 @@ For an accepted wrapper still in hand-off, settle that first (section 5, row 3).
 | Login, or nothing kept (`:1964`) | Rule 2 | Rule 5 while this login's choice holds | Nothing. |
 | Crash timer or kept deadline (`:1899-1903`, `:3002-3003`, `:3052-3054`) | Dropped | Choice outranks it. Never arm it here. | Nothing. |
 | `world on`, or the waiting sampler | Only his request takes section 6's on path | His new request, or one admission for the existing wait | Starting, waiting, already running or the fault. |
-| `retry` (`:3096-3135`), `restart` (`:3983-3996`) | Refuse before any reset or stop | His explicit start. In `waits`, both act as "Start anyway". Check shutdown evidence on retry. | In Picture, name the style and tell him to pick the Minecraft world. |
+| `retry` (`:3096-3135`), `restart` (`:3983-3996`) | Refuse before any reset or stop. In the home-recovery window, `retry` tries the home. | The home-recovery window's `retry` tries the home. Elsewhere these commands request a start. In `waits` they act as "Start anyway". Check shutdown evidence on retry. | The window offers `world on` to start Minecraft. Its `retry` remains a home-only command even if the request reaches the supervisor after the window has closed. |
 | Stop's own timed step ending a restart (`:3030`, `:4105-4107`) | Door 1 refuses | Only a successful restart still due to him can consume `closed` and start. A joined, overrun or interrupted restart cannot. | Both callers hear if the restart was dropped. |
-| `stop`, `logout`, shutdown (`:3715-3722`) | The no-game stop rule still applies | Replace the wait with `closed` before answering or blocking. | Say when a waiting start was cancelled. |
+| `stop`, `logout`, shutdown (`:3715-3722`) | The no-game stop rule still applies. From switched OFF with a free game lock there is no black screen or save wait. | Replace the wait with `closed` before answering or blocking. A logout still checks for open apps. | Say when a waiting start was cancelled. Leave the home or its message window up while the session ends. |
 | A wrapper from Prism's own button or an earlier launch (`:2435-2475`) | Door 2 refuses | Door 2 refuses while OFF. On a switchless image a click accepted after *quit* consumes `closed`. | The wrapper names the style. In *quit* or `waits` tell him to start the world from home. |
 | Late `jvm_failed`, `jvm_exited` or exit file (`:5028-5036`, `:2561-2600`, `:3019-3021`) | Account once, rule 2 | Use the launch's login. Correct a quit or crash, preserve any newer act, then `rest()`. | The window if a latch stands. |
 | `new_session()` after another login's end (`:2702-2708`) | Rule 2 | Keep this login's window, choice and deadline. Return through `rest()`. | Nothing. |
@@ -391,6 +391,12 @@ seconds. RECOVERY (`quit`) still counts as healthy without the switch. Report a 
 ready JVM and is false in OFF. Ask as the session user, as CI does in `os/ci/overlay/checks.py:263-272`. The
 socket refuses a root peer before it reads the request (`:4945-4954`).
 
+On the switched image, a quit or plain stop uses the native home when its search answers from the drawing loop.
+The usual quit window covers a missing or silent home. Three failed starts or a missed Super search bring up
+the home-recovery window in any kind of OFF. The helper reports missed search on `home_search_missed` in its
+ack. It is separate from the keyboard watchdog. A fresh positive reply from the current watched home closes
+the window. The supervisor leaves existing world faults and their recovery window in charge.
+
 ## 8. The waiting start, admission and the latches (rows 5, 6 and 7)
 
 - **Made by his request.** Only `world on` stages `waits`. A timer on its own cannot create a choice.
@@ -410,6 +416,9 @@ socket refuses a root peer before it reads the request (`:4945-4954`).
   A retry that only clears a stuck game's window leaves the choice alone.
 - **Visible through `status` in G2.** The helper gets `world: off`. Its reader accepts only `starting`, `awake`
   and `off`. On a switched image, 380b includes the effective style and boolean `waits` in state. The helper adds `"waits":"memory"` to `screens` while the start waits for memory.
+- **Shown once.** The switched image sends a notice when a new explicit request first waits for memory.
+  The sampler and a repeat of that request send no second notice. A successful close with a live home and a
+  refused style change also send one line to current views. The quit and fault windows carry their own explanations.
 
 Turning on never clears a latch. A normal style keeps it on disk with no fault window. Picking Minecraft shows
 the window, even over `closed` or `waits`. Preserve the existing clear-minute check after a kill (`:3110-3122`).
@@ -461,10 +470,10 @@ a running native home. OFF needs no second copy of the style, no "start owed" fi
 
 | Left to | What | Why it belongs there |
 |---|---|---|
-| Package 7 | Open `set home` on the published image and add the menu and search rows. Check the home view, add notices, put the home in place of the quit window, and show `waits` in `screens`. Remove the image switch. | This is when he can choose the style. |
+| Package 7 | Open `set home` on the published image and add the menu and search rows. Remove the image switch after those controls are ready. The switched image already checks the home view, shows the OFF windows and notices, and sends `waits` in `screens`. | This is when he can choose the style. |
 | Package 7 | Decide how to treat a previously stored `home` when removing the switch. | A value from a test image or a hand-edited file can survive other settings writes. |
 | Package 7 | Keep the native-home status and post-update health check when the switch is removed. | Under Picture the native home is all he sees. |
-| Package 7 | Check closing Prism's scopes and its memory use, keep the normal home visible at shutdown, and add a line in `docs/EMERGENCY.md` that a return to the previous release starts the world again. | These affect the home he sees and his way back. |
+| Package 7 | Check Prism's lifetime and memory use, and add a line in `docs/EMERGENCY.md` that a return to the previous release starts the world again. The switched image already keeps the OFF display at shutdown. | These affect the home he sees and his way back. |
 | Package 3V | The Video style and the player. | No new kind of world stop. |
 | Package 9 | OFF (`asleep`), wake, and whether waking can make a waiting start. | Needs the sleeping states and the results of gates 1 and 3. |
 | Package 12 | Default Picture, preserve a laptop's existing Minecraft home, first start at his request, way back out of setup. | G2 keeps the Minecraft default. |
@@ -566,7 +575,7 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 | 22 | A shutdown overruns and Java later ends while the system leaves the session up | STOPPING can remain without a window or the home, behind the black screen for up to its own 90 s. A clear negative from systemd lets `stop` restore the home and keep the world closed, or lets `retry` request a start in the Minecraft style. |
 | 23 | A replacement adopts a working game but its pin file is unreadable | After 120 s it can show `slow_start` once because it cannot confirm the ready world. He can type `retry` to clear the window and keep playing. An update or rollback can repair the pins. |
 | 24 | The supervisor dies between recording and sending SIGTERM, the replacement cannot read pins, and the owner plays on | The replacement cannot mark the game ready. A later shutdown after the overrun can reuse the old recorded save even though there have been newer changes. Use Save and Quit inside Minecraft before shutting down, then repair the pins with an update or rollback. |
-| 25 | The session is ending with Picture as the current style | `retry`, `restart` and Play in Prism can say to pick Minecraft while the session is shutting down. If systemd says the session is staying up, use `stop` to get back to Picture. |
+| 25 | The session is ending with Picture as the current style | After an immediate shutdown reply from OFF, an explicit `world on` or `retry` can recheck whether the system is going down. A start still needs a clear answer that the session is staying up. In other Picture shutdown paths, `retry`, `restart` and Play in Prism can ask him to pick Minecraft. A plain `stop` can restore Picture when the system confirms it is staying up. |
 | 26 | The disk is full when Picture clears this login's choice and kept window or deadline | Picture shows and discards the records in memory. The old records can survive on disk. A replacement in Picture clears them again and tries to save. |
 | 27 | A fresh save is refused after a ready game takes over an older Picture stop | The pick is called off and the older `closed` choice stays. A later crash rests in OFF (`quit`). Pick Minecraft to start it again. |
 | 28 | A shutdown joins a pending Picture end and systemd gives no clear answer | STOPPING can hold after the pick finishes. In Picture, `retry` asks him to pick Minecraft before checking systemd. Use `stop` once systemd can confirm the system is staying up. |
@@ -597,10 +606,10 @@ step records the failing cases as a baseline. Each fix must make the correspondi
 
 | Settled point | Outcome | Tell the owner with package 7? |
 |---|---|---|
-| A check fails after he picks Minecraft | Keep that style and show the reason in the window. He can pick Picture again. | Yes. Repaired pins still need `retry`. |
-| The wait for memory | The Minecraft style shows the picture and hides his icons. Picking Picture cancels the wait. A new login follows its style. | Yes. |
-| Prism's Launch button after his quit | Door 2 refuses. Start the world from home. | Yes. |
-| Retry | In a waiting start it means "Start anyway". With signalled Java still running it only clears the stuck window. | Yes. |
+| Minecraft cannot start after you choose it as your home | Minecraft stays selected. The AresOS window tells you what went wrong. You can choose Picture again. If an update repairs the Minecraft files, type `retry` in the error window. | Yes. |
+| The laptop is running low on memory | You'll see the picture while Minecraft waits for room. Choose “Start the Minecraft world anyway” to start now, or choose Picture to cancel the start. When you sign in again, AresOS follows the home you chose. | Yes. |
+| You click Launch in Prism after closing the world | Use “Start the Minecraft world” from your AresOS home. Prism's Launch button leaves the world closed. | Yes. |
+| You type `retry` in an AresOS window | In the window that says the home search is unavailable, `retry` tries to bring the home back. To open Minecraft from there, type `world on`. Elsewhere, `retry` starts Minecraft immediately when it's waiting for room. If Minecraft is still open after trying to close it, `retry` can dismiss that warning. | Yes. |
 | Memory at door 2 | Enforce OFF there. Its own sample waits for gate 3. | No. |
 | An unreadable settings file | Use Minecraft. Keep the file intact on replay. | Yes, in the recovery instructions. |
 | Shipping the fixes | The sweep comes first. The login and stop fixes can ship before the styles. | Tell him about the quick-login change when the fixes ship. |

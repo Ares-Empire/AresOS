@@ -77,7 +77,8 @@
     "380a serializes settings writes, routes home picks through the supervisor and preserves the keeper terminal's later pick across replay.",
     "380b checks the native home drawing loop before a Picture pick and reports the home style and memory wait on switched images",
     "380a review A1 binds keeper picks to open styled launches, serializes no-game staging and supervisor startup, and reports durable home choices",
-    "380b review: bind the Picture echo to the live home and its GTK catalogue, and keep the pick waiting when a stop is refused"
+    "380b review: bind the Picture echo to the live home and its GTK catalogue, and keep the pick waiting when a stop is refused",
+    "380c keeps the closed-world home visible, adds search recovery, and sends one-shot OFF notices"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -154,11 +155,11 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "a403debb6caf9d971a6bba1e1a5028eed2891a93185ad03490d5f2664864404d",
+      "sha256": "4154c81581a7c036321f7a8a818bba1bac36a9f9faa3d078730fe1179e057356",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "448fd571240aff432ab2b20edb5323bc998fbb3f7a5f52d27a0af7013195c694",
+      "sha256": "d3f6f65da80c7ee9615a6d81f81cbbbca21783712d9d64669195479c993d3c9f",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {

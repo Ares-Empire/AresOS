@@ -409,9 +409,9 @@ A side that did not offer a capability gets none of it. The laptop home pins min
 | `search_view` | 6 | `"surface"` on `view_focus` | from a view | `"search"` only from the holder of `search_view`; `"icons"` is recorded only (package 3I). Icons that hold the keyboard never count as an open search. |
 | `search_view` | 6 | `"screen": "world"` on `open_app` and `activate_app` | from a view | Allowed from a view in 1.3. It means the home output. Until 23c places windows it is only recorded. |
 | (existing `shell_focus`) | 6 | reasons `view` and `view_closed` | to the desktop | Not built (B366): the mod gains nothing from them, and its default handling of a new reason would change what it does today. |
-| `notices` | 6 | event `notice` | to views that negotiated `notices` | `{"text": "The search stopped responding, so it was restarted."}`. One line for a toast, 1 to 200 characters. The supervisor sends it as a status packet; the helper passes the newest one to every view holding `notices`, and holds it 90 s for the connections that gain `notices` after it, so a home restarted within a minute still shows why (B366). Package 6's only notice is the beat's end. |
+| `notices` | 6, 7 (380c) | event `notice` | to views that negotiated `notices` | `{"text": "The search stopped responding, so it was restarted."}`. One line for a toast, 1 to 200 characters. The helper holds the keyboard-watchdog notice for 90 s, so a restarted home can still show why. The supervisor marks its OFF and style notices `"live_only":true` on the status packet. The helper sends those to current views once and drops them for later connections. Views receive the same event shape. |
 | `view_alive` | 6 | request `view_alive` | from a view | The native search sends it once a second while it holds the keyboard; `view_focus` true for the search counts as one beat. Only the view `home` holding `view_alive` whose last `view_focus` was true for the search is judged. More than 3 s since the last beat the helper read means silent, once per connection: the helper reports it as `home_silent` on its ack, and the supervisor kills the native home's process it watches, so the end counts in `home_ended` and the restart waits apply (B366). This unnumbered request remains the keyboard beat. |
-| `search_view` | 7 (380b) | event `view_ping` | to the view `home` | `{"ping":17}`. One fresh positive integer below 2^53 for this Picture request. Only the current authenticated home holding the search receives it. |
+| `search_view` | 7 (380b, 380c) | event `view_ping` | to the view `home` | `{"ping":17}`. One fresh positive integer below 2^53 for a Picture request or an OFF liveness check. Only the current authenticated home holding the search receives it. |
 | `search_view` and `view_alive` | 7 (380b) | numbered request `view_alive` | from that home | `{"ping":17}`. GTK schedules the echo on the original connection if its first catalogue has already reached the search model. The echo requires no frame or keyboard focus. The helper accepts it for one second after dispatch. The ordinary empty success reply completes the view request. The keyboard watchdog uses only its existing unnumbered beats and focus reports. |
 | `settings` | 7 | request `set_setting` | desktop and views | The helper starts `aresos-settings set` off its loop and replies `accepted` at once. A change of style that closes the world can take a minute; the outcome shows in `screens`, and a refusal comes as a `notice`. It never carries a path: the helper refuses `picture-file` and `video-file` from every client. Those two are set only by the command, run by him or by Claude for him. |
 | `world_power` | 7, 9 | request `wake_world` | views | `{"reason": "anyway"}` from package 7: his "Start anyway" for a pending start. From package 9 also `click`, `pointer` and `home`: a wake. The helper passes it to the supervisor, which decides. |
@@ -536,7 +536,7 @@ to confirm its search. The view must hold `search_view` and answer `view_ping` w
 of the helper's dispatch, after GTK delivers the first catalogue to its search. The supervisor checks that the
 original process is still running and that it has sent the process no termination signal. An exit, a termination signal
 or a replacement ends the check with `unchanged`. A silent or hung view also leaves the pick unchanged. In 380b
-the caller gets the refusal in one line. The notice comes in 380c. Package 7 needs package 6 and 23c's Super key
+the caller gets the refusal in one line. On a switched image 380c also sends a one-line notice to the current views. Package 7 needs package 6 and 23c's Super key
 for the launcher (section 10). The native home is the same program in every style, including on a change to Video.
 
 **Leaving the Minecraft world: the game and Prism are closed.** Not frozen, not swapped.
@@ -554,9 +554,10 @@ for the launcher (section 10). The native home is the same program in every styl
   (supervisor `:1053-1055`).
   *To verify in package 7:* that Prism stays open after the game exits, and that SIGTERM does not cost it its
   sign-in. If it does, Prism is left running in OFF, its 418 MiB stay, and the memory study takes it up.
-- **His own quit and a plain `stop` end in OFF too,** for this session only. Today they open the `quit` window
-  (supervisor `:2421-2428`, `:3590-3591`). The style is not changed, so the next login starts the world. While no
-  view `home` is connected, today's window shows instead.
+- **His own quit and a plain `stop` end in OFF too,** for this session only. The style stays Minecraft and the next
+  login follows it. A live home with search replaces the quit window. It gets one notice when the game closes.
+  If the drawing-loop check misses its two-second deadline or there is no home, the usual quit window shows.
+  The supervisor closes it after a fresh answer from the current home.
 
 **Picking the Minecraft world.** The supervisor admits the start and then starts the game as it does today.
 
@@ -844,12 +845,14 @@ each picture is one sandboxed child (laptop home `:214-278`).
 | SETUP, AUTH_REQUIRED, RECOVERY | none, or waiting for him | the message window over the home he has | |
 | STARTING | starting | the cover; from package 8 the still | |
 | IN_WORLD | running | the world | |
-| OFF (`off`): a normal style | none | the normal home: picture or video, his icons | package 7 |
-| OFF (`quit`) | none, until he starts it or logs in again | the chosen picture | package 7 |
+| OFF (`off`): a normal style | none | the normal home, or the home-recovery window after failures or an unanswered Super | package 7 |
+| OFF (`quit`) | none, until he starts it or logs in again | home and search when available, otherwise the quit or home-recovery window | package 7 |
+| OFF (`waits`) | none, until the accepted start can run or he starts it anyway | home and search, with one notice when his request first waits for memory. If the home fails, the same recovery window applies. | package 7 |
 | ASLEEP | frozen, saved | the still | package 9 |
 | WAKING | thawed, still paused | the still | package 9 |
 | OFF (`asleep`) | none: a sleeping world was closed | the still | package 9 |
 | STOPPING | being stopped | black, or his apps | |
+| STOPPING from OFF, with the game lock free | none | the last OFF display until logout, power-off or system restart ends the session | package 7 |
 
 **How OFF is entered and left** (package 7). The sleeping states' steps are in outline in section 9.
 
@@ -870,9 +873,15 @@ each picture is one sandboxed child (laptop home `:214-278`).
 - Only his own request starts a world in OFF. No timer is armed: no backoff restart, no wake. A wake request that
   reaches the supervisor in OFF (`off`) or OFF (`quit`) is logged and dropped.
 - The gate every JVM passes (supervisor `:2182-2236`) refuses in OFF, also for Prism's own launch button.
-- `restart` and `retry` in OFF (`off`) start nothing and answer with one line that names the home style.
-- If the native home keeps failing in OFF, the supervisor opens its message window. It does not start the world
-  (section 12).
+- `restart` in OFF (`off`) refuses with the home style. The usual quit or fault window's `retry` still deals with the
+  world. The home-recovery window's `retry` brings forward the next home attempt in every kind of OFF, including Picture.
+  If the current watched home is unresponsive, an explicit `retry` ends it and tries once as soon as it exits.
+  Its `world on` asks to start Minecraft through the usual checks.
+- After three failed home starts in a row or a missed Super search, the supervisor opens the home-recovery window.
+  It keeps the existing spaced restart attempts. When the current watched home answers from its drawing loop, the
+  supervisor closes the window. Closing the window by hand leaves the next Super press available to reopen it.
+- A shutdown or system restart from OFF with a free game lock answers immediately, with no black cover or save wait.
+  Logout preserves the same display while it checks for open apps and ends the session.
 - The first start ever (SETUP, the sign-in) begins only when he picks the Minecraft world. Until package 12 a fresh
   laptop's default is still the Minecraft world, and its first boot is the first start, as today.
 - The video's player is no world. Starting or stopping it is no start in the sense of these rules.
@@ -1072,14 +1081,15 @@ state. The helper takes the first route that holds:
 1. **The native search.** A view `home` is connected and negotiated `search_view`: it gets `search_requested`.
    Nothing is activated, minimized or woken. `view_focus` names the surface that holds the keyboard (`"surface":
    "search"` or `"icons"`). If the view has not reported `view_focus` true for the search surface within a second, the
-   helper goes on down this list. Telling the supervisor that the view did not answer waits for package 7 (B366). Icons that already hold the
+   helper goes on down this list. In switched OFF a second Super waits for the open search to release the keyboard
+   under the same deadline. Icons that already hold the
    keyboard never count as an open search.
 2. **The mod's search.** The world is awake, and its desktop is ready and offered `shell_search`: today's route
    (helper `:4240-4284`). It is built, costs nothing, and is never removed.
-3. **Otherwise the supervisor decides.** With a sleeping world, Super is a wake request with the keyboard. In OFF,
-   or when the wake is not admitted, the supervisor opens its message window (section 12's chain, link 3). In
-   package 6 (B366) this route is one log line and does nothing: the wake and the message window wait for packages 9,
-   G2 and 7.
+3. **Otherwise the supervisor decides.** In switched OFF the helper reports a missed search on its private status
+   ack as `home_search_missed`, a count for that helper independent of `home_silent`. The supervisor uses each
+   new report once to open the home-recovery window (section 12's chain, link 3). The report sends no signal to
+   the home. A switchless image keeps the route's log line. The sleeping world's wake belongs to package 9.
 
 In STOPPING Super does nothing, route 1 included: the search would show over the black screen while the world saves.
 
@@ -1412,7 +1422,7 @@ ask how soon the world should sleep, with measured wake times.
 | **A normal home that dies with Minecraft's files.** | In a normal style the boot reads no pin file, makes no instance and starts no Prism. A fault there shows only when he picks the Minecraft world (gate 2, row 8). |
 | **The update that flips the default takes his home away.** | A laptop that has had a home gets `home = minecraft` written once, before the style is read, when its settings file was read cleanly and names no style; this rule never writes an unreadable file, and `aresos-settings` then reports `minecraft` to everyone; his own first `set` of another setting writes `home = minecraft` with it (section 6). Package 12's VM test shows both, the unreadable file unchanged byte for byte. His world's files are not touched either way. |
 | **A video that takes the bar and the search down with it.** | The video is not in the program that holds them. It plays in a process, a surface and a scope of its own, under a hard memory limit. A stall, a leak or a crash loses only the video, and the picture shows under it. After a second end or one missed beat the supervisor turns the video off and says so (section 6). Package 3V's tests check the bar and the search during each fault. |
-| **A home that cannot come back.** | A chain, each link independent of the one before: (1) the native home is restarted when it ends, for as long as the session lasts; (2) the world's own hotbar and the mod's search never depend on the native home; (3) in OFF, after the native home's third failed start, and whenever Super finds no view and no awake world, the supervisor opens its message window. It says how to try the bar again (`retry`) and how to start the world (`world on`), and it starts nothing; (4) the same commands work from the recovery terminal; (5) if the world cannot start either, today's recovery window says why. His open apps stay reachable by Alt+Tab throughout. |
+| **A home that cannot come back.** | (1) The native home restarts with a pause between attempts as long as the session lasts. (2) The world's own hotbar and search work independently. (3) In switched OFF, the third failed home start or Super with no answer opens the home-recovery window. It offers `retry` to try the home again and `world on` to start the world. It closes when the current home answers. (4) In the recovery terminal, `/usr/libexec/aresos-desktop retry --home` uses that same home-retry path while the supervisor is showing the recovery window. `/usr/libexec/aresos-desktop world on` asks to start the world. (5) If the world cannot start either, the existing fault window says why. Open apps remain reachable by Alt+Tab. |
 | **A hung search that holds the keyboard.** | Three ways out. The search sends an alive beat while it holds the keyboard; after three silent seconds the helper reports it and the supervisor kills the native home it watches, which then restarts (B366). The recovery key gets a third action, first in line, that kills `aresos-home.scope` through the user manager. It needs no supervisor and no helper, and it is what lets the terminal get the keyboard (`docs/design/COMPONENTS.md:1204-1208`). And Escape or a click outside closes a search that still answers. The program keeps no state of its own, so ending it loses nothing. |
 | **A dead session because a new piece fails.** | The native home is never part of readiness, and neither is the player. Their restarts are spaced and never end the session. A click on a bare desktop already does nothing (`rc.xml:40-44`, package 329). |
 | **The helper is needed more than before.** | Its restarts never stop for good, and every new helper gets the running launch's nonce, so the world's own hotbar and search open apps again after it (section 5). While it is away the bar shows its last state and "Opening is back in a moment". |
@@ -1565,6 +1575,11 @@ each piece.
 - **Picking the Minecraft world with apps open** shows Prism's own window for a moment, and it may take the focus.
   Package 8 hides only the game's window.
 - **A helper or supervisor restart** leaves the bar on its last state for a few seconds.
+- **During an older helper or home replacement,** existing apps and search still work. An older helper cannot
+  report unanswered Super, and an older helper or home that lacks the numbered reply cannot clear the OFF
+  window by answering it. If the helper is entirely away, Super cannot report until it returns. The recovery
+  terminal shortcut remains independent. A current helper can also lose a one-shot liveness reply under load,
+  so the OFF window can stay up through another check.
 - **A shutdown while no supervisor answers** waits the guard's own times, up to 72 s, also with a sleeping world.
   Gate 1 only keeps a false `unsaved` latch from following it.
 - **After `previous` to an older release,** its `aresos-settings set` drops the new names
