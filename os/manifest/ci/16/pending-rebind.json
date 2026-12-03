@@ -40,7 +40,9 @@
     "370 step 6 fixes: the guides after their review",
     "375: the release branch starts from main through cbc0279d and owner tools version 8; both sides' notes kept.",
     "walk: bind the one-password release trial and qualification driver",
-    "walk: the one-password update in the VM, the trial from 28 to 29 and the baseline's own receipt"
+    "walk: the one-password update in the VM, the trial from 28 to 29 and the baseline's own receipt",
+    "comparison: bind release 30 to release 29 and verify the image delta",
+    "375: the walk and the comparison together; both sides' notes kept."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
