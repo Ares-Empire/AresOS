@@ -34,6 +34,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
@@ -1578,7 +1579,32 @@ public final class TownGameTests {
                 HubData.store(server, loaded);
                 // The next pass uses the reloaded world-local records.
             }
-            for (var logo : HubData.get(server).logos()) dismantleFixture(level, HubData.get(server), logo);
+            var beforeFront = HubData.get(server);
+            var expectedPlaces = List.of("N0L0", "N0R0", "N1L0", "S0L0", "S0R0", "S1L0", "E0L0");
+            var expectedEdits = new HashMap<BlockPos, BlockState>();
+            var vacated = new HashMap<BlockPos, BlockState>();
+            for (int i = 0; i < fake.apps.size(); i++) {
+                var app = fake.apps.get(i);
+                var old = beforeFront.logo(app.id()).orElseThrow();
+                var current = Town.plan(beforeFront, app, Place.parse(old.place()).orElseThrow(), fake.ring);
+                var target = Town.plan(beforeFront, app, Place.parse(expectedPlaces.get(i)).orElseThrow(), fake.ring);
+                var from = current.entranceCells();
+                var to = target.entranceCells();
+                for (var pos : old.his().orElseThrow()) expectedEdits.put(to.get(from.indexOf(pos)), edits.get(pos));
+                if (!old.place().equals(expectedPlaces.get(i))) {
+                    current.entranceCells().forEach(pos -> vacated.put(pos, Blocks.AIR.defaultBlockState()));
+                    old.gate().ground().forEach(ground -> vacated.put(ground.pos(), Placing.state(ground.block())));
+                }
+            }
+            var arranged = TownMoves.front(server, fake.keeper, commandGame(fake));
+            check(arranged.done(), "Front refused the seven saved entrances: " + arranged.line());
+            for (int i = 0; i < fake.apps.size(); i++)
+                check(place(server, fake.apps.get(i).id()).equals(expectedPlaces.get(i)), "Front put an entrance in the wrong place");
+            expectedEdits.forEach((pos, state) -> check(level.getBlockState(pos).equals(state), "Front lost an entrance edit at " + pos));
+            vacated.forEach((pos, state) -> check(level.getBlockState(pos).equals(state), "Front left a vacated entrance block at " + pos));
+            check(level.getBlockState(approach).is(Blocks.GLASS) && level.getBlockState(grass).is(Blocks.DIRT),
+                    "Front disturbed the approach or ground outside the entrance");
+            finishCommandTown(level, beforeFront);
         });
     }
 
@@ -1749,6 +1775,12 @@ public final class TownGameTests {
         });
     }
 
+    private static void finishCommandTown(ServerLevel level, HubData hub) throws IOException {
+        for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+        // A command flushed the fixture while its logos stood. Leave the reused test save with the cleanup too.
+        level.getServer().saveEverything(true, true, true);
+    }
+
     private static HubData commandTown(ServerLevel level, BlockPos home, Fake fake, String prefix, String... places) throws IOException {
         var server = level.getServer();
         var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
@@ -1771,19 +1803,6 @@ public final class TownGameTests {
                     spots.forEach((id, spot) -> fake.change(id, app -> app.withSpot(spot.place(), spot.group())));
                     return true;
                 });
-    }
-
-    // Before the commands are introduced, the missing entry point itself is the first failing assertion.
-    private static TownMoves.Said entranceCommand(String command, MinecraftServer server, Fake fake, String... app) {
-        try {
-            var types = app.length == 0 ? new Class<?>[] {MinecraftServer.class, TownKeeper.class, TownMoves.Game.class}
-                    : new Class<?>[] {MinecraftServer.class, TownKeeper.class, TownMoves.Game.class, String.class};
-            var args = app.length == 0 ? new Object[] {server, fake.keeper, commandGame(fake)}
-                    : new Object[] {server, fake.keeper, commandGame(fake), app[0]};
-            return (TownMoves.Said)TownMoves.class.getMethod(command, types).invoke(null, args);
-        } catch (ReflectiveOperationException error) {
-            throw new AssertionError("The town cannot " + command + " an entrance", error);
-        }
     }
 
     @GameTest(environment = "aresos-test:entrance_carry", maxTicks = MAX_TICKS)
@@ -1818,7 +1837,7 @@ public final class TownGameTests {
                         ? level.getBlockState(pos).is(Blocks.GRASS_BLOCK) : level.getBlockState(pos).isAir()), "Vacated entrance did not restore its ground");
                 check(hub.logo(a.id()).orElseThrow().his().orElseThrow().containsAll(south.doormat()), "Moved mat is missing from ownership");
             } finally {
-                for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+                finishCommandTown(level, hub);
             }
         });
     }
@@ -1833,18 +1852,46 @@ public final class TownGameTests {
             var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
             var edit = plan.at(2, 5, 1);
             try {
+                var niche = plan.at(1, 5, 1);
+                var wallSign = Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, plan.outward().getOpposite());
+                for (var state : List.of(Blocks.CHEST.defaultBlockState(), wallSign)) {
+                    level.setBlockAndUpdate(niche, state);
+                    var entity = level.getBlockEntity(niche);
+                    if (entity instanceof ChestBlockEntity chest) chest.setItem(0, new ItemStack(Items.DIAMOND, 7));
+                    if (entity instanceof SignBlockEntity sign)
+                        sign.setText(sign.getFrontText().setMessage(0, Component.literal("Keep this line")), true);
+                    var original = hub.logo(app.id()).orElseThrow();
+                    var zones = ZoneData.get(server).zones();
+                    var blocks = plan.entranceCells().stream().map(level::getBlockState).toList();
+                    var saves = List.copyOf(fake.saves);
+                    var clear = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
+                    var move = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
+                    check(!clear.done() && clear.line().contains(Placing.id(state)) && !move.done() && move.line().contains(Placing.id(state)),
+                            "A command did not name the block entity: " + clear.line() + " / " + move.line());
+                    check(hub.logo(app.id()).orElseThrow().equals(original) && ZoneData.get(server).zones().equals(zones)
+                            && plan.entranceCells().stream().map(level::getBlockState).toList().equals(blocks) && fake.saves.equals(saves),
+                            "A refused command changed the entrance, doorway or saved place");
+                    if (entity instanceof ChestBlockEntity chest) {
+                        check(level.getBlockEntity(niche) == chest && chest.getItem(0).getCount() == 7, "Clear or move lost the chest's contents");
+                        chest.clearContent();
+                    }
+                    if (entity instanceof SignBlockEntity sign)
+                        check(level.getBlockEntity(niche) == sign && sign.getFrontText().getMessage(0, false).getString().equals("Keep this line"),
+                                "Clear or move lost the written sign");
+                    level.setBlockAndUpdate(niche, Blocks.AIR.defaultBlockState());
+                }
                 level.setBlockAndUpdate(edit, Blocks.GLASS.defaultBlockState());
-                var cleared = entranceCommand("clear", server, fake, app.id());
+                var cleared = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
                 check(cleared.done(), "Rule 4 could not refresh a wanted entrance: " + cleared.line());
                 check(!level.getBlockState(edit).is(Blocks.GLASS) && hub.logo(app.id()).orElseThrow().his().orElseThrow().isEmpty(),
                         "The wanted logo did not get a fresh entrance");
                 fake.apps.clear();
                 level.setBlockAndUpdate(edit, Blocks.GLASS.defaultBlockState());
-                cleared = entranceCommand("clear", server, fake, app.id());
+                cleared = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
                 check(cleared.done() && hub.logos().isEmpty() && !fake.zoneLeft(server) && level.getBlockState(edit).isAir(),
                         "Rule 4 did not clear the absent app: " + cleared.line());
             } finally {
-                for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+                finishCommandTown(level, hub);
             }
         });
     }
@@ -1873,10 +1920,28 @@ public final class TownGameTests {
                         "A failed snapshot changed the records");
                 for (var logo : logos) for (var block : logo.gate().placed())
                     check(Placing.still(level.getBlockState(block.pos()), block.block()), "A failed snapshot changed the world");
-            } finally {
+
                 Files.delete(directory);
+                Files.createDirectory(directory);
+                for (int i = 0; i < 20; i++) {
+                    var name = String.format(java.util.Locale.ROOT, "%019d-00000000-0000-0000-0000-000000000000.dat", i);
+                    NbtIo.writeCompressed(new CompoundTag(), directory.resolve(name));
+                }
+                var moved = TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                check(moved.done(), "A writable snapshot did not allow the checked swap: " + moved.line());
+                try (var files = Files.list(directory)) {
+                    var names = files.map(file -> file.getFileName().toString()).sorted().toList();
+                    check(names.size() == 20 && names.getFirst().startsWith("0000000000000000001-")
+                            && !names.getLast().endsWith("-00000000-0000-0000-0000-000000000000.dat"),
+                            "Snapshot retention did not keep the newest 20 files");
+                }
+            } finally {
+                if (Files.isDirectory(directory)) try (var files = Files.list(directory)) {
+                    for (var file : files.toList()) Files.delete(file);
+                }
+                Files.deleteIfExists(directory);
                 if (existed) Files.move(saved, directory);
-                for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+                finishCommandTown(level, hub);
             }
         });
     }
@@ -1897,7 +1962,22 @@ public final class TownGameTests {
             level.setBlockAndUpdate(left.at(2, 5, 1), block("blue_concrete"));
             for (var pos : east.doormat()) level.setBlockAndUpdate(pos, block("black_concrete"));
             try {
-                var result = entranceCommand("front", server, fake);
+                var where = left.at(1, 5, 0);
+                var stand = new ArmorStand(level, where.getX() + 0.5, where.getY(), where.getZ() + 0.5);
+                check(level.addFreshEntity(stand), "Could not add the fixture's armor stand");
+                var logos = hub.logos();
+                var zones = ZoneData.get(server).zones();
+                var apps = List.copyOf(fake.apps);
+                try {
+                    var refused = TownMoves.front(server, fake.keeper, commandGame(fake));
+                    check(!refused.done() && refused.line().contains("armor_stand"), "Front did not refuse and name the entity: " + refused.line());
+                    check(!stand.isRemoved() && hub.logos().equals(logos) && ZoneData.get(server).zones().equals(zones)
+                            && fake.apps.equals(apps) && level.getBlockState(right.at(2, 5, 1)).is(block("red_concrete").getBlock()),
+                            "A refused front began the exchange");
+                } finally {
+                    stand.discard();
+                }
+                var result = TownMoves.front(server, fake.keeper, commandGame(fake));
                 check(result.done(), "Front refused a safe exchange: " + result.line());
                 check(place(server, a.id()).equals("N0L0") && place(server, b.id()).equals("N0R0")
                         && place(server, c.id()).equals("E0R0"), "Front chose the wrong places");
@@ -1930,7 +2010,7 @@ public final class TownGameTests {
                 }
             } finally {
                 for (var pos : east.doormat()) level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
-                for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+                finishCommandTown(level, hub);
             }
         });
     }
