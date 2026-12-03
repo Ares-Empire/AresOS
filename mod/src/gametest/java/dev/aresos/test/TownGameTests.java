@@ -9,6 +9,7 @@ import dev.aresos.hub.HubLayout;
 import dev.aresos.hub.Place;
 import dev.aresos.hub.Town;
 import dev.aresos.hub.TownKeeper;
+import dev.aresos.hub.TownMoves;
 import dev.aresos.hub.TownSeal;
 import dev.aresos.world.DesktopWorld;
 import dev.aresos.zone.AppZone;
@@ -18,6 +19,7 @@ import dev.aresos.zone.Placing;
 import dev.aresos.zone.ZoneData;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -45,6 +47,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LightBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
@@ -1742,6 +1746,172 @@ public final class TownGameTests {
                     && hub.logo(id).orElseThrow().his().orElseThrow().equals(List.of(his)), "Partial air or new solid mistaken for his edit");
             check(level.getBlockState(his).is(Blocks.GLASS) && !hub.holds(level, his), "Claimed his front block during recovery");
             dismantleFixture(level, hub, hub.logo(id).orElseThrow());
+        });
+    }
+
+    private static HubData commandTown(ServerLevel level, BlockPos home, Fake fake, String prefix, String... places) throws IOException {
+        var server = level.getServer();
+        var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+        HubData.store(server, hub);
+        fake.prefix = prefix;
+        fake.clearZones(server);
+        for (int i = 0; i < places.length; i++) {
+            var at = Place.parse(places[i]).orElseThrow();
+            fake.apps.add(app(prefix + i, "Gate " + i, null, at.group(), false, true).withSpot(at.name(), at.group().key()));
+        }
+        fake.pass(server);
+        check(hub.logos().size() == places.length, "Command fixture failed to build every logo");
+        return hub;
+    }
+
+    private static TownMoves.Game commandGame(Fake fake) {
+        return new TownMoves.Game(() -> new TownMoves.Snapshot(fake.apps, new TownKeeper.Programs(List.copyOf(fake.apps), true)),
+                app -> Optional.of(fake.pictures.getOrDefault(app.id(), fake.ring)), app -> { }, spots -> { }, (token, spots) -> {
+                    fake.saves.add(spots);
+                    spots.forEach((id, spot) -> fake.change(id, app -> app.withSpot(spot.place(), spot.group())));
+                    return true;
+                });
+    }
+
+    // Before the commands are introduced, the missing entry point itself is the first failing assertion.
+    private static TownMoves.Said entranceCommand(String command, MinecraftServer server, Fake fake, String... app) {
+        try {
+            var types = app.length == 0 ? new Class<?>[] {MinecraftServer.class, TownKeeper.class, TownMoves.Game.class}
+                    : new Class<?>[] {MinecraftServer.class, TownKeeper.class, TownMoves.Game.class, String.class};
+            var args = app.length == 0 ? new Object[] {server, fake.keeper, commandGame(fake)}
+                    : new Object[] {server, fake.keeper, commandGame(fake), app[0]};
+            return (TownMoves.Said)TownMoves.class.getMethod(command, types).invoke(null, args);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError("The town cannot " + command + " an entrance", error);
+        }
+    }
+
+    @GameTest(environment = "aresos-test:entrance_carry", maxTicks = MAX_TICKS)
+    public void entranceCommandCarriesFullStatesAndHoles(GameTestHelper helper) {
+        inTown(helper, 41600, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "carry-", "N0L0", "E0L0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.getLast();
+            var north = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.ring);
+            var east = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.ring);
+            var stair = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.WEST).setValue(StairBlock.HALF, Half.TOP);
+            level.setBlockAndUpdate(north.at(0, 0, 6), stair);
+            level.setBlockAndUpdate(east.at(2, 5, 1), Blocks.AIR.defaultBlockState());
+            for (var pos : north.doormat()) level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState());
+            older(hub, a.id());
+            older(hub, b.id());
+            try {
+                var swapped = TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                check(swapped.done(), "Rule 3 refused the stair and missing mat exchange: " + swapped.line());
+                check(level.getBlockState(east.at(0, 0, 6)).equals(stair.setValue(StairBlock.FACING, Direction.NORTH)),
+                        "The exchanged stair did not keep its half and rotate its facing");
+                check(level.getBlockState(north.at(2, 5, 1)).isAir(), "The exchanged hole filled in");
+                check(east.doormat().stream().allMatch(pos -> level.getBlockState(pos).is(Blocks.DIRT)), "The removed mat came back");
+                var moved = TownMoves.move(server, fake.keeper, commandGame(fake), a.id(), AppGroup.SYSTEM_TOOLS);
+                check(moved.done(), "Rule 3 refused to move a turned stair: " + moved.line());
+                var south = Town.plan(hub, fake.get(a.id()), Place.parse("S0L0").orElseThrow(), fake.ring);
+                check(level.getBlockState(south.at(0, 0, 6)).equals(stair.setValue(StairBlock.FACING, Direction.EAST)),
+                        "The moved stair lost a property");
+                check(east.entranceCells().stream().allMatch(pos -> pos.getY() == home.getY() - 1
+                        ? level.getBlockState(pos).is(Blocks.GRASS_BLOCK) : level.getBlockState(pos).isAir()), "Vacated entrance did not restore its ground");
+                check(hub.logo(a.id()).orElseThrow().his().orElseThrow().containsAll(south.doormat()), "Moved mat is missing from ownership");
+            } finally {
+                for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_clear", maxTicks = MAX_TICKS)
+    public void entranceCommandClearsWantedAndAbsentApps(GameTestHelper helper) {
+        inTown(helper, 42400, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "clear-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+            var edit = plan.at(2, 5, 1);
+            try {
+                level.setBlockAndUpdate(edit, Blocks.GLASS.defaultBlockState());
+                var cleared = entranceCommand("clear", server, fake, app.id());
+                check(cleared.done(), "Rule 4 could not refresh a wanted entrance: " + cleared.line());
+                check(!level.getBlockState(edit).is(Blocks.GLASS) && hub.logo(app.id()).orElseThrow().his().orElseThrow().isEmpty(),
+                        "The wanted logo did not get a fresh entrance");
+                fake.apps.clear();
+                level.setBlockAndUpdate(edit, Blocks.GLASS.defaultBlockState());
+                cleared = entranceCommand("clear", server, fake, app.id());
+                check(cleared.done() && hub.logos().isEmpty() && !fake.zoneLeft(server) && level.getBlockState(edit).isAir(),
+                        "Rule 4 did not clear the absent app: " + cleared.line());
+            } finally {
+                for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_backup", maxTicks = MAX_TICKS)
+    public void entranceCommandRequiresABackupBeforeWriting(GameTestHelper helper) {
+        inTown(helper, 43200, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "backup-", "N0L0", "N0R0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.getLast();
+            var directory = TownSeal.file(server.getWorldPath(LevelResource.ROOT)).resolveSibling("entrance-snapshots");
+            var saved = directory.resolveSibling("entrance-snapshots-fixture");
+            Files.createDirectories(directory.getParent());
+            boolean existed = Files.exists(directory);
+            if (existed) Files.move(directory, saved);
+            Files.createFile(directory);
+            var logos = hub.logos();
+            var zones = ZoneData.get(server).zones();
+            var apps = List.copyOf(fake.apps);
+            try {
+                var result = TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                check(!result.done() && result.line().contains("snapshot"), "Rule 5 moved logos without a writable snapshot: " + result.line());
+                check(hub.logos().equals(logos) && ZoneData.get(server).zones().equals(zones) && fake.apps.equals(apps),
+                        "A failed snapshot changed the records");
+                for (var logo : logos) for (var block : logo.gate().placed())
+                    check(Placing.still(level.getBlockState(block.pos()), block.block()), "A failed snapshot changed the world");
+            } finally {
+                Files.delete(directory);
+                if (existed) Files.move(saved, directory);
+                for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_front", maxTicks = MAX_TICKS)
+    public void entranceCommandFrontExchangesLogosAroundABlockedMat(GameTestHelper helper) {
+        inTown(helper, 44000, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "front-", "N0R0", "N0L0", "E1L0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.get(1);
+            var c = fake.apps.getLast();
+            var right = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.ring);
+            var left = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.ring);
+            var east = Town.plan(hub, c, Place.parse("E0L0").orElseThrow(), fake.ring);
+            level.setBlockAndUpdate(right.at(2, 5, 1), Blocks.RED_CONCRETE.defaultBlockState());
+            level.setBlockAndUpdate(left.at(2, 5, 1), Blocks.BLUE_CONCRETE.defaultBlockState());
+            for (var pos : east.doormat()) level.setBlockAndUpdate(pos, Blocks.BLACK_CONCRETE.defaultBlockState());
+            try {
+                var result = entranceCommand("front", server, fake);
+                check(result.done(), "Front refused a safe exchange: " + result.line());
+                check(place(server, a.id()).equals("N0L0") && place(server, b.id()).equals("N0R0")
+                        && place(server, c.id()).equals("E0R0"), "Front chose the wrong places");
+                check(level.getBlockState(left.at(2, 5, 1)).is(Blocks.RED_CONCRETE)
+                        && level.getBlockState(right.at(2, 5, 1)).is(Blocks.BLUE_CONCRETE), "Front mixed up the two entrances");
+                check(east.doormat().stream().allMatch(pos -> level.getBlockState(pos).is(Blocks.BLACK_CONCRETE)), "Front paved over a foreign mat");
+                check(result.pass().lines().stream().anyMatch(line -> line.contains("E0L0") && line.contains("black_concrete")),
+                        "Front did not name the blocked place and block: " + result.pass().lines());
+                var reopened = reopen(server, server.getWorldPath(LevelResource.ROOT));
+                check(!reopened.frozen() && reopened.logos().equals(hub.logos()), "Front did not flush the new town and seal");
+            } finally {
+                for (var pos : east.doormat()) level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
+                for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+            }
         });
     }
 
