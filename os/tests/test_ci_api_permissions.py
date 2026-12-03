@@ -175,7 +175,7 @@ class CiApiPermissionsTest(unittest.TestCase):
         for job, permission in (('regressions', 'packages'), ('image', 'actions'),
                                 ('switch', 'actions'), ('rehearsal', 'packages'), ('rehearsal', 'actions'),
                                 ('check-build', 'actions'), ('toolchain-cache', 'actions'), ('package-store', 'packages'),
-                                ('release-28-dry-run', 'actions'), ('release-29-dry-run', 'actions')):
+                                ('mod-store', 'packages'), ('release-28-dry-run', 'actions'), ('release-29-dry-run', 'actions')):
             changed = copy.deepcopy(self.workflow); changed['jobs'][job]['permissions'].pop(permission)
             with self.subTest(job=job, permission=permission), self.assertRaisesRegex(AssertionError, 'missing'):
                 audit(changed, self.sources)
