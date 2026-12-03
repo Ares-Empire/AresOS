@@ -2419,6 +2419,8 @@ class RecoveryReasonsTest(Base):
         sup.start()
         self.assertEqual((sup.state, sup.reason), ('RECOVERY', 'inputs'))
         self.assertIn('fabric-loader-0.19.5.jar does not match its pinned SHA-256', self.runner.views[-1])
+        self.assertIn(desktop.PINS_REPAIR, self.stored()['detail'])
+        self.assertEqual(self.runner.views[-1].count(desktop.PINS_REPAIR), 1)
         self.assertFalse(os.path.exists(self.paths.instances))
         self.assertEqual(self.runner.prisms, [])
         self.assertEqual(len(self.runner.helpers), 1)
@@ -4206,6 +4208,17 @@ class MessagesTest(Base):
 
 
 class ImageBuildTest(unittest.TestCase):
+    def test_only_the_vm_overlay_enables_the_world_switch(self):
+        switch = '/usr/share/aresos/desktop-world-switch'
+        overlay = (ROOT / 'os/ci/overlay/Containerfile').read_text()
+        checks = (ROOT / 'os/ci/image-checks.sh').read_text()
+        self.assertIn(f'install -m0644 /dev/null {switch}', overlay)
+        self.assertIn(f'world_switch={switch}', checks)
+        self.assertIn('test ! -e "$world_switch"', checks)
+        self.assertIn('test ! -L "$world_switch"', checks)
+        self.assertNotIn(switch, (ROOT / 'os/build.sh').read_text())
+        self.assertFalse((CONFIG / switch.lstrip('/')).exists())
+
     """Review 1, finding 3: every image build builds the mod jar from its own commit and requires its pin. Run
     42854477440 found the JDK stage calling curl, which the pinned JDK image does not have: now the source stage
     (pinned base, with curl) fetches the commit and the JDK stage runs only Gradle, with only the image's tools."""

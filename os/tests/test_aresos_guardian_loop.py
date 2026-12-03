@@ -69,6 +69,13 @@ HARNESS = textwrap.dedent('''\
         config['prism-start'] + [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
     desktop.game_scope = lambda launch_id: []
     desktop.Runner.real = False
+    desktop.WORLD_SWITCH = config['world-switch']
+    desktop.SETTINGS = config['settings']
+    if (Path(config['control']) / 'no-minecraft-inputs').exists():
+        def unexpected(*args, **kwargs):
+            raise AssertionError('Picture consulted a Minecraft input')
+        desktop.load_lock = desktop.provision = desktop.check_world = desktop.dated_homes = unexpected
+        desktop.Runner.guard_active = unexpected
     if not (Path(config['control']) / 'home-enabled').exists():
         # Package 365: where a test doesn't use the native home, its stand-in fails at once. Keep it from retrying
         # every few seconds, so the older timing-bound tests run with the process load they had before the home.
@@ -477,6 +484,7 @@ class GuardianLoopTest(base.Base):
         (self.root / 'harness.json').write_text(json.dumps({
             'desktop': str(SUPERVISOR), 'share': self.paths.share, 'numbers': numbers,
             'control': str(self.control), 'cgroups': str(self.cgroups),
+            'world-switch': str(self.root / 'world-switch'), 'settings': str(SUPERVISOR.with_name('aresos-settings')),
             'missing-home-layer': str(self.root / 'missing-home-layer.so'), 'prism-start': self.prism_start,
             **{name: str(self.bin / name) for name in ('prism', 'helper', 'cover', 'view', 'self', 'inhibit',
                                                         'systemctl', 'home-scope', 'home')}}))
@@ -1255,6 +1263,62 @@ class GuardianLoopTest(base.Base):
         self.assertEqual(self.command('retry')[0], 0)
         self.wait(self.game_ready)
         self.assertEqual(self.games(), 1)
+
+    def test_picture_keeper_without_minecraft_inputs_runs_home_helper_and_sockets(self):
+        pathlib.Path(self.paths.share, desktop.LOCK_NAME).unlink()
+        shutil.rmtree(self.paths.prism_data)
+        shutil.rmtree(self.paths.worlds)
+        settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"version": 1, "home": "picture"}')
+        (self.root / 'world-switch').touch()
+        (self.control / 'no-minecraft-inputs').touch()
+        (self.control / 'home-enabled').touch()
+        self.start(keeper=True, wait=False)
+        self.wait(lambda: self.status()['state'] == 'OFF')
+        self.wait(self.native_homes)
+        helper = self.first_helper()
+        self.assertEqual(self.helper_states(helper)[0]['world'], 'off')
+        self.assertEqual(self.helper_states(helper)[0]['search'], 'view')
+        self.assertEqual(self.command('search', timeout=2), (0, '', ''))
+        self.wait(lambda: any(row.get('search') for row in self.helper_events(helper)))
+
+        before = self.status()
+        self.assertEqual((before['reason'], before['ready'], before['leftovers'], before['helper']),
+                         ('off', False, [], True))
+        self.assertEqual(self.command('explain'), (0, 'Picture is your home.\n', ''))
+        self.assertEqual(self.save()['result'], 'no_channel')
+        for op, args, words in (('retry', (), 'Pick the Minecraft world'),
+                                 ('restart', (), 'Pick the Minecraft world'),
+                                 ('forget-hub', (), 'Picture'),
+                                 ('use-home', ('AresHub-2026-11-19',), 'home folder could not be checked')):
+            with self.subTest(op=op):
+                code, out, err = self.command(op, *args)
+                self.assertEqual(code, 1)
+                self.assertIn(words, out + err)
+                self.assertEqual(self.status(), before)
+        for op, words in (('wake', ()), ('world', ('on',)), ('world', ('off',))):
+            reply = desktop.request(self.paths, {'op': op, 'args': words})
+            self.assertEqual((reply['ok'], reply['error']), (False, 'unknown_operation'))
+        code, out, err = self.command('world', 'on')
+        self.assertEqual(code, 2)
+        self.assertIn('invalid choice', err)
+
+        instance = self.paths.instance('AresDesktop')
+        wrapper_run = subprocess.run([sys.executable, '-B', str(WRAPPER), str(self.bin / 'java')],
+                                     capture_output=True, text=True, timeout=5, cwd=self.root,
+                                     env=dict(dict(item.split('=', 1) for item in self.environment),
+                                              INST_ID='AresDesktop', INST_DIR=instance))
+        self.assertNotEqual(wrapper_run.returncode, 0)
+        self.assertIn('aresos-desktop-java: Picture is your home.', wrapper_run.stderr)
+        self.assertIn('Pick the Minecraft world', wrapper_run.stderr)
+        self.assertEqual(self.status(), before)
+        self.assertEqual(self.command('stop'), (0, 'Nothing to stop: Minecraft is not running.\n', ''))
+        self.assertEqual(self.status(), before)
+        self.assertFalse((self.control / 'view-starts').exists())
+        self.assertFalse((self.control / 'prism.pids').exists())
+        self.assertFalse(pathlib.Path(self.paths.prism_data).exists())
+        self.assertFalse(pathlib.Path(self.paths.worlds).exists())
 
     def test_reset_instance_works_without_a_supervisor_and_preserves_the_world(self):
         self.assertFalse(pathlib.Path(self.paths.socket).exists())

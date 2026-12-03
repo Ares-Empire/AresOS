@@ -641,6 +641,20 @@ class PinsTest(GuardianBase):
         self.assertIn('/logs/latest.log', self.runner.views[-1])
         self.assertIn('/crash-reports/', self.runner.views[-1])
 
+    def test_cold_slow_start_names_retry_without_promising_to_close(self):
+        _, pid = self.game()
+        again = self.cold()
+        with self.bad_pins('missing'):
+            again.start()
+            self.advance(desktop.START_TIMEOUT)
+            again.tick()
+            self.assertEqual((again.status()['jvm_pid'], again.reason), (pid, 'slow_start'))
+            self.assertIn('retry', self.runner.views[-1])
+            self.assertNotIn('by itself', self.runner.views[-1])
+            self.assertTrue(again.retry()[0])
+            self.assertIsNone(again.view)
+            self.assertEqual(self.runner.signals, [])
+
     def test_bad_pins_leave_an_adopted_game_running_and_its_flush_unconfirmed(self):
         for fault, first in itertools.product(('missing', 'unreadable', 'malformed'), ('ready', 'save')):
             with self.subTest(fault=fault, first=first):
@@ -673,6 +687,330 @@ class PinsTest(GuardianBase):
                 self.assertTrue(again.retry()[0])
                 self.ready(again)
                 self.assertTrue(again.status()['ready'])
+
+
+class PictureTest(GuardianBase):
+    def setUp(self):
+        super().setUp()
+        self.switch = self.root / 'world-switch'
+        self.settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        self.settings.parent.mkdir(parents=True)
+        self.enterContext(mock.patch.object(desktop, 'WORLD_SWITCH', self.switch))
+        self.enterContext(mock.patch.object(desktop, 'SETTINGS', base.CONFIG / 'usr/libexec/aresos-settings'))
+
+    def choose_picture(self):
+        self.switch.touch()
+        self.settings.write_text('{"version": 1, "home": "picture"}\n')
+
+    def cold(self):
+        sup = self.supervisor(environ={'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime,
+                                       'LABWC_PID': '77'})
+        sup.lock = None
+        return sup
+
+    def test_picture_boot_and_every_cold_start_route_need_no_minecraft(self):
+        self.choose_picture()
+        pathlib.Path(self.paths.share, desktop.LOCK_NAME).unlink()
+        shutil.rmtree(self.paths.prism_data)
+        shutil.rmtree(self.paths.worlds)
+        desktop.Persisted(latched=True, reason='world_missing', detail='saved detail', hub_seen=True,
+                          consecutive=2).save(self.paths.state_file)
+        sup = self.cold()
+        with contextlib.ExitStack() as checks:
+            for name in ('load_lock', 'provision', 'verify_inputs', 'check_instance', 'check_world', 'dated_homes'):
+                checks.enter_context(mock.patch.object(desktop, name, side_effect=AssertionError(name)))
+            for name in ('guard_active', 'jvm_lock_state', 'start_prism'):
+                checks.enter_context(mock.patch.object(self.runner, name, side_effect=AssertionError(name)))
+            sup.start()
+            status = sup.status()
+            before = self.stored()
+            self.assertEqual((status['state'], status['reason'], status['latched'], status['ready'],
+                              status['leftovers'], status['jvm_pid'], status['launch'], status['message']),
+                             ('OFF', 'off', True, False, [], None, None, 'Picture is your home.\n'))
+            self.assertTrue(status['helper'])
+            self.assertTrue(status['labwc'])
+            self.assertTrue(self.runner.home_steps)
+            self.assertEqual(self.runner.views, [])
+            self.assertEqual(sup.helper_state(), (None, 'off', 'view'))
+            self.assertEqual(self.runner.helper_packets[0][-1]['world'], 'off')
+
+            for route in (sup.retry, sup.forget_hub, lambda: sup.on_jvm_start({})):
+                with self.subTest(route=route):
+                    ok, answer = route()
+                    self.assertFalse(ok)
+                    text = answer['message'] if isinstance(answer, dict) else answer
+                    self.assertIn('Picture', text)
+                    self.assertIn('Pick the Minecraft world', text)
+                    self.assertEqual(sup.status(), status)
+                    self.assertEqual(self.stored(), before)
+            answers = []
+            sup.request_stop('restart', answers.append)
+            self.assertFalse(answers[0]['ok'])
+            self.assertIn('Pick the Minecraft world', answers[0]['message'])
+            ok, text = sup.use_home(DATED)
+            self.assertFalse(ok)
+            self.assertIn('home folder could not be checked', text)
+            self.assertIn('Picture', text)
+            self.assertEqual(self.ask(sup)[0].result, 'no_channel')
+            self.assertFalse(sup.on_lifecycle_hello(FakePeer(4001), self.hello(sup)))
+            self.assertFalse(sup.on_jvm_started(4000, 4001)[0])
+            self.assertTrue(sup.request_search()['ok'])
+            self.assertEqual(sup.owner_hides_cover(), 'No startup cover is up.')
+
+            sup.retry_at = sup.lock_at = self.now[0]
+            sup.tick()
+            self.assertIsNone(sup.retry_at)
+            self.assertIsNone(sup.lock_at)
+            sup.begin_owed()
+            restart = desktop.Stop('restart', 0, 0, 0)
+            self.assertEqual(sup.start_again(restart), 'refused')
+            self.assertIn('Picture', restart.note)
+            self.assertEqual(sup.status(), status)
+            self.assertEqual(self.stored(), before)
+        self.assertFalse(pathlib.Path(self.paths.prism_data).exists())
+        self.assertFalse(pathlib.Path(self.paths.worlds).exists())
+
+    def test_settings_are_read_after_identity_once_and_only_with_the_switch(self):
+        self.settings.write_text('{"version": 1, "home": "picture"}')
+        old = self.cold()
+        with mock.patch.object(desktop.runpy, 'run_path', side_effect=AssertionError('switch absent')):
+            old.start()
+        self.assertEqual(old.state, 'STARTING')
+        self.assertEqual(len(self.runner.prisms), 1)
+        pid, _ = self.run_game(old)
+        self.end_game(old, pid, 0)
+        self.assertEqual((old.state, old.reason), ('RECOVERY', 'quit'))
+        self.assertTrue(old.on_jvm_start(self.jvm_request())[0])
+        old.on_jvm_failed(old.launch.id, desktop.End(1))
+        self.assertEqual((old.state, old.reason), ('STARTING', 'restarting'))
+
+        self.switch.touch()
+        sup = self.cold()
+        reader = desktop.runpy.run_path
+
+        def identified(path):
+            self.assertIsNotNone(sup.login)
+            return reader(path)
+
+        with mock.patch.object(desktop.runpy, 'run_path', side_effect=identified) as read:
+            sup.start()
+            self.settings.write_text('{"version": 1, "home": "minecraft"}')
+            self.assertFalse(sup.retry()[0])
+            sup.rest()
+            self.assertEqual((sup.state, sup.reason), ('OFF', 'off'))
+            read.assert_called_once_with(desktop.SETTINGS)
+        fresh = self.cold()
+        fresh.start()
+        self.assertEqual(fresh.state, 'STARTING')
+
+    def test_missing_unknown_and_unreadable_settings_follow_minecraft(self):
+        self.switch.touch()
+        for data in (None, '{"version": 1}', '{"version": 1, "home": "video"}', '{', 'directory'):
+            with self.subTest(data=data):
+                if data == 'directory':
+                    self.settings.unlink()
+                    self.settings.mkdir()
+                elif data is not None:
+                    self.settings.write_text(data)
+                sup = self.cold()
+                sup.start()
+                self.assertEqual((sup.home_style, sup.state), ('minecraft', 'STARTING'))
+
+    def test_picture_hides_every_latch_and_minecraft_shows_it_again(self):
+        self.choose_picture()
+        for reason in ('state', 'killed', 'crashes', 'unsaved', 'inputs', 'instance', 'world_missing',
+                       'world_damaged'):
+            with self.subTest(reason=reason):
+                self.settings.write_text('{"version": 1, "home": "picture"}')
+                desktop.Persisted(latched=True, reason=reason, detail='original fault', consecutive=3,
+                                  hub_seen=True).save(self.paths.state_file)
+                before = self.stored()
+                picture = self.cold()
+                picture.start()
+                self.assertEqual((picture.state, picture.reason, picture.view), ('OFF', 'off', None))
+                self.assertTrue(picture.status()['latched'])
+                self.assertEqual(self.stored(), before)
+                self.settings.write_text('{"version": 1, "home": "minecraft"}')
+                minecraft = self.cold()
+                minecraft.start()
+                self.assertEqual((minecraft.state, minecraft.reason), ('RECOVERY', reason))
+                self.assertIsNotNone(minecraft.view)
+                self.assertEqual(self.stored(), before)
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_picture_expires_this_logins_choice_and_window_or_deadline_and_keeps_accounting(self):
+        windows = (('SETUP', 'setup_closed', None), ('AUTH_REQUIRED', 'sign-in', None),
+                   ('RECOVERY', 'prism_failed', None), ('STARTING', 'restarting', 5))
+        for state, reason, delay in windows:
+            with self.subTest(state=state):
+                self.switch.unlink(missing_ok=True)
+                old = self.cold()
+                old.start()
+                launch = old.launch.id
+                old.choose(desktop.CLOSED if delay is None else 'waits')
+                old.remember(state, reason, delay=delay)
+                old.persisted.accounted = 'previous'
+                old.persisted.consecutive = 2
+                old.save()
+                self.choose_picture()
+                sup = self.cold()
+                sup.start()
+                self.assertEqual((sup.state, sup.launch, sup.retry_at), ('OFF', None, None))
+                self.assertIsNone(sup.read_runtime()['launch'])
+                self.assertEqual((self.stored()['accounted'], self.stored()['consecutive']), ('previous', 2))
+                self.assertIsNone(sup.persisted.disposition)
+                self.assertIsNone(sup.persisted.choice)
+                self.assertIsNone(desktop.Persisted.load(self.paths.state_file).choice)
+                self.assertIsNone(desktop.Persisted.load(self.paths.state_file).disposition)
+                before = self.stored()
+                sup.on_prism_output(b'late output')
+                sup.on_prism_exit(137)
+                sup.on_jvm_failed(launch, desktop.End(1))
+                sup.on_jvm_report(4001, 0, launch)
+                self.advance(desktop.START_TIMEOUT + desktop.PRISM_GRACE)
+                sup.tick()
+                self.assertEqual((sup.state, sup.reason, self.stored()), ('OFF', 'off', before))
+        self.assertEqual(len(self.runner.prisms), len(windows))
+
+    def test_picture_preserves_foreign_records_and_session_end_outranks_off(self):
+        self.choose_picture()
+        foreign = dict(instance='another-session', labwc=[77, 456])
+        records = desktop.Persisted(choice=dict(login=foreign, what=desktop.CLOSED),
+                                    disposition=dict(login=foreign, state='STARTING', retry_after=self.wall[0]))
+        records.save(self.paths.state_file)
+        before = self.stored()
+        self.runner.labwc = 'gone'
+        sup = self.cold()
+        sup.start()
+        self.assertEqual((sup.state, sup.reason, sup.helper_state()), ('STOPPING', 'session', (None, 'off', 'none')))
+        self.assertEqual(self.stored(), before)
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_rest_retires_an_in_memory_prism_launch_and_its_cover(self):
+        old = self.cold()
+        old.start()
+        self.assertTrue(old.cover)
+        old.home_style = 'picture'
+        old.rest()
+        self.assertEqual((old.state, old.launch, old.cover), ('OFF', None, False))
+        self.assertIsNone(old.read_runtime()['launch'])
+        self.assertEqual(self.runner.prisms_ended, [])
+        self.assertEqual(old.helper_state(), (None, 'off', 'view'))
+
+    def test_picture_settles_an_accepted_handoff_and_accounts_for_late_facts(self):
+        old = self.cold()
+        old.start()
+        self.assertTrue(old.on_jvm_start(self.jvm_request())[0])
+        launch = old.launch.id
+        self.runner.lock_held = True
+        self.choose_picture()
+        sup = self.cold()
+        sup.start()
+        self.assertTrue(sup.in_handoff())
+        self.assertEqual(sup.state, 'STARTING')
+        self.assertFalse(sup.on_jvm_start({})[0])
+        self.advance(desktop.LOST_HANDOFF_WAIT)
+        sup.tick()
+        self.assertEqual((sup.state, sup.reason, self.stored()['reason']), ('OFF', 'off', 'killed'))
+        self.assertEqual(sup.persisted.unresolved['launch'], launch)
+        self.runner.lock_held = False
+        self.write_record(launch=launch, status=1)
+        self.advance(desktop.UNRESOLVED_CHECK)
+        sup.tick()
+        self.assertEqual((sup.state, self.stored()['accounted'], self.stored()['consecutive']), ('OFF', launch, 1))
+        self.assertIsNone(sup.persisted.unresolved)
+        self.assertIsNone(sup.persisted.disposition)
+        self.assertEqual(len(self.runner.prisms), 1)
+
+    def test_picture_adopts_java_and_returns_to_off_after_a_crash(self):
+        old, pid = self.game()
+        self.choose_picture()
+        setting = self.settings.read_bytes()
+        sup = self.cold()
+        sup.start()
+        self.assertEqual((sup.launch.id, sup.status()['jvm_pid']), (old.launch.id, pid))
+        self.assertTrue(sup.launch.adopted)
+        replies = []
+        sup.request_stop('restart', replies.append)
+        self.assertFalse(replies[0]['ok'])
+        self.assertIsNone(sup.stop)
+        self.assertEqual(self.runner.signals, [])
+        self.ready(sup)
+        self.assertEqual(sup.state, 'IN_WORLD')
+        self.end_game(sup, pid, 1)
+        self.assertEqual((sup.state, sup.reason, self.stored()['consecutive']), ('OFF', 'off', 1))
+        self.assertIsNone(sup.retry_at)
+        self.assertEqual(self.settings.read_bytes(), setting)
+
+    def test_warm_off_status_and_wrapper_refusal_precede_folder_checks(self):
+        self.choose_picture()
+        sup = self.supervisor()
+        with mock.patch.object(sup, 'wrapper_refusal', side_effect=AssertionError('wrapper paths')), \
+                mock.patch.object(sup, 'leftovers', side_effect=AssertionError('world folders')), \
+                mock.patch.object(self.runner, 'jvm_lock_state', side_effect=AssertionError('game lock')):
+            sup.start()
+            sup.begin()
+            self.assertEqual((sup.state, sup.reason), ('OFF', 'off'))
+            self.assertEqual(sup.status()['leftovers'], [])
+            ok, reply = sup.on_jvm_start(self.jvm_request())
+            self.assertFalse(ok)
+            self.assertIn('Picture', reply['message'])
+            replies = []
+            sup.stop = desktop.Stop('restart', self.now[0], self.now[0] + 1, self.now[0],
+                                    callers=[('restart', replies.append)], save='nothing', close='none')
+            sup.enter(desktop.STOPPING, 'restart')
+            sup.finish_stop()
+            reply, = replies
+            self.assertEqual((reply['ok'], reply['restart'], sup.state), (False, 'refused', 'OFF'))
+            self.assertIn('Pick the Minecraft world', reply['message'])
+        # Door 2 consults the state even if the configured style is Minecraft.
+        sup.home_style = 'minecraft'
+        for reason in ('off', 'quit', 'waits', 'future'):
+            sup.enter(desktop.OFF, reason)
+            self.assertFalse(sup.on_jvm_start(self.jvm_request())[0])
+
+    def test_use_home_with_cached_pins_can_move_an_explicit_dated_home(self):
+        self.choose_picture()
+        sup = self.supervisor()
+        sup.start()
+        name = DATED + '_12-00-00-000'
+        pathlib.Path(self.paths.worlds, self.lock['world']).rename(pathlib.Path(self.paths.worlds, name))
+        with mock.patch.object(sup, 'load_pins', side_effect=AssertionError('pin reader')):
+            ok, text = sup.use_home(name)
+        self.assertTrue(ok, text)
+        self.assertIn('is your home', text)
+        self.assertTrue(pathlib.Path(self.paths.worlds, self.lock['world'], 'level.dat').is_file())
+        self.assertEqual((sup.state, self.runner.prisms), ('OFF', []))
+
+    def test_no_game_stop_and_session_ending_keep_their_answers(self):
+        self.choose_picture()
+        for kind in ('stop', 'logout', 'shutdown'):
+            with self.subTest(kind=kind):
+                self.runner = StopRunner()
+                self.runner.system = False
+                sup = self.cold()
+                sup.start()
+                self.assertEqual(sup.state, 'OFF')
+                sup.on_helper_status(dict(event='windows', count=0, names=[]))
+                self.runner.system = kind == 'shutdown'
+
+                def report_windows(request):
+                    sup.on_helper_status(dict(event='windows', request=request, count=0, names=[]))
+                    return True
+
+                self.runner.request_windows = report_windows
+                replies = []
+                sup.request_stop(kind, replies.append)
+                if kind == 'logout':
+                    self.assertEqual(self.runner.labwc_signals, 1)
+                    sup.on_labwc_gone()
+                    sup.end_session('labwc ended', lambda _: None)
+                reply, = replies
+                self.assertTrue(reply['ok'], reply)
+                self.assertIn('Minecraft was not running' if kind == 'logout' else 'Nothing to stop', reply['message'])
+                self.assertEqual(sup.state, 'OFF' if kind == 'stop' else 'STOPPING')
+                self.assertEqual((self.runner.signals, self.runner.prisms), ([], []))
+                self.assertIsNone(sup.persisted.choice)
 
 
 class GateTest(GuardianBase):
@@ -1703,6 +2041,28 @@ class SessionTest(SessionBase):
         self.assertEqual(self.stop(sup), [])
         self.assertEqual([message['id'] for message in peer.sent], [1, 2])
         self.assertEqual(self.runner.signals, [])
+
+    def test_a_failed_repeat_with_no_delivery_does_not_count_as_a_signal(self):
+        old, _, peer = self.session()
+        self.stop(old)
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False):
+            self.confirm(old, peer)
+        again = self.supervisor()
+        again.start()
+        self.advance(desktop.STOP_BUDGET)
+        again.tick()
+        self.assertFalse(again.status()['ready'])
+        with mock.patch.object(self.runner, 'signal_jvm', return_value=False) as resend:
+            reply, = self.stop(again)
+        resend.assert_called_once()
+        self.assertEqual((reply['save'], reply['close']), ('saved', 'overrun'))
+        self.assertFalse(again.launch.signalled)
+        peer = FakePeer(again.launch.jvm_pid)
+        self.assertTrue(again.on_lifecycle_hello(peer, self.hello(again)))
+        self.heartbeat(again)
+        self.assertTrue(again.status()['ready'])
+        self.assertEqual(self.stop(again), [])
+        self.assertEqual([row['op'] for row in peer.sent], ['save_world'])
 
     def test_a_ready_game_after_an_interrupted_close_gets_a_new_save(self):
         for request in ('stop', 'shutdown', 'session', 'already_signalled', 'signalled_but_still_ready'):
