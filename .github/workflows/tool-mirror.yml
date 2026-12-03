@@ -21,6 +21,7 @@ concurrency:
 jobs:
   renew:
     name: Prove the signed tool mirror and renew it when due
+    if: github.ref_name != 'pkg/375-release-30'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Read-only: actions: read lists and downloads the mirror's artifacts. Only the fetch step gets the token.

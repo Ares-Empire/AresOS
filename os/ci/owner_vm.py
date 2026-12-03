@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 
+from current_release import WALK_MODES, load as current_release
 import two_disk_vm as td
 import switch_vm as sw
 import keyboard_vm as kb
@@ -36,7 +37,10 @@ from owner_media import Media, bundle_module
 from prepare_two_disks import wait_loop_partitions
 
 COMMANDS = json.loads(pathlib.Path('os/owner-tools/commands.json').read_text())
-RELEASE_MODES = ('release-baseline', 'release-trial', 'release-qualify')
+RELEASE_MODES = WALK_MODES
+# These walks read the private images with the job token and log in inside the guest.
+CURRENT_PACKAGE = str(current_release()['package'])
+JOB_TOKEN_PACKAGES = ('331', CURRENT_PACKAGE)
 TEXT = 'yz-/!ü'
 PROBE_MEDIA = None
 OWNER_COMMAND_TIMEOUT = 900
@@ -151,7 +155,7 @@ class Guest(td.Guest):
             attached=False, needed=self.mode == 'live' or getattr(self, 'boot_purpose', '') == 'tools-stock',
             removals=[])
         # Package 331's preflight removes host auth before the guest uses the job token at login.
-        super().__init__(*args, legacy_registry_auth=os.environ.get('REHEARSAL_PACKAGE') not in ('331', '375'), **kwargs)
+        super().__init__(*args, legacy_registry_auth=os.environ.get('REHEARSAL_PACKAGE') not in JOB_TOKEN_PACKAGES, **kwargs)
         # The CPU has never run. Set carrier before even the firmware starts.
         self.monitor.command('set_link', {'name': 'owner-net', 'up': self.network_up})
         self.monitor.command('cont')
@@ -195,7 +199,7 @@ class Guest(td.Guest):
                 boot_stall(self, getattr(self, 'boot_purpose', self.mode))
             raise
         self.owner_signed_in = True
-        if self.mode == 'installed' and os.environ.get('REHEARSAL_PACKAGE') in ('331', '375'):
+        if self.mode == 'installed' and os.environ.get('REHEARSAL_PACKAGE') in JOB_TOKEN_PACKAGES:
             import release29_probes
             release29_probes.installed_hostname(self, self.boot_purpose, sys.modules[__name__])
         self.keyboard_device()
@@ -307,7 +311,7 @@ PY'''))
                 super().close(stage)
             finally:
                 # start_guest owns cleanup if the installed guest never reaches the walk.
-                if os.environ.get('REHEARSAL_PACKAGE') in ('331', '375') and self.mode == 'installed' \
+                if os.environ.get('REHEARSAL_PACKAGE') in JOB_TOKEN_PACKAGES and self.mode == 'installed' \
                         and not getattr(self, 'owner_login_complete', False) and sys.exc_info()[0] and self.audit is not None:
                     self.audit.check(stage, self)
 
@@ -2336,8 +2340,8 @@ def main():
     assert (package=='22d') == (mode=='tools-local'), 'STOP: the tools-local rehearsal is package 22d only'
     assert (package=='42') == (mode=='release-28'), 'STOP: the release-28 rehearsal is package 42 only'
     assert (package=='331') == (mode=='release-29'), 'STOP: the release-29 rehearsal is package 331 only'
-    assert (package == '375') == (mode in RELEASE_MODES), 'STOP: B375 release walk needs a B375 dispatch'
-    authorization = json.loads(pathlib.Path('evidence/'+package+'-dispatch-authorization.json').read_text())
+    assert (package == CURRENT_PACKAGE) == (mode in RELEASE_MODES), 'STOP: the release walk needs a dispatch of the current release'
+    authorization = json.loads(pathlib.Path('evidence', ('release' if mode in RELEASE_MODES else package) + '-dispatch-authorization.json').read_text())
     assert authorization['allowance'] == package
     if mode not in ('release-baseline', 'release-trial'):
         assert authorization['native']['status'] == 'passed' and authorization['native']['sha'] == os.environ['GITHUB_SHA']
@@ -2352,7 +2356,7 @@ def main():
         import release_walk
         import registry_auth
         dispatch = dict(mode=mode, **registry_auth.baseline_run())
-        assert os.environ['REHEARSAL_MODE'] == mode and authorization['dispatch'] == dispatch, 'STOP: stale B375 dispatch receipt'
+        assert os.environ['REHEARSAL_MODE'] == mode and authorization['dispatch'] == dispatch, 'STOP: stale dispatch receipt'
         if mode == 'release-qualify':
             model = authorization['model']
             assert model['status'] == 'passed' and model['sha'] == os.environ['GITHUB_SHA'] and \
@@ -2512,8 +2516,15 @@ def main():
             try:
                 release_walk.rehearsal(sys.modules[__name__], mode, audit, media, password, hashed, daily_password,
                     laptop_payload(td.WORK / 'tools-version-2', TOOLS_V2_COMMIT, TOOLS_V2), prepared, route, candidate)
+                kept = [mode + '.json']
                 if mode == 'release-qualify':
-                    td.save('375-bound-sources', bound_sources(walk['sources'], '375', '331'))
+                    td.save(CURRENT_PACKAGE + '-bound-sources', bound_sources(walk['sources'], CURRENT_PACKAGE, '331'))
+                    kept.append(CURRENT_PACKAGE + '-bound-sources.json')
+                # The workflow keeps this folder for 30 days, the rest of the evidence for 3.
+                receipt = td.EVIDENCE.parent / 'release-receipt'
+                receipt.mkdir()
+                for name in kept:
+                    shutil.copyfile(td.EVIDENCE / name, receipt / name)
             finally:
                 del daily_password
         else:

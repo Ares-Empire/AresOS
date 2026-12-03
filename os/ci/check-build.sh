@@ -36,6 +36,22 @@ case $mode in
         bash os/ci/build-mod.sh --twice
         ;;
     bench|control|deskflow|build)
+        # Only the read-only check job builds from source. Release callers
+        # prepare the pinned mod context in a separate authenticated step.
+        kind=release
+        if [[ ${GITHUB_JOB-} == check-build ]]; then kind=throwaway; fi
+        echo "ARESOS_BUILD_KIND $kind"
+        test ! -e os/minecraft/aresos.jar
+        revision=$(git rev-parse HEAD)
+        mod_args=()
+        if [[ $kind == release ]]; then
+            mod_receipt=$(python3 -I -B os/mod_store.py log "$revision")
+            read -r _ mod_hash _ <<< "$mod_receipt"
+            mod_context=$PWD/.work/mod-pull/files
+            python3 -I -B os/mod_store.py verify "$mod_context" "$mod_hash"
+            mod_identity=$(python3 -I -B os/mod_store.py identity "$revision")
+            mod_args=(--build-context "mod-store-input=$mod_context" --build-arg "ARESOS_MOD_IDENTITY=$mod_identity")
+        fi
         bash os/ci/pull-package-store.sh check
         # check_build=control (package 18c, B2) builds and checks the same image,
         # then puts the Control test layer on top of the CI layer and makes its
@@ -47,28 +63,28 @@ case $mode in
         fi
         date +%s > evidence/build-start-time.txt
         df -B1 / > evidence/runner-disk-before.txt
-        # No separate mod step: the image build itself (the Containerfile's mod
-        # stage, then build.sh configure) builds the AresOS mod jar from this
-        # commit, as every image build does (package 23). A release build
-        # requires the jar's pin. Only the workflow's check-build job (read-only,
-        # no secrets: it cannot push, sign or publish) builds a throwaway image,
-        # which goes on with another jar and says so; every other caller, the
-        # release job included, builds a release.
-        kind=release
-        if [[ ${GITHUB_JOB-} == check-build ]]; then kind=throwaway; fi
-        echo "ARESOS_BUILD_KIND $kind"
-        test ! -e os/minecraft/aresos.jar
-        revision=$(git rev-parse HEAD)
         sudo podman build --pull=missing --format=oci --build-arg "ARESOS_SOURCE_REVISION=$revision" \
-            --build-arg "ARESOS_BUILD_KIND=$kind" \
+            --build-arg "ARESOS_BUILD_KIND=$kind" "${mod_args[@]}" \
             --tag localhost/aresos:check --file os/Containerfile os 2>&1 | tee evidence/build.log
         grep -E "^MOD_SOURCE $revision [0-9a-f]{64}\$" evidence/build.log
-        grep -E "^MOD_JAR_BUILT [0-9a-f]{64} from $revision\$" evidence/build.log
-        unpinned=$(grep -E '^MOD_JAR_UNPINNED pin [0-9a-f]{64}, built [0-9a-f]{64} ' evidence/build.log || true)
-        if [[ $kind == throwaway && -n $unpinned ]]; then
-            echo "::warning title=Mod jar is not its pin::$unpinned"
+        if [[ $kind == release ]]; then
+            if grep -E '^MOD_JAR_BUILT( |$)' evidence/build.log; then
+                echo 'Release build log contains MOD_JAR_BUILT; use the prebuilt mod stage' >&2
+                exit 1
+            fi
+            grep -Fx "$mod_receipt" evidence/build.log ||
+                { echo 'Release build log is missing the pinned MOD_JAR_PREBUILT receipt' >&2; exit 1; }
+            grep -Fx "MOD_JAR_PINNED $mod_hash" evidence/build.log ||
+                { echo 'Release build log is missing MOD_JAR_PINNED for the prebuilt jar' >&2; exit 1; }
         else
-            grep -Ex 'MOD_JAR_PINNED [0-9a-f]{64}' evidence/build.log
+            grep -E "^MOD_JAR_BUILT [0-9a-f]{64} from $revision\$" evidence/build.log
+            unpinned=$(grep -E '^MOD_JAR_UNPINNED pin [0-9a-f]{64}, built [0-9a-f]{64} ' evidence/build.log || true)
+            if [[ -n $unpinned ]]; then
+                python3 -I -B os/mod_store.py check-source "$revision"
+                echo "::warning title=Mod jar is not its pin::$unpinned"
+            else
+                grep -Ex 'MOD_JAR_PINNED [0-9a-f]{64}' evidence/build.log
+            fi
         fi
         locked_count=$(jq -er '.packages | length | select(. > 0)' os/packages.lock.json)
         grep -Ex "LOCKED_RPMS_CHECKED $locked_count files, all signed by [0-9a-f]{40} kind=$kind" evidence/build.log ||

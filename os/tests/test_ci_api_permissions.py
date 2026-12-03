@@ -79,6 +79,8 @@ def api_requirements(sources):
         ('read_only', "f'repos/{REPOSITORY}/{path}'"): 2,
         ('read_only', 'f"repos/{REPOSITORY}/actions/artifacts/{artifact[\'id\']}/zip"'): 1,
         ('api', 'RUN_HISTORY_PATH'): 1,
+        ('api', 'endpoint'): 1,  # Current release run proof.
+        ('api', "endpoint + '/jobs?per_page=100'"): 1,
         ('api', 'f"actions/runs/{run[\'id\']}/jobs?per_page=100"'): 2,
         # 22c review 4: model_gate reads the model job of a checks-only run on the same head (actions: read).
         ('api', 'f\'actions/runs/{record["run"]}/jobs?per_page=100\''): 1,
@@ -172,16 +174,16 @@ class CiApiPermissionsTest(unittest.TestCase):
         audit(self.workflow, self.sources)
 
     def test_missing_job_permissions_fail_closed(self):
-        for job, permission in (('regressions', 'packages'), ('image', 'actions'),
-                                ('switch', 'actions'), ('rehearsal', 'packages'), ('rehearsal', 'actions'),
+        for job, permission in (('regressions', 'packages'), ('release-publish', 'actions'),
+                                ('release-rehearsal', 'actions'), ('rehearsal', 'packages'), ('rehearsal', 'actions'),
                                 ('check-build', 'actions'), ('toolchain-cache', 'actions'), ('package-store', 'packages'),
-                                ('release-28-dry-run', 'actions'), ('release-29-dry-run', 'actions')):
+                                ('mod-store', 'packages'), ('release-authorize', 'actions'), ('release-dry-run', 'actions')):
             changed = copy.deepcopy(self.workflow); changed['jobs'][job]['permissions'].pop(permission)
             with self.subTest(job=job, permission=permission), self.assertRaisesRegex(AssertionError, 'missing'):
                 audit(changed, self.sources)
 
     def test_shallow_checkout_in_either_verifier_job_refuses(self):
-        for job in ('switch', 'rehearsal'):
+        for job in ('release-rehearsal', 'rehearsal'):
             changed = copy.deepcopy(self.workflow)
             changed['jobs'][job]['steps'][0].pop('with')
             with self.subTest(job=job), self.assertRaisesRegex(AssertionError, 'full history'):

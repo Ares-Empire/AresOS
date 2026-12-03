@@ -1,0 +1,18 @@
+{
+  "minute_cap": 12000,
+  "full_cap": 0,
+  "part_b_cap": 0,
+  "dispatch_caps": {
+    "checks": 40,
+    "release-baseline": 6,
+    "release-trial": 8,
+    "dry-run": 6,
+    "resolve": 3,
+    "deskflow": 4,
+    "build": 4,
+    "release-qualify": 5,
+    "publish": 0
+  },
+  "publish_cap": 0,
+  "reviewed_cut": null
+}

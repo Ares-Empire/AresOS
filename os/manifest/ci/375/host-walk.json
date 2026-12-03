@@ -10,7 +10,7 @@
       "path": ".gitattributes"
     },
     {
-      "sha256": "4859115f1e79e0d712f536476cf1c51ece7a87e40cb4ef36e0a426d6f706e5f2",
+      "sha256": "d31b2cedb3d12be9d8a6b163f4ac05f6f5baf556112ee68633e91fe74273c4d6",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -162,7 +162,7 @@
       "path": "os/ci/installer_inspect.py"
     },
     {
-      "sha256": "ee3f8cb4fa689594e3ddea6748d06fdae6c3b138ad9bcc4675ce981fcf6a20f2",
+      "sha256": "56a7c32002acf8d6176c5b93e576725abbcaa59fbd4909f0ca4b9d32ea5caa31",
       "path": "os/ci/installer_webui.py"
     },
     {
@@ -194,7 +194,7 @@
       "path": "os/ci/overlay/guardian.py"
     },
     {
-      "sha256": "db293141b5271f8cdb968fe450db53436f9066c5c14fd1c4725ee20f61ccdb72",
+      "sha256": "36b2304c3989082691d5560351324cae05ede2cc0b2ad8167434458a1a449fdc",
       "path": "os/ci/owner_capabilities.py"
     },
     {
@@ -202,11 +202,11 @@
       "path": "os/ci/owner_console.py"
     },
     {
-      "sha256": "a03f590420e5e70081b0fc91ee7625a0c80a255c8b83d2d51d8dedd6f959a229",
+      "sha256": "4227033a6f2b4cfa7fda934474ff1ee832b60a451ca692823e487cc1e98f2266",
       "path": "os/ci/owner_counter_kernel.py"
     },
     {
-      "sha256": "9abfd0a7f2e49ae72c64c8893b73f26bc780b466c2be18e899cb9b930bbc6fc6",
+      "sha256": "6bc1c97a9ad245c4379af7bb73cebcbf5e4f3637904cbb3bebe3f65e4bc8a9f1",
       "path": "os/ci/owner_devices.py"
     },
     {
@@ -230,7 +230,7 @@
       "path": "os/ci/owner_login.py"
     },
     {
-      "sha256": "7a71674480aa54a6d9fc5c8c4e0d127f58266096360b317544c413857c833097",
+      "sha256": "5307449f2a212cc66d758437329a018986ee2aeb941db614bc573561ece46932",
       "path": "os/ci/owner_media.py"
     },
     {
@@ -238,7 +238,7 @@
       "path": "os/ci/owner_read_diagnostics.py"
     },
     {
-      "sha256": "8c14e1361f3ab4b80d67066612d3dd1cca10baaee28cf3c803f86e54f4861dcb",
+      "sha256": "7fddff7faffd54f6055ad3c792d22971815a20985acd95abfc06d31907497385",
       "path": "os/ci/owner_vm.py"
     },
     {
@@ -258,11 +258,11 @@
       "path": "os/ci/qmp.py"
     },
     {
-      "sha256": "6cec088531d59fb60d78d779417755c12ac2e90a2b3eabd98d7bbd6029c73efc",
+      "sha256": "db719e1ffdaefc5e6fa0d3796865f6930f7d4545af3d6aaecf70d768247ed312",
       "path": "os/ci/registry_auth.py"
     },
     {
-      "sha256": "148659d1e51f12d23985854014f45afc5ba4fadcea052a4f3c8e8167da7e7679",
+      "sha256": "fc7771811a6cb73ccc5db825a71b73c54027b5707d259917914f7e8f219bb9d4",
       "path": "os/ci/rehearsal-packages.json"
     },
     {
@@ -270,7 +270,7 @@
       "path": "os/ci/rehearsal_auth.py"
     },
     {
-      "sha256": "e08363f9a06308de25dde78d922c77878875672ec5755f01b95d781175f8b816",
+      "sha256": "9ea984f914687ff911a91eef0f31442b8255b190171a9ddb308a7541b7e631ca",
       "path": "os/ci/rehearsal_guard.py"
     },
     {
@@ -338,11 +338,11 @@
       "path": "os/ci/tools_local.py"
     },
     {
-      "sha256": "b1ecd35a115637f95800a3b3f3eac86474e58b22ddc76de053e6f72137d5b2fe",
+      "sha256": "9a849946cc0cf3bf640f8c0d3729ed3f5245c5a77f68a74f60a2a2451cef5bc2",
       "path": "os/ci/two_disk_vm.py"
     },
     {
-      "sha256": "5ea271b2dbc196cde2b30f0f93eb26891173ba6d6da910d0d867eadec152597d",
+      "sha256": "8bf3a212adb612c1a6be2a5d1590ced37bf254323aecfe91140d6e9092750626",
       "path": "os/ci/verify_release.py"
     },
     {
@@ -1058,11 +1058,11 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "174dfd9cd2a6ceaebb15829b8b41ea632da16d98738321136e733b568759ed84",
+      "sha256": "bc7a91bea116a05e92d9081b9feccce306f3ce0089011b8ff2c092964d5fa5e8",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
-      "sha256": "7172613c5998a2f53f2632cb66586e8db514f079a0e2205912336b71371bebbe",
+      "sha256": "ed0708b96c8afc0eaf0ee5e3e275b2a55cbde73094022794ee2c04c8ddf8e102",
       "path": "os/tests/test_ci_step_environment.py"
     },
     {
@@ -1114,7 +1114,7 @@
       "path": "os/tests/test_owner_bootstrap.py"
     },
     {
-      "sha256": "863d2673b18d6a274e4d1ceb52c691e7f7d450227c0a950fc57080df3e1c51be",
+      "sha256": "ffa6bde001d739706ddeda89200331e774dbcffbc7189d03df0be02506373b6e",
       "path": "os/tests/test_owner_capabilities.py"
     },
     {
@@ -1138,7 +1138,7 @@
       "path": "os/tests/test_owner_devices.py"
     },
     {
-      "sha256": "1030289ee102fb0fa68c0d42fd3ed2bbf0505547f132d86938a7160de0e0a02a",
+      "sha256": "95ba059df72851815862d24ade32be0cf2b103e1c904fa8ef46db26331e6fd34",
       "path": "os/tests/test_owner_devices_native.py"
     },
     {
@@ -1170,7 +1170,7 @@
       "path": "os/tests/test_owner_format_audit.py"
     },
     {
-      "sha256": "f21a72bd306dd245ed3321f261808cc7f2c7488fb3ac9c141d3c12caa6a96724",
+      "sha256": "576784e12bee04ba754e153e4c4172d00923bbd157067df28e2bdb512cb06485",
       "path": "os/tests/test_owner_guard.py"
     },
     {
@@ -1234,7 +1234,7 @@
       "path": "os/tests/test_owner_setup_resume.py"
     },
     {
-      "sha256": "624bc9184a6184fc9171239af975c59f67a5b530bf907e0007caa71b26b0bb60",
+      "sha256": "9f6ba37f6c827d1af74931ed4f56e80fd2482c139ca76cb0182e51d675f74935",
       "path": "os/tests/test_owner_staged_release.py"
     },
     {
@@ -1262,7 +1262,7 @@
       "path": "os/tests/test_owner_walk.py"
     },
     {
-      "sha256": "edd530d462acb9058586da98c727386f0b3a858153f7a0ff25a6bd7f41d3c7a1",
+      "sha256": "f999ac0f5bac00ca8b71d814a1b141f79d8be273b8c6cda3b4c387361c1d3f68",
       "path": "os/tests/test_rehearsal_budget.py"
     },
     {
@@ -1274,7 +1274,7 @@
       "path": "os/tests/test_rehearsal_retry.py"
     },
     {
-      "sha256": "c14f19d4a2ae91673d0af2b3a39ee15f0a2c94add1bf7286b5fbc99e0df65a5a",
+      "sha256": "428702e97b76d1c0d3d923d38521eaec995ccda6e339be0f75c0293896d6f33f",
       "path": "os/tests/test_release28_rehearsal.py"
     },
     {
@@ -1302,7 +1302,7 @@
       "path": "os/tests/test_serial_staging.py"
     },
     {
-      "sha256": "0c6df3559afe851341cd9ab685f98d7539239eb895533b6e3b979ea375a29342",
+      "sha256": "a1a9a088b316d2051c747d559ab57a199e8817fb4d9a3c2cb5bf58c1aa24f0e6",
       "path": "os/tests/test_tools_local_wiring.py"
     },
     {
@@ -1310,7 +1310,7 @@
       "path": "os/tests/test_ways_back.py"
     },
     {
-      "sha256": "21f1d952979e02c130ea314c7308040469db62bf16c36c46d2bfbc1d335c8351",
+      "sha256": "fee9782dce0e86102bb590026e1e6a9a9b89be7a543a23b5bdd766e0103e8864",
       "path": "os/tests/test_ways_back_probe.py"
     },
     {

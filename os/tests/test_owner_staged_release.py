@@ -3,7 +3,6 @@ import copy
 import json
 import os
 import pathlib
-import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -21,22 +20,13 @@ BRANCH='pkg/16-staged-release'
 
 
 def condition(expression, *, mode='probe', **overrides):
-    """Evaluate the workflow's boolean job boundaries for the package16 ref."""
-    values={'github.ref_name':BRANCH,'github.event_name':'workflow_dispatch',
-            'inputs.rehearsal':mode,'inputs.checks_only':False,'inputs.release_13':False,'inputs.release_27':False,
-            'inputs.release_28':False,'inputs.dry_run_28':False,
-            'inputs.release_29':False,'inputs.dry_run_29':False,'inputs.full_model':False,
-            'inputs.check_build':'','inputs.bench_script':'',
-            'inputs.switch_from_run':'','inputs.probe_run':'',
-            'needs.image.result':'skipped'}
-    values.update(overrides)
-    values.setdefault('github.ref', 'refs/heads/' + values['github.ref_name'])
-    values.setdefault('github.repository', 'Ares-Empire/AresOS')
-    for name,value in values.items(): expression=expression.replace(name,repr(value))
-    expression=expression.replace('always()','True').replace('cancelled()','False')
-    expression=expression.replace('&&',' and ').replace('||',' or ')
-    expression=re.sub(r'!(?!=)',' not ',expression)
-    return bool(eval(expression,{'__builtins__':{}},{'startsWith':str.startswith}))
+    """Evaluate a dispatch selector with the staged probe's default context."""
+    from test_release27 import workflow_expression
+
+    values = {'github.ref_name': BRANCH, 'github.event_name': 'workflow_dispatch',
+              'inputs.rehearsal': mode, 'inputs.checks_only': False, 'inputs.full_model': False,
+              'inputs.check_build': '', 'inputs.bench_script': '', 'inputs.probe_run': ''}
+    return bool(workflow_expression(expression, values | overrides))
 
 
 class StagedProbeTest(unittest.TestCase):
@@ -118,12 +108,12 @@ class StagedProbeTest(unittest.TestCase):
     def test_workflow_dispatch_only_runs_owner_probe_and_never_other_jobs(self):
         workflow=yaml.load((ROOT/'.github/workflows/os-image.yml').read_text(),Loader=yaml.BaseLoader)
         self.assertEqual(set(workflow['on']),{'workflow_dispatch'})
-        self.assertIn("github.ref_name == 'pkg/16-staged-release' && '16'",workflow['env']['REHEARSAL_PACKAGE'])
+        self.assertIn("github.ref == 'refs/heads/pkg/16-staged-release' && '16'",workflow['env']['REHEARSAL_PACKAGE'])
         for mode in ('','inspect','fixture','probe','part-b','keyboard','owner-tools'):
             for name,job in workflow['jobs'].items():
                 with self.subTest(mode=mode,job=name):
                     self.assertEqual(condition(job['if'],mode=mode),name=='rehearsal' and mode=='probe')
-        for input in ('inputs.checks_only','inputs.release_13','inputs.switch_from_run','inputs.probe_run'):
+        for input in ('inputs.checks_only','inputs.release','inputs.dry_run','inputs.probe_run'):
             for name,job in workflow['jobs'].items():
                 with self.subTest(input=input,job=name):
                     self.assertFalse(condition(job['if'],**{input:True}))

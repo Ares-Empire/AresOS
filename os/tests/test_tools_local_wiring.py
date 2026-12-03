@@ -1,11 +1,8 @@
 """Package 22d, step 6: the wiring of its rehearsal mode `tools-local`.
 
 Package 22d's VM walk (the owner tools from the desktop's password window, briefs/22d-tools-without-stick.md)
-runs in package 22c's harness, with its own ledger entry, branch mapping and host-walk receipt. These tests
-hold the wiring the way test_ways_back_probe holds 22c's: the ledger is the brief's budget, the mode runs the
-rehearsal job on 22d's branch and nowhere else, every step script accepts 22d's environment, the guard proves
-the native step in the run itself and writes 22d's authorization, and the driver keeps each route to its
-package. No VM, privilege or real tool runs.
+runs in package 22c's harness, with its own historical ledger and host-walk receipt. These tests hold the
+ledger, native and model checks, verifier, and the driver's route. No VM, privilege or real tool runs.
 """
 import contextlib
 import json
@@ -26,28 +23,14 @@ import registry_auth
 import rehearsal_guard as guard
 import test_release27 as base
 import test_ways_back_probe as wb
-from test_owner_staged_release import condition
 
 BRANCH = 'pkg/22d-tools-without-stick'
 MODE = 'tools-local'
 LEDGER = guard.PACKAGES['22d']
-WORKFLOW, JOB = wb.WORKFLOW, wb.JOB
-OTHER_MODES = ('inspect', 'fixture', 'probe', 'part-b', 'keyboard', 'owner-tools', 'update', 'reorder-probe', 'ways-back')
 
 
 def inputs(mode=MODE):
     return dict(base.UPDATE_INPUTS, **{'github.ref_name': BRANCH, 'inputs.rehearsal': mode})
-
-
-def job_steps(mode=MODE):
-    """Each step of the rehearsal job that runs for this mode on package 22d's branch, with its environment."""
-    world = inputs(mode)
-    github = dict(base.UPDATE_GITHUB, GITHUB_REF_NAME=BRANCH)
-    merged = {**WORKFLOW.get('env', {}), **JOB.get('env', {})}
-    environment = dict(github, **{k: base.workflow_text(v, world) for k, v in merged.items()})
-    for step in JOB['steps']:
-        if 'run' in step and base.workflow_expression(step.get('if', 'success()'), world):
-            yield step, dict(environment, **{k: base.workflow_text(v, world) for k, v in step.get('env', {}).items()})
 
 
 class LedgerTest(unittest.TestCase):
@@ -87,76 +70,6 @@ class LedgerTest(unittest.TestCase):
             runs.append(dict(runs[-1], id=7))
             with self.assertRaisesRegex(AssertionError, MODE + ' dispatch allowance exhausted'):
                 guard.budget(0)
-
-
-class DispatchTest(unittest.TestCase):
-    def test_the_mode_is_a_workflow_option_and_the_branch_maps_to_package_22d(self):
-        self.assertIn(MODE, WORKFLOW['on']['workflow_dispatch']['inputs']['rehearsal']['options'])
-        expression = re.fullmatch(r'\$\{\{(.*)\}\}', WORKFLOW['env']['REHEARSAL_PACKAGE'].strip())[1]
-        self.assertEqual(base.workflow_expression(expression, inputs()), '22d')
-        self.assertEqual(base.workflow_expression(expression, wb.inputs('ways-back')), '22c')
-
-    def test_the_mode_runs_the_rehearsal_job_on_its_branch_and_nothing_else_runs_there(self):
-        on_branch = {'github.ref_name': BRANCH}
-        for name, job in WORKFLOW['jobs'].items():
-            with self.subTest(job=name):
-                self.assertEqual(condition(job['if'], mode=MODE, **on_branch), name == 'rehearsal')
-                for other in ('inputs.release_13', 'inputs.release_27', 'inputs.checks_only',
-                              'inputs.switch_from_run', 'inputs.probe_run'):
-                    self.assertFalse(condition(job['if'], mode=MODE, **on_branch, **{other: True}) and name == 'rehearsal')
-                self.assertFalse(condition(job['if'], mode=MODE, **on_branch, **{'inputs.check_build': 'build'})
-                                 and name == 'rehearsal')
-            for mode in OTHER_MODES:
-                with self.subTest(job=name, other_mode=mode):
-                    self.assertFalse(condition(job['if'], mode=mode, **on_branch))
-            with self.subTest(job=name, checks=True):
-                # Checks only: the regressions and, beside them, the full ways-back model when its sources changed.
-                self.assertEqual(condition(job['if'], mode='', **on_branch, **{'inputs.checks_only': True}), name in ('regressions', 'model'))
-                self.assertFalse(condition(job['if'], mode='', **on_branch))
-
-    def test_no_other_branch_can_run_the_mode(self):
-        for branch in ('main', wb.BRANCH, 'pkg/27-first-update-release', 'pkg/14-owner-tools', 'pkg/16-staged-release',
-                       'pkg/13-keyboard-layout', 'pkg/23-minecraft-starts'):
-            for name, job in WORKFLOW['jobs'].items():
-                with self.subTest(branch=branch, job=name):
-                    self.assertFalse(condition(job['if'], mode=MODE, **{'github.ref_name': branch}))
-
-
-class JobGatesTest(unittest.TestCase):
-    def test_every_step_script_accepts_the_package_22d_environment(self):
-        failures, evaluated = [], set()
-        for step, environment in job_steps():
-            for script, argv, removed in base.step_runs(step, environment, inputs()):
-                scan = base.GateScan({k: v for k, v in environment.items() if k not in removed}, argv)
-                for path, line, text, passed in scan.run(script):
-                    evaluated.add(path)
-                    if not passed:
-                        failures.append(f"{step['name']}: {path}:{line}: {text}")
-        self.assertEqual(failures, [])
-        self.assertLessEqual({'os/ci/owner_capabilities.py', 'os/ci/owner_devices.py', 'os/ci/owner_media.py',
-                              'os/ci/registry_auth.py', 'os/ci/rehearsal_guard.py', 'os/ci/owner_vm.py'}, evaluated)
-
-    def test_the_steps_scripts_arguments_and_bounds_are_package_22ds(self):
-        steps = list(job_steps())
-        runs = {(script, tuple(argv[1:])) for step, environment in steps
-                for script, argv, _ in base.step_runs(step, environment, inputs())}
-        bound = str(LEDGER['job_bounds'][MODE])
-        self.assertEqual(steps[0][1]['REHEARSAL_PACKAGE'], '22d')
-        for expected in (('os/ci/owner_capabilities.py', ()), ('os/ci/rehearsal_guard.py', ('probe-budget-ci', bound)),
-                         ('os/ci/rehearsal_guard.py', ('ci', bound)), ('os/ci/registry_auth.py', ('create',)),
-                         ('os/ci/registry_auth.py', ('preflight',)), ('os/ci/registry_auth.py', ('pull',)),
-                         ('os/ci/registry_auth.py', ('cleanup',)), ('os/ci/owner_devices.py', ()),
-                         ('os/ci/owner_counter_kernel.py', ()), ('os/ci/installer_inspect.py', ()),
-                         ('os/ci/prepare_two_disks.py', ()), ('os/ci/owner_vm.py', (MODE,))):
-            self.assertIn(expected, runs)
-        self.assertFalse({script for script, _ in runs} & {'os/ci/keyboard_vm.py', 'os/ci/two_disk_vm.py', 'os/ci/rehearsal_auth.py'})
-        names = [step['name'] for step, _ in steps]
-        self.assertLess(names.index(guard.NATIVE_STEP), names.index('Require completed native preflight before any package 13 VM'))
-        world = inputs()
-        self.assertEqual(base.workflow_text(JOB['timeout-minutes'], world), bound)
-        vm, = [step for step, _ in steps if 'os/ci/owner_vm.py' in step['run']]
-        self.assertLess(int(base.workflow_text(vm['timeout-minutes'], world)), int(bound))
-        self.assertTrue(all('secrets.GHCR_READ_TOKEN' not in json.dumps(step) for step, _ in steps))
 
 
 # Where package 22d's VM step decides otherwise than package 22c's rehearsal, each with its reason.
@@ -321,7 +234,6 @@ class VerifyReleaseTest(unittest.TestCase):
                     self.verify(environment, head=self.MOVED)
 
 
-
 class StandInOriginTest(unittest.TestCase):
     """The historical 22d stand-in for GitHub, through tools version 4."""
 
@@ -355,7 +267,6 @@ class StandInOriginTest(unittest.TestCase):
             commands = json.loads(subprocess.check_output(['git', '-C', str(clone), 'show', stand_head + ':os/owner-tools/commands.json']))
             self.assertEqual(fingerprint(stand_head), release28_walk.TOOLS_V4)
             self.assertEqual(commands, json.loads(owner_vm.git_blob(head, 'os/owner-tools/commands.json')))
-
 
 
 # What WalkTest's walk opens and runs. An audit hook cannot be removed, so it is added once and records only

@@ -28,11 +28,19 @@ update") and stopped serving the two RPMs in our lock. Minecraft runs on this Ja
   `test_release28` 94 tests: OK on the laptop.
 - Two broken copies fail in `test_check_resolve`: the second query's failure ignored, and the sort removed.
 
+## Hosted results and merge (lead, 2026-12-03)
+
+Merged as PR 207 from `e296562c`. On that commit: `check_build=build` 47021622085 passed, VM included, and the image's Java says
+`openjdk version "25.0.5.1" 2026-11-17`; `checks_only` 47025682653 ran 3270 tests, OK (56 skipped). Codex's review says SAFE
+(`REVIEW-1-codex.md`); its two nits are closed in package 368d. Minecraft itself on the new Java is untested until release 30's live tests.
+
 ## For release 30
 
-The image comparison against R29 will show Java's four records in `etc/alternatives-admindir` changed, because of the new priority.
-R29's rule only explains new records (`release_diff.py`, `alternatives_rule`).
-
-## Open
-
-A hosted build and `checks_only` on the final head, and a review.
+The comparison with R29 has to learn the Java change. Line numbers are `os/ci/release_diff.py` at `e296562c`, as Codex's review found them;
+the lead hasn't checked each one.
+- R29's checks would refuse the lock change (2838) and then the new installed Java (2291).
+- R29's classifier leaves out `alternatives_rule` (2297), which only explains new records. Java's four records in
+  `etc/alternatives-admindir` change from priority 25000508 to 25000522.
+- Its package rule (2564) doesn't cover changed or removed Java files.
+- Bind each side to its own reviewed lock and link list, require both old Java packages to be gone, and check the new files, the removed
+  paths and all twelve link chains.

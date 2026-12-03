@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+from current_release import load as current_release
 import switch_vm as sw
 import stock_image
 from grub_bls import stock_bls_entry, confirm_menu_ocr, StockSelectionError
@@ -50,7 +51,7 @@ class Guest(sw.Guest):
 
     def __init__(self, disk, password, secrets, *, legacy_registry_auth=True):
         assert 'GHCR_READ_TOKEN' not in os.environ, 'Owner token must not enter the VM observer environment'
-        if os.environ.get('REHEARSAL_PACKAGE') in ('331', '375'):
+        if os.environ.get('REHEARSAL_PACKAGE') in ('331', str(current_release()['package'])):
             assert not legacy_registry_auth, 'STOP: this release walk requires the owner guest login route'
             self.owner_auth_directory = None
         else:

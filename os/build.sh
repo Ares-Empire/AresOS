@@ -1,57 +1,6 @@
 #!/usr/bin/bash
 set -euo pipefail
 
-# Package 23: build the AresOS mod jar from the repository at one exact commit,
-# in two of the Containerfile's stages that every image build runs (and
-# os/ci/build-mod.sh, which sets or renews the pin, builds the same two):
-#   source  in the pinned base (it has curl): fetch that commit, keep only mod/
-#           (and the inputs for Control and the input portal)
-#   mod     in the digest-pinned JDK, which has no curl or wget: Gradle only
-# minecraft/builder-tools.txt lists what the JDK image has; the tests run the
-# mod mode with exactly those tools. The image's configure step accepts the
-# jar only with its pinned SHA-256.
-exact_revision() {
-    if [[ ! ${1-} =~ ^[0-9a-f]{40}$ ]]; then
-        echo "The AresOS mod is built from an exact commit: pass --build-arg ARESOS_SOURCE_REVISION=<full commit> (got '${1-}')" >&2
-        exit 1
-    fi
-}
-if [[ $1 == source ]]; then
-    revision=${2-} out=${3-}
-    exact_revision "$revision"
-    [[ $out == /* ]]
-    work=$(mktemp -d)
-    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$work/source.tar.gz" \
-        "https://codeload.github.com/Ares-Empire/AresOS/tar.gz/$revision"
-    mkdir -p "$out"
-    # Neither the portal harness nor its development scripts are builder inputs.
-    root="AresOS-$revision"
-    tar -xzf "$work/source.tar.gz" -C "$out" --strip-components=1 --no-wildcards \
-        "$root/mod" "$root/control" \
-        "$root/os/input-portal/"{build.sh,toolchain.env,Cargo.toml,Cargo.lock,LICENSE,data,src}
-    test -x "$out/mod/gradlew"
-    test -f "$out/control/launch.py"
-    test -f "$out/os/input-portal/Cargo.lock"
-    echo "MOD_SOURCE $revision $(sha256sum "$work/source.tar.gz" | cut -d' ' -f1)"
-    rm -rf "$work"
-    exit 0
-fi
-if [[ $1 == mod ]]; then
-    src=${2-} out=${3-} revision=${4-}
-    exact_revision "$revision"
-    [[ $src == /* && $out == /* ]]
-    cd "$src"
-    version=$(sed -n 's/^version=//p' gradle.properties)
-    [[ $version =~ ^[0-9A-Za-z.+-]+$ ]]
-    work=$(mktemp -d)
-    GRADLE_USER_HOME="$work/gradle" ./gradlew --no-daemon --console=plain jar
-    mkdir -p "$out"
-    cp "build/libs/aresos-$version.jar" "$out/aresos.jar"
-    echo "MOD_JAR_BUILT $(sha256sum "$out/aresos.jar" | cut -d' ' -f1) from $revision"
-    rm -rf "$work"
-    exit 0
-fi
-
 # Package 18c: the Control tool service, its commands and Claude Code's managed
 # files, from control/ of the build commit (the source stage keeps it; the
 # Containerfile copies it to /tmp/aresos/control). The aresos stage runs
@@ -539,7 +488,7 @@ PY
     # Package 23: Prism Launcher's official Linux bundle and the desktop's
     # Fabric inputs, each from its pinned URL and accepted only with its pinned
     # SHA-256 and size (os/minecraft/desktop.lock.json). The AresOS mod jar is
-    # built by the Containerfile's mod stage and installed by the configure
+    # provided by the Containerfile's mod stage and installed by the configure
     # step below. Minecraft itself is never in the image: Prism downloads it
     # after the owner signs in.
     python3 - <<'PY'
@@ -606,15 +555,11 @@ PY
     exit 0
 fi
 
-# Package 23: the mod jar the `mod` stage built from this commit. A release
-# build (ARESOS_BUILD_KIND=release, the Containerfile's default) accepts it only
-# with its pinned SHA-256; without it, or with other bytes, it stops here. A
-# throwaway check build (ARESOS_BUILD_KIND=throwaway: only os/ci/check-build.sh
-# sets it, in the workflow's check-build job, which cannot push, sign or
-# publish) says in one line that the jar is not its pin and goes on; the
-# image's copy of the desktop lock then names the jar it carries, which the
-# desktop checks before every start. Both record the jar the image carries in
-# /usr/share/aresos/manifest/aresos-mod.json (os/ci/image-checks.sh checks it).
+# Install the jar from the mod stage. Release takes it from the pinned store
+# and checks its SHA-256 again here. Throwaway builds it from source and logs
+# mismatched bytes for check-build.sh to qualify against the current identity.
+# The desktop checks the image's copy of the lock before every start, and
+# os/ci/image-checks.sh checks the jar and its manifest record.
 python3 - /tmp/aresos /usr/share/aresos <<'PY'
 import hashlib, json, os, pathlib, re, shutil, sys
 source, share = (pathlib.Path(arg) for arg in sys.argv[1:])
@@ -626,12 +571,12 @@ lock = json.loads((source / 'minecraft/desktop.lock.json').read_text())
 mod = next(mod for mod in lock['mods'] if mod['file'] == 'aresos.jar' and 'url' not in mod)
 pin = mod['sha256']
 jar = source / 'minecraft/aresos.jar'
-assert jar.is_file(), 'The AresOS mod jar is missing: the Containerfile mod stage builds it'
+assert jar.is_file(), 'The AresOS mod jar is missing from the Containerfile mod stage'
 digest = hashlib.sha256(jar.read_bytes()).hexdigest()
 if digest != pin:
-    assert kind == 'throwaway', f'The AresOS mod jar built from this commit is {digest}; desktop.lock.json pins {pin}'
+    assert kind == 'throwaway', f'The AresOS mod jar is {digest}; desktop.lock.json pins {pin}'
     print(f'MOD_JAR_UNPINNED pin {pin}, built {digest} from {revision}: '
-          'allowed in a throwaway build; a release build stops here')
+          'throwaway mod jar differs from the desktop lock')
     mod['sha256'] = digest
     (share / 'minecraft/desktop.lock.json').write_text(json.dumps(lock, indent=2) + '\n')
 target = share / 'minecraft/mods/aresos.jar'

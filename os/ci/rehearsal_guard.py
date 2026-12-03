@@ -13,7 +13,9 @@ import sys
 import time
 import zipfile
 
-REPOSITORY = 'Ares-Empire/AresOS'
+import current_release
+
+REPOSITORY = current_release.REPOSITORY
 PACKAGES = json.loads(pathlib.Path(__file__).with_name('rehearsal-packages.json').read_text())
 # Opening an allowance must not change the bytes bound by the baseline walk.
 R29 = PACKAGES['331']
@@ -21,6 +23,32 @@ R29_CAPS = json.loads(pathlib.Path(__file__).with_name(R29['caps_file']).read_te
 assert set(R29_CAPS) == {'minute_cap', 'full_cap', 'part_b_cap', 'publish_cap', 'dispatch_caps'}
 assert set(R29_CAPS['dispatch_caps']) == set(R29['reservations']) == set(R29['titles'])
 R29.update(R29_CAPS)
+CURRENT = current_release.load()
+CURRENT_PACKAGE = str(CURRENT['package'])
+PUBLISH = current_release.PUBLISH_MODE
+RELEASE_LEDGERS = ('331', CURRENT_PACKAGE)
+RELEASE_PUBLISH_MODES = ('publish-29', PUBLISH)
+
+
+def current_caps(raw):
+    caps = current_release.read_json(raw)
+    fields = {'minute_cap', 'full_cap', 'part_b_cap', 'publish_cap', 'dispatch_caps', 'reviewed_cut'}
+    counts = caps.get('dispatch_caps') if isinstance(caps, dict) else None
+    assert (isinstance(counts, dict) and caps.keys() == fields
+            and counts.keys() == PACKAGES[CURRENT_PACKAGE]['reservations'].keys()
+            and all(type(n) is int and n >= 0 for n in
+                    [caps[k] for k in ('minute_cap', 'full_cap', 'part_b_cap', 'publish_cap')] + list(counts.values()))
+            and (caps['reviewed_cut'] is None or isinstance(caps['reviewed_cut'], str)
+                 and re.fullmatch('[0-9a-f]{40}', caps['reviewed_cut']))), 'STOP: malformed current release caps'
+    return caps
+
+
+current_ledger = PACKAGES[CURRENT_PACKAGE]
+assert current_ledger['branch'] == CURRENT['branch'], 'STOP: ledger branch differs from current release'
+assert current_ledger['reservations'].keys() == current_ledger['titles'].keys()
+assert 'initial_dispatch_limits' not in current_ledger
+current_ledger.update(current_caps((current_release.ROOT / CURRENT['caps_file']).read_bytes()))
+
 PACKAGE = '11c'
 SETTINGS = PACKAGES[PACKAGE]
 BRANCH = SETTINGS['branch']
@@ -38,16 +66,18 @@ NATIVE_STEP = 'Qualify tools, regressions, rewritten release identity and privat
 MODEL_JOB = 'Full ways-back model when its sources changed (no image build or VM)'
 MODEL_STEP = 'Run the full ways-back model'
 REGRESSIONS_JOB = 'Regression checks only (no image build or VM)'
+REGRESSIONS_STEP = 'Run regression and syntax checks'
+WALK_STEP = 'Walk the pinned releases on disposable file disks'
 R29_WALKS = ('release-29-baseline', 'release-29')
 ACCOUNTING_POLICY = '14zz-job-interval-ordered-span-full-bound-v1'
 OWNER_QUALIFICATION_BOUND = 240
 # Packages whose ledger counts every dispatch by its run title.
-TITLED_PACKAGES = ('13', '14', '16', '27', '22c', '22d', '42', '331')
+TITLED_PACKAGES = ('13', '14', '16', '27', '22c', '22d', '42') + RELEASE_LEDGERS
 # Packages whose every VM mode proves its native step in its own run and, when the full
 # ways-back model's sources changed, needs that model passed on the same head first.
 OWN_RUN_PACKAGES = ('22c', '22d')
 # The dispatch kinds whose job may publish an image (each once: publish_cap).
-PUBLISH_KINDS = ('release-13', 'release-27', 'publish-28', 'publish-29')
+PUBLISH_KINDS = ('release-13', 'release-27', 'publish-28') + RELEASE_PUBLISH_MODES
 
 
 def configure(package):
@@ -355,7 +385,7 @@ def budget(reserve, current=None):
     assert type(reserve) is int and reserve >= 0, 'STOP: invalid reservation'
     start = START
     counts = {key: 0 for key in SETTINGS.get('dispatch_caps', {})}
-    if PACKAGE == '331':
+    if PACKAGE in RELEASE_LEDGERS:
         counts['rejected'] = 0
     if START == 'first-dispatch':
         dispatched = [r for r in runs if r['event'] == 'workflow_dispatch']
@@ -372,7 +402,7 @@ def budget(reserve, current=None):
             continue
         if PACKAGE in TITLED_PACKAGES and run['event'] == 'workflow_dispatch':
             kinds = [kind for kind, title in SETTINGS['titles'].items() if title == run['display_title']]
-            if PACKAGE == '331' and (not kinds or run.get('path') != '.github/workflows/os-image.yml'):
+            if PACKAGE in RELEASE_LEDGERS and (not kinds or run.get('path') != '.github/workflows/os-image.yml'):
                 kind = 'rejected'
             else:
                 assert len(kinds) == 1, (f"STOP: run {run['id']} is titled {run['display_title']!r}, which package {PACKAGE}'s "
@@ -380,7 +410,7 @@ def budget(reserve, current=None):
                 kind, = kinds
             assert run.get('run_attempt') == 1, 'STOP: a rerun is an additional dispatch, not a free retry'
             counts[kind] += 1
-        if PACKAGE != '331':
+        if PACKAGE not in RELEASE_LEDGERS:
             if run['display_title'] == 'Two-disk rehearsal (full)':
                 full += 1
             if run['display_title'] == 'Two-disk rehearsal (part-b)':
@@ -394,10 +424,10 @@ def budget(reserve, current=None):
             assert response.get('total_count') == len(jobs) <= 100, 'STOP: incomplete job listing'
             for job in jobs:
                 steps = job.get('steps', [])
-                if PACKAGE == '331':
+                if PACKAGE in RELEASE_LEDGERS:
                     steps = [s for s in (steps or []) if isinstance(s, dict) and 'name' in s]
                 assert isinstance(steps, list), 'STOP: malformed job steps'
-                if PACKAGE != '331' and job.get('name') == 'image' and job['conclusion'] != 'skipped':
+                if PACKAGE not in RELEASE_LEDGERS and job.get('name') == 'image' and job['conclusion'] != 'skipped':
                     assert len([s for s in steps if s['name'] == PUBLISH_STEP]) == 1, 'STOP: image publish boundary missing or duplicated'
                 for step in steps:
                     if step['name'] == PUBLISH_STEP and step['conclusion'] != 'skipped':
@@ -406,10 +436,16 @@ def budget(reserve, current=None):
         bound = None
         if PACKAGE in ('14','16') and run['event']=='workflow_dispatch':
             bound = 72 if run['display_title']==SETTINGS['titles']['probe'] else OWNER_QUALIFICATION_BOUND
-        if PACKAGE == '331':
+        if PACKAGE in RELEASE_LEDGERS:
             known = SETTINGS['job_bounds'] if run.get('path') == '.github/workflows/os-image.yml' else {}
-            accounts = [job_accounting(job, known.get(job.get('name'), SETTINGS['unknown_job_bound']),
-                        require_interval=job.get('conclusion') in ('failure', 'cancelled', 'timed_out')) for job in jobs]
+            accounts = []
+            for job in jobs:
+                bound = known.get(job.get('name'), SETTINGS['unknown_job_bound'])
+                if isinstance(bound, dict):
+                    # Only the read-only builds share a job name. The dispatch title identifies their bound.
+                    bound = bound.get(kind if run['event'] == 'workflow_dispatch' else None, max(bound.values()))
+                accounts.append(job_accounting(job, bound,
+                    require_interval=job.get('conclusion') in ('failure', 'cancelled', 'timed_out')))
         else:
             if 'job_bounds' in SETTINGS and run['event'] == 'workflow_dispatch':
                 bound = SETTINGS['job_bounds'][kind]
@@ -417,7 +453,7 @@ def budget(reserve, current=None):
         records.append(dict(run=run['id'], title=run['display_title'], sha=run['head_sha'],
                             conclusion=run['conclusion'], minutes=sum(row['minutes'] for row in accounts),
                             jobs=accounts))
-        if PACKAGE == '331':
+        if PACKAGE in RELEASE_LEDGERS:
             records[-1]['kind'] = kind if run['event'] == 'workflow_dispatch' else None
     consumed = sum(record['minutes'] for record in records)
     assert consumed + reserve <= MINUTE_CAP, f'STOP: {consumed} + {reserve} reserved exceeds {MINUTE_CAP} minutes'
@@ -426,8 +462,8 @@ def budget(reserve, current=None):
     for kind, count in counts.items():
         if kind == 'rejected':
             continue
-        if PACKAGE == '331' and kind == 'publish-29':
-            # R29 closes the publish gate after use. Keep the historical charge
+        if PACKAGE in RELEASE_LEDGERS and kind in RELEASE_PUBLISH_MODES:
+            # Close the publish gate after use. Keep the historical charge
             # and enforce the gate when authorizing another publish dispatch.
             continue
         assert count <= SETTINGS['dispatch_caps'][kind], 'STOP: ' + kind + ' dispatch allowance exhausted'
@@ -435,8 +471,8 @@ def budget(reserve, current=None):
         # Packages 22c and 22d: one allowance for all VM modes together (every kind but the checks).
         assert sum(count for kind, count in counts.items() if kind != 'checks') <= SETTINGS['vm_dispatch_cap'], \
             'STOP: VM dispatch allowance exhausted'
-    if PACKAGE != '331':
-        # The R29 upload count stays in history when the current gate is closed.
+    if PACKAGE not in RELEASE_LEDGERS:
+        # The release upload count stays in history when the current gate is closed.
         assert len(publishes) <= SETTINGS.get('publish_cap', 0), 'STOP: publish allowance exceeded'
     return dict(allowance=PACKAGE, start=start, cap=MINUTE_CAP, full_cap=FULL_CAP, full_dispatched=full,
                 part_b_cap=PART_B_CAP, part_b_dispatched=part_b,
@@ -536,9 +572,113 @@ def model_gate(result, sha):
                          + str(len(reasons)) + ' paths, first ' + reasons[0] + '); dispatch checks_only on this head first')
 
 
+def completed_release_run(run_id, sha, kind):
+    run_id = str(run_id)
+    assert re.fullmatch('[1-9][0-9]*', run_id) and re.fullmatch('[0-9a-f]{40}', sha), \
+        'STOP: invalid acceptance run ID or commit'
+    endpoint = 'actions/runs/' + run_id
+    run = api(endpoint)
+    expected = dict(id=int(run_id), head_sha=sha, head_branch=CURRENT['branch'], event='workflow_dispatch',
+                    path=current_release.WORKFLOW, display_title=current_ledger['titles'][kind],
+                    status='completed', conclusion='success', run_attempt=1)
+    assert all(run.get(key) == value for key, value in expected.items()), \
+        f'STOP: {kind} run is not a successful first attempt on the exact release head'
+    listing = api(endpoint + '/jobs?per_page=100')
+    jobs = listing.get('jobs')
+    assert isinstance(jobs, list) and listing.get('total_count') == len(jobs) <= 100, \
+        'STOP: incomplete release proof job listing'
+    return jobs
+
+
+def completed_step(jobs, sha, job_name, step_name):
+    matches = [job for job in jobs if job.get('name') == job_name]
+    assert len(matches) == 1, 'STOP: missing or duplicate proof job: ' + job_name
+    job, = matches
+    assert job.get('head_sha') == sha and job.get('status') == 'completed' and job.get('conclusion') == 'success', \
+        'STOP: proof job did not pass on this head: ' + job_name
+    steps = [step for step in (job.get('steps') or []) if step.get('name') == step_name]
+    assert len(steps) == 1 and steps[0].get('status') == 'completed' and steps[0].get('conclusion') == 'success', \
+        'STOP: proof step did not pass: ' + step_name
+    return dict(job=job_name, step=step_name, status='passed')
+
+
+def checks_proof(run_id, sha):
+    jobs = completed_release_run(run_id, sha, 'checks')
+    return dict(status='passed', scope='full', sha=sha, run=int(run_id), attempt=1,
+                regressions=completed_step(jobs, sha, REGRESSIONS_JOB, REGRESSIONS_STEP),
+                model=completed_step(jobs, sha, MODEL_JOB, MODEL_STEP))
+
+
+def current_checks(result, sha):
+    for record in result['runs']:
+        if record['kind'] == 'checks' and record['sha'] == sha and record['conclusion'] == 'success':
+            try:
+                return checks_proof(record['run'], sha)
+            except AssertionError:
+                # A checks run can have passed using only the slice.
+                continue
+    raise AssertionError('STOP: current release requires passing same-head regressions and full model')
+
+
+def record_acceptance(sha, passing_run, checks_run, output):
+    """Retain the two independently checked Actions proofs for the pinning step."""
+    kind = 'release-qualify'
+    jobs = completed_release_run(passing_run, sha, kind)
+    qualification = completed_step(jobs, sha, current_release.WALK_JOBS[kind], WALK_STEP)
+    proof = dict(status='passed', package=CURRENT['package'], commit=sha,
+                 qualification=dict(run=int(passing_run), attempt=1, **qualification), checks=checks_proof(checks_run, sha))
+    with pathlib.Path(output).open('x') as stream:
+        json.dump(proof, stream, indent=2)
+        stream.write('\n')
+    return proof
+
+
+def require_publish_inputs():
+    payload = json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_bytes())
+    inputs = payload['inputs']
+    booleans = {'dry_run', 'checks_only', 'full_model'}
+    strings = {'rehearsal', 'check_build', 'bench_script', 'probe_run'}
+    chosen = inputs.get('release')
+    assert (inputs.keys() <= booleans | strings | {'release'} and (chosen is True or chosen == 'true')
+            and all(inputs.get(key, False) is False or inputs.get(key) == 'false' for key in booleans)
+            and all(inputs.get(key, '') == '' for key in strings)), 'STOP: publish requires every other input at its default'
+
+
+def verify_cut(result, sha):
+    cut = SETTINGS['reviewed_cut']
+    assert cut and cut != sha, 'STOP: publish needs a distinct reviewed cut SHA'
+
+    def git(*args):
+        return subprocess.check_output(['git', *args])
+
+    assert git('rev-parse', 'HEAD').decode().strip() == sha, 'STOP: checkout is not the publish head'
+    assert subprocess.run(['git', 'merge-base', '--is-ancestor', cut, sha]).returncode == 0, \
+        'STOP: reviewed cut is not an ancestor of the publish head'
+    path = CURRENT['caps_file']
+    changed = git('diff', '--name-only', '--no-renames', '-z', cut, sha)
+    assert changed == path.encode() + b'\0', 'STOP: publish differs from the reviewed cut outside its caps file'
+    for commit in (cut, sha):
+        assert git('ls-tree', commit, '--', path).startswith(b'100644 blob '), 'STOP: caps file mode differs'
+    opened = git('show', sha + ':' + path)
+    assert opened == pathlib.Path(path).read_bytes(), 'STOP: checkout caps differ from the publish head'
+    closed = git('show', cut + ':' + path)
+    old, new = current_caps(closed), current_caps(opened)
+    assert old['publish_cap'] == old['dispatch_caps'][PUBLISH] == 0 and old['reviewed_cut'] is None, \
+        'STOP: reviewed cut must have both publish caps closed'
+    assert closed == (json.dumps(old, indent=2) + '\n').encode(), 'STOP: reviewed cut caps must use checked-in formatting'
+    old.update(publish_cap=new['publish_cap'], reviewed_cut=cut)
+    old['dispatch_caps'][PUBLISH] = new['dispatch_caps'][PUBLISH]
+    assert opened == (json.dumps(old, indent=2) + '\n').encode(), 'STOP: only the two publish caps and the cut SHA may differ'
+    return current_checks(result, cut)
+
+
 def main():
     configure(os.environ.get('REHEARSAL_PACKAGE', '11c'))
     mode = sys.argv[1]
+    if mode == 'record-acceptance':
+        assert len(sys.argv) == 6, 'usage: rehearsal_guard.py record-acceptance <sha> <passing run> <checks run> <output>'
+        record_acceptance(*sys.argv[2:])
+        return
     assert mode != 'full' and not (mode == 'ci' and os.environ.get('REHEARSAL_MODE') == 'full'), 'STOP: 11l permits no further full run'
     reserve = int(sys.argv[2])
     ci = mode in ('ci', 'publish-ci', 'probe-budget-ci')
@@ -558,16 +698,24 @@ def main():
         assert os.environ.get('GITHUB_REF_NAME', BRANCH) == BRANCH, 'STOP: wrong package branch'
     if ci and PACKAGE == '42':
         assert os.environ.get('GITHUB_REF', '').startswith('refs/heads/'), 'STOP: a branch ref is required'
+    if ci and PACKAGE == CURRENT_PACKAGE:
+        current_release.require_dispatch(SETTINGS['reservations'])
+        assert current and re.fullmatch('[1-9][0-9]*', current), 'STOP: missing current dispatch ID'
+        assert os.environ.get('GITHUB_RUN_ATTEMPT') == '1', 'STOP: OS image dispatch on its first attempt required'
+        if os.environ['REHEARSAL_MODE'] == PUBLISH:
+            job = current_release.PUBLISH_JOB if mode == 'publish-ci' else 'release-authorize'
+            assert os.environ.get('GITHUB_JOB') == job, 'STOP: wrong current release authorization or publish job'
+            require_publish_inputs()
     if ci and PACKAGE == '331':
         assert os.environ.get('GITHUB_REF') == 'refs/heads/' + BRANCH, 'STOP: wrong package 331 branch ref'
         assert os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch', 'STOP: workflow dispatch required'
         assert os.environ.get('GITHUB_REPOSITORY') == REPOSITORY, 'STOP: wrong repository'
         assert current and current.isdigit(), 'STOP: missing current dispatch ID'
-    if PACKAGE == '331':
+    if PACKAGE in RELEASE_LEDGERS:
         kind = os.environ['REHEARSAL_MODE'] if ci else mode
-        assert kind in SETTINGS['reservations'], 'STOP: mode is not authorized for package 331'
+        assert kind in SETTINGS['reservations'], 'STOP: mode is not authorized for this release'
         expected = 0 if mode == 'publish-ci' else SETTINGS['reservations'][kind]
-        assert reserve == expected, f'STOP: package 331 {kind} requires the {expected}-minute reservation'
+        assert reserve == expected, f'STOP: package {PACKAGE} {kind} requires the {expected}-minute reservation'
     result = budget(reserve, current)
     if plan is not None:
         result['reservation_plan']=plan
@@ -587,23 +735,26 @@ def main():
             assert run['head_branch'] == BRANCH and run['head_sha'] == os.environ['GITHUB_SHA']
             assert run['display_title'] == SETTINGS['titles'][kind] and run['event'] == 'workflow_dispatch'
             assert result['dispatch_counts'][kind] >= 1, 'STOP: current dispatch is missing from complete history'
-            if PACKAGE == '331':
+            if PACKAGE in RELEASE_LEDGERS:
                 assert int(current) in history['run_ids'], 'STOP: current dispatch is missing from complete history'
                 assert run['path'] == '.github/workflows/os-image.yml' and run['run_attempt'] == 1, \
                     'STOP: OS image dispatch on its first attempt required'
                 result['dispatch'] = dict(mode=kind, commit=run['head_sha'], run_id=current, attempt='1')
-                if kind == 'publish-29':
+                if kind in RELEASE_PUBLISH_MODES:
                     assert result['dispatch_counts'][kind] <= SETTINGS['dispatch_caps'][kind], \
-                        'STOP: publish-29 dispatch allowance exhausted'
+                        'STOP: ' + kind + ' dispatch allowance exhausted'
         else:
             assert result['dispatch_counts'][kind] < SETTINGS['dispatch_caps'][kind], 'STOP: no dispatch remains'
         if kind in PUBLISH_KINDS:
             assert not result['publish_attempts'], 'STOP: a prior attempt reached publishing; no further image/publish attempt'
-        if kind == 'publish-29':
+        if kind in RELEASE_PUBLISH_MODES:
             assert SETTINGS['publish_cap'] == 1, 'STOP: the ledger allows no publish'
         if PACKAGE == '331' and kind in SETTINGS['initial_dispatch_limits']:
             limit = SETTINGS['initial_dispatch_limits'][kind]
             assert result['dispatch_counts'][kind] + (not ci) <= limit, 'STOP: reviewed ' + kind + ' limit exceeded'
+        if PACKAGE == CURRENT_PACKAGE and kind == PUBLISH:
+            assert ci, 'STOP: publish authorization requires the hosted run'
+            result['cut_checks'] = verify_cut(result, os.environ['GITHUB_SHA'])
         if mode == 'publish-ci':
             # Package 42's dry run (dry-run-28) is not a publishing kind: it has no publish step, and this refuses one.
             assert kind in PUBLISH_KINDS and os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
@@ -619,6 +770,10 @@ def main():
         if PACKAGE == '331' and kind in R29_WALKS:
             sha = os.environ['GITHUB_SHA'] if ci else subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
             result['model'] = model_gate(result, sha)
+            result['native'] = dict(status='passed', sha=sha, run=result['model']['run'], source='same-head checks-only dispatch')
+        if PACKAGE == CURRENT_PACKAGE and kind == 'release-qualify':
+            sha = os.environ['GITHUB_SHA'] if ci else subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+            result['model'] = current_checks(result, sha)
             result['native'] = dict(status='passed', sha=sha, run=result['model']['run'], source='same-head checks-only dispatch')
     if mode == 'part-b':
         assert result['part_b_dispatched'] < PART_B_CAP, 'STOP: no Part B qualification dispatch remains'
@@ -691,7 +846,9 @@ def main():
     (directory / suffix).write_text(json.dumps(result, indent=2) + '\n')
     if PACKAGE == '13' and mode != 'publish-ci':
         (directory / '13-dispatch-authorization.json').write_text(json.dumps(result, indent=2) + '\n')
-    if PACKAGE in ('14','16','27','42','331') + OWN_RUN_PACKAGES:
+    if PACKAGE == CURRENT_PACKAGE:
+        (directory / 'release-dispatch-authorization.json').write_text(json.dumps(result, indent=2) + '\n')
+    elif PACKAGE in ('14','16','27','42','331') + OWN_RUN_PACKAGES:
         (directory / (PACKAGE+'-dispatch-authorization.json')).write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
 
