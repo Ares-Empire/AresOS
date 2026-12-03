@@ -415,12 +415,24 @@ class Sweep:
             self.facts = replace(self.facts, joined=True, dropped=(
                 self.case.operation == 'restart' and operation in ('stop', 'logout', 'shutdown')))
             self.cut('join received')
+        joining_pick = index and self.case.operation == 'world off'
+        if joining_pick:
+            # All three join points share one launch, save and budget; a late caller
+            # has no remaining wait. Only shutdown can change the kind.
+            fields = ('launch', 'login', 'style', 'started', 'save', 'sigterm')
+            previous = tuple(self.sup.open_stop()[key] for key in fields)
+            saves = len(self.peer.sent)
         def done(reply):
             self.answer(index, reply)
         if operation == 'world off':
             self.sup.request_world('off', 'picture', done)
         else:
             self.sup.request_stop(operation, done)
+        if joining_pick:
+            assert previous == tuple(self.sup.open_stop()[key] for key in fields), 'join replaced the close'
+            assert len(self.peer.sent) == saves, 'join asked for a second save'
+            answered = any(number == index for number, _ in self.answers)
+            assert answered == (self.case.when == 'overrun'), 'join did not use the original deadline'
         self.stage = 'step'
 
     def admit(self, report_pid):
