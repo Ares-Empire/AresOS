@@ -1,3 +1,118 @@
+# 372c
+
+## Pin readers
+
+| Place | Behavior when pins are cold | Coverage |
+|---|---|---|
+| `main` → `session` / `supervise` / `Loop` / `Supervisor.start` | Start the socket, helper and native home, watch labwc and settle records. `rest` decides whether a window or an owed start needs pins. | Real keeper with bad pins and no Prism folder. Fake boot checks ordering before door 1. |
+| `load_lock` / `Supervisor.load_pins` | The supervisor opens the file here and caches a successful read for its lifetime. At either start door a failed read latches its error with the repair and retry instruction. | Missing and unreadable files, invalid JSON and shapes, excessive nesting and a lone surrogate. Cache reuse, repair and replacement. |
+| `rest` | Read for a durable latch or this login's kept window. A read failure is logged and preserves its reason and detail. An `inputs` latch still needs `retry`. The session's end, quit, stops, games and hand-offs take their own paths. | Reboot into `world_missing` and `instance`, replacement into kept setup, repaired `inputs` and cold rest paths. |
+| `begin` → `preflight`, `validate`, `start_launch` | Check the stop, session, latch, guard and lock before a start may read. Check the pinned instance and world before starting Prism. | Door 1 ordering, cover tests, stop timelines and crash sweep. |
+| `on_jvm_start` → `wrapper_refusal`, `guard_armed`, `validate` | A cold read follows the session, latch and live-JVM checks. Only a wrapper that matches pins can settle a live hand-off or ended JVM. Admission is checked again after that settlement. | Cold admission after a late explanation, renewed refusal after settling an unexplained end, and return to rest after a bad wrapper and a disproved shutdown. |
+| `verify_inputs`, `pinned_files`, `library_file`, `loader_patch`, `provision`, `instance_config`, `component_pack`, `pinned_components`, `prism_settings`, `expected_links`, `check_instance`, `prism_command` | Use supplied pins. `expected_links` uses only the paths. | Desktop input, instance and launch tests. |
+| `check_world`, `dated_homes`, `dated_home`, `newest_home` | Callers supply pins or skip the check. `check_world` can check an explicitly named world. | World checks, dated home tests and folder commands. |
+| `start` / `start_timed_out` | For adopted Java, try to restore pins before showing its latch or slow-start window. An unreadable file leaves Java running. | The damaged-home path and slow-start log paths appear in the first window. |
+| `on_helper_status` → `ready`, `note_ready_world` | A ready report from adopted Java restores pins. Failure leaves Java running with readiness unconfirmed. | Adopted game with good and bad pins. |
+| `active_world`, `send_save`, `save_result`, `judge_save`, `save_text`, `save_reply` and stop's save | With no channel, return `no_channel` without resolving the world. On an adopted channel, try to restore pins. A flush can be attempted, with confirmation depending on a checked world. | No-game save, adopted saves and stop. |
+| `status`, `message`, `instance_logs`, `found_homes_text`, `found_homes`, `leftovers` | Never load pins. Cold status avoids world folder probes and returns an empty leftover list. Cold missing-home text says that dated homes could not be checked. | Cold status, log and world messages. |
+| `start` / successful pin load → `log_leftovers`; heartbeat and `conclude` → `note_first_home` | Folder inspection waits for pins. | First-home and leftover tests, cold calls with no folder probes. |
+| `retry` → `unfinished_home`, `move_unfinished` → `move_home` | The folder identity is durable. Door 1 rediscovers `setup_unfinished` on an owed start. Its first retry uses the cached pins and checks that identity before moving. | Cold reboot and first setup retry. |
+| `forget_hub`, `use_home` → `move_home` | Each command loads pins if needed. A read error refuses the command before any folder or latch change. With good pins the normal folder checks apply immediately. | Successful cold folder commands and failed reads with folder-probe hooks. |
+| `main` → `reset_instance` | The stand-alone CLI reads pins itself. A bad read prints one line and exits 1. A free game lock is required and held through the rename and unlink. | CLI with no supervisor, unreadable pins, held and unknown locks, and reset followed by retry. |
+
+## Built
+
+- The supervisor starts the socket, helper and native home before a Minecraft start reads pins. Both doors check
+  admission before a cold read. The existing switchless behavior for an accepted Prism click remains. A stale
+  unresolved end cannot replace an adopted game.
+- A live supervisor records successful SIGTERM delivery on the launch in memory. An overrun keeps its original
+  save outcome when that supervisor delivered the signal, even if the hung game keeps reporting ready. A repeated
+  stop records delivery too, and a failed resend leaves earlier delivery evidence intact. After replacement, a
+  ready game with an expired close gets a fresh save on the next stop or shutdown. The record is replaced in the
+  same slot and the launch is accounted once.
+- A pin-read fault opens one recovery window. After repair it still needs `retry`. The window describes the
+  earlier failure and ends with the repair and retry instruction once. A pin-read latch also carries that
+  instruction in its detail for Release 29 to display after rollback.
+- Bad pin shapes, deeply nested JSON and strings containing lone surrogates refuse a start. The UTF-8 check
+  applies to the decoded document before any invalid string can reach a path or a recovery message. Valid
+  non-ASCII names still load.
+- Adopted Java's latch and slow-start windows try to restore the pins before rendering the home path or
+  Minecraft log paths. A failed read leaves the existing window reason and the running game in place.
+- Kept missing-home windows list dated homes when pins are readable. The folder commands read pins before
+  checking or moving folders, and `reset-instance` runs from a terminal with no supervisor. It holds the game
+  lock through the rename and old saves-symlink removal.
+
+## Verified
+
+The five changed Python sources compiled in both the worktree and the index. The six modules ran one at a time
+at `nice -n 15` from the worktree root. Each runner was passed the module in its row.
+
+| Module | Runner | Result |
+|---|---|---|
+| `test_aresos_crash_sweep` | `bash .work/372/sweep-runner.sh` | `Ran 9 tests in 28.449s`, `OK` |
+| `test_aresos_stop_timelines` | `bash .work/372/sweep-runner.sh` | `Ran 3 tests in 3.362s`, `OK` |
+| `test_aresos_guardian` | `bash .work/372/sweep-runner.sh` | `Ran 209 tests in 3.048s`, `OK` |
+| `test_aresos_guardian_loop` | `bash .work/372/run-one.sh` | `Ran 56 tests in 143.956s`, `OK` |
+| `test_aresos_prism_start` | `bash .work/372/run-one.sh` | `Ran 22 tests in 12.882s`, `OK` |
+| `test_aresos_desktop` | `bash .work/372/run-one.sh` | `Ran 236 tests in 275.067s`, `OK (skipped=1)` |
+
+The crash sweep covered 43,469 replay endings in 80 cases. The baseline was unchanged. Its output reported
+25 existing D3 and 31 existing R3 results. Desktop skipped its JVM scope test because its isolated environment
+has no user systemd manager. The initial guardian runs printed `FAILED (failures=1, errors=1)` and
+`FAILED (failures=1)` while settling the new fixtures for deep JSON and the wrong-wrapper message. The final
+guardian run checks the decoder exception type and the resulting latch, and follows the loop's readiness behavior.
+
+The Release 29 source at `c9d9a57f` interpolates the saved detail in the `inputs` window. The guardian test checks
+that the hint survives the Release 29 state shape, and that the current window prints it once with either broken
+or repaired pins.
+
+Ran `python3 reviews/27-first-update-release/rebind.py pending "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths."`. It printed
+`pending: 18 bound files differ from the active bindings, 0 removed`.
+
+The closing inventory found no files over 500 MB in `.work/`.
+
+## Mutations
+
+Each of the 40 supervisor mutations ran alone with `ARESOS_SWEEP_DESKTOP` and
+`nice -n 15 bash .work/372/sweep-runner.sh test_aresos_guardian`. Every run completed
+209 tests and returned exit 1.
+
+| Mutations | Test evidence |
+|---|---|
+| Omit delivery on initial send or resend, assume initial success, forget delivery on a failed resend, or use only readiness, only delivery, or the record alone to reuse an overrun | The saved overrun, recorded-but-unsent, replacement, repeated-stop and final session cases detected an extra save, a lost save, or the wrong reply. |
+| Omit, duplicate or misstate the repair hint, omit the persisted hint, latch on any read, or omit either start door's read-fault latch | The repaired-window, Release 29 detail, legacy-latch and adopted-game assertions detected the wrong text or state. |
+| Skip either pin read before an adopted-game window | The damaged-home path or Minecraft log paths were missing. |
+| Skip cold door 2's second admission check, return to rest, or late explanation | The new tests detected an accepted click over `killed`, a stranded STOPPING state, or an incorrectly refused click. |
+| Skip a pin-file shape check, accept a lone surrogate, reject valid non-ASCII names, or let excessive nesting escape | The pin file table exercised the reason for each refusal, also checking the resulting `inputs` latch. |
+
+Two fixture mutations restored their former drop in readiness after SIGTERM. The named crash-sweep case
+`restart/world/stop/overrun/retry-stuck` failed its `IN_WORLD` check, and `test_aresos_guardian_loop` failed the
+hung Java's ready check. Each ran through its usual runner at `nice -n 15`. Both fixture files were restored.
+
+The preceding 372c builds reported 14 killed mutations in the first build and 12 in the first fix round.
+Their verification is recorded at `58cda48a` and `c729640b`.
+
+## Plan gaps and what remains
+
+- The first fix round and design limit 5 assumed that a ready heartbeat proved SIGTERM had not reached Java.
+  The heartbeat can repeat the last ready value while a close hangs before disconnect. The fake games now keep
+  reporting ready in that case. The sender retains evidence in memory only. A replacement can request a fresh
+  save even when its predecessor sent SIGTERM.
+- Section 9's save confirmation rule applies to newly checked saves. If a replacement cannot read pins, it
+  also cannot mark the game ready. When the original supervisor died before sending SIGTERM, a later shutdown
+  can reuse the old confirmed save even after further play. The safest reading keeps existing overrun behavior
+  in this three-fault case and documents it as limit 24. Limit 23 records the one slow-start window that can
+  appear over that working game.
+- The warm and cold `inputs` windows now describe the failed start in the past tense. Release 29 still uses
+  its own window wording. The stored retry instruction is available to its existing detail renderer.
+- Section 5 classifies `setup_unfinished` as unkept. The cold-reboot test rediscovers it at door 1. The
+  separate kept-window test uses `setup_crashed` within the same login. An adopted first setup can lack the
+  first-home folder identity while its pins are still cold.
+- Least certain is the timing of a real Minecraft shutdown that hangs before disconnect, especially after
+  supervisor replacement. The tests drive the fake JVM and helper in an isolated session. A real Minecraft
+  close, the recovery window on screen and a rollback to Release 29 remain unverified.
+- 372d through 372f still add style, OFF, the image switch and the waiting start. The lead's VM pass follows.
+
 # 372b, second fix round
 
 ## Result

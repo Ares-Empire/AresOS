@@ -155,7 +155,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(checkout['with'], {'persist-credentials': 'false'})
         self.assertEqual(reserve['env'], {'GH_TOKEN': '${{ secrets.GITHUB_TOKEN }}', 'REHEARSAL_MODE': 'checks'})
         minutes = sum(int(jobs[name]['timeout-minutes']) for name in workers | {CHECKS_AUTH})
-        self.assertEqual(minutes, 100)
+        self.assertEqual(minutes, 130)
         self.assertEqual(reserve['run'], f'python3 os/ci/rehearsal_guard.py ci {minutes}')
         self.assertEqual(receipt['with']['path'], 'evidence/331-dispatch-authorization.json')
         for name in workers:
@@ -172,7 +172,7 @@ class WorkflowTest(unittest.TestCase):
         r28_guard = jobs['regressions']['steps'][1]
         self.assertTrue(condition(r28_guard['if'], **{'github.ref_name': 'pkg/42-release-28'}))
         reservation = r28_guard['run'].split('${{', 1)[1].removesuffix('}}')
-        self.assertEqual(workflow_expression(reservation, inputs()), 60)
+        self.assertEqual(workflow_expression(reservation, inputs()), 90)
 
     def test_r29_vm_steps_and_artifacts_keep_baseline_and_qualification_distinct(self):
         job = WORKFLOW['jobs']['release-29-rehearsal']
@@ -580,15 +580,15 @@ class LedgerTest(unittest.TestCase):
 
     def test_checks_reserve_both_workers_and_the_authorization_job(self):
         with patch.dict(LEDGER['dispatch_caps'], checks=1):
-            with patch.dict(LEDGER, minute_cap=95):
-                with self.assertRaisesRegex(AssertionError, r'0 \+ 100 reserved exceeds 95 minutes'):
+            with patch.dict(LEDGER, minute_cap=125):
+                with self.assertRaisesRegex(AssertionError, r'0 \+ 130 reserved exceeds 125 minutes'):
                     self.authorize('checks')
-                for reserve in (60, 35, 95):
-                    with self.assertRaisesRegex(AssertionError, '100-minute reservation'):
+                for reserve in (90, 35, 125):
+                    with self.assertRaisesRegex(AssertionError, '130-minute reservation'):
                         self.authorize('checks', reserve=reserve)
-            with patch.dict(LEDGER, minute_cap=100):
+            with patch.dict(LEDGER, minute_cap=130):
                 ledger = self.authorize('checks')
-                self.assertEqual(ledger['reserved_minutes'], 100)
+                self.assertEqual(ledger['reserved_minutes'], 130)
                 self.assertEqual(ledger['dispatch_counts']['checks'], 1)
 
     def test_rejected_titles_count_and_keep_any_timed_cost(self):
@@ -604,7 +604,7 @@ class LedgerTest(unittest.TestCase):
         start, end = '2026-11-22T00:00:05Z', '2026-11-22T00:01:05Z'
         self.jobs[2] = [dict(name='early failure', conclusion='failure', started_at=start, completed_at=end,
                              steps=[dict(name='Set up job', conclusion='failure', started_at=start, completed_at=end)])]
-        with patch.dict(LEDGER['dispatch_caps'], checks=1), patch.dict(LEDGER, minute_cap=101):
+        with patch.dict(LEDGER['dispatch_caps'], checks=1), patch.dict(LEDGER, minute_cap=131):
             ledger = self.authorize('checks')
             self.assertEqual(ledger['dispatch_counts']['rejected'], 3)
             self.assertEqual(ledger['dispatch_counts']['publish-29'], 1)
@@ -619,7 +619,7 @@ class LedgerTest(unittest.TestCase):
                             dict(name='Set up job', started_at='2026-11-22T00:00:00Z',
                                  completed_at='2026-11-22T00:00:35Z')]),
                         dict(name='image', conclusion='failure', steps=[])]
-        with patch.dict(LEDGER['dispatch_caps'], checks=1), patch.dict(LEDGER, minute_cap=645):
+        with patch.dict(LEDGER['dispatch_caps'], checks=1), patch.dict(LEDGER, minute_cap=675):
             ledger = self.authorize('checks')
         self.assertEqual(ledger['dispatch_counts'][kind], 1)
         self.assertEqual(ledger['consumed_minutes'], 545)
