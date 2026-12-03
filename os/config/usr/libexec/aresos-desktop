@@ -2116,6 +2116,8 @@ class Supervisor:
         self.disarm()
         self.persisted.choice = self.persisted.disposition = None
         if self.keep(durable=waiting):
+            if waiting:
+                self.wait_error = ''
             return True
         if waiting:
             self.persisted.choice, self.persisted.disposition = choice, disposition
@@ -2250,6 +2252,10 @@ class Supervisor:
         if self.world_switch:
             self.watch_session()  # identify the login before reading its style
             self.home_style = self.read_home_style()
+        elif (self.persisted.choice or {}).get('what') == WAITS:
+            # Returning to the published image can leave the test image's old wait on disk.
+            # Ignore it now and omit it on the next ordinary state write.
+            self.persisted.choice = None
         adopted = self.adopt(runtime)
         self.start_helper()
         if adopted:
@@ -4199,8 +4205,10 @@ class Supervisor:
     def confirm_wait_style(self):
         """A replacement may see the settings rename before its directory sync. Finish that sync
         without rewriting another writer's settings. Missing settings already default to Minecraft."""
-        if self.wait_error or self.wait_style_synced:
-            return not self.wait_error
+        if self.wait_style_synced:
+            return True
+        if self.wait_error:
+            return False
         try:
             settings = runpy.run_path(SETTINGS)
             file = settings['path'](self.environ)

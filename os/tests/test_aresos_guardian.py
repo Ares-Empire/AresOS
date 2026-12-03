@@ -2625,6 +2625,19 @@ class WorldOnTest(SessionBase):
                 self.assertFalse(self.sup.cover)
                 self.assertTrue(self.sup.launch.automatic)
 
+    def test_explicit_start_can_retry_a_failed_consumption_after_storage_recovers(self):
+        for op in ('retry', 'restart'):
+            with self.subTest(op=op):
+                self.world('off')
+                self.wait()
+                with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+                    self.assertFalse(self.world(anyway=True)['ok'])
+                starts = len(self.runner.prisms)
+                ok = self.sup.retry()[0] if op == 'retry' else self.stop(self.sup, op)[0]['ok']
+                self.assertTrue(ok)
+                self.assertEqual(len(self.runner.prisms), starts + 1)
+                self.assertIsNone(self.sup.chosen())
+
     def test_consumption_failure_withholds_all_four_requested_starts(self):
         for op in ('on', 'sampler', 'retry', 'restart'):
             with self.subTest(op=op):
@@ -2805,6 +2818,8 @@ class WorldOnTest(SessionBase):
             self.assertIsNone(again.chosen())
             self.assertEqual(self.world(sup=again, anyway=True)['message'], desktop.WORLD_UNAVAILABLE)
             self.assertEqual(len(self.runner.prisms), 1)
+            again.save()
+            self.assertNotIn('choice', self.stored())
 
     def boot_pair(self, style, waiting):
         self.file.write_text(json.dumps(dict(version=1, home=style)))
