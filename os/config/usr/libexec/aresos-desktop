@@ -4204,8 +4204,10 @@ class Supervisor:
         try:
             settings = runpy.run_path(SETTINGS)
             file = settings['path'](self.environ)
-            if file.parent.exists():
+            try:
                 settings['sync_folder'](file.parent)
+            except FileNotFoundError:
+                pass  # the settings directory did not exist when the wait was staged
         except (Exception, SystemExit) as error:
             LOG.error('could not sync the home setting: %s', error)
             self.wait_error = self.style_write_error('Minecraft') + ' Repeat world on.'
@@ -4565,6 +4567,8 @@ class Supervisor:
         """A request while a stop runs (2.8; GATE-2-OFF 6)."""
         stop = self.stop
         stop.callers.append((kind, done))
+        if kind != 'restart' and self.chosen() == WAITS:
+            stop.cancelled_wait = True
         if stop.phase == 'prior':
             # Nothing belonging to the old launch can be changed until its end is settled.
             if stop.kind == 'restart' and kind != 'restart':

@@ -2490,6 +2490,10 @@ class WorldOnTest(SessionBase):
             path = pathlib.Path(os.readlink(f'/proc/self/fd/{fd}'))
             if path in (self.file.parent, pathlib.Path(self.paths.state_dir)):
                 seen.append('sync ' + path.parent.name + '/' + path.name)
+            elif path.name.startswith('.desktop.json.'):
+                seen.append('sync state file')
+            elif path.name.startswith('.settings.'):
+                seen.append('sync settings file')
 
         def replace(src, dest):
             rename(src, dest)
@@ -2509,9 +2513,9 @@ class WorldOnTest(SessionBase):
                 mock.patch.object(self.runner, 'memory_pressure', pressure), mock.patch.object(self.sup, 'begin', enter_door):
             reply = self.world()
         state_sync = 'sync state/aresos'
-        self.assertEqual(seen[:7], [('state', 'waits', None), state_sync, ('style', 'minecraft'),
-                                    'sync .config/aresos', 'sample', ('state', None, None), state_sync])
-        self.assertEqual(seen[7], 'door')
+        self.assertEqual(seen[:11], ['sync state file', ('state', 'waits', None), state_sync,
+                                     'sync settings file', ('style', 'minecraft'), 'sync .config/aresos',
+                                     'sample', 'sync state file', ('state', None, None), state_sync, 'door'])
         self.assertTrue(reply['ok'])
         self.assertEqual(json.loads(self.file.read_bytes())['look'], 'C')
         self.assertEqual(len(self.runner.prisms), 1)
@@ -2679,6 +2683,37 @@ class WorldOnTest(SessionBase):
         self.assertEqual(len(self.runner.prisms), 1)
         self.assertNotIn('choice', self.stored())
 
+    def test_reissued_prism_command_can_deliver_only_one_game(self):
+        self.assertTrue(self.world(anyway=True)['ok'])
+        # Prism has its command but no wrapper has answered. A replacement still owes the start.
+        again = self.supervisor()
+        again.start()
+        self.assertEqual(len(self.runner.prisms), 2)
+        pid, _ = self.run_game(again)
+        self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+        self.end_game(again, pid, 0)
+        self.assertEqual((again.state, again.reason), ('OFF', 'quit'))
+        self.assertFalse(again.on_jvm_start(self.jvm_request())[0])
+        self.assertEqual(len(self.runner.prisms), 2)
+
+    def test_late_quit_lifts_its_latch_and_preserves_a_newer_wait(self):
+        self.assertTrue(self.world(anyway=True)['ok'])
+        pid, _ = self.run_game(self.sup)
+        self.runner.processes.pop(pid)
+        self.sup.on_jvm_gone()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        self.sup.tick()
+        self.assertEqual(self.sup.reason, 'killed')
+        self.world('off')
+        self.assertFalse(self.world(anyway=True)['ok'])
+        again = self.supervisor()
+        again.start()
+        self.assertEqual((again.reason, again.chosen()), ('killed', 'waits'))
+        again.on_jvm_report(pid, 0)
+        self.assertEqual((again.state, again.reason, again.chosen()), ('OFF', 'waits', 'waits'))
+        self.assertFalse(self.stored()['latched'])
+        self.assertEqual(len(self.runner.prisms), 1)
+
     def test_two_replacements_during_the_admitted_wrapper_handoff(self):
         self.wait()
         self.assertTrue(self.world(anyway=True)['ok'])
@@ -2695,6 +2730,21 @@ class WorldOnTest(SessionBase):
         self.runner.lock_held = False
         again.on_jvm_failed(reply['launch'], desktop.End(None, 'wrapper could not start Java'))
         self.assertEqual((again.state, again.reason, again.chosen()), ('STARTING', 'restarting', None))
+
+    def test_stop_joining_a_restart_blocked_on_the_old_lock_cancels_the_wait(self):
+        self.wait()
+        self.runner.lock_held = True
+        self.sup.lock_by = self.now[0] + 2
+        restarting = self.stop(self.sup, 'restart')
+        stopping = self.stop(self.sup)
+        self.assertEqual((self.sup.chosen(), stopping, restarting), ('closed', [], []))
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        self.sup.tick()
+        for reply in (stopping[0], restarting[0]):
+            self.assertIn('The waiting start was cancelled.', reply['message'])
+            self.assertIn('not started again', reply['message'])
+        self.assertEqual((self.sup.reason, len(self.runner.prisms)), ('quit', 0))
 
     def test_failed_wait_cancellation_makes_no_durable_promise(self):
         self.wait()
