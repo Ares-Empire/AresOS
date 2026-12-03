@@ -152,7 +152,7 @@ class BuildToolsTest(unittest.TestCase):
                            f'  "-B os/ci/current_release.py publish-number") exec "{sys.executable}" -B "{ROOT}/os/ci/current_release.py" publish-number ;;\n'
                            '  "os/ci/rehearsal_guard.py publish-ci 0") echo FIXTURE_GUARD; exit "${FIXTURE_GUARD_EXIT:-0}" ;;\n'
                            '  "-B os/ci/release_gates.py prospective evidence")\n'
-                           '    [[ ! -v GH_TOKEN && ! -v ACTIONS_ID_TOKEN_REQUEST_URL && ! -v ACTIONS_ID_TOKEN_REQUEST_TOKEN ]] || exit 5\n'
+                           '    [[ -z "${GH_TOKEN+set}${ACTIONS_ID_TOKEN_REQUEST_URL+set}${ACTIONS_ID_TOKEN_REQUEST_TOKEN+set}" ]] || exit 5\n'
                            f'    [[ ! -e "$RUNNER_TEMP/aresos-{definition["number"]}-publish" ]] || exit 5\n'
                            '    exit "${FIXTURE_GATE_EXIT:-0}" ;;\n'
                            'esac\nexit 2\n',
