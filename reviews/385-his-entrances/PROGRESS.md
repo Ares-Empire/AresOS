@@ -60,3 +60,16 @@ A second complete headless client pass is pending. Run 2 reached the swap and re
 ### What the code cannot show
 
 A real power cut can leave the saved chunks and records from different points. The recovery file contains the original states, and applying it is manual. The lead's copy-world comparison is still pending. The brief's front-place list includes E0L0 for Lunar Client, where it also reports an old black mat. The blocked-place rule takes priority, so front keeps that mat and chooses the next available place.
+
+## 385a, after the review
+
+| Finding | Change | Check |
+|---|---|---|
+| 1. Overlapping logos | Fresh placement checks town edit reservations. Redraw skips cells recorded to other logos, even if the material matches. | The mined edge refuses a second gate. A matching wall pixel stays with its wall through two redraws. |
+| 2. Other doorways | Check the proposed fills against other trigger boxes and the proposed floor states at their exits. Keep the old logo and say the refusal once. | The one-cell trigger stays clear and the elevated exit keeps its platform. |
+| 3. Covered grass | Documented vanilla grass decay as a known limit. | The review's grass test describes the allowed result. |
+| 4. Refused town file | Compared current main and the package. Both leave the zone without adopted town ownership when they refuse the town file. Documented the effect of explicit zone removal. | Source comparison of town-file adoption, ownership lookup and the removal command. |
+| 5. Redraw save | Reuse the checked 385b full save once after a pass with any successful redraw. Document an interrupted save and recovery through clear. | Two redraws take one flushed save. Its sealed records reopen, and a quiet pass does not save again. |
+| 6. Temporary block | Save the loss of a recorded or known fixed block. Find other edits from the blocks currently in the entrance. | A temporary block reserves the entrance while it stands. Removing it lets the next picture fill the cell. |
+| Unloaded standing logo | Check the unavailable entrance's chunks without scheduling repeating town passes just for an unchanged logo. | An unchanged unloaded logo stays reserved without keeping the pass pending. |
+| Unlaid mat | Use recorded original mat ground to distinguish a removed mat from ordinary grass or dirt. | A redraw leaves an unlaid mat alone and uninstall takes the unedited entrance down. |

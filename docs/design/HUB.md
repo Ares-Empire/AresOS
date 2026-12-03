@@ -10,6 +10,8 @@ Design, 2026-11-13, by a Fable design agent. Nothing here is built yet.
 
 **385a, hand-built entrances (2026-12-03).** A standing town logo is redrawn in place around his changes, including holes. Its place stays reserved when its app changes group, leaves My apps or disappears. The doorway stays with the entrance. Sections 2.5 and 3.2–3.4 describe the ownership boundary and the checks before drawing.
 
+**385a, after the review (2026-12-04).** Redraws protect other doorways and logos, and a pass that redraws flushes the world once. Only changes to recorded or known fixed cells need saved positions. Unrecorded blocks count while they stand.
+
 **385b, arranging and clearing entrances (2026-12-03).** Explicit town commands carry his edits with the logo. Before changing an entrance they save its full states to a world-local recovery file and then flush the world after the change. Sections 2.5 and 3.2–3.4 describe the commands and recovery.
 
 **Corrections from building it (2026-11-13).** Where the packages found the text wrong or silent, the text follows the build:
@@ -275,7 +277,7 @@ Reasons: one notion is easier to live with than three. "What is in my inventory 
 - When choosing a site for a new logo, a place containing something of his is skipped. The logo goes to the next free place and the chat says which place is blocked.
 - The mod remembers every block it placed and which block it was. It removes or replaces a block only if it is still that block. If he changes one in Build mode, that cell stays his until it matches the intended block on a redraw.
 - So he can build in the plaza, between the rows, or on the avenues. The town grows around his builds.
-- Logos and zones he makes by hand (`/aresos logo`, `/aresos zone`) keep working and are his.
+- Logos and zones he makes by hand (`/aresos logo`, `/aresos zone`) keep working and are his. A hand-built logo cannot place a block in an edited town cell, including a hole.
 
 **Protected in Live mode:** every block in a desktop world resists hand mining, including logos, doormats, avenues, the home pad and ordinary ground. The explosion rules still protect owned blocks and the signs cannot be hit. In Build mode he can mine blocks again.
 
@@ -379,7 +381,7 @@ One more to check the rows: `W1R1` fills x -36 to -34, z -29 to -18; its exit is
 ### 3.3 Order
 
 - **Places of a group, nearest first:** by row, then by `k`, then L before R. For north: `N0L0`, `N0R0`, `N1L0`, `N1R0`, `N1L1`, `N1R1`, `N2L0`, `N2R0`, `N2L1`, `N2R1`, `N2L2`, `N2R2`, …
-- A standing entrance with edits keeps its place ahead of every assignment, even when its app is absent from the file. A partly loaded entrance reserves its place until the town can inspect it.
+- A standing entrance with edits keeps its place ahead of every assignment, even when its app is absent from the file. A partly loaded entrance reserves its place until the town can inspect it. An unchanged entrance only waits for its own chunks. The town checks their readiness without revisiting the loaded entrances on that account.
 - **A new app** takes its saved place if it has one and the place is free and can be built on. Otherwise it takes the first place of its group, in that order, that is free and can be built on. The place is then saved.
 - **The first build** (and any time several apps have no place yet) handles pinned apps first, then the others in the order of the apps file. Front uses this order without saved places. A standing entrance for an absent app still reserves its place. Front skips a vacant place obstructed by a foreign block and names the block in chat.
 - **A place can be built on** when three spaces are air and the floor under them is the untouched grass block or a block the mod placed: the logo's whole 12 x 12 x 3 box; the layer right in front of it (12 wide, 12 high, 1 deep); and the way in (columns 4 to 7, 3 high, from there out to the exit block). Anything else is his, and the place is skipped.
@@ -391,15 +393,20 @@ The mod compares what should stand with what stands. It does this when he enters
 The town is built only in a world that was created as the flat home. Other AresOS worlds (the old Nether home, a world marked with `/aresos desktop on`) get My apps, the inventory and the commands, but no town.
 
 1. **Wanted:** the apps in My apps that the system says are installed.
-2. Inspect standing entrances before assigning or saving places. A changed recorded block or an unrecorded solid inside the entrance is his. Keep a list of positions in `town.dat`, including a recorded block mined to air. An unwanted edited entrance keeps its sign and zone. The town tells him why it stays and names `/aresos hub clear <app>`. An unedited unwanted or reassigned logo can come down.
+2. Inspect standing entrances before assigning or saving places. Save the positions of changed recorded blocks in `town.dat`, including a recorded block mined to air. An unrecorded block inside the entrance counts while it stands. Air there leaves no edit. Grass or dirt in an originally unlaid mat is ordinary ground. An unwanted edited entrance keeps its sign and zone. The town tells him why it stays and names `/aresos hub clear <app>`. An unedited unwanted or reassigned logo can come down.
 3. Build wanted apps without standing logos in their assigned places.
-4. Redraw for a changed rendered picture, converter, display name or main short name, or on rebuild. Compare each cell with the new plan. A matching cell is the mod's again, including air in a transparent cell. A light must be full and dry. Keep every other edit, check loaded chunks, entities and neighbours for the actual writes, then draw the differences and update the record. A chunk saved halfway through already matches those cells on retry. The town's own writes do not record edits.
+4. Redraw for a changed rendered picture, converter, display name or main short name, or on rebuild. Compare each cell with the new plan. A matching cell is the town's again, including air in a transparent cell. A light must be full and dry. A block recorded to another logo stays with that logo. Keep every other edit. Before writing, check loaded chunks, entities, neighbours, other trigger boxes and the ground beneath other doorways' return points. Draw the differences and update the record. A pass that redrew one or more logos flushes a complete world save after all the changes. The town's own writes do not record edits.
 5. **Roads and names:** extend each avenue to its group's farthest row; write the counts on the group names.
 6. **Tell him** in the chat what was added, removed or blocked. One line each, none if nothing changed.
 
-On the first loaded visit to a release 29 or 30 record, the town discovers unrecorded blocks and missing fixed cells (the six backs, two lights and mat cells whose ground was recorded). Grass or dirt in place of a mat stays as he left it. Air from a mined picture pixel leaves no evidence in those older records and can be filled. Release 30 drops the positions when it reads a newer town. Its shortened record fails the seal and freezes the town. After returning forward, inspect the town and use `/aresos hub trust` if prompted. A file saved in the older shape is inspected again.
+On the first loaded visit to a release 29 or 30 record, the town discovers unrecorded blocks and missing fixed cells (the six backs, two lights and mat cells whose ground was recorded). Grass or dirt replacing a mat with recorded original ground stays as he left it. Air from a mined picture pixel leaves no evidence in those older records and can be filled. Release 30 drops the positions when it reads a newer town. Its shortened record fails the seal and freezes the town. After returning forward, inspect the town and use `/aresos hub trust` if prompted. A file saved in the older shape is inspected again.
 
 Every block change goes through one function that records the position and the block placed. Removal checks that record.
+
+**Known limits.**
+- A new solid pixel can cover grass he placed inside an entrance. Minecraft can turn that grass into dirt on a random tick. The occupied cell stays his.
+- If the town file is unreadable or is refused, its doorway records cannot be matched to the logos. As on main, an explicit `/aresos zone remove` matching one of those doorways can delete its trigger. The logo stays standing and the town cannot repair the trigger while it refuses the file.
+- A power cut during the complete redraw save can leave the record and chunks from different points. Cells already matching the next drawing can be reclaimed. An older or intermediate picture can leave extra cells treated as his when they differ from both the record and the next picture. His edits stay. `/aresos hub clear <app>` can clear the retained cells deliberately, using the checked command and its recovery snapshot.
 
 **Explicit entrance changes.** Move, swap, front and clear check the trusted town, catalogue, loaded cells, signs, zones, ground, block states, entities and neighbours before writing. A chest, written sign or other block entity refuses the command. An entity in the entrance, fluid or a block that cannot be moved safely can also refuse it. For an exchange both entrances are read before either is changed. Each destination is checked with both sources out of the way.
 

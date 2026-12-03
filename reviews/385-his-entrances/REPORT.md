@@ -104,3 +104,23 @@ The brief gives E0L0 as Lunar Client's original front place and also identifies 
 ## Open questions
 
 The copy-world check can establish how the owner's current landscaping and loaded chunks interact with the checks before moving his actual entrances.
+
+# 385a — after the review
+
+## Done
+
+The redraw checks other doorways' triggers and exit support, and leaves blocks recorded to other logos in their records. Manual placement respects edited town cells. An unchanged unloaded entrance waits for its own chunks. Grass and dirt in an unlaid mat are ordinary ground. An unrecorded block counts while it stands. The existing position list still preserves a recorded block mined to air. The 385b full-save path also flushes a pass that redrew one or more logos.
+
+## Known limits
+
+- A redraw can put an opaque pixel over grass placed inside a picture. A vanilla random tick can turn it to dirt. The cell remains an edit.
+- After the town refuses an unreadable or invalid town file, `/aresos zone remove` can delete a matching town doorway. The logo stays and the doorway cannot be repaired while the file is refused. Current main has the same behavior when ownership records are unavailable.
+- Power loss during the single flush after a redraw can leave the chunks and records from different points. A stale or intermediate picture can then leave extra retained cells. His edits stay. `/aresos hub clear <app>` deliberately clears the entrance with the existing checks and snapshot.
+
+## JUDGMENT-CALL
+
+The list still uses the same optional positions field. New saves need it for changes to recorded or known fixed blocks. Current occupation of a previously empty cell is read from the world, including after reload. A saved position from an earlier package build remains reserved if its origin is ambiguous. Dropping such a position could fill a genuinely mined picture hole.
+
+## PLAN-GAP
+
+The brief's crash rule assumes that the next picture matches the interrupted redraw and the older record survives. The review found mismatches in both directions. The full save narrows the exposure while leaving the interrupted-save case documented.
