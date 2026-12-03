@@ -18,7 +18,8 @@
     "T713: record R29 booted on the laptop, R28 retained as rollback and owner tools version 7; update the status expectations in test_owner_path and test_owner_equality.",
     "T713 review 1: test_owner_path pins R29's laptop label, sentence and status row",
     "370 step 2: the owner tools keep a record of how each change ended (tools version 8)",
-    "370 step 2 fixes: the latest change is kept privately (last-change.json) and copied from there, a failed copy is a line, archives carry the change's id, an existing folder's mode stays, the neutral boot accepts only the dated last-change line"
+    "370 step 2 fixes: the latest change is kept privately (last-change.json) and copied from there, a failed copy is a line, archives carry the change's id, an existing folder's mode stays, the neutral boot accepts only the dated last-change line",
+    "370 step 3: the repeat guard and the finish error"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -27,11 +28,11 @@
       "path": ".github/workflows/os-image.yml"
     },
     {
-      "sha256": "4c5842fe71f2aee696647d8d1d596b01fef85a777f8df695b14f6b1be742536d",
+      "sha256": "eae143c060e524e1a7448857b0750b6b28f373a1efdfe680b49d06db20c499d3",
       "path": "docs/EMERGENCY.md"
     },
     {
-      "sha256": "8a4ad85f5cb9cebb41359df1b71b4093c4904f9c9e553aa6b857750212a01a9a",
+      "sha256": "f18ccee21a0fc45ec9281966a262de1b78ac8115838f8225533dce009598c5b9",
       "path": "docs/INSTALL.md"
     },
     {
@@ -79,7 +80,7 @@
       "path": "os/config/usr/share/aresos/labwc/rc.xml"
     },
     {
-      "sha256": "040567aef279d7c9015110fd2b8d6b68d0c1def3a51e8316e0e742c9662a6f25",
+      "sha256": "62f38da8c25031d09ca10b4b77d0eee2123022062a29104e88dd80bb2b765d1e",
       "path": "os/owner-tools/commands.json"
     },
     {
@@ -91,15 +92,15 @@
       "path": "os/owner-tools/media.py"
     },
     {
-      "sha256": "bbe5d01d4ada29051f9c67b18612ea054ec863c9045a41c28f28f89a80e426eb",
+      "sha256": "ce45596c149aed4e7ec2f5ba864cffea9361ccf1ef05f5a09382061c001bf8e1",
       "path": "os/owner-tools/owner.py"
     },
     {
-      "sha256": "e8443d2d81e5300e0fe3745f6e801a797c9ba95514aa112a9cc3b6e815a21731",
+      "sha256": "a58ed1c245083bbb97c148d2f1be5f7060718558b0326fd7c5b5511e3e85256a",
       "path": "os/owner-tools/payload/SHA256.json"
     },
     {
-      "sha256": "92e7faf65b8a3b2761fd6ad0c7217aca47103dbe355fd9fd679eba757e5d41b2",
+      "sha256": "f04ae4a463375ec13a1c9e309a9a54789f1448c5cceee550d0030c7c0770f304",
       "path": "os/owner-tools/payload/SHA256SUMS"
     },
     {
@@ -111,7 +112,7 @@
       "path": "os/owner-tools/payload/media.py"
     },
     {
-      "sha256": "bbe5d01d4ada29051f9c67b18612ea054ec863c9045a41c28f28f89a80e426eb",
+      "sha256": "ce45596c149aed4e7ec2f5ba864cffea9361ccf1ef05f5a09382061c001bf8e1",
       "path": "os/owner-tools/payload/owner.py"
     },
     {
@@ -131,11 +132,11 @@
       "path": "os/tests/test_owner_equality.py"
     },
     {
-      "sha256": "abf0e73f99e6b7671065c85de74edcc345aa25b0da20b7231287258815314120",
+      "sha256": "3c34f69849822e4999dcb1b90fcf4ddcfff51074445ed7a4a1333f97f8b255f7",
       "path": "os/tests/test_owner_path.py"
     },
     {
-      "sha256": "c7b07afdd79e0f870c02d9ce0315de13b7a0aef4d68bcc29ba8fa15b89f8be38",
+      "sha256": "e162c5b7339ec2d0670cea121b8881ec11a489799cd2778808fb4c643a8be499",
       "path": "os/tests/test_owner_update.py"
     },
     {
@@ -143,7 +144,7 @@
       "path": "os/tests/test_owner_walk.py"
     },
     {
-      "sha256": "59e28e781ab72c5cf75d2de3da07b0a903374d4fbd3f412ce2dd2d3d380a3441",
+      "sha256": "c493d785f3219b34232f51613886f87ddde7d976b31d08bbabc6900e2f7858f5",
       "path": "os/tests/test_ways_back.py"
     },
     {

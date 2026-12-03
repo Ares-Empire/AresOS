@@ -1,4 +1,4 @@
-"""B370, step 2 (F1): how each change ended is kept, and ares can read it.
+"""B370, steps 2 and 3: durable outcomes, the repeat guard and finish evidence.
 
 The private journal decides everything. Closing a change is one save of the journal (K1), the
 private record of the latest change (last-change.json), its readable copy (outcome.json), and the
@@ -25,7 +25,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_owner_update as base
-from test_ways_back import R13, R21, R30, H21, H30, archived, journal, laptop, listed, restart, roles, row
+from test_ways_back import R13, R21, R30, H21, H30, archived, journal, laptop, listed, menu, restart, roles, row
 from test_ways_back_compatibility import blob as version_2_blob, version2
 from ways_back_keyboard import PowerCut
 
@@ -36,6 +36,14 @@ STEP_1 = '2128ce01a1010bc56d08322ad58f74f9b1cf09ab'  # where it is as long as th
 
 NOT_COPIED = 'The readable copy of the latest change could not be written'
 FIELDS = ['schema', 'change', 'word', 'reference', 'digest', 'status', 'made_in', 'boot', 'time', 'finish']
+GUARDED = 'Help decides a repeat; nothing was changed'
+FINISH_ERROR = 'confirmed-with-finish-error'
+
+
+def neutral_finish(scenario):
+    if scenario.made_in == scenario.boot:
+        return None
+    return dict(boot_complete='clean', finalizer='no-log', text='', boot=scenario.boot)
 
 
 @functools.lru_cache(maxsize=1)
@@ -235,7 +243,8 @@ class ClosingTest(unittest.TestCase):
         self.assertRegex(path.name, r'^\d{8}T\d{6}\.\d{6}Z-' + change + '-outcome-' + scenario.status + r'\.json$')
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(list(value['closed']), ['status', 'boot', 'time', 'finish'])
-        self.assertEqual((value['closed']['status'], value['closed']['boot'], value['closed']['finish']), (scenario.status, scenario.boot, None))
+        self.assertEqual((value['closed']['status'], value['closed']['boot'], value['closed']['finish']),
+                         (scenario.status, scenario.boot, neutral_finish(scenario)))
         self.assertEqual(owner.journalled(value)['boot'], scenario.made_in)
         return value
 
@@ -248,7 +257,7 @@ class ClosingTest(unittest.TestCase):
         meant = owner.journalled(value)
         self.assertEqual(found, dict(schema='aresos-change1', change=value['change'], word=scenario.word, reference=meant['reference'],
             digest=meant['digest'], status=scenario.status, made_in=scenario.made_in, boot=scenario.boot,
-            time=value['closed']['time'], finish=None))
+            time=value['closed']['time'], finish=neutral_finish(scenario)))
 
     def test_every_closing_path_leaves_its_status_id_and_boots(self):
         seen = set()
@@ -272,7 +281,7 @@ class ClosingTest(unittest.TestCase):
                 at = made.index('K1 ' + scenario.status)
                 self.assertEqual(made[at:at + 4], close(scenario.status))
                 if name.startswith(('title', 'check', 'records')):
-                    self.assertEqual(made[:at], ['K0'])
+                    self.assertEqual(made[:at], ['recorded', 'latest open', 'copy open', 'K0'])
                 if left is None:
                     self.copied(store, scenario, value)
                     continue
@@ -332,6 +341,7 @@ class ClosingTest(unittest.TestCase):
                         # The next word does exactly what the cut left out, and then its own work.
                         order = close(scenario.status)
                         self.assertEqual(after, [*order[order.index(made[stop - 1]) + 1:], 'K0'])
+                        self.assertIn(owner.Tools.change(shown(), True) + ': ' + scenario.status, tools.notes)
                     if begun is None:
                         self.assertIsNone(journal(store))
                         self.assertEqual(latest(store), shown())
@@ -402,7 +412,7 @@ class BeginTest(unittest.TestCase):
             with writes(1), self.assertRaises(PowerCut):  # killed after B2, in the same boot
                 run(tools, 'update')
             first = journal(store)
-            # What the repeat guard will write there (step 3) stays with the change.
+            # The acknowledgement stays with the change across a same-boot continuation.
             tools.save(owner.OUTCOME, dict(first, again=['a' * 32]))
             with writes() as made:
                 run(tools, 'update')
@@ -494,7 +504,7 @@ class OldJournalTest(unittest.TestCase):
                     old, = [v for v in closed if str(v.get('change')).startswith('old-')]
                     # An intent whose change is in place is recorded first, as before; the id follows from what is stored then.
                     if status == 'intent' and ending == 'confirmed':
-                        stored = {k: v for k, v in old.items() if k not in ('change', 'closed', 'confirmed_state')}
+                        stored = {k: v for k, v in old.items() if k not in ('change', 'closed', 'confirmed_state', 'finish')}
                         self.assertEqual((stored['status'], stored['boot']), ('recorded', 'boot-1'))
                     self.assertEqual(old['change'], self.expected_id(stored))
                     # Cut before K1 nothing was decided: the status is then what the list says after the new start.
@@ -559,7 +569,7 @@ class OldJournalTest(unittest.TestCase):
         """The writes of the title that closes a version 2 journal."""
         if ending == 'not-applied':
             return [*close(ending), 'K0']
-        return [*(['recorded'] if status == 'intent' else []), 'K0', *close(ending)]
+        return ['recorded', 'K0', *close(ending)]
 
 
 def again(tools, host):
@@ -742,7 +752,7 @@ class FailedWriteTest(unittest.TestCase):
         with laptop(listed((R21, R13, 'S'), R21)) as (tools, host, store):
             run(tools, 'previous')
             restart(tools, host)
-            for expected in (['K0', 'K1 confirmed', 'latest confirmed', 'K2'], ['K0']):
+            for expected in (['recorded', 'latest open', 'K0', 'K1 confirmed', 'latest confirmed', 'K2'], ['K0']):
                 with self.unsynced(owner.CHANGES), writes() as made:
                     run(tools, 'title')
                 self.assertEqual(made, expected)
@@ -906,6 +916,7 @@ class LatestTest(unittest.TestCase):
 
     def test_a_damaged_record_is_written_again_by_an_open_change_and_by_the_next_one(self):
         cases = {'cut short': lambda path: path.write_text('{'), 'empty': lambda path: path.write_text(''), 'not a record': lambda path: path.write_text('[1]'),
+                 'missing field': lambda path: path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != 'word'})),
                  'another schema': lambda path: path.write_text(path.read_text().replace('aresos-change1', 'aresos-change9')),
                  'a link': lambda path: (path.unlink(), path.symlink_to('title.json')), 'gone': lambda path: path.unlink()}
         for name, spoil in cases.items():
@@ -980,7 +991,8 @@ class AfterUpdateTest(unittest.TestCase):
                 if journal(store) is not None:
                     self.assertEqual(program.due(found['digest']), (True, 'the tools have an open change'))
                     continue
-                self.assertEqual((found['status'], found['finish']), (scenario.status, None))
+                self.assertEqual((found['status'], found['finish']), (scenario.status, neutral_finish(scenario) and
+                    dict(neutral_finish(scenario), boot=self.boot(scenario.boot))))
                 self.assertEqual(program.due(found['digest']), (True, 'change ' + found['change'] + ' was never checked after a start'))
                 run(tools, 'title')
                 program.write_health(dict(schema=program.HEALTH_SCHEMA, change=found['change'], boot=self.boot(tools.boot[0]),
@@ -1012,7 +1024,8 @@ class ToolsInstallTest(unittest.TestCase):
         harness = base.ToolsUpdateTest()
         harness.setUp()
         self.addCleanup(harness.doCleanups)
-        with harness.installation(state=base.pair()) as (home, install, fingerprint, old, host):
+        stick = (base.history(H21, base.VERSION), H21[-1]) if form == 'update' else None
+        with harness.installation(state=base.pair(), stick=stick) as (home, install, fingerprint, old, host):
             records = object.__new__(owner.Tools)
             records.store = home / 'records'
             keys = [list(owner.key(d)) for d in host.state['rpm']['deployments']]
@@ -1022,6 +1035,8 @@ class ToolsInstallTest(unittest.TestCase):
                 value = dict(value, change='c' * 32)
             if form == 'closed':
                 value = dict(value, closed=dict(status='refused-before-change', boot='boot-1', time='2026-12-02T11:00:00Z', finish=None))
+            if form == 'update':
+                value = dict(value, word='update', mode='staging', reference=R21, digest=R21.split('@')[1], target=None, intended=None)
             records.save(owner.OUTCOME, value)
             with patch.object(owner, 'boot_id', return_value='boot-2'):
                 yield home, install, fingerprint, old, host, value
@@ -1064,6 +1079,298 @@ class ToolsInstallTest(unittest.TestCase):
             self.assertEqual(latest(home / 'records')['status'], 'refused-before-change')
             self.assertEqual(install()[0], 'Tools already installed; nothing changed')
 
+    def test_install_finds_the_failed_update_and_resumed_retire_syncs_before_archiving(self):
+        with self.installation('update') as (home, install, fingerprint, old, host, value):
+            save, archive = owner.Tools.save, owner.Tools.archive
+
+            def after_retire(tools, name, value, *mode):
+                save(tools, name, value, *mode)
+                if name == owner.TOOLS_JOURNAL and value['phase'] == 'retire':
+                    raise PowerCut('after publication')
+
+            with patch.object(owner.Tools, 'save', after_retire), self.assertRaises(PowerCut):
+                install()
+            store = home / 'records'
+            self.assertEqual((journal(store), archived(store)), (value, []))
+
+            def after_sync(tools, *args):
+                sync.assert_any_call(home)
+                return archive(tools, *args)
+
+            with patch.object(owner, 'sync_directory', wraps=owner.sync_directory) as sync, \
+                    patch.object(owner.Tools, 'archive', after_sync):
+                install()
+            self.assertEqual((archived(store), shown()['change']), (['not-applied'], value['change']))
+            self.guarded_after_install(home, fingerprint, host)
+
+    def test_install_preserves_an_already_archived_failure(self):
+        with self.installation('update') as (home, install, fingerprint, old, host, value):
+            store = home / 'records'
+            recorder = owner.Tools(home / 'tools', host, store)
+            recorder.archive('not-applied', value)
+            (path, prior), = filed(store, value['change'])
+            install()
+            self.assertEqual(filed(store, value['change']), [(path, prior)])
+            self.guarded_after_install(home, fingerprint, host)
+
+    def guarded_after_install(self, home, fingerprint, host):
+        tools = owner.Tools(home / ('tools-' + fingerprint), host, home / 'records')
+        with patch.object(owner, 'resolved_bls', return_value=menu(host.state)), \
+                patch.object(owner, 'stored_login') as login, self.assertRaisesRegex(owner.Stop, GUARDED):
+            run(tools, 'update')
+        login.assert_not_called()
+
+
+class RepeatGuardTest(unittest.TestCase):
+    @contextlib.contextmanager
+    def machine(self):
+        with laptop(listed((R21, R13, 'S'), R21), H30) as (tools, host, store), \
+                patch.object(owner, 'finalizer_masks', return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            host.wheel = True
+            yield tools, host, store
+
+    def refuses(self, tools, host, message=GUARDED):
+        state, offset = copy.deepcopy(host.state), len(host.trace)
+        with patch.object(owner, 'stored_login') as login, self.assertRaisesRegex(owner.Stop, message):
+            run(tools, 'update')
+        login.assert_not_called()
+        self.assertEqual(host.state, state)
+        self.assertFalse(any(t.get('script') == 'verify' or t.get('mutation') for t in host.trace[offset:]))
+
+    def test_check_or_update_itself_finds_the_failure_before_login_and_verification(self):
+        for finder in ('check', 'update'):
+            with self.subTest(finder=finder), self.machine() as (tools, host, store):
+                run(tools, 'update')
+                first = journal(store)['change']
+                again(tools, host)
+                if finder == 'check':
+                    run(tools, finder)
+                self.refuses(tools, host)
+                self.assertEqual((journal(store), shown()['change'], archived(store)), (None, first, ['not-applied']))
+
+    def test_previous_and_forward_leave_the_failure_unanswered(self):
+        with self.machine() as (tools, host, store):
+            updated_then(power_off=True)(tools, host)
+            run(tools, 'previous')
+            restart(tools, host)
+            self.refuses(tools, host)
+            run(tools, 'forward')
+            restart(tools, host)
+            self.refuses(tools, host)
+            self.assertEqual(archived(store), ['confirmed', 'not-applied'])
+
+    def test_each_help_answer_allows_one_attempt_even_when_the_clock_goes_back(self):
+        with self.machine() as (tools, host, store), LatestTest().clock(datetime.timedelta(milliseconds=1)) as now:
+            run(tools, 'update')
+            first = journal(store)['change']
+            again(tools, host)
+            run(tools, 'check')
+            now[0] -= datetime.timedelta(hours=1)
+            run(tools, 'update', True)
+            second = journal(store)
+            self.assertEqual(second['again'], [first])
+            again(tools, host)
+            self.refuses(tools, host)
+            run(tools, 'update', True)
+            self.assertEqual(journal(store)['again'], [second['change']])
+
+    def test_clean_stop_with_or_without_help_allows_an_ordinary_update(self):
+        for repeat in (False, True):
+            with self.subTest(repeat=repeat), self.machine() as (tools, host, store):
+                expected = []
+                if repeat:
+                    run(tools, 'update')
+                    expected = [journal(store)['change']]
+                    again(tools, host)
+                host.interrupt = ('update', 'after')
+                with self.assertRaisesRegex(owner.Stop, 'was stopped safely'):
+                    run(tools, 'update', repeat)
+                receipt, = store.glob('*-outcome-stopped-not-applied.json')
+                self.assertEqual(json.loads(receipt.read_text()).get('again', []), expected)
+                run(tools, 'update')
+                self.assertEqual(journal(store)['status'], 'recorded')
+
+    def test_old_archive_name_and_a_corrupt_archive_can_both_be_answered(self):
+        with self.machine() as (tools, host, store):
+            run(tools, 'update')
+            change = journal(store)['change']
+            again(tools, host)
+            run(tools, 'check')
+            (path, value), = filed(store, change)
+            old = path.with_name('20261202T120000.000000Z-outcome-not-applied.json')
+            del value['closed'], value['change']
+            old.write_text(json.dumps(value))
+            path.unlink()
+            self.refuses(tools, host)
+            bad = store / '20261202T130000.000000Z-outcome-confirmed.json'
+            bad.write_text('{')
+            run(tools, 'check')
+            self.refuses(tools, host, bad.name)
+            with writes(1), self.assertRaises(PowerCut):
+                run(tools, 'update', True)
+            open_repeat = journal(store)
+            self.assertEqual(open_repeat['again'], sorted([OldJournalTest.expected_id({k: v for k, v in value.items() if k != 'finish'}), bad.name]))
+            run(tools, 'update')  # the open journal already answers both after a cut at B2
+            self.assertEqual((journal(store)['change'], journal(store)['again']), (open_repeat['change'], open_repeat['again']))
+
+    def test_failure_for_another_digest_does_not_need_help(self):
+        with laptop(listed((R13, 'S'), R13), H21) as (tools, host, store), patch.object(owner, 'finalizer_masks', return_value=[]):
+            updated_then(power_off=True)(tools, host)
+            run(tools, 'check')
+            tools.release['reference'] = R30
+            tools._lineage = base.history(H30)
+            run(tools, 'update')
+            self.assertEqual(journal(store)['reference'], R30)
+            self.assertNotIn('again', journal(store))
+
+    def test_main_accepts_only_update_again_and_checks_the_same_preflight(self):
+        with base.LockTest().entry(base.pair()) as (tools, host, store, command), \
+                patch.object(owner, 'finalizer_masks', return_value=[]), patch.object(owner, 'refusal_record') as refused:
+            command('update')
+            change = journal(store)['change']
+            again(tools, host)
+            for argv in (('update', 'besides'), ('update', 'again', 'again'), ('check', 'again')):
+                with self.subTest(argv=argv), self.assertRaisesRegex(owner.Stop, 'Unexpected arguments'):
+                    command(*argv)
+                self.assertEqual(refused.call_args.args[1]['command'], [argv[0]])
+            with self.assertRaisesRegex(owner.Stop, GUARDED):
+                command('update')
+            with patch.object(owner.Tools, 'may_stage', side_effect=owner.Stop('preflight safeguard')), \
+                    self.assertRaisesRegex(owner.Stop, 'preflight safeguard'):
+                command('update', 'again')
+            self.assertIn('PASS update again', command('update', 'again'))
+            self.assertEqual(journal(store)['again'], [change])
+
+
+class FinishTest(unittest.TestCase):
+    FAILED = 'LoadState=loaded\nActiveState=failed\nResult=exit-code\n'
+    MISSING = 'LoadState=not-found\nActiveState=inactive\nResult=success\n'
+    COMPLETE = 'Finalized deployment\nCleanup complete\n'
+
+    @contextlib.contextmanager
+    def readings(self, host, unit, log=''):
+        read, commands = host.read, []
+
+        def finish(*args, **kwargs):
+            commands.append(args)
+            if args == base.BOOT_COMPLETE:
+                return unit[0]
+            if args[:2] == ('journalctl', '-b'):
+                if log is None:
+                    raise owner.Stop('Read failed: unknown boot (exit 1)')
+                return log
+            return read(*args, **kwargs)
+        with patch.object(host, 'read', side_effect=finish):
+            yield commands
+
+    def test_skipped_missing_and_missing_logs_are_recorded_and_allow_confirmation(self):
+        cases = ((base.SKIPPED, self.COMPLETE, 'clean', 'complete'), (self.MISSING, self.COMPLETE, 'unknown', 'complete'),
+                 (base.SKIPPED, '-- No entries --\n', 'clean', 'no-log'), (base.SKIPPED, None, 'clean', 'no-log'))
+        scenario = SCENARIOS['check confirms an update']
+        for unit, log, complete, finalizer in cases:
+            with self.subTest(complete=complete, log=log), scenario.opened(AfterUpdateTest.boot) as (tools, host, store), \
+                    self.readings(host, [unit], log) as commands:
+                first = journal(store)
+                self.assertIn('Update to ' + R30 + ' confirmed after the restart', run(tools, 'check'))
+                assert_boot = '00000001000040008000000000000000'
+                self.assertIn(('journalctl', '-b', assert_boot, '-u', 'ostree-finalize-staged.service', '-u',
+                               'bootc-finalize-staged.service', '--no-pager', '--output=cat'), commands)
+                (path, value), = filed(store, first['change'])
+                self.assertEqual(value['finish'], dict(boot_complete=complete, finalizer=finalizer, text='', boot=AfterUpdateTest.boot('boot-2')))
+                self.assertEqual((value['closed']['status'], shown()['finish']), ('confirmed', value['finish']))
+
+    def test_failure_survives_an_early_check_stop_and_is_confirmed_only_with_error(self):
+        with SCENARIOS['check confirms an update'].opened() as (tools, host, store):
+            unit = [self.FAILED]
+            with self.readings(host, unit, 'error: ' + 'x' * 600):
+                with patch.object(tools, 'processes', return_value=[{'excluded_as_daemon': False}]), \
+                        self.assertRaisesRegex(owner.Stop, 'client active'):
+                    run(tools, 'check')
+                failed = journal(store)
+                self.assertEqual(failed['finish']['boot_complete'], 'failed')
+                with patch.object(tools, 'keyboard', side_effect=owner.Stop('keyboard check refused')), \
+                        self.assertRaisesRegex(owner.Stop, 'keyboard check refused'):
+                    run(tools, 'check')
+                self.assertEqual(journal(store), failed)
+                evidence = failed['finish']
+                self.assertEqual((evidence['boot_complete'], evidence['finalizer'], len(evidence['text'])), ('failed', 'incomplete', 500))
+                self.assertEqual((archived(store), shown()['status'], shown()['finish']), ([], 'open', evidence))
+                with self.assertRaisesRegex(owner.Stop, 'finishing it at the last shutdown reported an error'):
+                    run(tools, 'check')
+                unit[0] = base.SKIPPED  # the error is still sticky in the same start
+                with self.assertRaisesRegex(owner.Stop, 'The update to ' + R30 + ' runs, but finishing it at the last shutdown reported an error: .*; get help'):
+                    run(tools, 'title')
+                self.assertEqual((tools.load('title')['state'], journal(store)), (host.state, failed))
+                run(tools, 'reboot')
+                restart(tools, host)
+                lines = run(tools, 'check')
+                self.assertFalse(any('confirmed after the restart' in line for line in lines))
+                self.assertEqual((archived(store), shown()['finish'], shown()['status']), ([FINISH_ERROR], evidence, FINISH_ERROR))
+
+    def test_previous_as_next_change_files_the_failed_update_and_still_works(self):
+        with SCENARIOS['check confirms an update'].opened() as (tools, host, store), self.readings(host, [self.FAILED]):
+            run(tools, 'previous')  # the first command in the start with an error
+            self.assertEqual((roles(host), journal(store)['word'], archived(store)), (([R21, R30, 'S'], R30), 'previous', [FINISH_ERROR]))
+            prior, = store.glob('*-outcome-' + FINISH_ERROR + '.json')
+            value = json.loads(prior.read_text())
+            self.assertEqual(value['closed']['finish'], value['finish'])
+            self.assertEqual((value['finish']['boot_complete'], value['finish']['finalizer']), ('failed', 'no-log'))
+
+    def test_finish_evidence_survives_a_cut_before_the_public_copy_and_a_boot_menu_choice(self):
+        with RepeatGuardTest().machine() as (tools, host, store):
+            updated_then(choice=1)(tools, host)
+            with self.readings(host, [self.FAILED]), writes(1), self.assertRaisesRegex(PowerCut, '^recorded$'):
+                run(tools, 'title')
+            saved = journal(store)['finish']
+            self.assertEqual((saved['boot_complete'], shown()['finish']), ('failed', None))
+            with self.readings(host, [base.SKIPPED]):
+                lines = run(tools, 'title')
+                self.assertIn('Update to ' + R30 + ' is in place and has not started yet', lines)
+                self.assertEqual(shown()['finish'], saved)
+                restart(tools, host)
+                run(tools, 'check')
+            self.assertEqual((archived(store), shown()['finish']), ([FINISH_ERROR], saved))
+
+    def test_a_failed_finish_with_the_old_list_is_not_applied_with_evidence(self):
+        with SCENARIOS['an update lost at the shutdown'].opened() as (tools, host, store), \
+                self.readings(host, [self.FAILED], 'error: could not finalize'):
+            run(tools, 'check')
+            self.assertEqual((archived(store), shown()['status'], shown()['finish']['boot_complete']), (['not-applied'], 'not-applied', 'failed'))
+            self.assertIn('could not finalize', shown()['finish']['text'])
+
+    def test_fixed_table_for_a_change_running_newest_older_and_stock(self):
+        callers = ('check', 'title', 'records', 'update', 'previous', 'forward', 'recover', 'keep-stock', 'reboot')
+        cases = (('newest', 'forward', (R13, R21, 'S'), R13), ('older', 'previous', (R21, R13, 'S'), R21),
+                 ('stock', 'recover', (R21, R13, 'S'), R21))
+        for (role, change, order, running) in cases:
+            for word in callers:
+                outcomes = []
+                for unit in (base.SKIPPED, self.FAILED):
+                    with self.subTest(role=role, word=word, unit=unit), laptop(listed(order, running)) as (tools, host, store), \
+                            self.readings(host, [unit]) as commands:
+                        run(tools, change)
+                        restart(tools, host)
+                        host.wheel = role == 'newest'
+                        script = host.script
+                        host.script = lambda text, name, *args: '' if name == 'stock-session' else script(text, name, *args)
+                        error = ''
+                        try:
+                            run(tools, 'recover', True) if word == 'keep-stock' else run(tools, word)
+                        except owner.Stop as exc:
+                            error = str(exc)
+                        self.assertFalse(any(c[:2] == ('journalctl', '-b') for c in commands))
+                        if word in ('check', 'title', 'records'):
+                            self.assertEqual(tools.load('title')['state'], host.state)
+                            if unit == self.FAILED:
+                                self.assertIn('finishing it at the last shutdown reported an error', error)
+                                self.assertEqual((journal(store)['finish']['boot_complete'], archived(store)), ('failed', []))
+                            else:
+                                self.assertEqual((error, archived(store)), ('', ['confirmed']))
+                        else:
+                            outcomes.append((error, roles(host), host.changes))
+                if outcomes:
+                    self.assertEqual(*outcomes)
+
 
 class ExportTest(unittest.TestCase):
     """F7: the readable files lie outside what an export copies, so a stick that was used before takes the next one."""
@@ -1102,7 +1409,7 @@ class ExportTest(unittest.TestCase):
             run(tools, 'previous')
             self.assertLessEqual({'outcome-pending.json', 'last-change.json', earlier + '.json'}, export())
             restart(tools, host)
-            with writes(2), self.assertRaises(PowerCut):  # K0, K1: the journal says how it ended and is not filed yet
+            with writes(5), self.assertRaisesRegex(PowerCut, '^K1 confirmed$'):
                 run(tools, 'title')
             self.assertIn('closed', journal(store))
             export()

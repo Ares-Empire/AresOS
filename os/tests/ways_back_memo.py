@@ -31,7 +31,7 @@ class Executions:
         t = s.trial
         trial = None if t is None else (t, t.same_boot and any(n[0] == t.row for n in s.restoring))
         value = {'outcome-pending': s.journal, 'layout-pending': trial,
-                 'layout-repair': s.repairs}.get(record, 'fixed')
+                 'layout-repair': s.repairs, 'outcome-archives': s.unanswered}.get(record, 'fixed')
         # Other private inputs are fixed by Driver.install; title depends only
         # on the rows/running/stage already in the root key. Writes during a call
         # can cause further reads; recording the initial input overapproximates.

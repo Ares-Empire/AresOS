@@ -237,8 +237,8 @@ def walk(texts):
 
 def destination_space(ledger):
     """Every state of the reference ledger that update, forward, previous, rollback, keep-stock, title,
-    each restart and each lost finish reach from the model's starts (758 states; no cut, no layout
-    trial). Since update only stages, forward is what reaches most returns (427 states without it)."""
+    each restart and each lost finish reach from the model's starts (968 states; no cut, no layout
+    trial). These are the words in the current guide; the ways-back model also explores update again."""
     reached, todo = set(), list(ledger.starts())
     while todo:
         state = todo.pop()
@@ -250,7 +250,7 @@ def destination_space(ledger):
         events += [('restart', row) for row in ('default', *restarts)]
         events += [('power-off', row) for row in ('default', *state.rows[1:])] if state.stage else []
         todo += [result.state for result in (ledger.transition(state, e) for e in events) if not result.stop and not result.cut]
-    assert len(reached) == 758, len(reached)
+    assert len(reached) == 968, len(reached)
     return reached
 
 
@@ -1517,16 +1517,16 @@ class OwnerPathTest(unittest.TestCase):
             if state.running == 'S':
                 self.assertFalse(ledger.transition(state, ('previous', 'full')).state.stage)
         self.assertEqual(traced, collections.Counter({
-            'changed from plain Bazzite, first': 88, 'changed from plain Bazzite, not first': 58,
-            'changed from older AresOS, first': 74, 'changed from older AresOS, not first': 56,
-            'changed from newest AresOS, not first': 126, 'nothing changed, It runs now': 100,
-            'nothing changed, It does not run yet': 181, 'STOP → Help': 68, 'update here would stage': 55}))
+            'changed from plain Bazzite, first': 118, 'changed from plain Bazzite, not first': 72,
+            'changed from older AresOS, first': 92, 'changed from older AresOS, not first': 70,
+            'changed from newest AresOS, not first': 163, 'nothing changed, It runs now': 130,
+            'nothing changed, It does not run yet': 229, 'STOP → Help': 87, 'update here would stage': 48}))
 
     def test_stage_box_names_forward_and_the_last_box_leads_back_to_it(self):
         """One word per meaning: where update may not stage it changes nothing and names forward. The stage
         box sends both lines to the last box: after it the newest installed AresOS runs and starts next,
-        where update stages the release it could not stage before, or (its release installed already)
-        has nothing to do. Traced from every resting state of the destination commands."""
+        where update stages an eligible release, has nothing to do for an installed release, or
+        asks for Help with a repeat. Traced from every resting state of the destination commands."""
         import ways_back_ledger as ledger
         commands = json.loads((ROOT/'os/owner-tools/commands.json').read_text())
         route = section(documents()['INSTALL.md'], UPDATE)
@@ -1549,7 +1549,11 @@ class OwnerPathTest(unittest.TestCase):
                 continue
             update = ledger.transition(state, ('update', 'full'))
             if update.stop != 'at forward':
-                traced['update ' + ('stages' if update.state.stage else 'has nothing to do')] += 1
+                if update.stop:
+                    self.assertEqual((update.stop, update.state.unanswered), ('Help decides a repeat', True))
+                    traced['update needs Help'] += 1
+                else:
+                    traced['update ' + ('stages' if update.state.stage else 'has nothing to do')] += 1
                 continue
             with self.subTest(state=state):
                 # The last box: forward, title, a restart with no choice unless that AresOS runs and starts next.
@@ -1558,23 +1562,29 @@ class OwnerPathTest(unittest.TestCase):
                     after = ledger.transition(ledger.transition(after, ('title', 'full')).state, ('restart', 'default')).state
                 after = ledger.transition(after, ('check', 'full')).state
                 again = ledger.transition(after, ('update', 'full'))
-                self.assertFalse(again.stop)
+                if again.stop:
+                    self.assertEqual((again.stop, again.state.unanswered), ('Help decides a repeat', True))
+                    repeat = ledger.transition(after, ('update again', 'full'))
+                    self.assertEqual((repeat.stop, repeat.state.stage), ('', state.bundle))
+                    traced['may not stage here: after the last box update needs Help'] += 1
+                    continue
                 if state.bundle in state.rows:
                     self.assertEqual((after.running, after.rows[0], again.state.stage), (state.bundle, state.bundle, ''))
                     traced['installed already: the last box ends on it'] += 1
                 else:
                     self.assertEqual(again.state.stage, state.bundle)
                     traced['may not stage here: after the last box update stages'] += 1
-        self.assertEqual(traced, collections.Counter({'update stages': 55, 'update has nothing to do': 65,
-                                                      'may not stage here: after the last box update stages': 143,
+        self.assertEqual(traced, collections.Counter({'update stages': 48, 'update has nothing to do': 65, 'update needs Help': 55,
+                                                      'may not stage here: after the last box update stages': 132,
+                                                      'may not stage here: after the last box update needs Help': 143,
                                                       'installed already: the last box ends on it': 384}))
 
     def test_forward_again_after_a_failed_update_a_stock_return_and_previous_never_stages(self):
         """Review 5, finding 1, the connected sequence, now with forward: tools of release 28 installed, its
         update's finish lost (27, 13 and plain Bazzite stay); rollback to plain Bazzite and back with forward
         (confirmed as "Forward to …", so the record can no longer read it as an update); later previous to
-        13. Forward again: 27 runs and starts next, confirmed, 28 is not staged. update on 13 would stage
-        28 and its shutdown would remove 27: the box never runs it."""
+        13. Forward again: 27 runs and starts next, confirmed, 28 is not staged. An authorized repeat
+        on 13 would stage 28 and its shutdown would remove 27: the box never runs it."""
         import ways_back_ledger as ledger
         box, _ = self.forward_box(documents())
         self.assertIn('This box runs **forward**', box)
@@ -1597,8 +1607,10 @@ class OwnerPathTest(unittest.TestCase):
         self.assertTrue(ledger.transition(state, ('title', 'full')).confirmation)  # "Forward to … confirmed"
         state = run(state, ('check', 'full'), ('previous', 'full'), ('title', 'full'), ('restart', 'default'), ('check', 'full'))
         self.assertEqual((state.rows, state.running), (('13', '27', 'S'), '13'))
-        # update here stages 28, and the shutdown keeps 28, 13 and plain Bazzite: 27 is gone.
-        staged = ledger.transition(state, ('update', 'full')).state
+        # Forward and previous preserve the unanswered update. A repeat keeps 28, 13 and plain Bazzite.
+        plain = ledger.transition(state, ('update', 'full'))
+        self.assertEqual((plain.stop, plain.state.stage), ('Help decides a repeat', ''))
+        staged = ledger.transition(state, ('update again', 'full')).state
         self.assertEqual((staged.stage, ledger.transition(staged, ('restart', 'default')).state.rows), ('28', ('28', '13', 'S')))
         # The box: forward, title, restart with no choice, check.
         forward = ledger.transition(state, ('forward', 'full'))
@@ -1606,6 +1618,7 @@ class OwnerPathTest(unittest.TestCase):
         state = run(forward.state, ('title', 'full'), ('restart', 'default'))
         titled = ledger.transition(state, ('title', 'full'))
         self.assertTrue(titled.confirmation)
+        self.assertTrue(titled.state.unanswered)
         self.assertEqual((state.rows, state.running, state.stage), (('27', '13', 'S'), '27', ''))
 
     def test_a_return_that_changes_nothing_completes_without_a_confirmation(self):

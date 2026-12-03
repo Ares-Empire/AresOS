@@ -684,7 +684,7 @@ class JournalTest(Unchanged, unittest.TestCase):
             tools.reboot()
             # A later start of the target confirms it, with no command typed in between.
             restart(tools, host, choice=2)
-            self.assertFalse(any('confirmed after the restart' in line for line in tools.title()))
+            self.assertFalse(any('confirmed' in line for line in tools.title()))
             restart(tools, host)
             self.assertIn('Return to ' + R13 + ' confirmed after the restart', tools.title())
 
@@ -868,7 +868,7 @@ class StagingTest(Unchanged, unittest.TestCase):
             self.assertEqual(roles(host), ([R30, R21, 'S'], R30))
             self.assertIn('Update to ' + R30 + ' confirmed after the restart', tools.title())
 
-    def test_a_power_off_before_the_shutdown_finished_is_not_applied_and_update_stages_again(self):
+    def test_a_power_off_before_the_shutdown_finished_needs_help_to_update_again(self):
         with laptop(listed((R21, R13, 'S'), R21), H30) as (tools, host, store):
             tools.update()
             restart(tools, host, power_off=True)
@@ -876,7 +876,8 @@ class StagingTest(Unchanged, unittest.TestCase):
             tools.title()
             self.assertEqual((journal(store), archived(store)), (None, ['not-applied']))
             self.assertIn('Update to ' + R30 + ' was not applied', tools.notes[0])
-            tools.update()
+            self.unchanged(host, tools.update, 'Help decides a repeat')
+            tools.update(True)
             self.assertEqual(roles(host)[0][0], R30)
 
     def test_a_finished_update_then_the_old_row_from_the_menu_is_in_place_and_previous_works(self):

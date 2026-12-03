@@ -174,6 +174,20 @@ def history(rows, version=3):
 VERSION = json.loads((PAYLOAD / 'history.json').read_text())['tools_version']
 
 
+BOOT_COMPLETE = ('systemctl', 'show', 'ostree-boot-complete.service',
+                 '--property=LoadState,ActiveState,Result', '--no-pager')
+SKIPPED = 'LoadState=loaded\nActiveState=inactive\nResult=success\n'
+
+
+def finish_read(command):
+    if command == BOOT_COMPLETE:
+        return SKIPPED
+    if command[:2] == ('journalctl', '-b') and command[3:] == (
+            '-u', owner.FINALIZERS[0], '-u', owner.FINALIZERS[1], '--no-pager', '--output=cat'):
+        return ''
+    return None
+
+
 class Machine(owner.Host):
     """Host adapter over an ordinary JSON machine; mutations only change that model."""
 
@@ -196,6 +210,9 @@ class Machine(owner.Host):
             return json.loads((ROOT / 'os/tests/fixtures/owner-tools/dumpkeys-de.json').read_text())
         if command == ('efibootmgr', '-v'):
             return 'BootCurrent: 0001\n'
+        finish = finish_read(command)
+        if finish is not None:
+            return finish
         raise AssertionError('Unmodelled read: ' + repr(command))
 
     def json(self, *command):
@@ -743,7 +760,7 @@ class OutcomeTest(unittest.TestCase):
             line, = [line for line in again if line.startswith('Last change: ')]
             self.assertRegex(line, '^Last change: update to ' + R21 + r': confirmed, written \d{4}-\d\d-\d\d \d\d:\d\d UTC$')
 
-    def test_lost_finalization_is_archived_and_commands_continue_without_help(self):
+    def test_lost_finalization_is_archived_and_only_update_requires_help(self):
         for command in ('check', 'title', 'records', 'reboot', 'layout', 'rollback', 'previous', 'keep-stock', 'update'):
             with self.subTest(command=command), route(pair()) as (tools, host, store):
                 tools.update()
@@ -761,14 +778,16 @@ class OutcomeTest(unittest.TestCase):
                             patch.object(tools, 'trial_keyboard'):
                         tools.layout('begin', 'us')
                     self.assertTrue((store / 'layout-pending.json').exists())
+                elif command == 'update':
+                    with self.assertRaisesRegex(owner.Stop, 'Help decides a repeat'):
+                        tools.update()
                 else:
                     method = tools.recover if command == 'rollback' else getattr(tools, command)
                     method()
                 archived, = store.glob('*-outcome-not-applied.json')
                 self.assertEqual(json.loads(archived.read_text())['found_state'], pair())
                 self.assertTrue(any('was not applied' in line for line in tools.notes))
-                self.assertEqual(sum(c == 'bootc switch --retain ' + R21 for c in host.changes),
-                                 2 if command == 'update' else 1)
+                self.assertEqual(host.changes.count('bootc switch --retain ' + R21), 1)
 
     def test_still_staged_after_the_restart_or_changed_before_it_stops(self):
         with route(pair()) as (tools, host, store):
@@ -909,7 +928,12 @@ class IntentTest(unittest.TestCase):
                 host.state, tools.boot[0] = copy.deepcopy(start), 'boot-2'
                 tools.check()
                 self.assertEqual(len(list(store.glob('*-outcome-not-applied.json'))), 1)
-                command()
+                if kind == 'update':
+                    with self.assertRaisesRegex(owner.Stop, 'Help decides a repeat'):
+                        command()
+                    tools.update(True)
+                else:
+                    command()
                 primitive = 'bootc switch --retain ' + R21 if kind == 'update' else 'ostree admin set-default 1'
                 self.assertEqual(host.changes.count(primitive), 2)
                 self.assertEqual(tools.load(owner.OUTCOME)['status'], 'recorded')
@@ -1007,6 +1031,10 @@ class ToolsHost(FixtureHost):
     def __init__(self, tree, usb, state):
         super().__init__(tree, usb)
         self.state = state
+
+    def read(self, *command, **kwargs):
+        finish = finish_read(command)
+        return super().read(*command, **kwargs) if finish is None else finish
 
     def json(self, *command):
         if command == ('rpm-ostree', 'status', '--json'):
