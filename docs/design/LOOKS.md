@@ -54,6 +54,17 @@ head, a head that moves with the mouse.
 A drawing that moves while the mouse only passes feels laggy: start it after the mouse has rested on the icon for about
 0.1 seconds.
 
+### Apps on the home screen and the search
+
+Similar to macOS (the owner, 2026-12-03):
+
+- **Home screen:** the owner puts on it what they want, wherever they want. Placing on a grid is optional. The ring with
+  apps is optional too.
+- **Colours:** the icon choices (white, the app's own colours, one colour, real) apply on the home screen as well. The
+  dock, the ring and the grid can each be coloured as a group, apart from the others.
+- **Search:** like Spotlight. The search bar appears as part of the background, and the apps show up below it without a
+  box around them, fading out towards the bottom. Super opens it, as decided on 2026-11-16.
+
 ### The start
 
 About four seconds after login, all in one flow of dots:
@@ -79,8 +90,7 @@ About four seconds after login, all in one flow of dots:
 
 ### Still open
 
-- How apps are reached from the home screen without spoiling it. Advice: the desktop stays empty, the dock holds the
-  favourites, and Super or simply typing opens all apps as the same white drawings beside the head, with search.
+- The specifics of apps on the home screen and of the search (below), when we get there.
 - The missing pieces in this style: all apps, quick settings, notifications, login and lock screen, power menu (there is no
   visible Shut down, Restart and Log out yet), Alt+Tab, password window.
 - A marble head of our own in the same style for anything public. The current one is for the owner's laptop only.
