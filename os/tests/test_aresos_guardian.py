@@ -1779,7 +1779,7 @@ class WorldOffTest(StopBase):
         self.off(sup)
         self.assertIsNone(self.record()['save'])
         sup.on_jvm_failed(launch, desktop.End(None, 'Java never ran'))
-        sync, write = os.fsync, sup.write_picture
+        sync, write = os.fsync, sup.write_home
         synced = []
 
         def fsync(fd):
@@ -1788,11 +1788,11 @@ class WorldOffTest(StopBase):
                 synced.append((self.record()['open'], self.record()['save']))
             return result
 
-        def before_picture(explicit):
+        def before_picture(*args, **kwargs):
             self.assertIn((True, 'nothing'), synced)
-            return write(explicit)
+            return write(*args, **kwargs)
 
-        with mock.patch.object(os, 'fsync', fsync), mock.patch.object(sup, 'write_picture', before_picture):
+        with mock.patch.object(os, 'fsync', fsync), mock.patch.object(sup, 'write_home', before_picture):
             self.unlock(sup)
         self.assert_picture(sup)
 
@@ -2071,6 +2071,56 @@ class WorldOffTest(StopBase):
         return dict(dict(open=True, launch='old-game', login=None, kind='stop', style='picture', save='saved',
                          sigterm=True), **fields)
 
+    def test_busy_folder_defers_a_confirmed_pick_without_blocking_the_loop(self):
+        sup, pid, answers = self.begin_close()
+        self.end_game(sup, pid, 143)
+        fd = os.open(self.file.parent, os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with mock.patch.object(time, 'sleep', side_effect=AssertionError('supervisor waited')):
+                self.unlock(sup)
+            self.assertEqual(answers[0]['pick'], 'pending')
+            self.assertIn('another change is still being saved', answers[0]['message'].lower())
+            self.assertTrue(self.record()['open'])
+            self.assertEqual(self.file.read_bytes(), self.original)
+        finally:
+            os.close(fd)
+        self.advance(59)
+        sup.tick()
+        self.assertTrue(self.record()['open'])
+        self.advance(1)
+        sup.tick()
+        self.assert_picture(sup)
+
+    def test_busy_no_game_tells_him_to_repeat_either_pick(self):
+        sup = self.supervisor()
+        sup.start()
+        self.stop(sup)
+        fd = os.open(self.file.parent, os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            for action, style in [('off', 'picture'), ('on', None)]:
+                with self.subTest(action=action), mock.patch.object(time, 'sleep', side_effect=AssertionError('wait')):
+                    reply, = self.off(sup, action, style)
+                    self.assertEqual(reply['pick'], 'unchanged')
+                    self.assertIn('another change is still being saved', reply['message'].lower())
+                    self.assertIn('repeat', reply['message'].lower())
+                    self.assertIsNone(sup.world_retry_at)
+                    self.assertEqual(self.file.read_bytes(), self.original)
+        finally:
+            os.close(fd)
+        self.advance(60)
+        sup.tick()
+        self.assertEqual(self.file.read_bytes(), self.original)
+
+    def test_overrun_after_confirmation_is_a_pending_pick(self):
+        sup, _, answers = self.begin_close()
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertEqual((answers[0]['ok'], answers[0]['pick']), (False, 'pending'))
+        self.assertTrue(self.record()['open'])
+        self.assertEqual(self.file.read_bytes(), self.original)
+
     def test_power_minecraft_without_open_styled_stop(self):
         sup = self.boot('minecraft', record=self.saved_record(open=False, close='called_off'))
         self.assertEqual(sup.state, 'STARTING')
@@ -2203,13 +2253,13 @@ class WorldOffTest(StopBase):
                 sup.persisted.disposition = kept
                 sup.save()
                 stage = []
-                writer = sup.write_picture
+                writer = sup.write_home
 
-                def write(explicit):
+                def write(*args, **kwargs):
                     stage.append(self.stored())
-                    return writer(explicit)
+                    return writer(*args, **kwargs)
 
-                with mock.patch.object(sup, 'write_picture', write):
+                with mock.patch.object(sup, 'write_home', write):
                     self.assertTrue(self.off(sup)[0]['ok'])
                 self.assertEqual((stage[0]['choice']['what'], stage[0]['disposition']), ('closed', kept))
                 self.assertNotIn('stop', stage[0])
@@ -2801,16 +2851,29 @@ class WorldOnTest(SessionBase):
 
     def wait(self):
         self.runner.pressure = 11
-        self.assertEqual(self.world(), dict(ok=True, message=desktop.MEMORY_WAIT))
+        self.assertEqual(self.world(), dict(ok=True, pick='saved', message=desktop.MEMORY_WAIT))
         self.assertEqual(self.stored()['choice'], dict(what='waits', login=self.sup.login))
         self.assertEqual((self.sup.state, self.sup.reason), ('OFF', 'waits'))
+
+    def test_repeat_during_memory_wait_saves_the_explicit_pick(self):
+        self.wait()
+        for stored in (None, 'picture'):
+            with self.subTest(stored=stored):
+                # The staged wait can survive a crash before the first settings write.
+                self.file.unlink(missing_ok=True)
+                if stored is not None:
+                    self.file.write_text(json.dumps(dict(version=1, home=stored)))
+                with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('resampled')):
+                    self.assertEqual(self.world()['pick'], 'saved')
+                self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+                self.assertEqual(self.stored()['choice']['what'], 'waits')
 
     def test_repeat_after_failed_consumption_samples_now_and_keeps_sampling(self):
         self.wait()
         with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
             self.assertFalse(self.world(anyway=True)['ok'])
         with mock.patch.object(self.runner, 'memory_pressure', return_value=70) as sample:
-            self.assertEqual(self.world(), dict(ok=True, message=desktop.MEMORY_WAIT))
+            self.assertEqual(self.world(), dict(ok=True, pick='saved', message=desktop.MEMORY_WAIT))
             sample.assert_called_once_with()
             self.assertEqual((self.stored()['choice']['what'], self.runner.prisms), ('waits', []))
             sample.return_value = 0
@@ -2828,7 +2891,7 @@ class WorldOnTest(SessionBase):
         with mock.patch.object(self.runner, 'system_stopping', return_value=None) as system:
             reply = self.world(sup=again)
             system.assert_called_once()
-            self.assertEqual(reply, dict(ok=False,
+            self.assertEqual(reply, dict(ok=False, pick='unchanged',
                                          message='Shutdown could not be confirmed. Repeat world on to ask again.'))
         self.assertEqual((again.home_style, again.chosen(), self.runner.prisms), ('picture', None, []))
         self.runner.system = False
@@ -2928,8 +2991,8 @@ class WorldOnTest(SessionBase):
         expected = ('AresOS cannot read the memory pressure (' + str(desktop.PRESSURE_FILE)
                     + '), so it cannot tell that memory is free. Use world on --anyway to start now.')
         self.runner.pressure = None
-        self.assertEqual(self.world(), dict(ok=True, message=expected))
-        self.assertEqual(self.world(), dict(ok=True, message=expected))
+        self.assertEqual(self.world(), dict(ok=True, pick='saved', message=expected))
+        self.assertEqual(self.world(), dict(ok=True, pick='saved', message=expected))
         self.assertEqual(self.sup.status()['message'].strip(), expected)
         self.sup.rest()
         self.assertEqual(self.sup.status()['message'].strip(), expected)
@@ -3127,7 +3190,7 @@ class WorldOnTest(SessionBase):
             self.advance(desktop.WORLD_WRITE_RETRY)
             self.sup.tick()
             sample.assert_not_called()
-            self.assertEqual(self.world(), dict(ok=True, message=desktop.MEMORY_WAIT))
+            self.assertEqual(self.world(), dict(ok=True, pick='saved', message=desktop.MEMORY_WAIT))
             sample.assert_called_once_with()
             sample.return_value = 0
             self.advance(desktop.PRESSURE_SAMPLE)
@@ -3243,7 +3306,8 @@ class WorldOnTest(SessionBase):
                 self.assertFalse(reply['ok'])
                 self.assertEqual((self.sup.state, self.sup.reason, self.stored()['reason'], self.sup.chosen()),
                                  ('RECOVERY', reason, reason, 'waits'))
-                self.assertEqual(reply['message'], self.sup.message().strip())
+                self.assertEqual(reply['pick'], 'saved')
+                self.assertEqual(reply['message'], ' '.join(self.sup.message().split()))
                 if reason == 'killed':
                     self.runner.pressure = 0
                     self.assertFalse(self.sup.retry()[0])
@@ -3252,15 +3316,23 @@ class WorldOnTest(SessionBase):
     def test_preserve_prism_wrapper_and_live_java(self):
         self.assertTrue(self.world(anyway=True)['ok'])
         launch = self.sup.launch
+
+        def repick(message):
+            self.file.write_text('{"version":1,"home":"picture"}')
+            reply = self.world()
+            self.assertEqual(reply['pick'], 'saved')
+            self.assertIn(message, reply['message'])
+            self.assertEqual(json.loads(self.file.read_bytes())['home'], 'minecraft')
+
         with mock.patch.object(self.runner, 'memory_pressure', side_effect=AssertionError('sampled a running start')):
-            self.assertIn('already starting', self.world()['message'])
+            repick('already starting')
             self.assertTrue(self.sup.on_jvm_start(self.jvm_request())[0])
             self.runner.lock_held = True
             self.assertTrue(self.sup.in_handoff())
-            self.assertIn('already starting', self.world()['message'])
+            repick('already starting')
             self.runner.processes[4001] = (4000, 42, '')
             self.assertTrue(self.sup.on_jvm_started(4000, 4001, launch.id)[0])
-            self.assertIn('already running', self.world()['message'])
+            repick('already running')
         self.assertIs(self.sup.launch, launch)
         again = self.supervisor()
         again.start()
@@ -3271,7 +3343,7 @@ class WorldOnTest(SessionBase):
         self.runner.processes.pop(launch.jvm_pid)
         again.on_jvm_gone()
         self.assertEqual(self.world(sup=again),
-                         dict(ok=False, message='Minecraft is closing. Try again when it has closed.'))
+                         dict(ok=False, pick='unchanged', message='Minecraft is closing. Try again when it has closed.'))
         self.assertEqual(len(self.runner.prisms), 1)
 
     def test_reissued_prism_command_can_deliver_only_one_game(self):

@@ -4255,10 +4255,11 @@ class Supervisor:
         record = self.open_stop()
         return self.world_switch and record is not None and record.get('style') == 'picture'
 
-    def write_picture(self, explicit):
+    def write_home(self, style, *, explicit, confirmed_home=None):
         settings = runpy.run_path(SETTINGS)
-        written = settings['set_value']('home', 'picture', settings['path'](self.environ), replay=not explicit)
-        self.home_style = 'picture' if written else 'minecraft'
+        written = settings['set_value']('home', style, settings['path'](self.environ), replay=not explicit,
+                                        wait=0, confirmed_home=confirmed_home)
+        self.home_style = style if written else 'minecraft'
         return written
 
     def wait_failure(self):
@@ -4291,55 +4292,58 @@ class Supervisor:
 
     def world_on(self, anyway):
         launch = self.launch
-        if self.in_handoff():
-            return True, 'Minecraft is already starting.'
-        if self.live():
-            if launch.jvm_ended is not None:
-                return False, 'Minecraft is closing. Try again when it has closed.'
-            return True, 'Minecraft is already running.'
-        if (launch is not None and not launch.failed and launch.prism is not None
-                and self.state in (STARTING, SETUP) and self.reason in (None, 'setup')):
-            return True, 'Minecraft is already starting.'
+        running = launch is not None and launch.jvm_pid is not None
+        if running and launch.jvm_ended is not None:
+            return False, 'unchanged', 'Minecraft is closing. Try again when it has closed.'
+        starting = self.in_handoff() or (launch is not None and not launch.failed and launch.prism is not None
+                                         and self.state in (STARTING, SETUP) and self.reason in (None, 'setup'))
+        if starting or running:
+            try:
+                self.write_home('minecraft', explicit=True)
+            except OSError as error:
+                return False, 'unchanged', self.style_write_error('Minecraft', error=error) + ' Repeat world on.'
+            return True, 'saved', 'Minecraft is already running.' if running else 'Minecraft is already starting.'
         rechecked = self.block_kind == UNCONFIRMED
         if rechecked:
             refusal = self.start_refusal()
             if refusal is not None:
                 if self.block_kind == UNCONFIRMED:
                     refusal = 'Shutdown could not be confirmed. Repeat world on to ask again.'
-                return False, refusal
+                return False, 'unchanged', refusal
             self.rest(default_start=False)
-        if (self.state, self.reason) == (OFF, WAITS) and not self.wait_repick:
-            if anyway or self.wait_error or rechecked:
-                return self.admit(anyway)
-            return True, self.message().strip()
-
-        from_auth = self.state == AUTH_REQUIRED or (self.chosen() == WAITS and self.wait_from_auth)
-        previous = self.persisted
-        self.persisted = dataclasses.replace(previous, disposition=None)
-        self.choose(WAITS)
-        if not self.keep(durable=True):
-            self.persisted = previous
-            return False, 'The waiting start could not be confirmed on disk. The home setting was not changed.'
-        self.wait_from_auth = from_auth
+        waiting = (self.state, self.reason) == (OFF, WAITS) and not self.wait_repick
+        sample = not waiting or anyway or self.wait_error or rechecked
+        if not waiting:
+            from_auth = self.state == AUTH_REQUIRED or (self.chosen() == WAITS and self.wait_from_auth)
+            previous = self.persisted
+            self.persisted = dataclasses.replace(previous, disposition=None)
+            self.choose(WAITS)
+            if not self.keep(durable=True):
+                self.persisted = previous
+                return False, 'unchanged', 'The waiting start could not be confirmed on disk. The home setting was not changed.'
+            self.wait_from_auth = from_auth
         self.world_retry_at = None
+        confirmed = 'minecraft' if waiting and self.wait_style_synced else None
         self.wait_style_synced = False
         try:
-            settings = runpy.run_path(SETTINGS)
-            settings['set_value']('home', 'minecraft', settings['path'](self.environ))
+            self.write_home('minecraft', explicit=True, confirmed_home=confirmed)
         except (Exception, SystemExit) as error:
             LOG.error('could not commit the Minecraft home setting: %s', error)
             self.home_style = self.read_home_style(report=False)
             self.wait_repick = True
-            self.wait_error = self.style_write_error('Minecraft', self.home_style) + ' Repeat world on.'
+            self.wait_error = self.style_write_error('Minecraft', self.home_style, error) + ' Repeat world on.'
             self.rest()
-            return False, self.wait_error
+            return False, 'unchanged', self.wait_error
         self.wait_style_synced, self.wait_error = True, ''
         self.wait_repick = False
-        self.home_style = 'minecraft'
-        self.rest()
+        if not waiting:
+            self.rest()
         if self.persisted.latched:
-            return False, self.message().strip()
-        return self.admit(anyway)
+            return False, 'saved', self.message().strip()
+        if not sample:
+            return True, 'saved', self.message().strip()
+        ok, message = self.admit(anyway)
+        return ok, 'saved', message
 
     def request_world(self, action, style, done, *, anyway=False):
         refusal = None
@@ -4359,13 +4363,14 @@ class Supervisor:
                     and self.runner.jvm_lock_state() == 'free'):
                 self.style_explicit = True
                 ok, message = self.finish_pending_style()
-                call_back(done, dict(ok=ok, message=message))
+                pick = 'saved' if ok else 'pending' if self.styled_stop() else 'unchanged'
+                call_back(done, dict(ok=ok, pick=pick, message=message))
                 return
             refusal = self.pending_style_message() if self.styled_stop() else 'Minecraft is still stopping.'
         elif action == 'on':
             if style is None:
-                ok, message = self.world_on(anyway)
-                call_back(done, dict(ok=ok, message=message))
+                ok, pick, message = self.world_on(anyway)
+                call_back(done, dict(ok=ok, pick=pick, message=' '.join(message.split())))
                 return
             refusal = '--style belongs to world off.'
         elif action != 'off':
@@ -4373,7 +4378,10 @@ class Supervisor:
         elif style != 'picture':
             refusal = 'The available home style is picture.'
         if refusal:
-            call_back(done, dict(ok=False, message=refusal))
+            reply = dict(ok=False, message=refusal)
+            if self.world_switch:
+                reply['pick'] = 'unchanged'
+            call_back(done, reply)
         else:
             self.style_explicit = True
             self.request_stop('stop', done, style='picture')
@@ -4564,7 +4572,7 @@ class Supervisor:
         if self.overran():
             self.repeat_stop(kind, done)
             return
-        asked = kind
+        asked = 'world' if style else kind
         if self.styled_stop():
             # A ready game after replacement may have been played since the old save.
             # The next ordinary stop takes over the pick and must earn a new confirmation.
@@ -4899,11 +4907,11 @@ class Supervisor:
         stop = self.stop
         if stop.style and stop.close == 'none' and stop.recorded:
             try:
-                stop.style_applied = self.write_picture(explicit=True)
+                stop.style_applied = self.write_home('picture', explicit=True)
                 stop.style_message = PICTURE_CHANGED
             except (Exception, SystemExit) as error:
                 LOG.error('could not commit Picture: %s', error)
-                stop.style_message = self.style_write_error()
+                stop.style_message = self.style_write_error(error=error) + ' Repeat the Picture pick.'
         if not (stop.kind == 'logout' and stop.save in ('saved', 'nothing') and stop.close in ('exited', 'none')):
             self.finish_stop()
             return
@@ -5138,8 +5146,13 @@ class Supervisor:
         if stop.logout is not None:
             reply['logout'] = stop.logout
         for asked, done in stop.callers:
-            call_back(done, dict(reply, ok=reply['ok'] and self.happened(stop, asked),
-                                 message=stop_text(stop, confirmed, asked)))
+            answer = dict(reply, ok=reply['ok'] and self.happened(stop, asked),
+                          message=stop_text(stop, confirmed, asked))
+            if asked == 'world':
+                pending = confirmed and self.styled_stop() and (stop.sigterm or self.style_end is not None)
+                answer['pick'] = 'saved' if stop.style_applied else 'pending' if pending else 'unchanged'
+                answer['message'] = ' '.join(answer['message'].split())
+            call_back(done, answer)
         for done in stop.save_callers:
             call_back(done, stop.result if stop.result is not None else self.save_result('no_channel'))
 
@@ -5221,7 +5234,9 @@ class Supervisor:
             self.rest()  # no stop runs here any more: it overran, or another supervisor began it
         return 'stopped'
 
-    def style_write_error(self, style='Picture', visible=None):
+    def style_write_error(self, style='Picture', visible=None, error=None):
+        if isinstance(error, BlockingIOError):
+            return str(error)
         # Rename may already have succeeded. Reading it back reports visibility, never durability.
         visible = visible or self.read_home_style(report=False)
         return f'The home setting reads {visible}. The change to {style} could not be confirmed on disk.'
@@ -5256,13 +5271,14 @@ class Supervisor:
                 and not self.record_stop(save=end.save, why=end.why)):
             self.persisted.stop = record
             return self.defer_style_end('The save confirmation could not be recorded.')
-        try:
-            applied = self.write_picture(explicit)
-        except (Exception, SystemExit) as error:
-            LOG.error('Minecraft closed after a confirmed save, but Picture could not be committed: %s', error)
-            return self.defer_style_end(self.style_write_error())
-        previous = self.persisted
         launch_id = record.get('launch')
+        style = 'picture'
+        try:
+            applied = self.write_home(style, explicit=explicit)
+        except (Exception, SystemExit) as error:
+            LOG.error('Minecraft closed after a confirmed save, but %s could not be committed: %s', style, error)
+            return self.defer_style_end(self.style_write_error(style.capitalize(), error=error))
+        previous = self.persisted
         self.persisted = dataclasses.replace(previous, accounted=launch_id)
         if (previous.unresolved or {}).get('launch') == launch_id:
             self.persisted.unresolved = None

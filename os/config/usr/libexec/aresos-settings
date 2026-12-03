@@ -165,9 +165,11 @@ def show_plate():
         log(f'saved, but the plate could not be shown ({error})')
 
 
-def merge_value(name, value, file, replay=False):
+def merge_value(name, value, file, replay=False, *, confirmed_home=None):
     """Read, merge and replace with the settings directory already locked."""
     values, problems = chosen(file)
+    if name == 'home' and value == confirmed_home and values is not None and values.get(name) == value:
+        return True  # a repeat of the same, already synced Minecraft wait
     if values is None:
         if replay:
             log('leaving unreadable settings alone: ' + '; '.join(problems))
@@ -184,10 +186,10 @@ def merge_value(name, value, file, replay=False):
     return True
 
 
-def set_value(name, value, file=None, *, replay=False, wait=LOCK_WAIT):
+def set_value(name, value, file=None, *, replay=False, wait=LOCK_WAIT, confirmed_home=None):
     file = file or path()
     with settings_lock(file, wait):
-        written = merge_value(name, value, file, replay)
+        written = merge_value(name, value, file, replay, confirmed_home=confirmed_home)
     if name in SHOWN:
         show_plate()
     return written
