@@ -393,15 +393,47 @@ class SearchViewTest(unittest.TestCase):
         self.assertEqual(self.open(view), helper.UNAVAILABLE)
         self.assertEqual(server.opens, [])
 
-    def test_drawing_callback_cannot_reply_on_a_replacement_connection(self):
-        server = self.helper(grants=['views', 'search_view', 'view_alive', 'screens'])
+    def test_ping_waits_for_the_first_catalogue_to_reach_the_search_model(self):
+        server = self.helper()
+        server.first = [dict(id='e-1', event='view_ping', ping=71)]
         server.start()
-        drawing = queue.Queue()
+        gtk = queue.Queue()
+        model = search.Search()
         view = helper.HomeView(server.path, INSTANCE, TOKEN, lambda _: None,
-                               lambda callback, *args: drawing.put((callback, args)))
+                               lambda callback, *args: gtk.put((callback, args)), apps=model.set_catalogue)
         view.start()
         self.addCleanup(view.stop)
         self.connected(server)
+
+        def dispatch():
+            callback, args = gtk.get(timeout=3)
+            self.assertFalse(callback(*args))
+
+        self.assertEqual(model.hint, search.OFFLINE)
+        dispatch()  # ping during hello, before the first publication to the search
+        self.assertEqual(model.hint, search.OFFLINE)
+        view.focus_changed(False, 'icons')  # worker barrier behind an echo, if there was one
+        wait_for(lambda: dict(op='view_focus', focused=False, surface='icons') in server.sent(), duration=3)
+        self.assertFalse(any('ping' in request for request in server.sent()))
+
+        dispatch()  # publish the first complete catalogue on GTK
+        self.assertIsNotNone(model.by_id)
+        self.assertFalse(view.focus[0])
+        server.emit('view_ping', ping=72)
+        dispatch()
+        wait_for(lambda: dict(op='view_alive', ping=72) in server.sent(), duration=3)
+
+    def test_drawing_callback_cannot_reply_on_a_replacement_connection(self):
+        server = self.helper()
+        server.start()
+        drawing = queue.Queue()
+        view = helper.HomeView(server.path, INSTANCE, TOKEN, lambda _: None,
+                               lambda callback, *args: drawing.put((callback, args)), apps=lambda _: None)
+        view.start()
+        self.addCleanup(view.stop)
+        self.connected(server)
+        publish, args = drawing.get(timeout=3)
+        publish(*args)
         server.emit('view_ping', ping=71)
         callback, args = drawing.get(timeout=2)
         server.drop()
@@ -690,8 +722,9 @@ class RealHelperTest(shell_views.ViewBase):
         server = shell.Server(path, service, status_fd=child.fileno(), managed=True)
         self.addCleanup(server.close)
         drawing = queue.Queue()
+        model = search.Search()
         view = helper.HomeView(path, shell_tests.INSTANCE, TOKEN, lambda _: None,
-                               lambda callback, *args: drawing.put((callback, args)))
+                               lambda callback, *args: drawing.put((callback, args)), apps=model.set_catalogue)
 
         def step():
             server.step(timeout=.01)
@@ -720,6 +753,10 @@ class RealHelperTest(shell_views.ViewBase):
             publish, args = drawing.get_nowait()
             self.assertEqual(args[0]['style'], 'minecraft')
             publish(*args)
+            wait_for(queued_draw, duration=3)
+            publish, args = drawing.get_nowait()
+            publish(*args)
+            self.assertIn('browser', model.by_id)
 
             answers = game.off(sup)
             wait_for(queued_draw, duration=3)
