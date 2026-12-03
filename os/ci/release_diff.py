@@ -3330,6 +3330,7 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
     assert previous['base'] == base_reference, f'STOP: release {before_release} was built on another base'
     images = dict(old=previous['reference'], new=NEW, base=base_reference)
     mounts, roots, packages, names = [], {}, {}, {}
+    problems, unexplained = [], []
     result_written = False
     try:
         for name, image in images.items():
@@ -3418,7 +3419,13 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
         def masked(root):
             return {line.strip() for name in ('masked-system-units.txt', 'masked-user-units.txt')
                     for line in (root / 'usr/share/aresos/policy' / name).read_text().splitlines() if line.strip()}
-        unmasked = masked(roots['old']) - masked(roots['new'])
+        try:
+            unmasked = masked(roots['old']) - masked(roots['new'])
+        except (OSError, UnicodeError) as error:
+            if release != '30':
+                raise
+            problems.append(f'cannot compare masked units: {error}')
+            unmasked = set()
         if release not in ('29', '30'):
             assert unmasked <= profile['unmasked'], \
                 'STOP: unreviewed unit unmasked: ' + repr(sorted(unmasked))
@@ -3441,7 +3448,7 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
                 nevras = [nevra for nevra in changed_rpms if nevra != rebuilt[0]['nevra']]
                 policy['payloads'][side], rpm_evidence[side] = package_payload30(images[side], nevras, inventories[side])
         classifier = profile['classifier']((roots['old'], roots['new'], roots['base']), packages, ownership, policy)
-        details, unexplained = {}, []
+        details = {}
         for rel in changed:
             found = classifier.classify(rel, old.get(rel), new.get(rel))
             if found is None:
@@ -3454,7 +3461,6 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             stream.write('\n')
         units = {rel: dict(rule=row['rule'], reason=row.get('reason')) for rel, row in details.items()
                  if re.search(r'(^|/)systemd/', rel)}
-        problems = []
         if release in ('29', '30') and unmasked:
             problems.append('unreviewed unit unmasked: ' + repr(sorted(unmasked)))
         if any(row['rule'] == 'generated' for row in units.values()):
@@ -3480,7 +3486,10 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
                 problems.append(f'image sources differ from main at the merge base {main_base}: ' + ', '.join(differing))
         if release == '30':
             extra['expected_previous_signer'] = previous['signature']
-            extra['linker_cache'] = check_linker_cache30(images['new'])
+            try:
+                extra['linker_cache'] = check_linker_cache30(images['new'])
+            except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as error:
+                problems.append(f'linker cache: {error}')
             extra['rpm_verify'] = rpm_evidence['new']['verification']
             extra['rpm_payloads'] = rpm_evidence
         elif profile['package_files']:
@@ -3529,10 +3538,13 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
     except (AssertionError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         if release == '30' and not result_written:
             problem = str(error).removeprefix('STOP: ')
+            problems.append(problem)
             stopped = dict(status='stopped', release=release, previous=images['old'], previous_source=source,
-                           main=main_sources, problems=[problem])
+                           main=main_sources, problems=problems)
+            if unexplained:
+                stopped.update(unexplained=unexplained[:500], unexplained_count=len(unexplained))
             (evidence / 'result.json').write_text(json.dumps(stopped, indent=2) + '\n')
-            raise AssertionError('STOP: ' + problem) from error
+            raise AssertionError('STOP: ' + '; '.join(problems)) from error
         raise
     finally:
         for container in reversed(mounts):
