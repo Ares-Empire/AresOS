@@ -44,10 +44,12 @@ COMMAND = textwrap.dedent('''\
 ''')
 # Each stand-in for nmcli notes that it was asked. ANSWER answers with the file `answer`, as nmcli does in plain words:
 # only for the exact question and only untranslated. Each also leaves its environment, which is the whole wait's.
-ANSWER = 'env > "$0.env"\necho x >> "$0.asked"\n[ "$LC_ALL $*" = "C -g CONNECTIVITY general status" ] || exit 2\ncat "$0.answer"\n'
-HANGS = 'env > "$0.env"\necho x >> "$0.asked"\ntrap "" TERM INT HUP\nwhile :; do sleep 60; done\n'
-FAILS = 'env > "$0.env"\necho x >> "$0.asked"\necho "Error: NetworkManager is not running." >&2\nexit 8\n'
-FAILS_WITH_FULL = 'env > "$0.env"\necho x >> "$0.asked"\necho full\nexit 8\n'
+# The rename keeps that file whole: the limit kills a stand-in at any moment, also between emptying and writing it.
+NOTED = 'env > "$0.env.part" && mv "$0.env.part" "$0.env"\n'
+ANSWER = NOTED + 'echo x >> "$0.asked"\n[ "$LC_ALL $*" = "C -g CONNECTIVITY general status" ] || exit 2\ncat "$0.answer"\n'
+HANGS = NOTED + 'echo x >> "$0.asked"\ntrap "" TERM INT HUP\nwhile :; do sleep 60; done\n'
+FAILS = NOTED + 'echo x >> "$0.asked"\necho "Error: NetworkManager is not running." >&2\nexit 8\n'
+FAILS_WITH_FULL = NOTED + 'echo x >> "$0.asked"\necho full\nexit 8\n'
 MISSING = None
 
 
