@@ -1932,6 +1932,29 @@ class ClosedTest(SessionBase):
                     if not accept:
                         self.assertEqual((sup.reason, sup.launch.id), ('killed', old))
 
+    def test_old_pidfd_event_after_prism_admission_belongs_only_to_the_old_launch(self):
+        sup, pid, _ = self.session()
+        self.runner.processes.pop(pid)
+        self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=0)
+        allowed, answer = sup.on_jvm_start(self.jvm_request())
+        self.assertTrue(allowed)
+        loop = mock.Mock(supervisor=sup)
+        old, new = 123, 124
+        loop.runner.jvm_fd = old
+        # The selector delivers the old exit after door 2 replied and before the new wrapper reports Java.
+        desktop.Loop.on_jvm(loop, mock.Mock(fd=old), None)
+        self.assertIsNone(sup.launch.jvm_ended)
+        self.runner.processes[5001] = (5000, 5001 * 7, '')
+        self.assertTrue(sup.on_jvm_started(5000, 5001, answer['launch'])[0])
+        # If the new watch was installed first, the old registration has already been closed.
+        loop.runner.jvm_fd = new
+        loop.forget_fd.reset_mock()
+        desktop.Loop.on_jvm(loop, mock.Mock(fd=old), None)
+        loop.forget_fd.assert_not_called()
+        self.advance(desktop.EXIT_REPORT_WAIT)
+        sup.tick()
+        self.assertEqual((sup.launch.jvm_pid, sup.launch.jvm_ended), (5001, None))
+
     def test_requests_join_a_replacements_saved_close_while_it_waits_for_the_wrapper(self):
         for kind in ('stop', 'restart', 'logout', 'shutdown'):
             with self.subTest(kind=kind):
@@ -2073,6 +2096,17 @@ class ClosedTest(SessionBase):
         count = len(self.runner.prisms)
         self.assertTrue(sup.retry()[0])
         self.assertEqual(len(self.runner.prisms), count + 1)
+
+    def test_refused_prism_click_still_settles_a_disproved_shutdown(self):
+        self.session(game=False)
+        self.runner.system = True
+        sup = self.successor()
+        self.assertEqual((sup.state, sup.chosen()), ('STOPPING', None))
+        self.runner.system = False
+        self.runner.lock_held = True
+        self.assertFalse(sup.on_jvm_start(self.jvm_request(instance='another'))[0])
+        self.assertEqual(self.shows(sup), ('RECOVERY', 'locked'))
+        self.assertTrue(sup.home_wanted())
 
     def test_restart_keeps_the_exit_identity_when_the_final_write_fails(self):
         sup, pid, peer = self.session()

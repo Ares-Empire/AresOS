@@ -2651,7 +2651,7 @@ class Supervisor:
                 self.finish_jvm()
         elif self.persisted.unresolved:
             self.check_unresolved()
-        refusal = self.start_refusal()
+        refusal = self.start_refusal(default_start=invalid is not None)
         if refusal is not None:
             return False, {'message': stopping if self.ending() else refusal}
         if self.persisted.latched:
@@ -2810,7 +2810,7 @@ class Supervisor:
 
     def on_jvm_gone(self):
         """The JVM's pidfd fired. Give the wrapper a moment to report how it ended."""
-        if self.launch is not None and self.launch.jvm_ended is None:
+        if self.launch is not None and self.launch.jvm_pid is not None and self.launch.jvm_ended is None:
             self.launch.jvm_ended = self.clock()
 
     def finish_jvm(self):
@@ -3927,14 +3927,15 @@ class Supervisor:
         """Whether a shutdown or logout is ending this session: no launch, retry or hand-off is admitted."""
         return self.block_kind in SESSION_ENDING_KINDS
 
-    def start_refusal(self):
+    def start_refusal(self, *, default_start=False):
         """Why a start he asks for is not accepted because of the session's end, or None. This is where a shutdown
         that nobody could confirm is looked at again; no timer asks."""
         if self.block_kind in (UNCONFIRMED, 'shutdown'):
             lifted = self.weigh_shutdown() is False
             if lifted and self.state == STOPPING and not self.ending():
                 if not self.live():
-                    self.rest(default_start=False)  # the explicit request still has its own admission checks
+                    # A valid explicit request supplies the start itself. A refused wrapper cannot.
+                    self.rest(default_start=default_start)
                 elif self.persisted.latched:
                     self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
                 else:
@@ -5590,9 +5591,10 @@ class Loop:
             self.supervisor.on_lid_block_exit(code)
 
     def on_jvm(self, key, data):
+        if self.runner.jvm_fd != key.fd:
+            return  # the new PID was reported before this event from the previous select batch was dispatched
         self.forget_fd(key.fd)
-        if self.runner.jvm_fd == key.fd:
-            self.runner.jvm_fd = None
+        self.runner.jvm_fd = None
         self.supervisor.on_jvm_gone()
 
     def close(self, by=None):
