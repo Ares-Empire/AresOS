@@ -148,7 +148,12 @@ class ModStoreTest(unittest.TestCase):
 
     def test_unrelated_image_changes_do_not_change_the_identity(self):
         (self.os / 'build.sh').write_text('unrelated image build change\n')
-        head = self.commit('Unrelated build and pin change', 'os/build.sh', 'os/minecraft/desktop.lock.json')
+        # A new Fedora store: its stage comes after the mod stages and must not cost a new fill.
+        path = self.os / 'Containerfile'
+        renewed, count = re.subn(r'(@sha256:)[0-9a-f]{64}( AS locked-packages\n)', r'\g<1>' + 'e' * 64 + r'\2', path.read_text())
+        self.assertEqual(count, 1)
+        path.write_text(renewed)
+        head = self.commit('Unrelated build and pin change', 'os/build.sh', 'os/Containerfile', 'os/minecraft/desktop.lock.json')
         self.assertNotEqual(head, self.revision)
         self.assertEqual(self.checkout(head)['identity'], self.identity['identity'])
         self.assertEqual(self.command('reference', head).stdout.strip(), self.row['prebuilt']['image'])

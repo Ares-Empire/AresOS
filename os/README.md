@@ -194,11 +194,15 @@ in the `mod-throwaway` stage, and the root `.gitattributes`.
 Run `python3 -I -B os/mod_store.py identity "$(git rev-parse HEAD)"` to inspect it.
 
 **Gate for every release cut.** Before the dry run, require one green
-`check_build=build` run on content with the same mod build identity. Its
-log must show that it built the jar from source and matched the reviewed pin.
-Check both lines with the source build run's ID.
+`check_build=build` run on content with the same mod build identity. Green
+alone isn't enough: with another recipe the run is green too and only warns
+"Mod jar is not its pin". The log must show that it built the jar from source
+(`MOD_JAR_BUILT`) and that the jar is the pinned one (`MOD_JAR_PINNED`). Check
+both lines with the source build run's ID. The identity doesn't cover the
+Containerfile's `source` stage, so repeat the run after an edit there.
 
 ```bash
+mkdir -p .work
 read -r -p 'Source build run ID? ' build_run
 lock=os/minecraft/desktop.lock.json
 gh run view "$build_run" --log > .work/mod-source-build.log &&
