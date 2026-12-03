@@ -412,3 +412,23 @@ switch file `/usr/share/aresos/desktop-world-switch` the supervisor doesn't read
 **End** as before: the modules of 372c and `test_after_update`, `test_aresos_settings`, `test_aresos_indicator`; at least twelve mutations; `rebind.py pending`; `PROGRESS.md`. Commit, push, stop.
 
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Review (the lead):** one fresh Claude reviewer, with the published image's unchanged behaviour as the first question, then the OS lead's read of `os/config` and of `aresos-after-update`.
+
+### 372d, after the review
+
+`reviews/372-off-holds/REVIEW-D1.md` (a fresh Claude reviewer of `b5e7f133`): NOT SAFE for one line in the image check, no unmeant change without the switch in 36,000 histories, no start under Picture. All findings are taken. After this
+round only its own diff is confirmed.
+
+1. **F1:** `os/ci/image-checks.sh` expects `home` in `get`'s answer. Look for every other place outside `os/tests` that compares that answer, or the list of settings, word for word. Add a test that runs the program as the image check does and compares with the string
+   taken from `image-checks.sh`, so the next new setting fails here and not in a build.
+2. **F2:** the supervisor comes up with the Minecraft home whatever the settings program or its file does: one guard around loading and reading, one log line with the reason. `aresos-settings` also treats every `ValueError` of the parser as a broken file. Tests: missing,
+   empty, a syntax error, a program without `home`, the huge number, and a file that is a FIFO (the reader opens it without blocking and calls anything but a regular file unreadable; L4).
+3. **F3:** the reviewer's condition in `finish_stop()`, so a called-off stop with nothing running gives OFF under Picture. The caller still hears why.
+4. **F4: the note is right and the brief was wrong.** Without the switch `set home …` is refused with "Home styles are not part of this AresOS version yet." and exit 2, and the usage text doesn't offer it: a choice made today must not come alive
+   with a later release. `get` shows `home` on every image. A value in the file from elsewhere is kept by other `set`s, as today. The switch path is one name that `aresos-settings` and `aresos-desktop` share (the supervisor already loads that program). Say in the note's section 10 that package 7, which removes the switch,
+   has to decide what an old value means.
+5. **F5:** one assertion for each of the four lines.
+6. **Limits** for section 13: L2 (the sentence about Picture while the session ends) and L3 (a full disk). **L1 goes to package 7** in section 10: under Picture the native home is all he sees, so the state has to say when it never came up, and the check after an update has to read it.
+
+**End** as before: the nine modules, a mutation for each changed line, `rebind.py pending`, `PROGRESS.md`. Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`.
