@@ -492,3 +492,25 @@ game gives OFF (`quit`) there: his home with the search, no window. **On a publi
 **No repository copies in `/tmp`** (it is memory with a quota): variants go to `.work/372` in the worktree.
 
 **Builder:** a fresh Codex `gpt-6.2-astra`, `high`, after 372e. **Review (the lead):** 372e and 372f together, two fresh Claude reviewers one after the other: the first on durability (every write, every cut, every promise), the second on what he sees and on the published image.
+
+## 372e and 372f, after the review of 372e
+
+A fresh reviewer said SAFE at `5933c7f6` (`reviews/372-off-holds/REVIEW-E1.md`): no order writes the picture too early, and nothing changes without the switch. It found untrue and unhelpful answers, one wrong result and missing tests. One fix round on this branch, over 372f's code.
+**Nothing here may change a published image.** After it a fresh reviewer reads 372f and these fixes together.
+
+1. **S1, a pick whose write failed.**
+   - While an ended game's pick is still owed (`style_end`), the supervisor tries again by itself every 60 s, as a replay of his pick, until it is written or replaced by a new request. A failing disk gives one log line for each try, and nothing else changes in between.
+   - Every place that refuses or describes this state says what is true and what to do: the reply of `world off`, `retry`, the wrapper's refusal, `world on`, the message of OFF and `status`. After a failed write: "Your home change could not be saved yet. AresOS tries again every minute." While only the lock is waited for:
+     "Your home changes as soon as Minecraft has let go of its files." Write each sentence once. "Start the Minecraft world from home." is never shown while a start is refused for this reason.
+   - `logout` stays refused in this state, now with that sentence and "Try again when it is saved." Declare it as a known limit: the power button and a reboot work, and the next boot finishes the pick.
+2. **S2, a pick just after his own quit.** `if waiting and not style:` becomes `if waiting:`. The pick waits for the old end and then takes the way without a game. Test: quit with exit 0, `world off` before the wrapper's report, and the same after a crash.
+3. **S3.** The two texts of an overrun with Java gone: "still pending" only for a confirmed save; with the lock still held, the lock sentence of point 1 instead of "when Minecraft has closed".
+4. **The small ones that cost a line:** K1 (no "was not changed" while an older pick stands); K2 (a logout that became a stop says why and what to do: "Not logged out: Minecraft had to close first. Log out again."); K3 (`closed` for this login, durable, in that branch);
+   K7 (`os.W_OK | os.R_OK`).
+5. **K4, K5 and K6 become known limits** in section 13 of the design, one row each, in its style. Limits 22 and 25 name `stop` as the way out.
+6. **Tests (S4).** For every one of the fifteen mutations that survived (answer 10, the list is in the review, `mut_e.py` in `.work/372/probes/review-e1`): a test that fails for it, or the line goes because it is proven redundant. First the four the review calls important, and
+   "plain close keeps `unresolved`", which is a published image's behaviour. Say for each in `PROGRESS.md` which of the two it was.
+7. **372f after these changes:** the same two questions for its own error state (`wait_error`): is every sentence there true and useful after the process has died, and does anything he can still do from there start a game without a durable record? If the same retry every 60 s fits `waits` too, use one mechanism for both. If it doesn't, say why.
+8. One line over 120 characters in `repeat_stop()`: wrap it.
+
+**End** as before: the nine modules, the mutations of this round, `rebind.py pending`, a chapter "372e and 372f, after the review" in `PROGRESS.md`, commit, push, stop. **Builder:** a fresh Codex `gpt-6.2-sol`, `high`: small, named fixes with a reviewer's reproductions.
