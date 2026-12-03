@@ -1545,6 +1545,128 @@ class WorldOffTest(StopBase):
         self.assertEqual(json.loads(self.file.read_bytes())['home'], 'picture')
         self.assertEqual((sup.state, sup.reason, sup.view, sup.open_stop()), ('OFF', 'off', None, None))
 
+    def test_failed_end_style_retries_by_itself_once_per_minute(self):
+        sup, pid, answers = self.begin_close()
+        self.end_game(sup, pid, 143)
+        rename = os.replace
+        attempts = []
+
+        def fail_settings(source, target):
+            if pathlib.Path(target) == self.file:
+                attempts.append(sup.clock())
+                raise OSError('settings rename failed')
+            return rename(source, target)
+
+        with mock.patch.object(os, 'replace', fail_settings):
+            self.unlock(sup)
+            self.advance(59)
+            sup.tick()
+            self.assertEqual(len(attempts), 1)
+            self.advance(1)
+            sup.tick()
+            self.assertEqual(len(attempts), 2)
+            self.assertAlmostEqual(attempts[1] - attempts[0], 60)
+            self.assertTrue(self.record()['open'])
+            self.assertEqual(self.file.read_bytes(), self.original)
+        self.advance(60)
+        sup.tick()
+        self.assert_picture(sup)
+        self.assertEqual(len(answers), 1)
+        self.assertFalse(answers[0]['ok'])
+
+    def pick_during_quit_report(self, replace_supervisor):
+        sup, pid, _ = self.connected()
+        self.runner.lock_held = True
+        self.runner.processes.pop(pid)
+        sup.on_jvm_gone()
+        if replace_supervisor:
+            sup = self.supervisor()
+            sup.start()
+        answers = self.off(sup)
+        self.assertIsNone(self.record())
+        self.assertEqual(answers, [])
+        sup.on_jvm_report(pid, 0)
+        sup.tick()
+        self.unlock(sup)
+        reply, = answers
+        self.assertTrue(reply['ok'], reply)
+        self.assertFalse(sup.persisted.latched)
+        self.assert_picture(sup)
+
+    def test_pick_during_own_quit_waits_for_the_report(self):
+        self.pick_during_quit_report(replace_supervisor=False)
+
+    def test_replacement_pick_during_own_quit_waits_for_the_report(self):
+        self.pick_during_quit_report(replace_supervisor=True)
+
+    def test_unconfirmed_shutdown_overrun_does_not_promise_a_pick(self):
+        sup, pid, peer = self.connected()
+        self.runner.lock_held = True
+        self.runner.system = True
+        answers = self.off(sup)
+        guard = self.stop(sup, 'shutdown')
+        sup.on_lifecycle_message(peer, self.refused(1, 'error'))
+        sup.tick()
+        self.end_game(sup, pid, 143)
+        self.advance(desktop.STOP_BUDGET)
+        sup.tick()
+        self.assertFalse(self.record()['open'])
+        for reply, in (answers, guard):
+            self.assertIn('Minecraft closed', reply['message'])
+            self.assertNotIn('still pending', reply['message'])
+            self.assertIn('Your home style was not changed.', reply['message'])
+
+    def ready_after_overrun(self):
+        _, pid, _ = self.begin_close()
+        sup = self.supervisor()
+        sup.start()
+        self.advance(desktop.STOP_BUDGET)
+        self.heartbeat(sup)
+        sup.tick()
+        peer = FakePeer(pid)
+        self.assertTrue(sup.on_lifecycle_hello(peer, self.hello(sup)))
+        return sup, pid, peer
+
+    def test_failed_takeover_keeps_older_pick_and_says_it_is_pending(self):
+        sup, pid, _ = self.ready_after_overrun()
+        older = self.record()
+        with mock.patch.object(desktop, 'write_durable', side_effect=OSError('full')):
+            reply, = self.stop(sup)
+        self.assertEqual((self.record(), sup.open_stop()), (older, older))
+        self.end_game(sup, pid, 0)
+        self.unlock(sup)
+        self.assert_picture(sup)
+        self.assertNotIn('home style was not changed', reply['message'])
+        self.assertIn('pending', reply['message'])
+
+    def test_logout_taken_over_by_plain_stop_explains_how_to_log_out(self):
+        sup, pid, peer = self.ready_after_overrun()
+        sup.on_helper_status(dict(event='windows', count=2, names=['Mail', 'Files']))
+        answers = self.stop(sup, 'logout')
+        self.assertEqual(self.record()['kind'], 'stop')
+        self.confirm(sup, peer)
+        self.end_game(sup, pid, 143)
+        self.unlock(sup)
+        self.assert_picture(sup)
+        reply, = answers
+        self.assertFalse(reply['ok'])
+        self.assertIn('Not logged out: Minecraft had to close first. Log out again.', reply['message'])
+
+    def test_stop_durably_closes_this_login_over_an_older_pending_end(self):
+        desktop.Persisted(stop=self.saved_record(), hub_seen=True).save(self.paths.state_file)
+        self.runner.lock_held = True
+        sup = self.supervisor()
+        sup.start()
+        self.file.write_bytes(b'broken')
+        self.stop(sup)
+        self.assertEqual(self.stored().get('choice'), {'what': 'closed', 'login': sup.login})
+        again = self.supervisor()
+        again.start()
+        self.unlock(again)
+        self.assertEqual((again.state, again.reason, again.chosen()), ('OFF', 'quit', 'closed'))
+        self.assertEqual(self.runner.prisms, [])
+        self.assertEqual(self.file.read_bytes(), b'broken')
+
     def test_write_order_through_exit_lock_style_sync_accounting_and_reply(self):
         sup, pid, peer = self.connected()
         self.runner.lock_held = True
@@ -1613,7 +1735,8 @@ class WorldOffTest(StopBase):
         self.advance(desktop.STOP_BUDGET)
         sup.tick()
         self.assertEqual(answers[0]['close'], 'overrun')
-        self.assertIn('Your home changes when Minecraft has closed.', answers[0]['message'])
+        self.assertIn('Your home changes as soon as Minecraft has let go of its files.', answers[0]['message'])
+        self.assertNotIn('when Minecraft has closed', answers[0]['message'])
         self.assertEqual((self.file.read_bytes(), self.record()['open']), (self.original, True))
         self.assertFalse(self.off(sup)[0]['ok'])
         for kind in ('restart', 'stop', 'logout'):
