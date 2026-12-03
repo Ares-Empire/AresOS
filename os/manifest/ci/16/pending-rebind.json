@@ -58,7 +58,9 @@
     "372f: a replacement starts an accepted world without a second durable write.",
     "372d to 372f on main with 372c and 373b.",
     "372f rechecks waiting starts and shutdowns, keeps cancelled waits closed, and leaves Prism sign-in visible",
-    "372g adds the throwaway two-boot VM pass for Picture, world on, and interrupted logout, with independent disk-journal evidence."
+    "372f: two tests and the design's words after the confirming review.",
+    "372g adds the throwaway two-boot VM pass for Picture, world on, and interrupted logout, with independent disk-journal evidence.",
+    "372g: the memory wait asks for pressure, and 372f's last tests."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
