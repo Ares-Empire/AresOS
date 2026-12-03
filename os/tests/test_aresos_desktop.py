@@ -4623,7 +4623,9 @@ class ModJarPinTest(unittest.TestCase):
         self.assertIn('ARG ARESOS_BUILD_KIND=release\n', packages)
         self.assertIn('build.sh packages "$ARESOS_BUILD_KIND"', packages)
         self.assertIn('\nARG ARESOS_BUILD_KIND=release\n', final)
-        self.assertEqual(containerfile.count('ARESOS_BUILD_KIND='), 2, 'only the packages and final stages choose the kind')
+        self.assertIn('ARG ARESOS_BUILD_KIND=release\n', containerfile.split('FROM ', 1)[0])
+        self.assertIn('FROM mod-${ARESOS_BUILD_KIND} AS mod\n', containerfile)
+        self.assertEqual(containerfile.count('ARESOS_BUILD_KIND='), 3, 'the selector, packages and final stages default to release')
         workflow = (ROOT / '.github/workflows/os-image.yml').read_text()
         jobs = yaml.load(workflow, Loader=yaml.BaseLoader)['jobs']
         # Read-only: no write permission and no id-token, so it cannot push or sign. actions and packages read are
