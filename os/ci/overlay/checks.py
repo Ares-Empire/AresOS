@@ -712,6 +712,10 @@ def recovery_key_ended_the_home(home_ends):
 def check(action, request):
     if action == 'console-keymap':
         return console_keymap.check()
+    if action == 'after-update-probe':
+        # Package 370. Imported here: a layer that carries this file without the probe loses only this action.
+        import after_update_probe
+        return after_update_probe.check()
     if action == 'policy':
         wait_session()
         regressions = run('python3', str(HERE / 'updater_regressions.py'))
