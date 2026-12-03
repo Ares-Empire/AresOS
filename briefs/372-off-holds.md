@@ -464,3 +464,31 @@ game gives OFF (`quit`) there: his home with the search, no window. **On a publi
 **End** as before: the nine modules; at least fifteen mutations, among them the order of the five steps; `rebind.py pending`; `PROGRESS.md`. Commit, push, stop. If the note leaves a case open, take the reading that keeps the home and the old style, and say so in the report.
 
 **Builder:** a fresh Codex `gpt-6.2-astra`, `high`: records through joins, overruns and deaths, where a miss stays hidden, as in 372b's fix round. **Review (the lead):** together with 372f, two fresh Claude reviewers with different focuses, since both steps are one switch for him and neither reaches a published image.
+
+## 372f: `world on`, the waiting start and `admit()`
+
+**What.** Step 6 of the note's section 12. On an image with the switch, `aresos-desktop world on` makes Minecraft his home again and starts it when the memory has room; until then his picture stays, and the start waits. `--anyway` starts at once.
+**On a published image nothing changes:** `world on` keeps the plain refusal of 372e, no `waits` is ever written, and no start is tested against the memory beyond B5's rule of today.
+
+**Build,** from the note's section 6 ("On" and "On after power loss"), section 5's rows about `waits`, and section 8:
+- **The four steps of "On" in their order.** `waits` durable first, then the style and the folder sync, then the admission, and the request consumed on the disk before door 1. A failed staging is reported before the style changes. After a failed style write `waits` stays and nothing starts on the error path.
+- **One function `admit()`** with two callers, his request and the sampler every 5 s in OFF (`waits`). Fresh means this supervisor's own readable sample, at most 10 s old, at most 10% `some avg10`. Missing, old or unreadable admits nothing. `status`, a helper's message and a second `world on` take no reading.
+- **A replacement starts without a sample** and waits for its first one. `--anyway` is never stored: death before the consumption leaves a wait, death after it owes the start once.
+- **Cancelled by** `world off`, `stop`, `logout` and a shutdown: `closed` replaces `waits`, and he hears "The waiting start was cancelled." A new login expires both. A retry that only clears a stuck game's window leaves the choice alone.
+- **A latch keeps its window** whatever he turned on. Turning on never resets one, and B5's clear minute after a memory kill stays as it is.
+- **What already runs stays:** a running world, a launch that loads Prism or waits for the wrapper is said and kept. With no home yet, first setup follows its own path.
+- **Both doors refuse in OFF (`waits`)** except through `admit()` or his explicit start. `retry` and `restart` are explicit starts and consume the request. Play in Prism is refused with a sentence that says it waits.
+
+**Leave out:** the toast, the `waits` field for the helper's `screens`, anything in the mod or the menu (all package 7); what door 2 should measure (gate 3).
+
+**Tests.** Section 11's rows "The wait", "Style writes" (the on half), "Replace at rest and in hand-off", and "On after power loss" as one test per pair:
+- The sweep gets `world on` at rest in `off`, `quit` and `waits`, with a clear, a high and no sample, with `--anyway`, and followed by each cancellation, at every cut, with the successor cut too and a reboot at each. New rules for the judge: one request gives at most one start; no start without a fresh clear sample or
+  `--anyway` of that very request; no wait is lost without an answer; no `waits` outlives its login.
+- The timelines get `world on`, `world off` after it, and a crash of the admitted launch: its restart uses its own deadline and never waits for memory again.
+- The release 29 round trip: `desktop.json` and `settings.json` written by this image, read by release 29's supervisor and back (section 4's table).
+- The health check (`aresos-after-update`) in every OFF state.
+
+**End** as before: the nine modules; at least fifteen mutations, among them the order of the four steps and the sample's age; `rebind.py pending`; `PROGRESS.md`. Commit, push, stop. If the note leaves a case open, take the reading that starts nothing, and say so in the report.
+**No repository copies in `/tmp`** (it is memory with a quota): variants go to `.work/372` in the worktree.
+
+**Builder:** a fresh Codex `gpt-6.2-astra`, `high`, after 372e. **Review (the lead):** 372e and 372f together, two fresh Claude reviewers one after the other: the first on durability (every write, every cut, every promise), the second on what he sees and on the published image.
