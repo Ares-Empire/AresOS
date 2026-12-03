@@ -128,11 +128,26 @@ starts the game again. `logout`, refused while an app window is open or the
 helper has not said, stops and then sends SIGTERM to labwc through its pidfd.
 SIGTERM, SIGHUP or SIGINT to the supervisor, and the end of its labwc (watched
 by pidfd, and only a labwc of this supervisor's runtime folder), run a stop
-that cannot be called off before the supervisor exits. A shutdown or logout
-leaves an admission block in the runtime folder: no game starts again in that
-session (a logout that does not go through lifts it). A stop record still open at the next start is closed; if its save was
-not confirmed, the latch `unsaved` says so and why, and `retry` opens the home
-as it is on the disk.
+that cannot be called off before the supervisor exits. While a shutdown or a
+logout ends the session, an admission block (also in the runtime folder) keeps
+every start out; a logout that does not go through lifts it, and so does
+systemd's clear word that no shutdown is under way. A supervisor that replaces
+one in that moment judges for itself: a logout's block ended with the
+supervisor that wrote it, and a shutdown's counts only on systemd's `stopping`.
+A stop record still open at the next start is closed; if its save was not
+confirmed, the latch `unsaved` says so and why, and `retry` opens the home as it
+is on the disk.
+
+What one login remembers (docs/design/GATE-2-OFF.md, sections 4 and 5). When he
+closes his world it stays closed until he starts it again or that login ends,
+whatever dies in between. `choice` in desktop.json says so. It is written with
+the act that closes the world (the stop's record, or the accounting of his own
+quit), it goes with the next start he asks for, and it is never worked out from
+how a launch ended. It, the windows that wait for him and the restart after a
+crash name their login: the runtime folder's instance with the PID and start
+time of the session's labwc. A login that has another name ignores them. When
+nothing runs, Supervisor.rest() alone decides what shows and whether a start is
+due, after the supervisor's own start and after every ending.
 
 The shutdown guard (package 25, brief 3.1; OS-BASE B3): the system unit
 aresos-guardian.service is ordered after greetd, ares's user manager and
@@ -252,6 +267,7 @@ HEARTBEAT_GAP = 20.0
 BACKOFF = 5.0
 PRISM_GRACE = 10.0
 EXIT_REPORT_WAIT = 2.0
+JVM_WATCH_AGAIN = 1.0
 # A wrapper whose connection broke before its JVM was accepted stops Java (SIGTERM, SIGKILL after its STOP_WAIT)
 # and then reports on a new connection (REPORT_TIMEOUT): the wait for that report covers both, with a margin
 # (review 3, finding 2). aresos-desktop-java holds the same two numbers; a test keeps them equal.
@@ -341,6 +357,12 @@ LOGOUT_WINDOWS_WAIT = 2.0  # a fresh report from the helper, within the stop's e
 # the session: from its start no launch is admitted any more (the lead's fix 2).
 CALLED_OFF_KINDS = ('stop', 'restart', 'logout')
 SESSION_ENDING_KINDS = ('shutdown', 'logout')
+# His choice in one login (docs/design/GATE-2-OFF.md, section 4): `closed`, his world stays closed until he starts it
+# or that login ends. Anything else on the disk is no choice.
+CLOSED = 'closed'
+# An admission block's kind for a shutdown that a previous supervisor began and nobody can confirm (GATE-2-OFF 5): it
+# holds nothing back, but the world stays closed, and the next start he asks for asks systemd again.
+UNCONFIRMED = 'unconfirmed'
 # What passes by itself (2.4): a game that is loading, switching homes, closing by itself or reconnecting.
 SAVE_PASSING = ('no_world', 'server_stopping')
 # `systemctl is-system-running`: each of these says that no shutdown is queued (systemd answers `stopping` before any
@@ -1213,15 +1235,15 @@ class Persisted:
     # The last launch whose end has been accounted for, so a supervisor restart never counts an end twice.
     accounted: str = None
     # What the session decided when that launch ended (review 2, finding 4), saved in the same write as `accounted`:
-    # {instance, launch, state, reason, detail, retry_after}. Bound to the session's instance, so a new session (a
-    # reboot) starts the hub as usual; only the latch outlives the session.
+    # {instance, login, launch, state, reason, detail, retry_after}. Bound to its login (Supervisor.login), so another
+    # login starts the hub as usual; only the latch outlives a login.
     disposition: dict = None
     # A launch whose end was latched as unexplained (no report, no record), saved with the accounting: a restarted
     # supervisor restores it and still applies a matching late report or exit record, exactly once (review 4,
-    # finding 2), also after a reboot (review 5, finding 3). {launch, pid, ticks, accepted, mode, nonce}
+    # finding 2), also after a reboot (review 5, finding 3). {launch, login, pid, ticks, accepted, mode, nonce}
     unresolved: dict = None
     # The stop record (package 25, 2.3), an optional key: written before a stop asks for its save and kept true at
-    # each phase. {open, launch, instance, kind, started, phase, save, why, sigterm, close, status, ended}. While
+    # each phase. {open, launch, instance, login, kind, started, phase, save, why, sigterm, close, status, ended}. While
     # `open` it names a launch that a stop is ending: that launch's end is `stopped`, whatever its status. Closed,
     # it stays as the last stop's outcome until the next stop.
     stop: dict = None
@@ -1229,6 +1251,9 @@ class Persisted:
     # folder that appeared as the locked world during a setup launch that started without one. It ends when a
     # home is seen ready, when a start finds the home sound, or when `retry` has moved the folder aside.
     first_home: dict = None
+    # What he asked for in one login (GATE-2-OFF 4), an optional key: {login, what}. Never worked out from how a launch
+    # ended: it is written with the act that made it (the table in GATE-2-OFF 5).
+    choice: dict = None
 
     @classmethod
     def load(cls, path):
@@ -1250,7 +1275,8 @@ class Persisted:
                    disposition=data.get('disposition') if isinstance(data.get('disposition'), dict) else None,
                    unresolved=data.get('unresolved') if isinstance(data.get('unresolved'), dict) else None,
                    stop=data.get('stop') if isinstance(data.get('stop'), dict) else None,
-                   first_home=data.get('first_home') if isinstance(data.get('first_home'), dict) else None)
+                   first_home=data.get('first_home') if isinstance(data.get('first_home'), dict) else None,
+                   choice=data.get('choice') if isinstance(data.get('choice'), dict) else None)
 
     def save(self, path, durable=False):
         data = dict(schema=1, latched=self.latched, reason=self.reason, detail=self.detail,
@@ -1260,6 +1286,8 @@ class Persisted:
             data['stop'] = self.stop  # schema 1 with an optional key: an older supervisor never reads it
         if self.first_home is not None:
             data['first_home'] = self.first_home  # optional as well
+        if self.choice is not None:
+            data['choice'] = self.choice  # optional as well: release 29 reads past it and drops it when it saves
         (write_durable if durable else write_atomic)(path, json.dumps(data, indent=2) + '\n', 0o600)
 
     def record_failure(self, now):
@@ -1299,6 +1327,11 @@ class Launch:
     adopted: bool = False
     # An automatic restart after a crash: the new hub window must not take focus from an app in front (B2).
     automatic: bool = False
+    # The login that started it (Supervisor.login), from the runtime file for an adopted one. None, for a record from
+    # before G2, is no login's: the launch is accounted for and decides nothing here.
+    login: dict = None
+    # Its Java is there, but could not be watched: when to try again.
+    watch_at: float = None
     authorized: float = None
     reported: bool = False  # the wrapper reported this launch's JVM (it may have ended since)
     failed: bool = False
@@ -1318,7 +1351,6 @@ class End:
     status: int = None  # Java's exit status as its wrapper waited for it (negative: the signal); None: Java never ran
     reason: str = None  # why the start did not become a game; None for a game that ran and ended
     sent: tuple = ()    # the signals the wrapper itself delivered to Java (in messages and the log only)
-    session: str = None  # the desktop session (instance ID) the launch belonged to; None: this one
 
 
 def failed_start(request):
@@ -1339,8 +1371,7 @@ def end_facts(data):
         return None
     sent = data.get('sent')
     sent = tuple(s for s in sent if isinstance(s, int) and not isinstance(s, bool)) if isinstance(sent, list) else ()
-    session = data.get('session')
-    return End(status, reason, sent, session if isinstance(session, str) else None)
+    return End(status, reason, sent)
 
 
 def describe_status(status):
@@ -1449,7 +1480,8 @@ class Stop:
     deadline: float       # absolute: nothing that joins the stop extends it
     save_deadline: float
     launch: str = None
-    callers: list = dataclasses.field(default_factory=list)       # each hears the stop's reply once, at its end
+    # (what it asked for, its callback): each hears once, at the stop's end, what became of its own request
+    callers: list = dataclasses.field(default_factory=list)
     save_callers: list = dataclasses.field(default_factory=list)  # `save` ops that joined: the stop's save result
     phase: str = 'save'   # save, then close
     save: str = None      # saved, nothing (to save), or why it is not confirmed
@@ -1464,11 +1496,12 @@ class Stop:
     lock_at: float = None
     recorded: bool = True
     exiting: bool = False  # the supervisor exits when this stop ends: its deadline leaves STOP_EXIT_RESERVE
-    restart: str = None   # a restart after its stop: started, starting (one was on its way) or failed
+    before: dict = None   # the choice this stop's `closed` replaced, put back when the stop is called off
+    restart: str = None   # a restart after its stop: started, starting (one was on its way), failed, refused or dropped
     logout: str = None    # a logout after its stop: asked, exited, ending, or why not (stayed, apps_open, …)
     windows_request: str = None
     windows_by: float = None
-    note: str = ''        # one more sentence for the reply (why there was no logout)
+    note: str = ''        # one more sentence for the reply (why there was no logout, or no new start)
 
 
 def open_apps(names, when='still open'):
@@ -1484,15 +1517,15 @@ def call_back(done, value):
         LOG.exception('a caller\'s answer failed')
 
 
-def stop_text(stop, confirmed):
-    """One line for whoever asked for the stop, the restart or the logout."""
+def stop_text(stop, confirmed, asked):
+    """One line for one caller: how the stop ended, and what became of the restart or the logout he asked for."""
     logged_out = stop.logout in ('exited', 'ending')
     if stop.close == 'none':
         text = 'Logged out: Minecraft was not running.' if logged_out else 'Nothing to stop: Minecraft is not running.'
     elif stop.save == 'lock_unknown':
         text = f'Not a confirmed stop: {stop.why}'
     elif stop.close == 'called_off':
-        lead = {'restart': 'Not restarted', 'logout': 'Not logged out'}.get(stop.kind, 'Not stopped')
+        lead = {'restart': 'Not restarted', 'logout': 'Not logged out'}.get(asked, 'Not stopped')
         text = f'{lead}: Minecraft keeps running. {stop.why}'
     else:
         saved = {'saved': 'the home was saved first', 'nothing': 'there was nothing to save'}.get(
@@ -1504,14 +1537,18 @@ def stop_text(stop, confirmed):
         lead = 'Not a confirmed stop' if not (confirmed and stop.close == 'exited') else (
             'Logged out' if logged_out else 'Stopped')
         text = f'{lead}: {saved}; {closed}.' + ('' if confirmed or not stop.why else ' ' + stop.why)
-    if not stop.recorded and stop.close != 'called_off':  # a stop called off for that reason has said so
-        text += ' The stop could not be recorded on the disk.'
-    if stop.kind == 'restart' and stop.close != 'called_off':
+    if stop.close == 'called_off':
+        return text  # nothing was closed, so there is nothing more to say (a stop that could not be recorded said so)
+    if not stop.recorded:
+        text += (' That it stays closed could not be recorded on the disk.' if stop.close == 'none' else
+                 ' The stop could not be recorded on the disk.')
+    if asked == 'restart' or stop.restart is not None or stop.kind == 'restart':
         text += {'started': ' Minecraft is starting again.', 'starting': ' Minecraft is already starting.',
                  'failed': ' Minecraft was not started again; the AresOS window says why.'}.get(
                      stop.restart, ' Minecraft is not started again.')
-    if stop.kind == 'logout' and stop.close != 'called_off':
-        text += ' Not logged out' + (f': {stop.note}.' if stop.note else '.')
+        text += f' {stop.note}' if stop.note and stop.kind == 'restart' else ''
+    if 'logout' in (asked, stop.kind) and not logged_out:
+        text += ' Not logged out' + (f': {stop.note}.' if stop.note and stop.kind == 'logout' else '.')
     return text
 
 
@@ -1655,8 +1692,20 @@ class Supervisor:
         self.reason = None
         self.detail = ''
         self.instance = None
+        # This login: the instance and the session's labwc (PID and start ticks), or None for a labwc that cannot be
+        # told. Taken once (watch_session) and compared whole: the runtime folder, and the instance with it, can
+        # outlive a login. Every record that belongs to one login names it (GATE-2-OFF 4).
+        self.login = None
+        # What the last supervisor left is settled once nothing of its game is there any more (settle_left), and while
+        # that goes on nothing is decided (GATE-2-OFF 5).
+        self.left_open, self.settling = False, False
         self.launch = None
         self.retry_at = None
+        # A start that is owed while the wrapper of the last launch still holds the desktop lock: when to look again,
+        # until when, and begin()'s arguments.
+        self.lock_at = None
+        self.lock_by = float('-inf')
+        self.lock_start = ()
         self.healthy_since = None
         self.last_heartbeat = None
         self.view_token = None
@@ -1698,10 +1747,10 @@ class Supervisor:
         self.save_ids = 0
         self.save_flight = None
         self.save_waiting = None
-        # The stop that runs (package 25, section 2), and whether this supervisor wrote or found the admission block.
+        # The stop that runs (package 25, section 2), and the kind of the admission block: a logout's is lifted when
+        # the logout does not go on, a shutdown's on systemd's clear no, and UNCONFIRMED holds nothing back.
         self.stop = None
-        self.admission_blocked = False
-        self.block_kind = None  # the block's kind: a logout's is lifted when the logout does not go on
+        self.block_kind = None
         # The app windows the helper last reported (3.4's `windows` event): a list of names, or None while it is
         # not known (no report from the helper that runs now). Unknown counts as open (the lead's fix 4).
         self.windows = None
@@ -1717,13 +1766,24 @@ class Supervisor:
     def save(self):
         self.persisted.save(self.paths.state_file)
 
+    def keep(self, durable=False):
+        """save() where a full disk must not stop what he asked for: it is logged, what runs goes on, and whoever asked
+        hears what could not be kept. True: it is kept."""
+        try:
+            self.persisted.save(self.paths.state_file, durable=durable)
+        except OSError as error:
+            LOG.error('%s could not be written: %s', self.paths.state_file, error)
+            return False
+        return True
+
     def save_runtime(self):
         launch = self.launch
         data = dict(instance=self.instance, view_token=self.view_token, nonce=launch.nonce if launch else None,
                     launch=launch.id if launch else None, mode=launch.mode if launch else None,
                     accepted=bool(launch and launch.accepted), reported=bool(launch and launch.reported),
                     failed=bool(launch and launch.failed), automatic=bool(launch and launch.automatic),
-                    jvm_pid=launch.jvm_pid if launch else None, jvm_ticks=launch.jvm_ticks if launch else None)
+                    jvm_pid=launch.jvm_pid if launch else None, jvm_ticks=launch.jvm_ticks if launch else None,
+                    login=launch.login if launch else None)
         self.write_runtime(data)
 
     def write_runtime(self, data):
@@ -1886,50 +1946,118 @@ class Supervisor:
                 LOG.warning('the lid block ended by itself (%s): a lid closed now is handled as logind is set up',
                             describe_status(code))
 
-    def latch(self, reason, detail=''):
+    # -- what one login remembers, and what shows when nothing runs (docs/design/GATE-2-OFF.md, sections 4 and 5)
+
+    def chosen(self):
+        """What he asked for in this login, or None. Another login's choice, and one this version does not know, is no
+        choice."""
+        choice = self.persisted.choice
+        if isinstance(choice, dict) and choice.get('login') == self.login and choice.get('what') == CLOSED:
+            return CLOSED
+        return None
+
+    def choose(self, what):
+        """His choice, for the write of the act that makes it: the caller writes."""
+        self.persisted.choice = dict(login=self.login, what=what)
+
+    def disarm(self):
+        """No start comes by itself any more, neither B2's restart nor one that waits for the desktop lock."""
+        self.retry_at = self.lock_at = None
+
+    def accept_start(self):
+        """A start he asked for, or a game that came with its wrapper, is accepted: his choice, and the window and the
+        deadline the start replaces, end in one write, before anything is launched or answered. From here a
+        replacement owes the start. False: the disk did not take it, and the start goes on."""
+        self.disarm()
+        self.persisted.choice = self.persisted.disposition = None
+        return self.keep()
+
+    def remember(self, state, reason, detail='', delay=None):
+        """What an end leaves for this login, across supervisors (finding 4): a window that waits for him, or, with a
+        `delay`, B2's restart after a crash and its deadline. The caller writes."""
+        self.persisted.disposition = dict(instance=self.instance, login=self.login,
+                                          launch=self.launch.id if self.launch else None, state=state, reason=reason,
+                                          detail=detail, retry_after=None if delay is None else self.wall() + delay)
+
+    def set_latch(self, reason, detail=''):
+        """A fault that outlives this login, until `retry`. The caller writes."""
         self.persisted.latched, self.persisted.reason, self.persisted.detail = True, reason, detail
         self.persisted.disposition = None
-        self.save()
-        self.retry_at = None
         if reason == 'killed':
             # The minute of clear memory pressure starts after the kill.
             self.pressure_clear_since = self.pressure_checked = None
-        self.enter(RECOVERY, reason, detail)
+
+    def latch(self, reason, detail=''):
+        self.set_latch(reason, detail)
+        self.save()
+        self.disarm()
+        if self.live():
+            self.enter(RECOVERY, reason, detail)  # over a game that runs on
+        else:
+            self.rest()
 
     def settle(self, state, reason=None, detail=''):
-        """A launch ended and the session waits for the owner's retry: kept across supervisor restarts (finding 4)."""
-        self.persisted.disposition = dict(instance=self.instance, launch=self.launch.id if self.launch else None,
-                                          state=state, reason=reason, detail=detail, retry_after=None)
-        self.save()
-        self.enter(state, reason, detail)
+        """A launch ended, and the session waits for the owner's retry."""
+        self.remember(state, reason, detail)
+        self.keep()
+        self.rest()
 
-    def schedule_restart(self, delay, detail):
-        """B2's automatic restart after a crash, with its deadline kept across supervisor restarts (finding 4)."""
-        self.persisted.disposition = dict(instance=self.instance, launch=self.launch.id if self.launch else None,
-                                          state=STARTING, reason='restarting', detail=detail,
-                                          retry_after=self.wall() + delay)
-        self.save()
-        LOG.info('restarting in %d s (%d of %d)', delay, self.persisted.consecutive, MAX_FAILURES)
-        self.retry_at = self.clock() + delay
-        self.enter(STARTING, 'restarting', detail)
+    def ending(self):
+        """Positive evidence that this session is ending: its labwc is gone, a signal or labwc's end reached this
+        supervisor, or a stop that ends the session holds its block. A shutdown's block stands unless systemd clearly
+        says that the system is not stopping."""
+        if self.labwc_gone or self.session_over is not None:
+            return True
+        if self.block_kind == 'shutdown':
+            self.weigh_shutdown()
+        return self.blocked()
 
-    def restore(self):
-        """This session's decision after its last launch ended, from before a supervisor restart."""
+    def rest(self, cover=None):
+        """What he sees, and whether a start is due, when nothing runs: the one rule for a supervisor's start and for
+        every ending, late ones too. The first fact that holds decides (the table in GATE-2-OFF 5). A game, a stop or a
+        hand-off that is still there comes before it, and so does settling what the last supervisor left. `cover` is
+        begin()'s, for a start that is owed."""
+        if self.settling or self.stop is not None or self.live():
+            return
+        self.settle_left()
+        self.disarm()
         kept = self.persisted.disposition
-        if not isinstance(kept, dict) or kept.get('instance') != self.instance:
-            return False
-        detail = str(kept.get('detail') or '')
-        if isinstance(kept.get('retry_after'), (int, float)) and not isinstance(kept.get('retry_after'), bool):
-            delay = min(max(kept['retry_after'] - self.wall(), 0.0), MAX_BACKOFF)
-            LOG.info('the restart after the last crash is still due in %d s', delay)
+        if not isinstance(kept, dict) or kept.get('login') != self.login:
+            kept = {}  # a window or a deadline of another login
+        detail, due = str(kept.get('detail') or ''), kept.get('retry_after')
+        deadline = isinstance(due, (int, float)) and not isinstance(due, bool)
+        if self.ending():
+            # A latch, his choice and a deadline stay on the disk; only the latch counts in the next login.
+            self.enter(STOPPING, 'session')
+        # Row 2, a normal style, comes here with the home styles.
+        elif self.persisted.latched:
+            self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
+        elif (not deadline and kept.get('state') in (SETUP, AUTH_REQUIRED, RECOVERY)
+              and isinstance(kept.get('reason'), str)):
+            self.enter(kept['state'], kept['reason'], detail)
+        elif self.chosen() == CLOSED or self.block_kind == UNCONFIRMED:
+            self.enter(RECOVERY, 'quit')
+        elif deadline:
+            delay = min(max(due - self.wall(), 0.0), MAX_BACKOFF)
+            LOG.info('the restart after the last crash is due in %d s (%d of %d)', delay, self.persisted.consecutive,
+                     MAX_FAILURES)
             self.retry_at = self.clock() + delay
             self.enter(STARTING, 'restarting', detail)
-            return True
-        if kept.get('state') in (SETUP, AUTH_REQUIRED, RECOVERY) and isinstance(kept.get('reason'), str):
-            LOG.info('the session still waits for the owner (%s)', kept['reason'])
-            self.enter(kept['state'], kept['reason'], detail)
-            return True
-        return False
+        else:
+            self.begin(cover=cover)
+
+    def settle_left(self):
+        """The records of the last supervisor that name no live launch, once and in this order. While its game or the
+        wrapper could still write, they wait for that end."""
+        if not self.left_open or self.live():
+            return
+        self.left_open, self.settling = False, True
+        try:
+            self.close_stale_stop()  # a stop record still open whose launch is gone (2.9)
+            self.apply_guard_fallback()  # the shutdown guard's own record, left when no supervisor answered it (3.1)
+            self.restore_unresolved()
+        finally:
+            self.settling = False
 
     # -- start-up
 
@@ -1954,37 +2082,25 @@ class Supervisor:
         if adopted:
             self.save_runtime()
         self.log_leftovers()
-        self.watch_session()
+        self.watch_session()  # from here on the login has its name
         self.home_due = self.clock()
         self.home_attempt()
+        if not first:  # the runtime file's first supervisor replaces nobody
+            self.judge_session()
+        self.left_open = True
         if adopted:
             if self.persisted.latched:
                 self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
             else:
-                # Readiness is checked again within START_TIMEOUT (the mod reconnects to the new helper).
-                setup = self.launch.mode == 'setup'
-                self.enter(SETUP if setup else STARTING, 'setup' if setup else None)
+                self.show_start()  # readiness is checked again within START_TIMEOUT: the mod reconnects to the helper
             self.resume_stop()  # a stop the previous supervisor began on this game is called off or goes on (2.8)
             return
-        # A game that ended while no supervisor ran is accounted for exactly once before anything starts again.
-        self.account_for(runtime)
-        self.close_stale_stop()  # a stop record still open whose launch is gone (2.9)
-        self.apply_guard_fallback()  # the shutdown guard's own record, left when no supervisor answered it (3.1)
-        self.restore_unresolved()
-        if self.labwc_gone or self.blocked():
-            # The session is ending (a shutdown or logout began in it, or its labwc is gone): nothing starts and no
-            # window opens. A latch
-            # stays persisted for the next session.
-            self.enter(STOPPING, 'session')
-            return
-        if self.persisted.latched:
-            self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
-            return
-        if self.retry_at is not None or self.state is not None:
-            return  # a crash restarts after its backoff; a quit or setup end waits for the owner
-        if self.restore():
-            return
-        self.begin(cover=COVER_FIRST if first else None)
+        if runtime.get('accepted') is True:
+            self.lock_by = self.clock() + LOST_HANDOFF_WAIT  # its wrapper may still be letting go of the lock
+        self.settling = True
+        self.account_for(runtime)  # a game that ended while no supervisor ran: exactly once, and before all else
+        self.settling = False
+        self.rest(cover=COVER_FIRST if first else None)
 
     def read_runtime(self):
         try:
@@ -2004,13 +2120,26 @@ class Supervisor:
         launch = Launch(id=runtime.get('launch') or secrets.token_hex(6), nonce=nonce,
                         mode=runtime.get('mode') or 'hub', started=self.clock(), accepted=True, jvm_pid=pid,
                         jvm_ticks=ticks, jvm_started=self.clock(), adopted=True, reported=True,
-                        automatic=runtime.get('automatic') is True)
+                        automatic=runtime.get('automatic') is True, login=runtime.get('login'))
         self.launch = launch
         if not self.runner.watch_jvm(pid, ticks):
-            self.launch = None
-            return False
+            if not self.runner.alive(pid, ticks):
+                self.launch = None  # it ended at this moment
+                return False
+            launch.watch_at = self.clock() + JVM_WATCH_AGAIN
         LOG.info('adopted the running game (pid %d) from the previous supervisor', pid)
         return True
+
+    def watch_again(self):
+        """An adopted Java that could not be watched is looked at again: that is no proof that it ended."""
+        launch = self.launch
+        launch.watch_at = None
+        if self.runner.watch_jvm(launch.jvm_pid, launch.jvm_ticks):
+            return
+        if self.runner.alive(launch.jvm_pid, launch.jvm_ticks):
+            launch.watch_at = self.clock() + JVM_WATCH_AGAIN
+        else:
+            self.on_jvm_gone()
 
     def account_for(self, runtime):
         launch_id, pid = runtime.get('launch'), runtime.get('jvm_pid')
@@ -2024,22 +2153,32 @@ class Supervisor:
         now = self.clock()
         self.launch = Launch(id=launch_id, nonce=runtime.get('nonce') or new_token(),
                              mode=runtime.get('mode') or 'hub', started=now, accepted=True, jvm_pid=pid,
-                             jvm_ticks=ticks, jvm_started=now, jvm_ended=now, reported=True)
+                             jvm_ticks=ticks, jvm_started=now, jvm_ended=now, reported=True,
+                             login=runtime.get('login'))
+        if self.record_facts(launch_id, pid, ticks) is None and self.runner.jvm_lock_state() == 'held':
+            # Its wrapper is still there and about to say how Java ended: waited for as ever (EXIT_REPORT_WAIT).
+            LOG.info('launch %s ended while no supervisor was running; waiting for its wrapper\'s word', launch_id)
+            self.show_start()
+            return
         LOG.info('launch %s ended while no supervisor was running; accounting for it', launch_id)
         self.finish_jvm()
+
+    def show_start(self):
+        setup = self.launch.mode == 'setup'
+        self.enter(SETUP if setup else STARTING, 'setup' if setup else None)
 
     def account_for_start(self, runtime):
         """A start the previous supervisor authorized but never got a JVM for (review 2, findings 1 and 3)."""
         now = self.clock()
         mode = runtime.get('mode') if runtime.get('mode') in ('setup', 'hub') else 'hub'
         self.launch = Launch(id=runtime['launch'], nonce=runtime.get('nonce') or new_token(), mode=mode,
-                             started=now, accepted=True, authorized=now)
+                             started=now, accepted=True, authorized=now, login=runtime.get('login'))
         if self.record_facts(self.launch.id) is None and self.runner.jvm_lock_state() != 'free':
             # Its wrapper may still run. Its connection died with the previous supervisor, so the hand-off is lost as of
             # now: it gets the whole stop-and-report window (one deadline rule) to say how the start ended.
             self.launch.wrapper_gone = now
             LOG.info('launch %s: waiting for the start the previous supervisor authorized', self.launch.id)
-            self.enter(SETUP if mode == 'setup' else STARTING, 'setup' if mode == 'setup' else None)
+            self.show_start()
             return
         LOG.info('launch %s: its start ended while no supervisor was running; accounting for it', self.launch.id)
         self.unreported_start('the start of Minecraft ended while no supervisor was running')
@@ -2056,7 +2195,7 @@ class Supervisor:
         mode = unresolved.get('mode') if unresolved.get('mode') in ('setup', 'hub') else 'hub'
         self.launch = Launch(id=unresolved['launch'], nonce=unresolved.get('nonce') or new_token(), mode=mode,
                              started=self.clock(), accepted=True, reported=unresolved.get('accepted') is True,
-                             failed=True)
+                             failed=True, login=unresolved.get('login'))
         self.reconcile(self.record_facts(self.launch.id, unresolved.get('pid'), unresolved.get('ticks')))
 
     def validate(self, inputs=True):
@@ -2090,19 +2229,24 @@ class Supervisor:
     def begin(self, automatic=False, cover=None):
         """Check, provision and launch, or latch recovery with the reason. `cover` (COVER_FIRST or COVER_AGAIN) puts
         the startup cover over a hub launch; never over setup or an automatic restart (B2: a cover on top would hide
-        the app in front)."""
-        self.retry_at = None
+        the app in front). A start that replaces his choice was accepted before it came here (accept_start)."""
+        self.disarm()
         if self.stop is not None or self.blocked():
             LOG.info('nothing is started: AresOS is stopping')  # 2.8, and the lead's fix 2
             if self.stop is None:
                 self.enter(STOPPING, 'session')
             return
+        lock = self.runner.jvm_lock_state()
+        if lock == 'held' and self.clock() < self.lock_by:
+            # The last launch's wrapper writes down how Java ended, reports it and then lets go: the start stays owed.
+            self.lock_at, self.lock_start = self.clock() + STOP_LOCK_CHECK, (automatic, cover)
+            self.enter(STARTING)
+            return
         if self.persisted.disposition is not None:
             self.persisted.disposition = None
-            self.save()
+            self.keep()
         if not self.guard_armed():
             return
-        lock = self.runner.jvm_lock_state()
         if lock != 'free':
             if lock == 'held':
                 self.enter(RECOVERY, 'locked', 'the desktop lock is held')
@@ -2119,7 +2263,7 @@ class Supervisor:
         if mode == 'hub':
             self.forget_first_home()
         self.launch = Launch(id=secrets.token_hex(6), nonce=new_token(), mode=mode, started=self.clock(),
-                             automatic=automatic)
+                             automatic=automatic, login=self.login)
         self.save_runtime()
         world = self.lock['world'] if mode == 'hub' else None
         self.enter(SETUP if mode == 'setup' else STARTING, 'setup' if mode == 'setup' else None)
@@ -2467,8 +2611,8 @@ class Supervisor:
             return
         launch.prism_exit, launch.prism_ended = code, self.clock()
         LOG.info('Prism exited (%s)', code)
-        if launch.accepted:
-            return
+        if launch.accepted or self.chosen() is not None:
+            return  # a game took the launch, or he has closed the world since: its end says nothing any more
         if code in SIGKILL_STATUSES:
             # Killed from outside (B5: memory) before the game started: never started again by itself.
             self.latch('killed', 'Prism Launcher was killed before Minecraft started')
@@ -2483,6 +2627,9 @@ class Supervisor:
         """The wrapper asks for its launch: (ok, reply fields). Every JVM passes the same gate."""
         if self.stop is not None or self.blocked():
             return False, {'message': 'AresOS is stopping, so Minecraft is not started now.'}
+        refusal = self.start_refusal()
+        if refusal is not None:
+            return False, {'message': refusal}
         if self.persisted.latched:
             return False, {'message': 'The AresOS desktop is in recovery. Type retry in its window first.'}
         if request.get('instance') != self.lock['instance']:
@@ -2511,16 +2658,15 @@ class Supervisor:
             self.forget_first_home()
         if launch is None or launch.accepted:
             # Started from Prism by hand (not by this supervisor): a launch of its own, with a fresh nonce.
-            self.launch = launch = Launch(id=secrets.token_hex(6), nonce=new_token(), mode=mode, started=self.clock())
+            self.launch = launch = Launch(id=secrets.token_hex(6), nonce=new_token(), mode=mode, started=self.clock(),
+                                          login=self.login)
         else:
             launch.mode = mode
         now = self.clock()
         launch.accepted, launch.authorized, launch.jvm_started = True, now, now
-        self.retry_at = None
-        if self.persisted.disposition is not None:
-            self.persisted.disposition = None
-            self.save()
+        # The launch first: with its acceptance on the disk its end is accounted for, whatever became of his choice.
         self.save_runtime()
+        self.accept_start()
         if launch.mode == 'setup':
             if self.state != SETUP or self.reason != 'setup':
                 self.enter(SETUP, 'setup')
@@ -2672,7 +2818,8 @@ class Supervisor:
             system's kill from the wrapper's own SIGKILL of a Java that ignored SIGTERM (one can land a moment
             before the other), so no restart is ever decided from who sent a signal (review 5, finding 1);
           - no facts at all: `killed` too, and saved as unresolved until a late report or the record explains it;
-          - any other status: a crash (or a failed start), counted once."""
+          - any other status: a crash (or a failed start), counted once.
+        What shows next, and whether a start is due, is rest()'s."""
         self.close_lifecycle('the game ended')
         self.note_first_home()  # 4.1: looked for at the launch's end too
         launch = self.launch
@@ -2682,13 +2829,10 @@ class Supervisor:
         launch.jvm_pid = launch.jvm_ticks = launch.jvm_ended = None
         launch.ready = False
         self.healthy_since = None
+        self.lock_by = self.clock() + LOST_HANDOFF_WAIT  # its wrapper lets go of the lock only after its report
         self.persisted.accounted = launch.id
         self.persisted.unresolved = None
         status, reason = (end.status, end.reason) if end is not None else (None, None)
-        record = self.open_stop()
-        if record is not None and record.get('launch') == launch.id:
-            # 2.7: decided from the supervisor's own record, never from the status or from who sent a signal.
-            return self.conclude_stopped(end)
         if end is None:
             kind = 'unexplained'
         elif status is None:
@@ -2699,60 +2843,62 @@ class Supervisor:
             kind = 'quit'
         else:
             kind = 'crash'
-        # The facts of a launch of an earlier session (from its exit record, after a reboot): the launch is accounted
-        # for, but what that session would have done next, a quit that waits for him or a restart, is not this
-        # session's (review 5, finding 3). Only a latch outlives a session (JUDGMENT-CALL 12).
-        earlier = end is not None and end.session is not None and end.session != self.instance
-        LOG.info('launch %s%s ended: %s (%s%s)', launch.id, ' of an earlier session' if earlier else '', kind,
+        detail = describe_status(status)
+        if reason:
+            detail = (f'the launcher wrapper reported: {reason}'
+                      + (f'; Java ended with {detail}' if status is not None else ''))
+        record = self.open_stop()
+        if record is not None and record.get('launch') == launch.id:
+            # 2.7: decided from the supervisor's own record, never from the status or from who sent a signal. Only a
+            # Java that its wrapper ended in the hand-off is a failed start as well, as without a stop.
+            return self.conclude_stopped(end, detail if kind == 'crash' and reason else None)
+        # An end decides what comes next only in its own login, and only while he has asked for nothing newer there.
+        # Otherwise it is accounted for, and can leave a latch (GATE-2-OFF 5; JUDGMENT-CALL 12).
+        earlier = launch.login != self.login
+        decides = not earlier and self.chosen() is None
+        if decides and reason and self.called_off_unheard(launch):
+            self.choose(CLOSED)
+            decides = False
+        LOG.info('launch %s%s ended: %s (%s%s)', launch.id, ' of an earlier login' if earlier else '', kind,
                  describe_status(status), f'; {reason}' if reason else '')
         if kind in ('killed', 'unexplained'):
             scope = self.runner.scope_result(game_unit(launch.id))
             if kind == 'unexplained':
                 why = unexplained or 'Minecraft ended without any report'
-                self.persisted.unresolved = dict(launch=launch.id, pid=pid, ticks=ticks, accepted=accepted,
-                                                 mode=launch.mode, nonce=launch.nonce)
+                self.persisted.unresolved = dict(launch=launch.id, login=launch.login, pid=pid, ticks=ticks,
+                                                 accepted=accepted, mode=launch.mode, nonce=launch.nonce)
             else:
                 why = 'killed by SIGKILL' if accepted else 'Minecraft was killed by SIGKILL while it started'
                 if SIGKILL in end.sent:
                     why += '; its launcher wrapper sent a SIGKILL too, so the cause is not certain'
-            self.latch('killed', why + (f'; its scope ended with {scope}' if scope else ''))
-            self.save_runtime()
-            return kind
-        if kind == 'quit':
-            # The decision is saved with the accounting (one write), so a supervisor restart keeps it.
-            if earlier:
-                self.new_session()
-            elif launch.mode == 'setup' and not self.persisted.hub_seen:
-                self.settle(SETUP, 'setup_closed')
-            else:
-                self.settle(RECOVERY, 'quit')
-            self.save_runtime()
-            return kind
-        if reason:
-            detail = f'the launcher wrapper reported: {reason}'
-            if status is not None:
-                detail += f'; Java ended with {describe_status(status)}'
+            self.set_latch('killed', why + (f'; its scope ended with {scope}' if scope else ''))
+        elif kind == 'quit':
+            if decides and launch.mode == 'setup' and not self.persisted.hub_seen:
+                self.remember(SETUP, 'setup_closed')  # what comes next is the setup's, not a closed world
+            elif decides:
+                self.choose(CLOSED)
         else:
-            detail = describe_status(status)
-        latch, delay = self.persisted.record_failure(self.wall())
-        if latch:
-            self.latch('crashes', detail)
-        elif earlier:
-            self.new_session()
-        elif launch.mode == 'setup':
-            self.settle(SETUP, 'setup_crashed', detail)
-        else:
-            self.schedule_restart(delay, detail)
-        self.save_runtime()
+            latch, delay = self.persisted.record_failure(self.wall())
+            if latch:
+                self.set_latch('crashes', detail)
+            elif decides and launch.mode == 'setup':
+                self.remember(SETUP, 'setup_crashed', detail)
+            elif decides:
+                self.remember(STARTING, 'restarting', detail, delay)
+        # One write for the accounting and what it decided. If the disk does not take it, the runtime file goes on
+        # naming this launch, so a replacement accounts for it again instead of starting the world.
+        if self.keep():
+            self.save_runtime()
+        self.rest()
         return kind
 
-    def new_session(self):
-        """The launch just accounted for ended in an earlier session and left no latch: this session goes on as a
-        new one does. start() begins by itself; later (a record found after start-up) the hub is started here."""
-        self.persisted.disposition = None
-        self.save()
-        if self.state is not None:
-            self.begin()
+    def called_off_unheard(self, launch):
+        """Whether a stop of this launch was called off only because a replacement found its Java alive (resume_stop),
+        while its wrapper was about to end that Java: the hand-off's answer had died with the last supervisor. The
+        game did not run on after all, so his stop stands."""
+        record = self.persisted.stop
+        return (isinstance(record, dict) and record.get('launch') == launch.id
+                and record.get('close') == 'called_off')
 
     # -- the native home
 
@@ -3046,8 +3192,12 @@ class Supervisor:
             # Due at once when the wrapper has reported the exit status, otherwise after a short wait for it.
             items.append((launch.jvm_ended + (0 if launch.jvm_status is not None else EXIT_REPORT_WAIT),
                           self.finish_jvm))
+        if launch is not None and launch.watch_at is not None and launch.jvm_ended is None:
+            items.append((launch.watch_at, self.watch_again))
         if self.retry_at is not None:
             items.append((self.retry_at, self.restart_launch))
+        if self.lock_at is not None:
+            items.append((self.lock_at, self.begin_owed))
         if (launch is not None and not launch.accepted and launch.prism_ended is not None
                 and self.state in (SETUP, STARTING) and self.reason in (None, 'setup')):
             items.append((launch.prism_ended + PRISM_GRACE, self.prism_gave_up))
@@ -3097,8 +3247,10 @@ class Supervisor:
         return max(0.0, min(at for at, _ in items) - self.clock())
 
     def restart_launch(self):
-        self.retry_at = None
         self.begin(automatic=True)
+
+    def begin_owed(self):
+        self.begin(*self.lock_start)
 
     def prism_gave_up(self):
         if self.launch.mode == 'setup':
@@ -3144,8 +3296,14 @@ class Supervisor:
         """The owner's Retry: (ok, message). After a memory kill it waits for cleared pressure (B5)."""
         if self.stop is not None:
             return False, 'AresOS is stopping Minecraft right now. Type retry again when that is done.'
-        if self.blocked():
-            return False, 'AresOS is shutting down or logging out, so nothing is started any more.'
+        launch = self.launch
+        running = (launch is not None and launch.jvm_pid is not None
+                   and self.runner.alive(launch.jvm_pid, launch.jvm_ticks))
+        refusal = self.start_refusal()
+        if refusal is not None and not (running and self.block_kind == UNCONFIRMED):  # over a game, only a window goes
+            return False, refusal
+        if self.live() and not running:
+            return False, 'Minecraft is starting or has just ended. Type retry again in a moment.'
         moved = ''
         if self.state == SETUP and self.reason == 'setup_unfinished' and self.unfinished_home():
             # 4.1: the window said that `retry` moves the half-made first home aside. If it is no longer that
@@ -3168,19 +3326,20 @@ class Supervisor:
                            'for after a memory kill.')
                 return False, why + ' Close apps you do not need, then type retry again in a minute.'
         self.persisted.reset()
-        self.save()
-        self.retry_at = None
-        launch = self.launch
-        if launch is not None and launch.jvm_pid is not None and self.runner.alive(launch.jvm_pid, launch.jvm_ticks):
+        if running:
+            # Only the window goes. A stop that ran out of its 60 s keeps its record, its save and his choice.
+            self.save()
             self.enter(IN_WORLD if launch.ready else (SETUP if launch.mode == 'setup' else STARTING),
                        'setup' if launch.mode == 'setup' else None)
             return True, 'Minecraft is still running; the recovery state is cleared.'
         LOG.info('retry requested by the owner')
+        kept = self.accept_start()
         self.end_wait()  # never two starts side by side
         # AUTH_REQUIRED's retry is the moment Prism shows its sign-in ("Prism opens again"): it must be seen, so
         # that start is never covered (package 23b, review 1, finding 2). Every other retry says "Starting again…".
         self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
-        return True, moved + f'State: {self.state}'
+        return True, (moved + f'State: {self.state}'
+                      + ('' if kept else '. That you started it could not be recorded on the disk.'))
 
     def forget_hub(self):
         world, _ = check_world(self.paths, self.lock)
@@ -3266,7 +3425,7 @@ class Supervisor:
         """validate() found a reason not to start: a latch, except for a first home that was never finished (4.1),
         which waits in SETUP for the `retry` that moves it aside."""
         if problem == 'setup_unfinished':
-            self.retry_at = None
+            self.disarm()
             self.enter(SETUP, 'setup_unfinished', detail)
         else:
             self.latch(problem, detail)
@@ -3280,7 +3439,7 @@ class Supervisor:
         if active:
             return True
         LOG.error('the shutdown guard (%s) is not active (%s): Minecraft is not started', GUARD_UNIT, state)
-        self.retry_at = None
+        self.disarm()
         self.enter(RECOVERY, 'guard', state)
         return False
 
@@ -3308,13 +3467,9 @@ class Supervisor:
             why = GUARD_FALLBACK.get('unrecorded' if record.get('why') == 'unrecorded' else
                                      'held' if record.get('lock') == 'held' else 'unknown')
             LOG.info('the shutdown guard left a record for launch %s: %s', launch, why)
-            self.persisted.latched, self.persisted.reason, self.persisted.detail = True, 'unsaved', why
-            self.persisted.disposition = None
-            self.retry_at = None  # a latch: nothing starts again by itself
-            try:
-                self.persisted.save(self.paths.state_file, durable=True)
-            except OSError as error:
-                LOG.error('the latch could not be written, so the guard\'s record stays: %s', error)
+            self.set_latch('unsaved', why)
+            if not self.keep(durable=True):
+                LOG.error('the latch could not be written, so the guard\'s record stays')
                 return
         try:
             os.unlink(self.paths.guard_file)
@@ -3669,6 +3824,11 @@ class Supervisor:
         launch = self.launch
         return launch is not None and launch.accepted and not launch.reported and not launch.failed
 
+    def live(self):
+        """Whether a launch is still to be accounted for: its Java runs or has just gone, or its wrapper may still
+        report."""
+        return self.in_handoff() or (self.launch is not None and self.launch.jvm_pid is not None)
+
     def open_stop(self):
         """The stop record while it is open (it names a launch that a stop is ending), or None."""
         record = self.persisted.stop
@@ -3691,47 +3851,75 @@ class Supervisor:
 
     # The admission block (the lead's fix 2).
 
-    def session_key(self):
-        """What binds the admission block to this session: its instance, and the session's labwc (PID and start
-        ticks) when LABWC_PID names a live process. The runtime folder can outlive a session (another login of the
-        same user keeps it), and the instance with it; a new session has another labwc, so an old block never holds
-        there. The PID is only looked at, never signalled."""
-        labwc = None
-        try:
-            pid = int(self.environ.get('LABWC_PID', ''))
-            identity = self.runner.identify(pid)
-            labwc = [pid, identity[1]] if identity is not None else None
-        except ValueError:
-            pass
-        return dict(instance=self.instance, labwc=labwc)
-
-    def blocked(self):
-        """Whether a shutdown or logout began in this session: then no launch, retry or hand-off is admitted until
-        the session ends, by this supervisor or by one that replaces it."""
-        if self.admission_blocked:
-            return True
+    def left_block(self):
+        """The kind of the block a previous supervisor of this login left, or None. The runtime folder can outlive a
+        login, so a block names its login's instance and labwc; another login's never counts here."""
         try:
             with open(self.paths.stop_block, encoding='utf-8') as source:
                 data = json.load(source)
         except (OSError, ValueError):
-            return False
-        key = self.session_key()
-        self.admission_blocked = (isinstance(data, dict) and data.get('instance') == key['instance']
-                                  and data.get('labwc') == key['labwc'])
-        if self.admission_blocked:
-            self.block_kind = data.get('kind')
-        return self.admission_blocked
+            return None
+        if not isinstance(data, dict) or {key: data.get(key) for key in self.login} != self.login:
+            return None
+        return 'logout' if data.get('kind') == 'logout' else 'shutdown'
+
+    def judge_session(self):
+        """Whether this session is ending, on evidence of this supervisor's own (GATE-2-OFF 5). What the last one left
+        proves nothing: it can have died before it asked labwc or the system to end. A logout's block ends with the
+        supervisor that wrote it, so he gets his home back and can ask again. A shutdown, by its block or its open
+        stop, counts on systemd's `stopping` and is over on its clear no; without an answer it is UNCONFIRMED. systemd
+        is asked in any case: a shutdown can have begun and left nothing yet."""
+        left, record = self.left_block(), self.open_stop()
+        if (left is None and record is not None and record.get('login') == self.login
+                and record.get('kind') == 'shutdown'):
+            left = 'shutdown'
+        if self.labwc_gone:
+            return  # evidence enough
+        self.block_kind = UNCONFIRMED if left == 'shutdown' else left
+        self.unblock_admission()
+        if self.weigh_shutdown() is None and self.block_kind == UNCONFIRMED:
+            LOG.warning('a shutdown began before this supervisor, and systemd does not say whether it goes on')
+
+    def weigh_shutdown(self):
+        """Ask systemd: True (a shutdown's block holds from now on), False (there is none any more), or None for no
+        clear answer, which changes nothing."""
+        word = self.runner.system_stopping()
+        if word is True:
+            self.block_admission('shutdown')
+        elif word is False and self.block_kind is not None:
+            LOG.info('systemd says the system is not stopping: the shutdown does not go on')
+            self.lift_block()
+            self.release_lid()  # what its stop held until the teardown (3.4)
+            self.black_after_stop()
+        return word
+
+    def blocked(self):
+        """Whether a shutdown or logout is ending this session: no launch, retry or hand-off is admitted."""
+        return self.block_kind in SESSION_ENDING_KINDS
+
+    def start_refusal(self):
+        """Why a start he asks for is not accepted because of the session's end, or None. This is where a shutdown
+        that nobody could confirm is looked at again; no timer asks."""
+        if self.block_kind == UNCONFIRMED:
+            self.weigh_shutdown()
+        if self.ending():
+            if self.state != STOPPING:
+                self.rest()
+            return 'AresOS is shutting down or logging out, so nothing is started any more.'
+        if self.block_kind == UNCONFIRMED:
+            return ('AresOS cannot tell whether the laptop is shutting down (the system did not answer), so Minecraft '
+                    'is not started. Type retry to ask again.')
+        return None
 
     def block_admission(self, kind):
-        """Written when a stop that ends the session begins, before its launch's record can close. A logout's
-        block that a shutdown joins becomes a shutdown's, which nothing lifts."""
+        """Written when a stop that ends the session begins, after his choice and before its launch's record can close.
+        A logout's block that a shutdown joins becomes a shutdown's."""
         if self.blocked() and (kind != 'shutdown' or self.block_kind == 'shutdown'):
             return
-        self.admission_blocked = True  # this supervisor holds it even if the file cannot be written
-        self.block_kind = kind
+        self.block_kind = kind  # this supervisor holds it even if the file cannot be written
         try:
             write_atomic(self.paths.stop_block,
-                         json.dumps(dict(self.session_key(), kind=kind, since=self.wall())) + '\n', 0o600)
+                         json.dumps(dict(self.login, kind=kind, since=self.wall())) + '\n', 0o600)
         except OSError as error:
             LOG.error('the admission block could not be written (%s); it holds for this supervisor only', error)
         LOG.info('the session is ending (%s): nothing is started any more', kind)
@@ -3739,9 +3927,10 @@ class Supervisor:
     def unblock_admission(self):
         """A logout was called off or did not end the session: launches are admitted again. A shutdown's block
         stays, also when a logout was tried after it."""
-        if not self.blocked() or self.block_kind != 'logout':
-            return
-        self.admission_blocked = False
+        if self.block_kind == 'logout':
+            self.lift_block()
+
+    def lift_block(self):
         self.block_kind = None
         try:
             os.unlink(self.paths.stop_block)
@@ -3767,16 +3956,17 @@ class Supervisor:
         `kind` is `stop`, `restart` or `logout` (called off when the save is not confirmed: the game keeps running)
         or `shutdown` (it closes anyway, recorded as unsaved). A request that arrives while a stop runs joins it:
         no second stop, no second save, the deadline stays, and a `shutdown` makes it one that cannot be called
-        off."""
+        off. His choice `closed` goes with the act that closes the world (the table in GATE-2-OFF 5): in the write that
+        opens the record, or alone when nothing runs, and before a block is published or anyone is answered."""
         if kind == 'shutdown' and self.session_over is None and self.runner.system_stopping() is False:
             # A session that ends under the supervisor (3.2) is never asked about: it cannot be called off.
             LOG.info('a shutdown stop was asked for, but systemd says the system is not stopping: a plain stop')
             kind = 'stop'
-        stop = self.stop
-        if stop is not None:
-            stop.callers.append(done)
-            if kind == 'shutdown' and stop.kind != 'shutdown':
-                self.make_final(stop)
+        if self.stop is not None:
+            self.join_stop(kind, done)
+            return
+        if self.overran():
+            self.repeat_stop(kind, done)
             return
         if kind == 'logout':
             refusal = self.logout_refusal()
@@ -3785,37 +3975,41 @@ class Supervisor:
                 call_back(done, refusal)
                 return
         now = self.clock()
-        stop = self.stop = Stop(kind, now, now + STOP_BUDGET, now + STOP_SAVE_WAIT, callers=[done])
+        stop = self.stop = Stop(kind, now, now + STOP_BUDGET, now + STOP_SAVE_WAIT, callers=[(kind, done)],
+                                before=self.persisted.choice)
         # First what he would notice (3.4): a lid closed right now must not suspend, and the screens go black.
         self.hold_lid()
         self.go_black(stop)
-        if kind in SESSION_ENDING_KINDS:
-            self.block_admission(kind)
-        self.retry_at = None  # no backoff restart fires (2.8); a stop that is called off has a game that runs
-        launch = self.launch
-        running = (launch is not None and not launch.failed
-                   and (launch.jvm_pid is not None or (launch.accepted and not launch.reported)))
+        self.disarm()  # nothing starts by itself (2.8); a stop that is called off has its game
+        running = self.live()
         lock = self.runner.jvm_lock_state() if not running else None
         if lock == 'free':
             # Positive evidence that nothing is running: no Java, none in hand-off, and the desktop lock is free.
             # Such a stop writes no record (2.9).
             if kind != 'restart':  # the start that is on its way is what a restart wants (start_again)
                 self.end_wait()
+                self.choose(CLOSED)
+                stop.recorded = self.keep(durable=True)
+            if kind in SESSION_ENDING_KINDS:
+                self.block_admission(kind)
             stop.save, stop.close = 'nothing', 'none'
             self.log_phase(stop, 'nothing is running')
             self.after_close()
             return
-        stop.launch = launch.id if running else None
+        stop.launch = self.launch.id if running else None
         self.log_phase(stop, f'begins for launch {stop.launch}')
         previous = self.persisted.stop
         self.persisted.stop = None
-        if not self.record_stop(open=True, launch=stop.launch, instance=self.instance, kind=kind,
+        self.choose(CLOSED)
+        if not self.record_stop(open=True, launch=stop.launch, instance=self.instance, login=self.login, kind=kind,
                                 started=self.wall(), phase='save', save=None, why='', sigterm=False, close=None):
             stop.recorded = False
             if kind in CALLED_OFF_KINDS:
-                self.persisted.stop = previous
+                self.persisted.stop, self.persisted.choice = previous, stop.before
                 self.call_off('The stop could not be recorded on the disk.')
                 return
+        if kind in SESSION_ENDING_KINDS:
+            self.block_admission(kind)
         self.enter(STOPPING, kind)
         if not running:
             if lock == 'held':
@@ -3830,15 +4024,56 @@ class Supervisor:
             return
         self.step_stop()
 
+    def join_stop(self, kind, done):
+        """A request while a stop runs (2.8; GATE-2-OFF 6)."""
+        stop = self.stop
+        stop.callers.append((kind, done))
+        if kind == 'shutdown' and stop.kind != 'shutdown':
+            self.make_final(stop)
+        elif kind in ('stop', 'logout') and stop.kind == 'restart':
+            # He wants the world closed after all. Nothing is logged out either: that needs a logout of its own.
+            self.log_phase(stop, f'a {kind} joined: the world is not started again')
+            stop.kind, stop.restart = 'stop', 'dropped'
+            self.note_request(stop, kind='stop')
+        elif kind != 'restart' and self.chosen() != CLOSED:
+            # The stop of an earlier login, which goes on here: its `closed` is that login's, and he asks in this one.
+            self.note_request(stop)
+
+    def note_request(self, stop, **changes):
+        """A request for a close that already runs: `closed` for this login, and what it changes, in one write."""
+        self.choose(CLOSED)
+        if not (self.record_stop(**changes) if self.open_stop() is not None else self.keep(durable=True)):
+            stop.recorded = False
+
+    def repeat_stop(self, kind, done):
+        """A request while a Java that had its SIGTERM and its whole 60 s is still there (GATE-2-OFF 6). That close goes
+        on being settled: its record keeps its save, nothing is saved anew or called off, and the caller hears at once
+        how it stands. A repeated `stop` sends SIGTERM again, to the Java this supervisor watches: the one that was
+        recorded may never have been sent."""
+        record, now = self.open_stop(), self.clock()
+        stop = self.stop = Stop(kind, now, now, now, launch=self.launch.id, callers=[(kind, done)], phase='close',
+                                save=record.get('save'), why=str(record.get('why') or ''), sigterm=True,
+                                close='overrun', restart='dropped' if record.get('kind') == 'restart' else None)
+        if kind != 'restart':
+            self.note_request(stop, **({'kind': kind} if kind == 'shutdown' else {}))
+        if kind == 'shutdown':
+            self.block_admission(kind)
+        if kind in ('stop', 'shutdown'):
+            self.log_phase(stop, 'asked again: SIGTERM ' + ('sent again' if self.runner.signal_jvm() else
+                                                            'could not be sent to Java (no pidfd)'))
+        self.finish_stop()
+
     def make_final(self, stop):
         """A `stop --reason shutdown` (or, from step 3, the session's signal) joined a stop that could be called
         off: it no longer can."""
         self.log_phase(stop, 'a shutdown joined: the stop can no longer be called off')
+        if stop.kind == 'restart':
+            stop.restart = 'dropped'
         stop.kind = 'shutdown'
         self.go_black(stop)  # the shutdown begins here for him (3.4)
+        if self.open_stop() is not None or self.chosen() != CLOSED:
+            self.note_request(stop, kind='shutdown')
         self.block_admission('shutdown')
-        if self.open_stop() is not None and not self.record_stop(kind='shutdown'):
-            stop.recorded = False
         self.enter(STOPPING, 'shutdown')
         if stop.phase == 'logout':
             # A logout that waits for labwc: the session is ending, which is what it asked for.
@@ -4034,10 +4269,17 @@ class Supervisor:
         """`restart`, after its stop (3.3): with no app window open as `retry` does (the startup cover), otherwise
         as an automatic restart does (the hub waits below the app in front; unknown counts as open). The session's
         instance stays. Returns `started`, `starting` (a start was already on its way: no second one) or `failed`
-        (a window says why)."""
+        (a window says why) or `refused` (the session may be ending; the reply says why). Only here is the new start
+        accepted: until then `closed` stands, and a replacement never revives it."""
         launch = self.launch
         if stop.close == 'none' and launch is not None and not launch.failed and self.state in (SETUP, STARTING):
             return 'starting'
+        refusal = self.start_refusal()
+        if refusal is not None:
+            stop.note = refusal
+            return 'refused'
+        if not self.accept_start():
+            stop.note = 'That it starts again could not be recorded on the disk.'
         if self.app_windows() == []:
             # As retry() does: AUTH_REQUIRED's start shows Prism's sign-in, so it is never covered.
             self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
@@ -4051,7 +4293,9 @@ class Supervisor:
         """Watch this session's labwc. LABWC_PID is taken only from the supervisor's own environment, and the
         runner uses it only for a process named labwc, with our uid and this supervisor's XDG_RUNTIME_DIR in its
         environment: a supervisor on a private runtime folder can then never touch the session's labwc. Otherwise
-        nothing is watched (one log line) and nothing is ever signalled."""
+        nothing is watched (one log line) and nothing is ever signalled. The login is named by the labwc that passed
+        these checks, once: it keeps its name when that labwc ends."""
+        self.login = dict(instance=self.instance, labwc=None)
         try:
             pid = int(self.environ.get('LABWC_PID', ''))
         except ValueError:
@@ -4060,6 +4304,9 @@ class Supervisor:
         found = self.runner.watch_labwc(pid, self.paths.runtime)
         if found == 'watched':
             self.labwc_watched = True
+            identity = self.runner.identify(pid)
+            if identity is not None:
+                self.login['labwc'] = [pid, identity[1]]
             LOG.info('watching the session\'s labwc (PID %d)', pid)
         elif found == 'gone':
             self.labwc_gone = True
@@ -4109,9 +4356,18 @@ class Supervisor:
         stop.why, stop.close = why, 'called_off'
         self.log_phase(stop, 'called off; Minecraft keeps running')
         if self.open_stop() is not None:
-            self.record_stop(open=False, phase='called_off', save=stop.save, why=why, close='called_off',
-                             ended=self.wall())
+            self.withdraw_stop(stop.before, save=stop.save, why=why)
+        if self.block_kind == UNCONFIRMED:
+            self.lift_block()  # the shutdown it stood for ended as a plain stop that was called off
         self.finish_stop()
+
+    def withdraw_stop(self, before=None, **changes):
+        """The open record closes as called off, and the choice it made goes in the same write, back to what it was
+        `before`. A choice made since in another login stays."""
+        record, choice = self.open_stop(), self.persisted.choice
+        if choice is not None and choice.get('login') == record.get('login'):
+            self.persisted.choice = before
+        self.record_stop(open=False, phase='called_off', close='called_off', ended=self.wall(), **changes)
 
     def stop_overrun(self):
         """The deadline (2.7): the supervisor stops waiting and never kills. Java, or the lock, is still there."""
@@ -4138,77 +4394,83 @@ class Supervisor:
                  '' if stop.recorded else '; it could not be recorded',
                  f'; logout {stop.logout}' if stop.logout else '')
         try:
+            self.settle_left()
             if stop.kind == 'logout':
                 # Still a logout at its end (a session that really ends made it final): the session stays.
                 self.unblock_admission()
                 self.exit_by = None
-            if stop.kind == 'shutdown' or self.blocked():
-                # The session is ending: no window. The supervisor exits when the session's signal comes; if Java
-                # is still there, the system's teardown ends it (2.7).
+            if stop.close in ('called_off', 'overrun') and self.ending():
+                # Java is still there: the system's teardown ends it (2.7), and the supervisor exits with the session.
                 self.enter(STOPPING, 'overrun' if stop.close == 'overrun' else 'session')
             elif stop.close == 'called_off':
                 self.enter(RECOVERY, SAVE_FAILED[stop.kind], stop.why)
             elif stop.close == 'overrun':
                 self.enter(RECOVERY, 'stuck')
-            elif self.persisted.latched:
-                self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
-            elif stop.kind == 'restart':
+            elif stop.kind == 'restart' and not self.persisted.latched and not self.ending():
                 try:
                     stop.restart = self.start_again(stop)
                 except Exception:  # the callers still hear how the stop ended
                     LOG.exception('the restart\'s new start failed')
                     stop.restart = 'failed'
-            elif stop.close != 'none' or self.state not in (SETUP, AUTH_REQUIRED, RECOVERY):
-                self.settle(RECOVERY, 'quit')
+            else:
+                self.rest()
         except OSError as error:
             LOG.error('after the stop: %s', error)
-        if not (stop.kind == 'shutdown' or self.blocked()):
+        if stop.kind == 'shutdown' and stop.logout in (None, 'ending') and 'logout' in dict(stop.callers):
+            # The shutdown ends the session he asked to leave, unless systemd has just said that there is none.
+            stop.logout = 'ending' if self.blocked() else 'stayed'
+        if not self.blocked():
             # The session goes on: what the stop held ends with it (3.4). While the session is ending, the black
             # screen and the lid block stay until it is torn down: they end with this supervisor, or by their
             # own limit.
             self.release_lid()
             self.black_after_stop()
-        ok = confirmed and stop.close in ('exited', 'none') and stop.recorded
-        if stop.kind == 'restart':
-            ok = ok and stop.restart in ('started', 'starting')
-        if stop.kind == 'logout' or stop.logout is not None:
-            ok = ok and logged_out
-        reply = dict(ok=ok, result=result, kind=stop.kind, save=stop.save, close=stop.close,
-                     recorded=stop.recorded, seconds=round(took, 2), message=stop_text(stop, confirmed))
+        reply = dict(ok=confirmed and stop.close in ('exited', 'none') and stop.recorded, result=result, kind=stop.kind,
+                     save=stop.save, close=stop.close, recorded=stop.recorded, seconds=round(took, 2))
         if stop.restart is not None:
             reply['restart'] = stop.restart
         if stop.logout is not None:
             reply['logout'] = stop.logout
-        for done in stop.callers:
-            call_back(done, reply)
+        for asked, done in stop.callers:
+            call_back(done, dict(reply, ok=reply['ok'] and self.happened(stop, asked),
+                                 message=stop_text(stop, confirmed, asked)))
         for done in stop.save_callers:
             call_back(done, stop.result if stop.result is not None else self.save_result('no_channel'))
 
+    @staticmethod
+    def happened(stop, asked):
+        """Whether the world started again, or the session ended, for a caller who asked for that."""
+        if 'logout' in (asked, stop.kind) or stop.logout is not None:
+            return stop.logout in ('exited', 'ending')
+        return 'restart' not in (asked, stop.kind) or stop.restart in ('started', 'starting')
+
     # The launch's end, and the record across supervisors.
 
-    def close_record(self, end, save, why, never_ran=False):
+    def close_record(self, end, save, why, known=False):
         """The launch the open stop record names is gone: the record closes with what the stop came to, in the
-        same write as the accounting. Returns (save, close, why). `never_ran`: no JVM of this launch was ever
-        reported to this supervisor."""
+        same write as the accounting. Returns (save, close, why). `known`: this supervisor had the launch, not only
+        its record."""
         status = end.status if end is not None else None
-        if save not in ('saved', 'nothing') and never_ran and end is not None and status is None:
-            # Positive evidence (2.4): the wrapper's own word for a start that did not become a game, and no JVM
-            # was ever handed over.
-            save, why = 'nothing', 'Java never ran.'
+        if (known and save not in ('saved', 'nothing') and end is not None and end.reason is not None
+                and (status is None or save is None)):
+            # Positive evidence (2.4): the wrapper's own word for a start that did not become a game, and no game has
+            # answered for a home.
+            save, why = 'nothing', ('Java never ran.' if status is None else
+                                    'Minecraft ended before it was handed to AresOS, so no home was open.')
         overran = self.persisted.stop.get('close') == 'overrun'
         close = 'overrun' if overran else 'exited' if status == JAVA_SIGTERM_EXIT else 'failed'
         if save not in ('saved', 'nothing'):
             why = why or 'Minecraft ended before your home was confirmed as saved.'
             # The latch `unsaved` (2.9), persisted here; whether a window shows it is the caller's.
-            self.persisted.latched, self.persisted.reason, self.persisted.detail = True, 'unsaved', why
-            self.persisted.disposition = None
+            self.set_latch('unsaved', why)
         self.record_stop(open=False, phase='ended', save=save, why=why, close=close, status=status,
                          ended=self.wall())
         return save, close, why
 
-    def conclude_stopped(self, end):
+    def conclude_stopped(self, end, failed_start=None):
         """conclude() for a launch that an open stop record names (2.7): `stopped`. Never counted, never restarted
-        by backoff, never latched `killed`, whatever its status, also for a supervisor that adopted the game."""
+        by backoff, never latched `killed`, whatever its status, also for a supervisor that adopted the game. A start
+        that failed before the hand-off (its detail) is counted as ever."""
         launch, stop = self.launch, self.stop
         record = self.persisted.stop
         mine = stop is not None and stop.launch == launch.id
@@ -4218,7 +4480,9 @@ class Supervisor:
                 # Answered before Java ended, read only now.
                 stop.save, stop.why, stop.result = 'saved', save_text(stop.answer), stop.answer
             save, why = stop.save, stop.why
-        save, close, why = self.close_record(end, save, why, never_ran=not launch.reported)
+        if failed_start is not None and self.persisted.record_failure(self.wall())[0]:
+            self.set_latch('crashes', failed_start)
+        save, close, why = self.close_record(end, save, why, known=True)
         LOG.info('launch %s ended: stopped (%s%s); save %s, close %s', launch.id,
                  describe_status(end.status if end is not None else None),
                  f'; {end.reason}' if end is not None and end.reason else '', save, close)
@@ -4226,10 +4490,10 @@ class Supervisor:
         if mine:
             stop.ended, stop.phase, stop.save, stop.why, stop.close = True, 'close', save, why or '', close
         else:
-            self.settle_stopped(record)
+            self.rest()  # no stop runs here any more: it overran, or another supervisor began it
         return 'stopped'
 
-    def close_stale_stop(self, settle=True):
+    def close_stale_stop(self):
         """2.9, at a start: a record still open whose launch is gone is closed. The launch is `stopped`, and
         `unsaved` is latched if its save was not confirmed."""
         record = self.open_stop()
@@ -4243,24 +4507,6 @@ class Supervisor:
             self.persisted.accounted = launch_id
         self.close_record(self.record_facts(launch_id) if isinstance(launch_id, str) else None,
                           record.get('save'), record.get('why'))
-        if settle:
-            self.settle_stopped(record)
-
-    def settle_stopped(self, record):
-        """A stopped launch ended and no stop runs here any more (it overran, or another supervisor began it)."""
-        mine = record.get('instance') == self.instance and record.get('kind') != 'shutdown'
-        if self.state is None:
-            # start() goes on: it shows a latch, restores this session's decision, or begins as a new session does.
-            if mine and not self.persisted.latched:
-                self.persisted.disposition = dict(instance=self.instance, launch=record.get('launch'),
-                                                  state=RECOVERY, reason='quit', detail='', retry_after=None)
-                self.save()
-        elif self.blocked():
-            self.enter(STOPPING, 'session')
-        elif self.persisted.latched:
-            self.enter(RECOVERY, self.persisted.reason, self.persisted.detail)
-        elif mine:
-            self.settle(RECOVERY, 'quit')
 
     def resume_stop(self):
         """2.8: this supervisor replaced one in the middle of a stop and adopted its game. A stop that can be
@@ -4270,26 +4516,25 @@ class Supervisor:
         if record is None:
             return
         if record.get('launch') != self.launch.id:
-            self.close_stale_stop(settle=False)
+            self.close_stale_stop()
             return
         kind = record.get('kind')
-        if kind == 'logout':
-            self.unblock_admission()  # cut this way it ends as a plain stop does: the session stays
         if kind in CALLED_OFF_KINDS and record.get('sigterm') is not True:
             LOG.info('the stop (%s) the previous supervisor began is called off; Minecraft keeps running', kind)
-            self.record_stop(open=False, phase='called_off', close='called_off', ended=self.wall())
+            self.withdraw_stop()
             return
+        # A shutdown goes on as one only on evidence that the session is ending (judge_session).
+        kind = 'shutdown' if kind == 'shutdown' and self.ending() else 'stop'
         started = record.get('started')
         gone = self.wall() - started if type(started) in (int, float) else STOP_BUDGET
         begun = self.clock() - min(max(gone, 0.0), STOP_BUDGET)
-        stop = Stop('shutdown' if kind == 'shutdown' else 'stop', begun, begun + STOP_BUDGET,
-                    begun + STOP_SAVE_WAIT, launch=self.launch.id)
+        stop = Stop(kind, begun, begun + STOP_BUDGET, begun + STOP_SAVE_WAIT, launch=self.launch.id)
         if record.get('sigterm') is True:
             stop.phase, stop.sigterm = 'close', True
             stop.save, stop.why = record.get('save'), str(record.get('why') or '')
         self.stop = stop
         self.hold_lid()  # the black screen went with the previous supervisor, and no helper has reported yet
-        self.log_phase(stop, f'goes on after a supervisor restart ({kind}, phase {stop.phase})')
+        self.log_phase(stop, f'goes on after a supervisor restart ({record.get("kind")}, phase {stop.phase})')
         self.enter(STOPPING, stop.kind)
 
 
@@ -4578,10 +4823,15 @@ class Runner:
         return memory_pressure()
 
     def alive(self, pid, ticks):
+        """Whether this very process is still there. Only its absence, or another process under its PID, proves that it
+        ended: an error while looking does not."""
         try:
             return process_ticks(pid) == ticks
-        except (OSError, ValueError, IndexError):
+        except (FileNotFoundError, ProcessLookupError):
             return False
+        except (OSError, ValueError, IndexError) as error:
+            LOG.warning('PID %d could not be looked at (%s): taken as still there', pid, error)
+            return True
 
     def watch_jvm(self, pid, ticks):
         try:
