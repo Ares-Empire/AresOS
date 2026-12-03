@@ -120,18 +120,12 @@ class DriverManifestCheckTest(unittest.TestCase):
 
 
 class PackageLockTest(unittest.TestCase):
-    """The R29 candidate plus the two RPMs reviewed for B321."""
-    RUN = OS.parent / 'reviews/323-r29-image/runs/resolve-44912634031/candidate-packages.lock.json'
+    """The lock is what hosted resolve run 47005533589 proposed (package 368c: Java's November security update)."""
+    RUN = OS.parent / 'reviews/368c-java-renewal/runs/resolve-47005533589/candidate-packages.lock.json'
 
     def test_the_lock_is_the_resolved_candidate_in_its_order(self):
         lock = json.loads((OS / 'packages.lock.json').read_text())
         expected = json.loads(self.RUN.read_text())
-        expected['packages'].extend([
-            {'nevra': 'deskflow-1.27.0-1.fc44.x86_64',
-             'sha256': '21a404d8bd0488fdc7ec635ed26447d623b132dc4ae3d12e5f944991ab76484b'},
-            {'nevra': 'libportal-0.10.0-1.fc44.x86_64',
-             'sha256': 'bd56170a54a8b8a397fb06c7ad4b07b3cae480449d6fdbb471973941f75031cb'},
-        ])
         expected['packages'].sort(key=lambda package: package['nevra'])
         self.assertEqual(lock, expected)
 

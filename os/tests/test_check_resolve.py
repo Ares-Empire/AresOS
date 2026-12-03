@@ -183,7 +183,9 @@ class CandidateTest(unittest.TestCase):
                 'dnf5': r'''
 case " $* " in
     *" repoquery "*)
-        if [[ $FAILURE == query ]]; then echo 'fixture Fedora query failed' >&2; exit 42; fi
+        if [[ $FAILURE == query || $FAILURE == provenance && " $* " == *'%{repoid}'* ]]; then
+            echo 'fixture Fedora query failed' >&2; exit 42
+        fi
         if [[ -n $FIXTURE_REPO ]]; then
             printf '%s' "${@: -1}"
             if [[ " $* " == *'%{repoid}'* ]]; then printf ' %s' "$FIXTURE_REPO"; fi
@@ -260,14 +262,15 @@ esac
         self.assertIn('./tmp/ares-rpms/tool.rpm', args)
         self.assertNotIn('./tmp/ares-rpms/deskflow-fixture.rpm', args)
         self.assertEqual(candidate['packages'], [
-            {'nevra': 'tool-1.11-1.fc44.noarch', 'sha256': hashlib.sha256(b'renewed tool').hexdigest()},
             {'nevra': NEVRA.replace('-0:', '-'), 'sha256': 'd' * 64},
-        ])
+            {'nevra': 'tool-1.11-1.fc44.noarch', 'sha256': hashlib.sha256(b'renewed tool').hexdigest()},
+        ])  # sorted like the lock, the kept row too
         for mode, repo, failure, error in (
             ('resolve-deskflow-stable', '', '', 'absent from Fedora stable repositories'),
             ('resolve-deskflow-stable', 'fedora', '', 'requires Fedora stable updates'),
             ('resolve-deskflow-stable', '', 'query', 'fixture Fedora query failed'),
             ('resolve', '', 'query', 'fixture Fedora query failed'),
+            ('resolve', '', 'provenance', 'fixture Fedora query failed'),
             ('resolve', 'updates', 'download', 'fixture Deskflow download failed'),
         ):
             with self.subTest(mode=mode, repo=repo, failure=failure):

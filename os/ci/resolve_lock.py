@@ -54,6 +54,7 @@ def write_candidate(lock, folder, output, keep_deskflow=False):
         if len(rows) != 1:
             raise Refusal('the lock must contain one Deskflow row to keep')
         packages.extend(rows)
+    packages.sort(key=lambda row: row['nevra'])  # the lock's order
     pathlib.Path(output).write_text(json.dumps({'packages': packages}, indent=2) + '\n')
 
 
