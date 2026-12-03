@@ -535,7 +535,7 @@ class AlternativesAdminTest(unittest.TestCase):
     @staticmethod
     def scriptlet_groups():
         """Independent expectations from the committed, pinned RPM's postinstall scriptlet."""
-        source = ROOT / 'reviews/23-minecraft-starts/runs/resolve-43466199049/candidate.txt'
+        source = ROOT / 'reviews/368c-java-renewal/runs/resolve-47005533589/candidate.txt'
         script = source.read_text().split('postinstall scriptlet (using /bin/sh):', 1)[1].split('preuninstall scriptlet', 1)[0]
         groups = {}
         for line in script.replace('\\\n', ' ').splitlines():
@@ -563,13 +563,13 @@ class AlternativesAdminTest(unittest.TestCase):
         self.assertEqual(sum(len(group['links']) for group in expected.values()), 12)
         self.assertEqual(rd.reviewed_alternatives(packages), expected)
         manifest = json.loads((ROOT / rd.ALTERNATIVES_MANIFEST_28).read_text())
-        resolved = json.loads((ROOT / 'reviews/23-minecraft-starts/runs/resolve-43466199049/candidate-packages.lock.json').read_text())
+        resolved = json.loads((ROOT / 'reviews/368c-java-renewal/runs/resolve-47005533589/candidate-packages.lock.json').read_text())
         self.assertIn(manifest['package'], resolved['packages'])
 
     def test_the_manifest_stops_on_a_renewed_nevra_or_hash_or_an_absent_package(self):
         lock = json.loads((ROOT / 'os/packages.lock.json').read_text())
         package, = [row for row in lock['packages'] if row['nevra'].startswith('java-25-openjdk-headless-')]
-        for change in ({'sha256': '0' * 64}, {'nevra': package['nevra'].replace('3.1.fc44', '3.2.fc44')}):
+        for change in ({'sha256': '0' * 64}, {'nevra': package['nevra'].replace('1.1.fc44', '1.2.fc44')}):
             changed = copy.deepcopy(lock)
             next(row for row in changed['packages'] if row['nevra'] == package['nevra']).update(change)
             read_text = pathlib.Path.read_text
@@ -672,7 +672,7 @@ class Classifier28Test(unittest.TestCase):
     CACERTS = 'usr/lib/jvm/java-25/lib/security/cacerts'  # a link of the package, as Java's is
     LOCK = 'usr/share/aresos/manifest/packages.lock.json'
     PACKAGES = 'usr/share/aresos/manifest/packages.txt'
-    INSTALLED = ['java-25-openjdk-headless-1:25.0.5.0.8-3.1.fc44.x86_64', 'tzdata-java-2026f-1.fc44.noarch']
+    INSTALLED = ['java-25-openjdk-headless-1:25.0.5.1.2-1.1.fc44.x86_64', 'tzdata-java-2026f-1.fc44.noarch']
 
     @staticmethod
     def audit(*added, console_keymap=False, **changes):
