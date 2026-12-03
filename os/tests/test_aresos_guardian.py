@@ -2328,8 +2328,14 @@ class WorldOffTest(StopBase):
         self.assertIn('tries again every minute', reply['message'])
         state = pathlib.Path(self.paths.state_file)
         at_cut = state.read_bytes()
+        replace = os.replace
+        def at_retry(source, target):
+            if target == self.file:
+                self.assertEqual(self.record()['save'], 'nothing')
+            return replace(source, target)
         self.advance(60)
-        sup.tick()
+        with mock.patch.object(os, 'replace', at_retry):
+            sup.tick()
         self.assert_picture(sup)
         # Replay the cut from the bytes that had reached disk when the caller got its answer.
         state.write_bytes(at_cut)
@@ -4168,6 +4174,7 @@ class WorldOnTest(SessionBase):
             reply = self.world(anyway=True)
         self.assertFalse(reply['ok'])
         self.assertIsNone(reply.get('pick'))  # partial write, no automatic retry
+        self.assertEqual(self.runner.notices[-1]['text'], reply['message'])
         self.assertIn('reads ' + ('minecraft' if at_sync else 'picture'), reply['message'])
         self.assertIn('could not be confirmed on disk', reply['message'])
         for message in (self.sup.status()['message'], self.sup.retry()[1],

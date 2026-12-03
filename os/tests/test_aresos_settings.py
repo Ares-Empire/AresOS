@@ -677,17 +677,19 @@ class KeeperPickTest(KeeperCase):
     def test_keeper_preserves_login_note_at_spawn_and_offers_both_commands_only_on_switched_images(self):
         session = self.desktop['session']
         g = session.__globals__
-        for switched in (True, False):
-            with self.subTest(switched=switched), contextlib.ExitStack() as stack:
+        for switched, gave_up in ((True, True), (True, False), (False, False)):
+            with self.subTest(switched=switched, gave_up=gave_up), contextlib.ExitStack() as stack:
                 if not switched:
                     self.switch.unlink()
-                self.note.write_text(json.dumps(self.login))
+                if gave_up:
+                    self.note.write_text(json.dumps(self.login))
+                else:
+                    self.note.unlink(missing_ok=True)
                 starts = []
                 terminals = []
                 def spawn(command, **kwargs):
                     if 'supervise' in command:
-                        if switched:
-                            self.assertTrue(self.note.exists())
+                        self.assertEqual(self.note.exists(), gave_up)
                         starts.append(command)
                         return mock.Mock(wait=mock.Mock(return_value=1))
                     terminals.append(pathlib.Path(self.paths.view_text).read_text())
