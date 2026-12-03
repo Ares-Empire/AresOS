@@ -247,7 +247,7 @@ class FakeRunner:
     def guard_active(self):
         return self.guard
 
-    def system_stopping(self):
+    def system_stopping(self, timeout=desktop.SYSTEM_STATE_WAIT):
         return None  # no clear answer
 
     def helper_running(self):

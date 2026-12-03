@@ -110,7 +110,7 @@ class StopRunner(base.FakeRunner):
             self.lid_stops.append(kill_at)
         return running
 
-    def system_stopping(self):
+    def system_stopping(self, timeout=desktop.SYSTEM_STATE_WAIT):
         return self.system
 
     def watch_labwc(self, pid, runtime):
@@ -1643,22 +1643,60 @@ class ClosedTest(SessionBase):
         return mock.patch.object(desktop, 'write_atomic', write)
 
     def test_logout_deadlines_survive_prisms_grace_and_the_other_session_timers(self):
-        for setup, reply_windows in itertools.product((False, True), repeat=2):
-            with self.subTest(setup=setup, reply_windows=reply_windows):
-                if setup:
-                    shutil.rmtree(os.path.join(self.paths.worlds, self.lock['world']), ignore_errors=True)
-                sup, _, _ = self.session(game=False)
-                sup.on_prism_exit(0)
-                self.advance(desktop.PRISM_GRACE - 1)
-                if not reply_windows:
-                    self.runner.request_windows = lambda request: True
+        histories = ('hub grace', 'setup grace', 'crash deadline', 'lock wait', 'lost wrapper', 'late exit', 'save')
+        for history, reply_windows in itertools.product(histories, (False, True)):
+            with self.subTest(history=history, reply_windows=reply_windows):
+                world = pathlib.Path(self.paths.worlds, self.lock['world'])
+                if history == 'setup grace':
+                    shutil.rmtree(world, ignore_errors=True)
+                elif not world.exists():
+                    base.make_world(self.paths, self.lock)
+                sup, pid, peer = self.session(game=history in ('crash deadline', 'lock wait', 'late exit', 'save'))
+                if history.endswith('grace'):
+                    sup.on_prism_exit(0)
+                    self.advance(desktop.PRISM_GRACE - 1)
+                elif history == 'crash deadline':
+                    self.end_game(sup, pid, 1)
+                    self.assertIsNotNone(sup.retry_at)
+                elif history == 'lock wait':
+                    self.end_game(sup, pid, 0)
+                    self.runner.lock_held = True
+                    sup.retry()
+                    self.assertIsNotNone(sup.lock_at)
+                elif history == 'lost wrapper':
+                    self.assertTrue(sup.on_jvm_start(self.jvm_request())[0])
+                    self.runner.lock_held = True
+                    sup = self.successor()
+                    self.advance(desktop.LOST_HANDOFF_WAIT - 1)
+                    self.write_record(launch=sup.launch.id, reason='Java could not start')
+                elif history == 'late exit':
+                    self.runner.processes.pop(pid)
+                    sup.on_jvm_gone()
+                    self.advance(desktop.EXIT_REPORT_WAIT)
+                    sup.tick()
+                    self.assertEqual(sup.reason, 'killed')
+                    self.write_record(launch=sup.launch.id, pid=pid, ticks=pid * 7, status=1)
+                    self.advance(desktop.UNRESOLVED_CHECK - 1)
+
+                def windows(request):
+                    if reply_windows:
+                        sup.on_helper_status(dict(event='windows', count=0, names=[], request=request))
+                    return True
+
+                sup.on_helper_status(dict(event='windows', count=0, names=[]))
+                self.runner.request_windows = windows
+                self.runner.ack_helper = False
+                started = sup.clock()
                 replies = self.stop(sup, 'logout')
-                by = sup.stop.deadline if reply_windows else sup.stop.windows_by
-                while self.now[0] < by:
-                    self.advance(min(0.5, by - self.now[0]))
+                if history == 'save':
+                    self.close_game(sup, pid, peer)
+                self.runner.lock_held = False
+                while not replies and sup.clock() < started + desktop.STOP_BUDGET:
+                    self.advance(0.5)
                     sup.tick()
                     self.assertGreater(sup.deadline(), 0)
                 self.assertEqual(replies[0]['logout'], 'stayed' if reply_windows else 'apps_unknown')
+                self.assertLessEqual(sup.clock() - started, desktop.STOP_BUDGET)
                 self.assertIsNone(sup.stop)
 
     def test_handoff_report_cannot_undo_a_save_that_was_refused_or_still_owed(self):
@@ -1773,17 +1811,35 @@ class ClosedTest(SessionBase):
 
     def test_shutdown_answers_inside_one_budget_including_systemds_silence(self):
         sup, _, _ = self.session()
-        def silent():
-            self.advance(desktop.SYSTEM_STATE_WAIT)
+        def silent(timeout=desktop.SYSTEM_STATE_WAIT):
+            self.advance(timeout)
             return None
         self.runner.system_stopping = silent
-        started = sup.clock()
+        started, wall = sup.clock(), sup.wall()
         replies = []
         sup.request_stop('shutdown', lambda reply: replies.append((sup.clock() - started, reply)))
+        self.assertEqual(self.record()['started'], wall)
         self.advance(started + desktop.STOP_BUDGET - sup.clock())
         sup.tick()
         self.assertEqual(replies[0][0], desktop.STOP_BUDGET)
         self.assertEqual(replies[0][1]['close'], 'overrun')
+
+    def test_a_second_guard_question_fits_the_first_callers_remaining_time(self):
+        sup, _, _ = self.session()
+
+        def silent(timeout=desktop.SYSTEM_STATE_WAIT):
+            self.advance(timeout)
+            return None
+
+        self.runner.system_stopping = silent
+        started = sup.clock()
+        answered = []
+        done = lambda reply: answered.append((sup.clock() - started, reply['close']))
+        sup.request_stop('shutdown', done)
+        self.advance(started + desktop.STOP_BUDGET - 0.5 - sup.clock())
+        sup.request_stop('shutdown', done)
+        sup.tick()
+        self.assertEqual(answered, [(desktop.STOP_BUDGET, 'overrun')] * 2)
 
     def test_joined_callers_get_their_own_exit_status(self):
         for shutdown in (True, False):

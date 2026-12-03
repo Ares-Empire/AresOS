@@ -3999,11 +3999,11 @@ class Supervisor:
         opens the record, or alone when nothing runs, and before a block is published or anyone is answered."""
         now = self.clock()
         # A guard that lost its connection asks afresh, even when the replacement resumed a plain stop.
-        if (kind == 'shutdown' and self.session_over is None and not self.labwc_gone
-                and self.runner.system_stopping() is False):
-            # A session that ends under the supervisor (3.2) is never asked about: it cannot be called off.
-            LOG.info('a shutdown stop was asked for, but systemd says the system is not stopping: a plain stop')
-            kind = 'stop'
+        if kind == 'shutdown' and self.session_over is None and not self.labwc_gone:
+            wait = SYSTEM_STATE_WAIT if self.stop is None else min(SYSTEM_STATE_WAIT, self.stop.deadline - now)
+            if wait > 0 and self.runner.system_stopping(wait) is False:
+                LOG.info('systemd says the system is not stopping: a plain stop')
+                kind = 'stop'
         waiting = self.launch is not None and (self.launch.jvm_ended is not None
                                                or self.in_handoff() and self.launch.wrapper_gone is not None)
         record = self.open_stop()
@@ -4062,13 +4062,13 @@ class Supervisor:
         previous = self.persisted.stop
         self.persisted.stop = None
         self.choose(CLOSED)
-        if not self.record_stop(open=True, launch=stop.launch, instance=self.instance, login=self.login, kind=kind,
-                                started=self.wall(), phase='save', save=None, why='', sigterm=False, close=None):
-            stop.recorded = False
-            if kind in CALLED_OFF_KINDS:
-                self.persisted.stop, self.persisted.choice = previous, stop.before
-                self.call_off('The stop could not be recorded on the disk.')
-                return
+        started = self.wall() - (self.clock() - stop.started)
+        recorded = self.record_stop(open=True, launch=stop.launch, instance=self.instance, login=self.login, kind=kind,
+                                    started=started, phase='save', save=None, why='', sigterm=False, close=None)
+        if not recorded and kind in CALLED_OFF_KINDS:
+            self.persisted.stop, self.persisted.choice = previous, stop.before
+            self.call_off('The stop could not be recorded on the disk.')
+            return
         if kind in SESSION_ENDING_KINDS:
             self.block_admission(kind)
         self.enter(STOPPING, kind)
@@ -4079,8 +4079,7 @@ class Supervisor:
                 self.stop_unconfirmed('lock_unknown', f'AresOS could not check the desktop lock ({lock}).')
             if self.stop is stop:
                 stop.close = 'failed'
-                if not self.record_stop(save=stop.save, why=stop.why, close='failed'):
-                    stop.recorded = False
+                self.record_stop(save=stop.save, why=stop.why, close='failed')
                 self.finish_stop()
             return
         self.step_stop()
@@ -4264,12 +4263,11 @@ class Supervisor:
             if stop.sigterm or self.launch.jvm_ended is not None or self.launch.watch_at is not None:
                 return  # waiting for the exit, or for a Java that went by itself to be concluded
             # The record says SIGTERM before it is sent: from here the stop can no longer be called off (2.3).
-            if not self.record_stop(phase='close', save=stop.save, why=stop.why, sigterm=True):
-                stop.recorded = False
-                if stop.kind in CALLED_OFF_KINDS:
-                    self.persisted.stop['sigterm'] = False
-                    self.call_off('The stop could not be recorded on the disk.')
-                    return
+            recorded = self.record_stop(phase='close', save=stop.save, why=stop.why, sigterm=True)
+            if not recorded and stop.kind in CALLED_OFF_KINDS:
+                self.persisted.stop['sigterm'] = False
+                self.call_off('The stop could not be recorded on the disk.')
+                return
             stop.sigterm = True
             sent = self.runner.signal_jvm()
             self.log_phase(stop, 'SIGTERM sent to Java' if sent else 'SIGTERM could not be sent to Java (no pidfd)')
@@ -4985,13 +4983,13 @@ class Runner:
             return False
         return True
 
-    def system_stopping(self):
+    def system_stopping(self, timeout=SYSTEM_STATE_WAIT):
         """Whether the system is shutting down, on systemd's clear word only (2.2): True, False, or None for no
-        clear answer within SYSTEM_STATE_WAIT."""
+        clear answer within the remaining time."""
         try:
             done = subprocess.run([SYSTEMCTL, 'is-system-running'], capture_output=True, text=True,
                                   env=session_environment(os.environ), stdin=subprocess.DEVNULL,
-                                  timeout=SYSTEM_STATE_WAIT)
+                                  timeout=timeout)
         except (OSError, subprocess.SubprocessError):
             return None
         state = done.stdout.strip()
