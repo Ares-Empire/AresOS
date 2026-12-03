@@ -35,7 +35,8 @@
     "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
     "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read.",
     "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close.",
-    "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths."
+    "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths.",
+    "372c merges main through cbc0279d (his closed world stays closed)."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
