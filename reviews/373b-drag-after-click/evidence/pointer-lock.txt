@@ -1,0 +1,32 @@
+available: 10785 MiB
+LABWC labwc-0.9.6-1.fc44.aresos3.x86_64
+MODE layer
+PASS the compositor activated the pointer lock
+INFO while locked: 20 relative events (200.00, 100.00), 0 absolute motion events
+PASS relative motion arrived in full while locked
+PASS no absolute motion reached the surface while locked
+INFO after unlock: pointer at (643.00, 362.00), started at (640.00, 360.00)
+PASS the cursor stayed still during the lock
+PASS a second lock was activated
+INFO after hinted unlock: pointer at (684.00, 393.00), hint was (683.00, 392.00)
+PASS unlocking moved the cursor to the hint
+PASS the compositor activated the confinement
+INFO while confined: pointer at (703.00, 412.00), region x 664..704 y 373..413
+PASS the pointer moved inside the region and stopped at its edge
+RESULT layer PASSED
+EXIT layer 0
+MODE window
+PASS the compositor activated the pointer lock
+INFO while locked: 20 relative events (200.00, 100.00), 0 absolute motion events
+PASS relative motion arrived in full while locked
+PASS no absolute motion reached the surface while locked
+INFO after unlock: pointer at (203.00, 152.00), started at (200.00, 150.00)
+PASS the cursor stayed still during the lock
+PASS a second lock was activated
+INFO after hinted unlock: pointer at (244.00, 183.00), hint was (243.00, 182.00)
+PASS unlocking moved the cursor to the hint
+PASS the compositor activated the confinement
+INFO while confined: pointer at (263.00, 202.00), region x 224..264 y 163..203
+PASS the pointer moved inside the region and stopped at its edge
+RESULT window PASSED
+EXIT window 0
