@@ -1,32 +1,43 @@
-# 384a builder report
+# 384a walk-in gate keyboard wait
 
 ## Done
 
-Traced the walk-in launch from the saved zone to the client. Stopped at the scope mismatch below as requested. This commit contains the report only.
-
-## Plan gap
-
-Point 6 limits the keyboard wait to gates and walls. A floor logo or a hand-made zone can open the same app through the same packet as a gate or wall.
-
-1. `/aresos logo terminal floor` calls `LogoBuilder.plan` with `floor = true`. The trigger is the space above the floor logo. The wall branch of the same method puts the trigger in front of the wall. Both write an `AppZone` without a `gate` field or a wall/floor field. `/aresos zone set terminal` also writes an `AppZone`, with an empty protected block list. See `LogoBuilder.java` and `ZoneCommands.java`.
-2. The Live host walks in from outside. `WalkInZones.tick` detects the new intersection, stores the zone under a new visit number, and sends `ZoneLaunchPayload(current.app(), visit)`. That code runs for all four forms and sends only the app ID and visit number. The saved zone stays on the server.
-3. The `AresOsClient` receiver accepts the nonzero visit in Live mode and calls `launch` immediately. It has no field that distinguishes the four forms. A wait on every nonzero visit would delay floors and hand-made zones too. The existing `WalkInLogosClientGameTest` explicitly walks onto a floor logo and expects a launch followed by the normal zone return.
-4. The slash-command sender uses the same packet with visit zero. That distinction already keeps command launches separate from all walk-in visits.
+- Every nonzero walk-in visit stops movement and shows `Opening <app>…` above the hotbar. The request fires after 200 ms with all keyboard keys up, or after 3 s. The movement stop ends when focus leaves for the app, the launch fails, or 5 s after the request. The visit still owns its existing return after the movement timer expires.
+- The client releases walking, sprint, jump and sneak on entry, including toggle bindings and a queued auto-jump. A suppressed keyboard press cannot reassert movement through repeat or a mouse regrab. Releases still reach Minecraft in classic, click and edge look.
+- Esc consumes the cancellation of a waiting visit and its own repeats. Build mode, death, disconnect, focus loss and a second arrival also decline the outstanding wait. The direct launch paths still request their apps immediately.
+- The client regression walks through a built Terminal gate with a stand-in launcher. Each look mode checks the request, movement while stopped and after release, and both focus return and launch failure. The seam fixture waits for expected app requests before the next simulated crossing, then checks the original launch counts and return behavior.
 
 ## Verified
 
-One attempt with `nice -n 15 mod/dev/build.sh --console=plain`. Compilation reached `runGameTest`, which announced 106 server game tests. The build was interrupted at the scope stop and exited 130. The runner printed 15 completed-test markers before interruption, with no final result. JUnit did not run. Completed verification runs were **0 unit, 0 server, and 0 client**. The build provided no red or green evidence for the gate rules.
+- `nice -n 15 mod/dev/build.sh --console=plain -x runGameTest test --tests dev.aresos.zone.GateKeysTest` ran 13 new unit tests with the model stubbed out. All 13 failed. With the rules implemented, all 13 passed. Removing suppression across the stop ended with `14 tests completed, 1 failed` on the held-key regression.
+- The same build command, with four method-level `--tests` selectors, printed `4 tests completed, 4 failed` after breaking the release restart, the 3 s and 5 s boundaries, and the next arrival after a request. The production rules were restored.
+- A focused `nice -n 15 mod/dev/client-test.sh --console=plain` run temporarily restored immediate walk-in requests. All six scenarios failed with `The app was asked for with W still held`. Restoring the wait gave six passes, with exit 0 on the headless NVIDIA renderer.
 
-Ran `git checkout -- reviews/` before writing this report. `.work/` held no files over 500 MB.
+| Run | Result |
+| --- | --- |
+| `nice -n 15 mod/dev/build.sh --console=plain` | `All 106 required tests passed :)` and `BUILD SUCCESSFUL in 3m 5s`. JUnit recorded 374 passed, 6 Windows-only skips and 0 failed out of 380. |
+| `nice -n 15 mod/dev/build.sh --console=plain --rerun-tasks` | `All 106 required tests passed :)` and `BUILD SUCCESSFUL in 2m 47s`. JUnit again recorded 374 passed, 6 Windows-only skips and 0 failed out of 380, including all 14 gate-state tests. |
+| Full `nice -n 15 mod/dev/client-test.sh --console=plain`, initial attempt | Exit 143 while running the home fixtures, before the suite summary. |
+| Full `nice -n 15 mod/dev/client-test.sh --console=plain`, first completed run | `BUILD SUCCESSFUL in 15m 6s`, exit 0. All six 384a scenarios passed. |
+| Full `nice -n 15 mod/dev/client-test.sh --console=plain`, second completed run | `BUILD SUCCESSFUL in 15m 11s`, exit 0. All six 384a scenarios passed again. |
+
+Both completed client runs used the 34-entry headless suite on NVIDIA. The existing focus-loss pause, focus-return, gate, slash-name and getting-around checks passed in both. The tests captured the label with a built Terminal gate. [Opening Terminal screenshot](screenshots/0106_384a-opening-terminal.png)
+
+The worktree's `.work/` contains no file over 500 MB.
 
 ## Not verified
 
-The gate wait, its focus and failure paths, and movement releases in classic, click and edge look still need implementation and testing. Real Terminal focus on labwc remains unverified.
+A real Terminal taking focus on labwc and returning control to the game with the owner’s physical keyboard remains unverified. The client test uses an in-game gate and key callbacks, a stand-in launcher, and simulated focus edges. Native capture checks that require `--session` were outside these runs.
 
-## Judgment call
+## JUDGMENT-CALL
 
-No launch behavior or saved zone data was changed. The scope distinction affects which walk-in entries still launch immediately, so it needs an explicit decision.
+- Start the quiet period at acceptance when all keys are already up. Counting earlier idle time could launch immediately after a player slid into a zone. The alternative would change only the timer rule and its tests.
+- A second arrival during the wait declines both visit numbers. Replacing the first with the second could open an app the owner did not intend to enter. If the first request has already gone out, a later arrival starts its own wait and gets its own request and failure handling. A direct launch cancels a waiting visit so it cannot open an app after the owner's explicit selection. These choices use the existing visit protocol.
 
-## Open question
+## PLAN-GAP
 
-Should the wait cover every nonzero walk-in visit, including floor logos and hand-made zones, or should the server send the client a gate-or-wall distinction so those two forms keep their immediate launch?
+Point 6 settles the earlier scope question. The seam fixture had assumed each teleport into a zone had already resulted in a request by the next crossing. Its timing now follows the new wait. During a disconnect the client sends the decline while the connection can carry it. The server discards the pending visit when the transport has already closed.
+
+## Open questions
+
+- Whether the real Terminal’s focus handoff feels right on the owner’s desktop in all three modes.
