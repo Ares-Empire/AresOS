@@ -1,9 +1,5 @@
-LABWC_NORMALIZED /usr/bin/labnag a8c18c6edcaa732af984c715a4938181cb90051b8230f652f7842030c925ef86
-LABWC_NORMALIZED /usr/bin/labwc 11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74
-LABWC_LOADED /usr/bin/labnag 346cd84b192a84da8f53ae1b12c99cb116fc82b3f2556d498c2f51918a7d23e9
-LABWC_LOADED /usr/bin/labwc 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482
 labwc-0.9.6-1.fc44.aresos3.x86_64
-675264ac0a65ae379238fbc4f4589c9b725097d6ed35f436bbef783160d03a50  /opt/harness/rpm/labwc-0.9.6-1.fc44.aresos3.x86_64.rpm
+2e12fba5be34408bb6e8e600db45c36335d1de216fe931b2a66509ea83c2e568  /opt/harness/rpm/labwc-0.9.6-1.fc44.aresos3.x86_64.rpm
 81bdc5c1abd1e97e1a02c1ec4edd4c37745c022e6670abce1d332508452b0fda  /usr/libexec/aresos-input-portal
 wlroots0.19-0.19.3-1.fc44.x86_64
 libei-1.6.0-2.fc44.x86_64

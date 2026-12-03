@@ -1,4 +1,4 @@
-6c22d0d4c1678777a9c59dbd1a5dd9183cd69881a6f096b3058159dfcae2b81c
+c41e9d8a2b0ba909fd1412a71c79ca2613ddef6530c9eee80284834d619b42cc
 labwc-0.9.6-1.fc44.aresos3.x86_64
 wlroots0.19-0.19.3-1.fc44.x86_64
 gtk4-4.22.5-2.fc44.x86_64
@@ -8,7 +8,7 @@ python3-cairo-1.28.0-5.fc44.x86_64
 pango-1.57.1-1.fc44.x86_64
 grim-1.5.0-3.fc44.x86_64
 python3-pillow-12.3.0-8.fc44.x86_64
-675264ac0a65ae379238fbc4f4589c9b725097d6ed35f436bbef783160d03a50  /opt/harness/rpm/labwc-0.9.6-1.fc44.aresos3.x86_64.rpm
+2e12fba5be34408bb6e8e600db45c36335d1de216fe931b2a66509ea83c2e568  /opt/harness/rpm/labwc-0.9.6-1.fc44.aresos3.x86_64.rpm
 5d8361e1e7e9b3808de217c0ee3bb9d3209c1f10bd491389b9eec2cf4c7edd62  /usr/libexec/aresos-indicator
 4de4b86cb2ccd9550cd9d5ffbc1e62881be2b6d3a998707a91b463b352e5fc96  /usr/libexec/aresos-level
 1572a902087e504384d96b6f9b1a8a4c1a316c57c0312953d86a7001ceabb69e  /usr/libexec/aresos-settings
@@ -17,4 +17,4 @@ Jersey10-Regular.ttf: "Jersey 10" "Regular"
 foot-1.27.0-1.fc44.x86_64
 367cbc1f2312bc4bf94e0bcd07d888431b4971b8bafa0ec3b4288e5d86021cef  /harness/rc.xml
 HARNESS_LABWC /usr/bin/labnag loaded_sha256 346cd84b192a84da8f53ae1b12c99cb116fc82b3f2556d498c2f51918a7d23e9 matches the lock
-HARNESS_LABWC /usr/bin/labwc loaded_sha256 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482 matches the lock
+HARNESS_LABWC /usr/bin/labwc loaded_sha256 a59ea390b8c2f0c024ad2a749021d8be256755fa670a68a4514ca2601cf39d94 matches the lock

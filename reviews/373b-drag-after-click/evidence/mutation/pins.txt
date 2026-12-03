@@ -1,7 +1,0 @@
-Scratch variant ignores middle-button threshold crossing until release. A separate lock records the measured binary hashes.
-available: 11012 MiB
-LABWC_NORMALIZED /usr/bin/labnag a8c18c6edcaa732af984c715a4938181cb90051b8230f652f7842030c925ef86
-LABWC_NORMALIZED /usr/bin/labwc a2e40ed272d3499441afe1ed62485dcb49e7641c51ca12829bb7833db35d879e
-LABWC_LOADED /usr/bin/labnag 346cd84b192a84da8f53ae1b12c99cb116fc82b3f2556d498c2f51918a7d23e9
-LABWC_LOADED /usr/bin/labwc c2dc63e8222e3bd8ecf8483d9754941fac892e4d000ba484ac4af16f5de6d509
-LABWC_BUILT labwc-0.9.6-1.fc44.aresos3.x86_64 158e86c24476b3d4176a5c4f5ae62540cee469f51d95e6a1b5e15714b4e170d5

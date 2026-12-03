@@ -1,31 +1,31 @@
-Builds A, B and accepting build use rootless Podman with nice, the digest-pinned Fedora labwc stage, and the locked source and build RPMs from localhost/aresos-labwc:321c.
+Builds a, b and the accepting build: rootless Podman with nice, the digest-pinned Fedora labwc stage, and the locked source and build RPMs from localhost/aresos-labwc:321c.
 podman --cgroup-manager=cgroupfs build --no-cache --layers=false --jobs=1 --pull=never --network=none --target labwc --format=oci
-b53fe55bd55c3a3b4f624149f0370564491fe6841c39843683551790595fe6e9  os/labwc/0003-drag-after-click.patch
-115	11	src/input/cursor.c
+96590fa144b289bdf02313559da1d7781791ab332c2adf29615992460fe961f8  os/labwc/0003-drag-after-click.patch
+59	3	src/input/cursor.c
 
 Build a
-available: 10042 MiB
+available: 11252 MiB
 LABWC_NORMALIZED /usr/bin/labnag a8c18c6edcaa732af984c715a4938181cb90051b8230f652f7842030c925ef86
-LABWC_NORMALIZED /usr/bin/labwc 11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74
+LABWC_NORMALIZED /usr/bin/labwc f3a47b7dc428c35c248ab39a1c86c37f94828ce4a684ccd94b47992904d0afa9
 LABWC_LOADED /usr/bin/labnag 346cd84b192a84da8f53ae1b12c99cb116fc82b3f2556d498c2f51918a7d23e9
-LABWC_LOADED /usr/bin/labwc 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482
-LABWC_REFUSED the normalized SHA-256 of /usr/bin/labwc is 11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74, the lock says eddb6be66f6c0d01c5789146359039e812f8cf17165480dc6c7a04dcc48235f9; the loaded SHA-256 of /usr/bin/labwc is 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482, the lock says 813b24300d255286f13d18304ca4e49a48ccfdb0f72aec9ad59e38b30f726c3e
+LABWC_LOADED /usr/bin/labwc a59ea390b8c2f0c024ad2a749021d8be256755fa670a68a4514ca2601cf39d94
+LABWC_REFUSED the normalized SHA-256 of /usr/bin/labwc is f3a47b7dc428c35c248ab39a1c86c37f94828ce4a684ccd94b47992904d0afa9, the lock says 11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74; the loaded SHA-256 of /usr/bin/labwc is a59ea390b8c2f0c024ad2a749021d8be256755fa670a68a4514ca2601cf39d94, the lock says 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482
 exit 1
 
 Build b
-available: 11117 MiB
+available: 10885 MiB
 LABWC_NORMALIZED /usr/bin/labnag a8c18c6edcaa732af984c715a4938181cb90051b8230f652f7842030c925ef86
-LABWC_NORMALIZED /usr/bin/labwc 11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74
+LABWC_NORMALIZED /usr/bin/labwc f3a47b7dc428c35c248ab39a1c86c37f94828ce4a684ccd94b47992904d0afa9
 LABWC_LOADED /usr/bin/labnag 346cd84b192a84da8f53ae1b12c99cb116fc82b3f2556d498c2f51918a7d23e9
-LABWC_LOADED /usr/bin/labwc 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482
-LABWC_REFUSED the normalized SHA-256 of /usr/bin/labwc is 11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74, the lock says eddb6be66f6c0d01c5789146359039e812f8cf17165480dc6c7a04dcc48235f9; the loaded SHA-256 of /usr/bin/labwc is 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482, the lock says 813b24300d255286f13d18304ca4e49a48ccfdb0f72aec9ad59e38b30f726c3e
+LABWC_LOADED /usr/bin/labwc a59ea390b8c2f0c024ad2a749021d8be256755fa670a68a4514ca2601cf39d94
+LABWC_REFUSED the normalized SHA-256 of /usr/bin/labwc is f3a47b7dc428c35c248ab39a1c86c37f94828ce4a684ccd94b47992904d0afa9, the lock says 11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74; the loaded SHA-256 of /usr/bin/labwc is a59ea390b8c2f0c024ad2a749021d8be256755fa670a68a4514ca2601cf39d94, the lock says 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482
 exit 1
 
 Build accepted
-available: 10850 MiB
+available: 11059 MiB
 LABWC_NORMALIZED /usr/bin/labnag a8c18c6edcaa732af984c715a4938181cb90051b8230f652f7842030c925ef86
-LABWC_NORMALIZED /usr/bin/labwc 11b952637eec89368e6a363bacfa56f721eb5c352b7c3da92984f52c66364a74
+LABWC_NORMALIZED /usr/bin/labwc f3a47b7dc428c35c248ab39a1c86c37f94828ce4a684ccd94b47992904d0afa9
 LABWC_LOADED /usr/bin/labnag 346cd84b192a84da8f53ae1b12c99cb116fc82b3f2556d498c2f51918a7d23e9
-LABWC_LOADED /usr/bin/labwc 7289068b4baa084a0fac1c674be686c8f3647681ee75a9b39678bf40a62de482
-LABWC_BUILT labwc-0.9.6-1.fc44.aresos3.x86_64 675264ac0a65ae379238fbc4f4589c9b725097d6ed35f436bbef783160d03a50
+LABWC_LOADED /usr/bin/labwc a59ea390b8c2f0c024ad2a749021d8be256755fa670a68a4514ca2601cf39d94
+LABWC_BUILT labwc-0.9.6-1.fc44.aresos3.x86_64 2e12fba5be34408bb6e8e600db45c36335d1de216fe931b2a66509ea83c2e568
 exit 0

@@ -1,0 +1,104 @@
+AddressSanitizer and UndefinedBehaviorSanitizer (libasan and libubsan 16.2.1-3.fc44 from Fedora, signatures checked), labwc only, not wlroots.
+Build: in the labwc stage image, without network, on the 0.9.6 source with patches 0001 and 0002 and the src/input/cursor.c under test:
+  meson setup o src --prefix=/usr --buildtype=debugoptimized -Dxwayland=enabled -Dman-pages=disabled -Dnls=disabled \
+      -Db_sanitize=address,undefined -Db_lundef=false -Dc_args=-fno-omit-frame-pointer && ninja -C o labwc
+Run: the harness container with that labwc in place of /usr/bin/labwc, and
+  ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:log_path=/evidence/asan UBSAN_OPTIONS=print_stacktrace=1:log_path=/evidence/ubsan
+
+=== The committed patch, the whole drag mode: exit 0, 76 passed, 0 failed, 0 sanitizer reports
+7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
+
+=== The committed patch, review 1's extra cases on the shipped config and its double-click actions: exit 1, 22 passed, 2 failed, 0 sanitizer reports
+7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
+FAIL 1.5 unmap during the press, remap=True motion=False
+     (True, (0, 40, 1920, 1080))
+FAIL 1.5 unmap during the press, remap=True motion=True
+     (True, (0, 40, 1920, 1080))
+
+=== The committed patch, release after the session locked: exit 0, 2 passed, 0 failed, 0 sanitizer reports
+7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
+PASS C release 0 ms after the session locked
+     released 0 ms after LOCKED: (True, (0, 40, 1920, 1080))
+PASS C release 200 ms after the session locked
+     released 200 ms after LOCKED: (False, (300, 400, 880, 660))
+
+=== The committed patch, SIGTERM with the capture layer up: exit 0, 2 passed, 0 failed, 0 sanitizer reports
+7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
+PASS T SIGTERM with the capture layer up, button held
+     exit 0
+PASS T SIGTERM with the capture layer up, its output off
+     exit 0
+
+=== The committed patch, review 1's random input, 6 seeds of 40 s: exit 0, 6 passed, 0 failed, 0 sanitizer reports
+7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
+PASS F random gestures, seed 1
+     55385 operations, 1541 windows; odd client events [] (0)
+PASS F random gestures, seed 2
+     59005 operations, 1679 windows; odd client events [] (0)
+PASS F random gestures, seed 3
+     55001 operations, 1641 windows; odd client events [] (0)
+PASS F random gestures, seed 4
+     55248 operations, 1506 windows; odd client events [] (0)
+PASS F random gestures, seed 5
+     56766 operations, 1634 windows; odd client events [] (0)
+PASS F random gestures, seed 6
+     61646 operations, 1716 windows; odd client events [] (0)
+
+=== The patch of commit 4cd3239d, groups 8 and 9 of the drag mode: exit 1, 24 passed, 3 failed, 1 sanitizer reports
+9f1ad45f734524403817f3b7be6718329762a4d3dccea2fcb22c9f4d7ef323a2  /usr/bin/labwc
+FAIL 8 title bar of a window with a persistent pointer lock: double-click
+     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +84 ms at 780,410: floating (670, 430, 1250, 690); press +201 ms at 780,410: floating (670, 430, 1250, 690); release +339 ms at 780,410: floating (670, 430, 1250, 690); pointer lock ['LOCKED', 'UNLOCKED', 'LOCKED']
+FAIL 8 title bar of a window with a persistent pointer lock: click, press and drag
+     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +64 ms at 780,410: floating (670, 430, 1250, 690); press +201 ms at 780,410: floating (670, 430, 1250, 690); move +323 ms at 860,455: floating (670, 430, 1250, 690); move +454 ms at 940,500: floating (670, 430, 1250, 690); release +572 ms at 940,500: floating (670, 430, 1250, 690)
+FAIL 9 a Press binding removes the frame that its double-click was on
+     btn 272 1
+asan.364
+=================================================================
+==364==ERROR: AddressSanitizer: heap-use-after-free on address 0x7ca648d6e0b0 at pc 0x00000051d8b7 bp 0x7ffd82e30b70 sp 0x7ffd82e30b68
+READ of size 8 at 0x7ca648d6e0b0 thread T0
+    #0 0x00000051d8b6 in wl_signal_add /usr/include/wayland-server-core.h:490
+    #1 0x00000051d8b6 in cursor_context_save ../src/src/input/cursor.c:501
+    #2 0x000000528c07 in process_press_mousebinding ../src/src/input/cursor.c:1217
+    #3 0x000000528c07 in cursor_process_button_press ../src/src/input/cursor.c:1322
+    #4 0x00000052a886 in handle_button ../src/src/input/cursor.c:1445
+    #5 0x7fe64c6e064d in wl_signal_emit_mutable (/lib64/libwayland-server.so.0+0x464d) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #6 0x7fe64c6e064d in wl_signal_emit_mutable (/lib64/libwayland-server.so.0+0x464d) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #7 0x7fe64c512359 in virtual_pointer_button (/lib64/libwlroots-0.19.so+0x94359) (BuildId: 03a1ed6c22f03b93a930a6c8320dd7352c0d9e86)
+    #8 0x7fe64adb1055 in ffi_call_unix64 (/lib64/libffi.so.8+0x8055) (BuildId: c17e44bb51b65d6fa34cab1e98c1549941838e4a)
+    #9 0x7fe64adad05b in ffi_call_int.lto_priv.0 (/lib64/libffi.so.8+0x405b) (BuildId: c17e44bb51b65d6fa34cab1e98c1549941838e4a)
+    #10 0x7fe64adafd8d in ffi_call (/lib64/libffi.so.8+0x6d8d) (BuildId: c17e44bb51b65d6fa34cab1e98c1549941838e4a)
+    #11 0x7fe64c6de61f in wl_closure_invoke.constprop.0 (/lib64/libwayland-server.so.0+0x261f) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #12 0x7fe64c6e4427 in wl_client_connection_data (/lib64/libwayland-server.so.0+0x8427) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #13 0x7fe64c6e2811 in wl_event_loop_dispatch (/lib64/libwayland-server.so.0+0x6811) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #14 0x7fe64c6e4974 in wl_display_run (/lib64/libwayland-server.so.0+0x8974) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #15 0x00000040e861 in main ../src/src/main.c:268
+    #16 0x7fe64b09d680 in __libc_start_call_main (/lib64/libc.so.6+0x3680) (BuildId: 85075e2ae2e13352a1413d41c327dacf6461526c)
+    #17 0x7fe64b09d797 in __libc_start_main@GLIBC_2.2.5 (/lib64/libc.so.6+0x3797) (BuildId: 85075e2ae2e13352a1413d41c327dacf6461526c)
+    #18 0x00000040f764 in _start (/usr/bin/labwc+0x40f764) (BuildId: 5836dba5d9a961343e129d2fb5ed2f40006e5986)
+
+0x7ca648d6e0b0 is located 48 bytes inside of 128-byte region [0x7ca648d6e080,0x7ca648d6e100)
+freed by thread T0 here:
+    #0 0x7fe64c7df4cf in free.part.0 (/lib64/libasan.so.8+0xee4cf) (BuildId: fd074f20195c3dc106c8f366d4cbad1efb955954)
+    #1 0x000000583063 in ssd_destroy ../src/src/ssd/ssd.c:286
+    #2 0x000000492054 in undecorate ../src/src/view.c:1606
+    #3 0x000000492054 in view_set_ssd_mode ../src/src/view.c:1640
+    #4 0x0000004161d6 in run_action ../src/src/action.c:1232
+    #5 0x0000004161d6 in actions_run ../src/src/action.c:1663
+    #6 0x00000052865a in process_press_mousebinding ../src/src/input/cursor.c:1232
+    #7 0x00000052865a in cursor_process_button_press ../src/src/input/cursor.c:1322
+    #8 0x00000052a886 in handle_button ../src/src/input/cursor.c:1445
+    #9 0x7fe64c6e064d in wl_signal_emit_mutable (/lib64/libwayland-server.so.0+0x464d) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #10 0x7fe64c6e064d in wl_signal_emit_mutable (/lib64/libwayland-server.so.0+0x464d) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #11 0x7fe64c512359 in virtual_pointer_button (/lib64/libwlroots-0.19.so+0x94359) (BuildId: 03a1ed6c22f03b93a930a6c8320dd7352c0d9e86)
+    #12 0x7fe64adb1055 in ffi_call_unix64 (/lib64/libffi.so.8+0x8055) (BuildId: c17e44bb51b65d6fa34cab1e98c1549941838e4a)
+
+previously allocated by thread T0 here:
+    #0 0x7fe64c7e024f in calloc (/lib64/libasan.so.8+0xef24f) (BuildId: fd074f20195c3dc106c8f366d4cbad1efb955954)
+    #1 0x7fe64c4d54d5 in wlr_scene_tree_create (/lib64/libwlroots-0.19.so+0x574d5) (BuildId: 03a1ed6c22f03b93a930a6c8320dd7352c0d9e86)
+    #2 0x000000582772 in ssd_create ../src/src/ssd/ssd.c:148
+    #3 0x000000482815 in decorate ../src/src/view.c:1598
+    #4 0x0000004920b7 in view_set_ssd_mode ../src/src/view.c:1637
+    #5 0x7fe64c6e064d in wl_signal_emit_mutable (/lib64/libwayland-server.so.0+0x464d) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #6 0x7fe64adb1055 in ffi_call_unix64 (/lib64/libffi.so.8+0x8055) (BuildId: c17e44bb51b65d6fa34cab1e98c1549941838e4a)
+
+SUMMARY: AddressSanitizer: heap-use-after-free /usr/include/wayland-server-core.h:490 in wl_signal_add
