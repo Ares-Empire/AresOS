@@ -1636,6 +1636,75 @@ class BeatTest(StatusServerBase):
         self.assertEqual(self.reports(parent), [dict(event='ack', seq=1, home_silent=1)])
 
 
+class MissedSearchTest(StatusServerBase):
+    def switched(self, seq, *, world='off', search='view', style='picture'):
+        packet = dict(op='state', seq=seq, launch=None, world=world, search=search)
+        if style is not None:
+            packet['style'] = style
+        return json.dumps(packet).encode()
+
+    def test_super_without_a_home_reports_only_when_switched_and_the_world_is_off(self):
+        for world, mode, style, reported in (('off', 'view', 'picture', True), ('off', 'view', None, False),
+                                             ('awake', 'world', 'minecraft', False),
+                                             ('starting', 'view', 'minecraft', False),
+                                             ('off', 'none', 'minecraft', False)):
+            with self.subTest(world=world, mode=mode, style=style):
+                server, parent = self.server(initial_seq=0)
+                packet = self.switched(1, world=world, search=mode, style=style)
+                parent.send(packet)
+                server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=1)])
+                self.press(server.helper)
+                server.step(0)
+                initial = dict(event='ack', seq=1, home_search_missed=1)
+                self.assertEqual(self.reports(parent), [initial] if reported else [])
+                server.step(0)
+                self.assertEqual(self.reports(parent), [])
+                parent.send(packet)
+                server.step(0)
+                self.assertEqual(self.reports(parent), [initial if reported else dict(event='ack', seq=1)])
+                parent.send(self.switched(2, world='starting'))
+                server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=2)])
+                parent.send(self.switched(3))
+                server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=3)])
+
+    def test_unanswered_super_reports_after_deadline_with_or_without_the_keyboard(self):
+        for focused in (False, True):
+            with self.subTest(focused=focused):
+                server, parent = self.server(initial_seq=0)
+                parent.send(self.switched(1))
+                server.step(0)
+                self.reports(parent)
+                helper = server.helper
+                home = self.searching(helper) if focused else self.home(helper)
+                self.press(helper)
+                server.step(0)
+                self.assertEqual(self.reports(parent), [])
+                self.assertEqual(len(home.events('search_requested')), 1)
+                self.now[0] += shell.NATIVE_SEARCH_WAIT + 0.01
+                with self.assertLogs(shell.LOG, 'WARNING'):
+                    server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=1, home_search_missed=1)])
+
+    def test_an_answer_from_an_older_home_can_still_open_and_close_search(self):
+        server, parent = self.server(initial_seq=0)
+        parent.send(self.switched(1))
+        server.step(0)
+        helper = server.helper
+        self.reports(parent)
+        home = self.home(helper)
+        self.press(helper)
+        self.focus(helper, home, True, 'search')
+        self.press(helper)
+        self.focus(helper, home, False, 'search', request_id='f-2')
+        self.now[0] += shell.NATIVE_SEARCH_WAIT + 0.01
+        server.step(0)
+        self.assertEqual(self.reports(parent), [])
+        self.assertEqual(len(home.events('search_requested')), 2)
+
+
 class NoticeTest(StatusServerBase):
     @staticmethod
     def texts(conn):
@@ -1704,6 +1773,16 @@ class NoticeTest(StatusServerBase):
         self.assertEqual([report for report in reports if report['event'] == 'ack'], [dict(event='ack', seq=2)])
         self.assertEqual([report.get('request') for report in reports if report['event'] == 'windows'], [request])
         self.assertFalse(any('First.' in line or NOTICE in line for line in logs.output))
+
+    def test_off_transition_notice_is_never_replayed_to_a_reconnected_view(self):
+        server, parent = self.server()
+        helper = server.helper
+        home = self.home(helper)
+        parent.send(json.dumps(dict(op='notice', text=NOTICE, live_only=True)).encode())
+        server.step(0)
+        self.assertEqual(self.texts(home), [NOTICE])
+        self.assertEqual(self.texts(self.home(helper)), [])
+        self.assertEqual(self.texts(self.home(helper)), [])
 
 
 if __name__ == '__main__':

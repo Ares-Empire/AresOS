@@ -130,6 +130,9 @@ The supervisor may ask {"op":"view_ping","ping":17}. Only the current search_vie
 receives that numbered event. It echoes ping in view_alive from GTK, focused or not.
 The helper has one second and returns {"event":"view_alive","ping":17,"alive":true}
 or false on absence or timeout. This exchange does not affect the keyboard watchdog.
+When Super gets no native search answer and the state offers no awake world,
+`home_search_missed` on the ack reports the missed press. It counts separately
+from `home_silent` and is repeated with subsequent OFF acks after the report.
 
 The supervisor's notice shares the socket, best effort, with no seq and no ack:
   {"op": "notice", "text": "The search stopped responding, so it was restarted."}
@@ -137,7 +140,8 @@ The text has 1 to 200 characters and no control character; a malformed one is
 logged and dropped. Each view holding notices gets {"event": "notice", "text":
 ...} at once. The newest is kept 90 s for the view connections that gain
 notices after it, once per connection. One that arrives before the first
-state is kept for the loop.
+state is kept for the loop. A packet with "live_only": true is delivered just
+to the currently connected views and is never held.
 
 The helper reports authenticated desktop and window events over the same FD.
   {"event": "desktop_connected"}
@@ -501,15 +505,18 @@ class ViewPing:
 class Notice:
     """A line from the supervisor for the views (package 366). Best effort: no seq, no ack."""
     text: str
+    live_only: bool = False
 
 
 def parse_notice(message):
     text = message.get('text')
+    live_only = message.get('live_only', False)
     # A lone surrogate (Cs) from a JSON escape could never be sent on to a view.
     if (not isinstance(text, str) or not 1 <= len(text) <= NOTICE_CHARS
-            or any(unicodedata.category(character) in ('Cc', 'Cs') for character in text)):
+            or any(unicodedata.category(character) in ('Cc', 'Cs') for character in text)
+            or not isinstance(live_only, bool)):
         raise ValueError('invalid notice text')
-    return Notice(text)
+    return Notice(text, live_only)
 
 
 def parse_status(packet):
@@ -592,7 +599,7 @@ def wait_first_state(fd, timeout=FIRST_STATE_WAIT, clock=time.monotonic, notices
                 if isinstance(message, SessionState):
                     return message, windows_request
                 if isinstance(message, Notice):
-                    if notices is not None:
+                    if notices is not None and not message.live_only:
                         notices.append((message, clock()))
                     continue
                 if isinstance(message, str):  # before listen there is no home to ping
@@ -3805,6 +3812,8 @@ class Helper:
         # How many times the native search went silent while it held the keyboard (package 366): home_silent on every
         # ack from the first time on. The newest notice from the supervisor and when it came, or None.
         self.home_silent = 0
+        self.home_search_missed = 0
+        self.report_search_missed = False
         self.held_notice = None
         self.reconcile(restart_entries)
         if windows is not None:
@@ -3820,6 +3829,8 @@ class Helper:
         self.supervisor_waits = state.waits
         if state.style is None:
             self.view_question = None
+        if not self.search_without_world():
+            self.report_search_missed = False
 
     def apply_session_state(self, state):
         self.apply_home_state(state)
@@ -4387,6 +4398,8 @@ class Helper:
             if not searching:
                 self.native_search_answered(conn)
         elif searching:
+            if self.native_request is not None and self.native_request.conn is conn:
+                self.native_request = None
             LOG.info('Super: the native search closed')
         return {}
 
@@ -5409,10 +5422,10 @@ class Helper:
         1. The native search: the view home holding search_view gets search_requested and has NATIVE_SEARCH_WAIT to
            report view_focus true for search (native_search_answered). Nothing is activated, minimized or woken. At
            the deadline, or when the view leaves first, route 2 runs (native_search_due). While the view holds the
-           keyboard for search, Super asks it again, which closes it, with no deadline; while a request waits for its
-           answer, Super does nothing more.
+           keyboard for search, Super asks it to close. Switched OFF waits for that answer too.
+           While a request waits for its answer, Super does nothing more.
         2. The mod's search over the world (search_world), only with the search field `world`.
-        3. Otherwise one `Super ignored: <why>` line.
+        3. Otherwise one `Super ignored: <why>` line, plus a missed search report in switched OFF.
         """
         self.guard_super(self.route_super)
 
@@ -5443,7 +5456,9 @@ class Helper:
         elif home is None:
             self.search_world(now)
         elif home.focused and home.focus_surface == 'search':
-            # A second Super closes it (the view's side): no deadline, no fallback.
+            # Outside the switched OFF path the existing keyboard watchdog is enough.
+            if self.search_without_world():
+                self.native_request = NativeSearchRequest(home, now + NATIVE_SEARCH_WAIT)
             LOG.info('Super: asked the native search again, which has the keyboard')
             self.emit_to(home, 'search_requested')
         else:
@@ -5494,10 +5509,11 @@ class Helper:
         LOG.warning('the native search held the keyboard with no beat for %.0f s; the supervisor is told (%d)',
                     VIEW_SILENT, self.home_silent)
 
-    def notice(self, text, at=None):
+    def notice(self, text, at=None, *, live_only=False):
         """A notice from the supervisor (package 366, part D): each view holding notices gets it now. The newest is
         kept, with when it came, for the view connections that gain notices within NOTICE_HOLD (report_notice)."""
-        self.held_notice = (text, self.clock() if at is None else at)
+        if not live_only:
+            self.held_notice = (text, self.clock() if at is None else at)
         views = [conn for conn in self.views.values() if 'notices' in conn.granted and not conn.closing]
         for conn in views:
             self.emit_to(conn, 'notice', text=text)
@@ -5539,6 +5555,9 @@ class Helper:
         why = self.search_blocked()
         if why is not None:
             LOG.info('Super ignored: %s', why)
+            if self.search_without_world():
+                self.home_search_missed += 1
+                self.report_search_missed = True
             return
         world = self.windows.of(Windows.SHELL)[-1]
         if self.activate_window is None or not self.activate_window(world.handle):
@@ -5551,6 +5570,10 @@ class Helper:
         self.search_handoff = SearchHandoff(world.handle, self.desktop, now + SEARCH_ACTIVATION,
                                             self.windows.activated() - {world.handle})
         self.search_landed()
+
+    def search_without_world(self):
+        return (self.supervisor_style is not None and self.supervisor_world == 'off'
+                and self.supervisor_search == 'view')
 
     def search_landed(self):
         """Ends Super's handoff on what the compositor reports, never on a timer (review 3: an answer that came after a
@@ -5786,7 +5809,7 @@ class Server:
         # The supervisor's packet socket while it is read; None for a pipe, no FD, or once it has ended.
         self.status_fd = None
         # The helper's home_silent as the last ack carried it (package 366): a higher count sends an extra ack.
-        self.silent_acked = 0
+        self.silent_acked = self.search_missed_acked = 0
         prepare_socket(path, self.uid)
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)
@@ -5868,9 +5891,9 @@ class Server:
             self.helper.report_windows(request=self.windows_request)
             self.windows_request = self.windows_sync = None
         self.helper.tick(read_at)
-        if self.helper.home_silent != self.silent_acked and self.seq:
-            # The native search went silent (package 366): an extra ack for the current seq at once, which B361
-            # allows. With no state yet (seq 0) the first ack carries it.
+        if self.seq and (self.helper.home_silent != self.silent_acked
+                         or self.helper.home_search_missed != self.search_missed_acked):
+            # Report a missed search or a keyboard watchdog event at once. With no state yet the first ack carries it.
             self.ack()
         self.check_status_write()
         self.watch_wayland()
@@ -5956,7 +5979,7 @@ class Server:
                 self.request_windows(message)
             elif isinstance(message, Notice):
                 # In order, now; never a state or a windows request (package 366).
-                self.helper.notice(message.text)
+                self.helper.notice(message.text, live_only=message.live_only)
             elif isinstance(message, ViewPing):
                 ping = message
             elif state is None or message.seq > state.seq:
@@ -5984,6 +6007,9 @@ class Server:
             # On every ack once it is at least 1 (package 366): a lost one is repeated by the next.
             fields['home_silent'] = self.helper.home_silent
         self.silent_acked = self.helper.home_silent
+        if self.helper.report_search_missed:
+            fields['home_search_missed'] = self.helper.home_search_missed
+        self.search_missed_acked = self.helper.home_search_missed
         self.helper.status(**fields)
         self.check_status_write()
 
