@@ -458,11 +458,11 @@ def check_second_press(results):
             old = app.place(client, 300, 400)
             point = grip(old)
             record = second_press(app, client, point)
+            if drag:
+                record.move_by(8, 8)
             app.button(MIDDLE_BUTTON, True, double=True)
             record.mark()
             record.note('middle pressed')
-            if drag:
-                record.move_by(8, 8)
             if not held_at_release:
                 app.button(MIDDLE_BUTTON, False)
                 record.mark()
@@ -474,16 +474,17 @@ def check_second_press(results):
                 app.button(MIDDLE_BUTTON, False)
                 record.mark()
                 record.note('middle released')
+            # A fresh drag on the same window checks that both buttons were cleared.
+            resumed = Recorder(app, client)
+            resumed.press(grip(resumed.rows[0]['box']))
+            resumed.drag()
             app.close(client)
+            dragged(record, (8, 8) if drag else (0, 0))
             if drag:
-                dragged(record, (80, 40))
-            else:
-                left_release = next(i for i, row in enumerate(record.rows[4:], 4) if row['event'] == 'release')
-                assert all(row['box'] == old and not row['maximized']
-                           for row in record.rows[:left_release]), record.story()
-                assert all(row['maximized'] and row['box'] == MAXIMIZED_BOX
-                           for row in record.rows[left_release:]), record.story()
-            return record
+                final = record.rows[-1]['box']
+                assert all(row['box'] == final for row in record.rows[4:]), record.story()
+            dragged(resumed)
+            return f'{record.story()}; fresh drag: {resumed.story()}'
 
         def closed():
             below = app.open('below', colour=COLOURS[1])
@@ -551,9 +552,9 @@ def check_second_press(results):
 
         for distance in (4, 6):
             results.check(8, f'the second press moves {distance} px in one motion', moved, distance)
-        results.check(8, 'middle press and release do not finish the waiting left double-click', other_button, False, False)
-        results.check(8, 'left release maximizes while middle is still held', other_button, True, False)
-        results.check(8, 'middle release cannot end the converted left drag', other_button, False, True)
+        results.check(8, 'middle press and release cancel the waiting left double-click', other_button, False, False)
+        results.check(8, 'middle press cancels the waiting left double-click even when held', other_button, True, False)
+        results.check(8, 'middle release ends the converted left drag like an ordinary drag', other_button, False, True)
         results.check(8, 'window closes before release over a window beneath it', closed)
         for kind in ('menu', 'capture', 'reload'):
             results.check(8, f'{kind} starts and ends while left is waiting', transition, kind)
@@ -594,7 +595,7 @@ def check_custom_bindings(results):
             client = app.window()
             old = app.place(client, 300, 400)
             other = app.open('other', colour=COLOURS[1])
-            app.place(other, 1100, 400)
+            other_old = app.place(other, 1100, 400)
             point = old[0] + 60, old[1] + 60
             client_mark, other_mark = len(client.lines()), len(other.lines())
             record = second_press(app, client, point, button)
@@ -606,15 +607,30 @@ def check_custom_bindings(results):
             if cross:
                 record.move((1200, 560))
             first_pair = [f'BUTTON {button} {state}' for state in (1, 0)]
-            buttons = [line for line in client.lines()[client_mark:] if line.startswith(f'BUTTON {button} ')]
+            events = [line for line in client.lines()[client_mark:]
+                      if line == 'LEAVE' or line.startswith(f'BUTTON {button} ')]
+            buttons = [line for line in events if line != 'LEAVE']
             other_buttons = [line for line in other.lines()[other_mark:] if line.startswith('BUTTON ')]
-            app.close(client)
-            app.close(other)
             story = f'{record.story()}; original client {buttons}; other client {other_buttons}'
-            assert not any(row['maximized'] for row in record.rows[:4]), story
-            assert buttons == first_pair * (1 if consumed else 2) and not other_buttons, story
-            assert record.rows[-1]['maximized'] == (not cross), story
-            return story
+            try:
+                assert not any(row['maximized'] for row in record.rows[:4]), story
+                assert not other_buttons, story
+                assert record.rows[-1]['maximized'] == (not cross), story
+                if cross:
+                    # The normal labwc focus change ends the old surface's button sequence.
+                    assert events == first_pair + first_pair[:1] + ['LEAVE'], story + f'; events {events}'
+                    assert record.rows[-1]['box'] == old and app.client_box(other) == other_old, story
+                    for target, position in ((other, (1200, 560)), (client, point)):
+                        mark = len(target.lines())
+                        app.click(position, button)
+                        until(lambda: [line for line in target.lines()[mark:] if line.startswith('BUTTON ')]
+                              == first_pair, f'fresh click on {target.app_id}')
+                    return f'{story}; events {events}; both clients received a fresh click pair'
+                assert buttons == first_pair * (1 if consumed else 2), story
+                return story
+            finally:
+                app.close(client)
+                app.close(other)
 
         results.check(9, 'no Drag binding: a 4 px slip still maximizes on release', no_drag, 4)
         results.check(9, 'no Drag binding: 6 px cancels the double-click', no_drag, 6)
@@ -626,7 +642,7 @@ def check_custom_bindings(results):
                       button_pairs, RIGHT_BUTTON, True)
         results.check(9, 'All binding consumes both events of its second click over a client',
                       button_pairs, 275, True)
-        results.check(9, 'Client release over another window after a middle click reaches the original client',
+        results.check(9, 'Client chord across windows gives the other window no release and both can click again',
                       lambda: button_pairs(LEFT_BUTTON, False, cross=True))
 
 
