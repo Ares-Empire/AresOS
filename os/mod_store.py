@@ -27,9 +27,7 @@ def sha(path):
 
 
 def mod_row(os_dir):
-    lock = os_dir / 'desktop.lock.json'  # The release stage copies it beside this script.
-    if not lock.exists():
-        lock = os_dir / 'minecraft/desktop.lock.json'
+    lock = os_dir / 'minecraft/desktop.lock.json'
     rows = [row for row in json.loads(lock.read_text())['mods'] if row['file'] == JAR]
     if len(rows) != 1:
         raise Refusal('desktop.lock.json must contain exactly one aresos.jar row')
@@ -43,7 +41,7 @@ def matches(pattern, value):
 def builder(os_dir, row):
     stages = re.findall(r'^FROM\s+(\S+)\s+AS mod-throwaway$', (os_dir / 'Containerfile').read_text(), re.M)
     if stages != [row.get('builder')] or not matches(IDENTITY_FIELDS['builder'], stages[0]):
-        raise Refusal('builder: the mod-throwaway FROM must match the digest-pinned builder in desktop.lock.json')
+        raise Refusal(f'builder: the mod-throwaway FROM must match the digest-pinned builder in desktop.lock.json. {RENEW}')
     return stages[0]
 
 

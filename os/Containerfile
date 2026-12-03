@@ -20,7 +20,8 @@ FROM scratch AS mod-store-input
 FROM source AS mod-release
 ARG ARESOS_SOURCE_REVISION=unrecorded
 ARG ARESOS_MOD_IDENTITY
-COPY mod-build.sh mod_store.py Containerfile minecraft/desktop.lock.json /tmp/aresos-mod/
+COPY mod-build.sh mod_store.py Containerfile /tmp/aresos-mod/
+COPY minecraft/desktop.lock.json /tmp/aresos-mod/minecraft/desktop.lock.json
 COPY --from=mod-store-input / /mod-store-input/
 RUN bash /tmp/aresos-mod/mod-build.sh mod /mod-store-input /out "$ARESOS_SOURCE_REVISION" release
 
