@@ -3,33 +3,76 @@ Build: in the labwc stage image, without network, on the 0.9.6 source with patch
   meson setup o src --prefix=/usr --buildtype=debugoptimized -Dxwayland=enabled -Dman-pages=disabled -Dnls=disabled \
       -Db_sanitize=address,undefined -Db_lundef=false -Dc_args=-fno-omit-frame-pointer && ninja -C o labwc
 Run: the harness container with that labwc in place of /usr/bin/labwc, and
-  ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:log_path=/evidence/asan UBSAN_OPTIONS=print_stacktrace=1:log_path=/evidence/ubsan
+  ASAN_OPTIONS=max_free_fill_size=65536:free_fill_byte=254:detect_leaks=0:halt_on_error=1:log_path=/evidence/asan UBSAN_OPTIONS=print_stacktrace=1:log_path=/evidence/ubsan
+The two free_fill options overwrite freed memory, so that wlroots, which is not instrumented, does not read it unnoticed. They are new in fix round 2.
 
-=== The committed patch, the whole drag mode: exit 0, 76 passed, 0 failed, 0 sanitizer reports
+=== The committed patch, the whole drag mode: exit 0, 78 passed, 0 failed, 0 sanitizer reports
+464c3ce3972db139ca4db785fd4073430b3a24f54c5a476662d8fef027701b4d  /usr/bin/labwc
+
+=== The patch of commit ec5933b2, groups 8 and 9 of the drag mode: exit 1, 27 passed, 2 failed, 1 sanitizer reports
 7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
+FAIL 9 the pressed window closes behind the desktop popup: the window that gets the focus stays
+     popup up at the release True; other window (300, 200, 880, 460) -> (0, 40, 1920, 1080), maximized True
+FAIL 9 a double-click removes the frame: the same release opens no menu for its button
+     btn 276 0
+asan.365
+=================================================================
+==365==ERROR: AddressSanitizer: SEGV on unknown address (pc 0x7fc1b4ff0be0 bp 0x7ffee429cc40 sp 0x7ffee429c9f8 T0)
+==365==The signal is caused by a READ memory access.
+==365==Hint: this fault was caused by a dereference of a high value address (see register values below).  Disassemble the provided pc to learn which register was used.
+    #0 0x7fc1b4ff0be0 in wlr_scene_node_coords (/lib64/libwlroots-0.19.so+0x52be0) (BuildId: 03a1ed6c22f03b93a930a6c8320dd7352c0d9e86)
+    #1 0x0000004173ba in show_menu ../src/src/action.c:775
+    #2 0x0000004173ba in run_action ../src/src/action.c:1189
+    #3 0x0000004173ba in actions_run ../src/src/action.c:1663
+    #4 0x000000528fc2 in process_release_mousebinding ../src/src/input/cursor.c:1096
+    #5 0x000000528fc2 in cursor_process_button_release ../src/src/input/cursor.c:1345
+    #6 0x000000529e26 in handle_button ../src/src/input/cursor.c:1406
+    #7 0x7fc1b520064d in wl_signal_emit_mutable (/lib64/libwayland-server.so.0+0x464d) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #8 0x7fc1b520064d in wl_signal_emit_mutable (/lib64/libwayland-server.so.0+0x464d) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #9 0x7fc1b5032359 in virtual_pointer_button (/lib64/libwlroots-0.19.so+0x94359) (BuildId: 03a1ed6c22f03b93a930a6c8320dd7352c0d9e86)
+    #10 0x7fc1b38d1055 in ffi_call_unix64 (/lib64/libffi.so.8+0x8055) (BuildId: c17e44bb51b65d6fa34cab1e98c1549941838e4a)
+    #11 0x7fc1b38cd05b in ffi_call_int.lto_priv.0 (/lib64/libffi.so.8+0x405b) (BuildId: c17e44bb51b65d6fa34cab1e98c1549941838e4a)
+    #12 0x7fc1b38cfd8d in ffi_call (/lib64/libffi.so.8+0x6d8d) (BuildId: c17e44bb51b65d6fa34cab1e98c1549941838e4a)
+    #13 0x7fc1b51fe61f in wl_closure_invoke.constprop.0 (/lib64/libwayland-server.so.0+0x261f) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #14 0x7fc1b5204427 in wl_client_connection_data (/lib64/libwayland-server.so.0+0x8427) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #15 0x7fc1b5202811 in wl_event_loop_dispatch (/lib64/libwayland-server.so.0+0x6811) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #16 0x7fc1b5204974 in wl_display_run (/lib64/libwayland-server.so.0+0x8974) (BuildId: 1899fd337b2ae594cf1f058c65a004bbfa030c28)
+    #17 0x00000040e871 in main ../src/src/main.c:268
+    #18 0x7fc1b3bbd680 in __libc_start_call_main (/lib64/libc.so.6+0x3680) (BuildId: 85075e2ae2e13352a1413d41c327dacf6461526c)
+    #19 0x7fc1b3bbd797 in __libc_start_main@GLIBC_2.2.5 (/lib64/libc.so.6+0x3797) (BuildId: 85075e2ae2e13352a1413d41c327dacf6461526c)
+    #20 0x00000040f774 in _start (/usr/bin/labwc+0x40f774) (BuildId: 196da8de6e19381f3aa31ffe83a0221d49f32d78)
 
-=== The committed patch, review 1's extra cases on the shipped config and its double-click actions: exit 1, 22 passed, 2 failed, 0 sanitizer reports
+==365==Register values:
+rax = 0x00000f783608d146  rbx = 0x0000000000000000  rcx = 0x00000000fefefefe  rdx = 0x00000000fefefefe
+rdi = 0xfefefefefefefefe  rsi = 0x00000000000000fe  rbp = 0x00007ffee429cc40  rsp = 0x00007ffee429c9f8
+ r8 = 0x00007bc1b0468a30   r9 = 0x00007bc1b0468a20  r10 = 0x0000000000000003  r11 = 0x000000000000000c
+r12 = 0x0000000000000000  r13 = 0x00007d41b160e480  r14 = 0x00007bc1b07f0a50  r15 = 0x00007c01b177db90
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV (/lib64/libwlroots-0.19.so+0x52be0) (BuildId: 03a1ed6c22f03b93a930a6c8320dd7352c0d9e86) in wlr_scene_node_coords
+==365==ABORTING
+
+=== Fix round 1, without the free_fill options: the patch of commit ec5933b2, review 1's extra cases on the shipped config and its double-click actions: exit 1, 22 passed, 2 failed, 0 sanitizer reports
 7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
 FAIL 1.5 unmap during the press, remap=True motion=False
      (True, (0, 40, 1920, 1080))
 FAIL 1.5 unmap during the press, remap=True motion=True
      (True, (0, 40, 1920, 1080))
 
-=== The committed patch, release after the session locked: exit 0, 2 passed, 0 failed, 0 sanitizer reports
+=== Fix round 1, without the free_fill options: the patch of commit ec5933b2, release after the session locked: exit 0, 2 passed, 0 failed, 0 sanitizer reports
 7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
 PASS C release 0 ms after the session locked
      released 0 ms after LOCKED: (True, (0, 40, 1920, 1080))
 PASS C release 200 ms after the session locked
      released 200 ms after LOCKED: (False, (300, 400, 880, 660))
 
-=== The committed patch, SIGTERM with the capture layer up: exit 0, 2 passed, 0 failed, 0 sanitizer reports
+=== Fix round 1, without the free_fill options: the patch of commit ec5933b2, SIGTERM with the capture layer up: exit 0, 2 passed, 0 failed, 0 sanitizer reports
 7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
 PASS T SIGTERM with the capture layer up, button held
      exit 0
 PASS T SIGTERM with the capture layer up, its output off
      exit 0
 
-=== The committed patch, review 1's random input, 6 seeds of 40 s: exit 0, 6 passed, 0 failed, 0 sanitizer reports
+=== Fix round 1, without the free_fill options: the patch of commit ec5933b2, review 1's random input, 6 seeds of 40 s: exit 0, 6 passed, 0 failed, 0 sanitizer reports
 7f071929ab7d60074ec1e1c0479809818d1635384faa916e65d9a82fd2d427ef  /usr/bin/labwc
 PASS F random gestures, seed 1
      55385 operations, 1541 windows; odd client events [] (0)
@@ -44,7 +87,7 @@ PASS F random gestures, seed 5
 PASS F random gestures, seed 6
      61646 operations, 1716 windows; odd client events [] (0)
 
-=== The patch of commit 4cd3239d, groups 8 and 9 of the drag mode: exit 1, 24 passed, 3 failed, 1 sanitizer reports
+=== Fix round 1, without the free_fill options: the patch of commit 4cd3239d, groups 8 and 9 of the drag mode: exit 1, 24 passed, 3 failed, 1 sanitizer reports
 9f1ad45f734524403817f3b7be6718329762a4d3dccea2fcb22c9f4d7ef323a2  /usr/bin/labwc
 FAIL 8 title bar of a window with a persistent pointer lock: double-click
      before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +84 ms at 780,410: floating (670, 430, 1250, 690); press +201 ms at 780,410: floating (670, 430, 1250, 690); release +339 ms at 780,410: floating (670, 430, 1250, 690); pointer lock ['LOCKED', 'UNLOCKED', 'LOCKED']

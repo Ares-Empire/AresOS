@@ -34,7 +34,7 @@
     <keybind key="XF86AudioLowerVolume"><action name="Execute" command="/usr/libexec/aresos-level volume-down" /></keybind>
     <keybind key="XF86AudioMute"><action name="Execute" command="/usr/libexec/aresos-level mute" /></keybind>
     <keybind key="XF86AudioMicMute"><action name="Execute" command="/usr/libexec/aresos-level mic-mute" /></keybind>
-  <keybind key="A-Space"><action name="ShowMenu" menu="client-menu" atCursor="no" /></keybind></keyboard>
+  <keybind key="A-Space"><action name="ShowMenu" menu="client-menu" atCursor="no" /></keybind><keybind key="F5"><action name="GoToDesktop" to="1" /></keybind><keybind key="F6"><action name="GoToDesktop" to="2" /></keybind></keyboard>
   <windowSwitcher preview="yes" outlines="yes" order="focus">
     <osd show="yes" style="thumbnail" output="focused" thumbnailLabelFormat="%T" />
   </windowSwitcher>
@@ -53,7 +53,7 @@
       <mousebind button="Right" action="Press"><action name="None" /></mousebind>
       <mousebind button="Middle" action="Press"><action name="None" /></mousebind>
     </context>
-  <context name="Title"><mousebind button="Middle" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Client"><mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="All"><mousebind button="Side" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Frame"><mousebind button="Right" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Border"><mousebind button="Left" action="Press"><action name="ToggleDecorations" /></mousebind></context><context name="Border"><mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context></mouse>
+  <context name="Title"><mousebind button="Middle" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Client"><mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="All"><mousebind button="Side" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Frame"><mousebind button="Right" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Border"><mousebind button="Left" action="Press"><action name="ToggleDecorations" /></mousebind></context><context name="Border"><mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize" /></mousebind></context><context name="Iconify"><mousebind button="Extra" action="DoubleClick"><action name="SetDecorations" decorations="none" /></mousebind><mousebind button="Extra" action="Release"><action name="ShowMenu" menu="client-menu" atCursor="no" /></mousebind></context></mouse>
   <windowRules>
     <windowRule identifier="foot"><action name="Maximize" /></windowRule>
     
@@ -65,4 +65,4 @@
     
     <windowRule identifier="aresos.black" serverDecoration="no"><action name="ToggleAlwaysOnTop" /></windowRule>
   </windowRules>
-</labwc_config>
+<desktops><number>2</number><popupTime>2000</popupTime></desktops></labwc_config>

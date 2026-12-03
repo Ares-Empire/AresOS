@@ -1,122 +1,299 @@
-Groups 8 and 9 of the drag mode (27 checks), with a labwc that was built with one part of the patch taken out.
+Groups 8 and 9 of the drag mode (29 checks), with a labwc that was built with one part of the patch taken out.
 Each build is the 0.9.6 source with patches 0001 and 0002 and one src/input/cursor.c, built in the locked build environment
 (meson --buildtype=debugoptimized, no network) and put in place of /usr/bin/labwc in the harness container.
-"final" is the patch as committed, "old" is the patch of commit 4cd3239d, which review 1 read.
+"final" is the patch as committed, "round1" the patch of commit ec5933b2, which review 2 read, and "old" the patch of commit 4cd3239d, which review 1 read.
 
-=== final: exit 0, 27 passed, 0 failed
+=== final: exit 0, 29 passed, 0 failed
 
-=== no-motion-clear: exit 1, 22 passed, 5 failed
+=== round1: exit 1, 27 passed, 2 failed
+-		&& ctx->type != LAB_NODE_NONE
+-			if (double_click && pending_click.target.ctx.type == LAB_NODE_NONE) {
+-				/* The action destroyed the node that ctx points to */
+-				return;
+-			}
+FAIL 9 the pressed window closes behind the desktop popup: the window that gets the focus stays
+     popup up at the release True; other window (300, 200, 880, 460) -> (0, 40, 1920, 1080), maximized True
+FAIL 9 a double-click removes the frame: the same release opens no menu for its button
+     btn 276 0
+
+=== no-none-check: exit 1, 28 passed, 1 failed
+-		&& ctx->type != LAB_NODE_NONE
+FAIL 9 the pressed window closes behind the desktop popup: the window that gets the focus stays
+     popup up at the release True; other window (300, 200, 880, 460) -> (0, 40, 1920, 1080), maximized True
+
+=== no-freed-return: exit 1, 28 passed, 1 failed
+-			if (double_click && pending_click.target.ctx.type == LAB_NODE_NONE) {
+-				/* The action destroyed the node that ctx points to */
+-				return;
+-			}
+FAIL 9 a double-click removes the frame: the same release opens no menu for its button
+     btn 276 0
+
+=== no-motion-clear: exit 1, 24 passed, 5 failed
 -	if (fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK
 -			|| fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK) {
 -		clear_pending_click();
 -	}
 +	(void)cursor;
 FAIL 8 the second press moves 6 px, then 1 px more: a drag
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +42 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +327 ms at 416,380: floating (300, 400, 880, 660); move +459 ms at 417,380: floating (300, 400, 880, 660); release +584 ms at 417,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +69 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +351 ms at 416,380: floating (300, 400, 880, 660); move +513 ms at 417,380: floating (300, 400, 880, 660); release +667 ms at 417,380: MAXIMIZED (0, 40, 1920, 1080)
 FAIL 8 middle release ends the converted left drag like an ordinary drag
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +57 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +319 ms at 416,386: floating (300, 400, 880, 660); move +444 ms at 418,388: floating (300, 400, 880, 660); middle pressed +564 ms at 418,388: floating (300, 400, 880, 660); middle released +666 ms at 418,388: floating (300, 400, 880, 660); move +774 ms at 490,420: floating (300, 400, 880, 660); release +899 ms at 490,420: floating (300, 400, 880, 660)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +46 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +325 ms at 416,386: floating (300, 400, 880, 660); move +458 ms at 418,388: floating (300, 400, 880, 660); middle pressed +607 ms at 418,388: floating (300, 400, 880, 660); middle released +711 ms at 418,388: floating (300, 400, 880, 660); move +822 ms at 490,420: floating (300, 400, 880, 660); release +934 ms at 490,420: floating (300, 400, 880, 660)
 FAIL 8 title bar of a window with a persistent pointer lock: click, press and drag
-     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +84 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); move +363 ms at 860,455: floating (670, 430, 1250, 690); move +503 ms at 940,500: floating (670, 430, 1250, 690); release +629 ms at 940,500: floating (670, 430, 1250, 690)
+     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +61 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); move +302 ms at 860,455: floating (670, 430, 1250, 690); move +413 ms at 940,500: floating (670, 430, 1250, 690); release +515 ms at 940,500: floating (670, 430, 1250, 690)
 FAIL 9 no Drag binding: 6 px cancels the double-click
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +59 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +329 ms at 416,380: floating (300, 400, 880, 660); release +459 ms at 416,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +81 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +342 ms at 416,380: floating (300, 400, 880, 660); release +475 ms at 416,380: MAXIMIZED (0, 40, 1920, 1080)
 FAIL 9 no Drag binding: 6 px down and back still cancels it
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +60 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +357 ms at 410,386: floating (300, 400, 880, 660); move +484 ms at 410,380: floating (300, 400, 880, 660); release +609 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +59 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +327 ms at 410,386: floating (300, 400, 880, 660); move +467 ms at 410,380: floating (300, 400, 880, 660); release +609 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-x-limit: exit 1, 25 passed, 2 failed
+=== no-x-limit: exit 1, 27 passed, 2 failed
 -	if (fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK
 -			|| fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK) {
 +	if (fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK) {
 FAIL 8 the second press moves 6 px, then 1 px more: a drag
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +39 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +323 ms at 416,380: floating (300, 400, 880, 660); move +453 ms at 417,380: floating (300, 400, 880, 660); release +583 ms at 417,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +45 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +316 ms at 416,380: floating (300, 400, 880, 660); move +443 ms at 417,380: floating (300, 400, 880, 660); release +584 ms at 417,380: MAXIMIZED (0, 40, 1920, 1080)
 FAIL 9 no Drag binding: 6 px cancels the double-click
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +56 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +345 ms at 416,380: floating (300, 400, 880, 660); release +502 ms at 416,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +64 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +360 ms at 416,380: floating (300, 400, 880, 660); release +525 ms at 416,380: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-y-limit: exit 1, 26 passed, 1 failed
+=== no-y-limit: exit 1, 28 passed, 1 failed
 -	if (fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK
 -			|| fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK) {
 +	if (fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK) {
 FAIL 9 no Drag binding: 6 px down and back still cancels it
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +55 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +297 ms at 410,386: floating (300, 400, 880, 660); move +410 ms at 410,380: floating (300, 400, 880, 660); release +527 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +66 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +360 ms at 410,386: floating (300, 400, 880, 660); move +506 ms at 410,380: floating (300, 400, 880, 660); release +664 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-drag-wait: exit 1, 25 passed, 2 failed
+=== no-drag-wait: exit 1, 27 passed, 2 failed
 -				&& mousebind->pressed_in_context
 -				&& mousebind->button != pending_click.button) {
 +				&& mousebind->pressed_in_context) {
 FAIL 8 the second press moves 4 px: still a double-click
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +33 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +307 ms at 414,380: floating (300, 400, 880, 660); release +418 ms at 414,380: floating (300, 400, 880, 660)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +50 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +321 ms at 414,380: floating (300, 400, 880, 660); release +456 ms at 414,380: floating (300, 400, 880, 660)
 FAIL 8 menu starts and ends while left is waiting
      timed out waiting for right menu opened
 
-=== no-drag-press: exit 1, 23 passed, 4 failed
+=== no-drag-press: exit 1, 25 passed, 4 failed
 -				} else if (mousebind->mouse_event == MOUSE_ACTION_DRAG) {
 -					mousebind->pressed_in_context = true;
 FAIL 8 the second press moves 6 px, then 1 px more: a drag
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +44 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); move +325 ms at 416,380: floating (300, 400, 880, 660); move +450 ms at 417,380: floating (300, 400, 880, 660); release +580 ms at 417,380: floating (300, 400, 880, 660)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +54 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +316 ms at 416,380: floating (300, 400, 880, 660); move +431 ms at 417,380: floating (300, 400, 880, 660); release +557 ms at 417,380: floating (300, 400, 880, 660)
 FAIL 8 middle release ends the converted left drag like an ordinary drag
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +47 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +333 ms at 416,386: floating (300, 400, 880, 660); move +468 ms at 418,388: floating (300, 400, 880, 660); middle pressed +606 ms at 418,388: floating (300, 400, 880, 660); middle released +713 ms at 418,388: floating (300, 400, 880, 660); move +822 ms at 490,420: floating (300, 400, 880, 660); release +951 ms at 490,420: floating (300, 400, 880, 660)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +46 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); move +322 ms at 416,386: floating (300, 400, 880, 660); move +457 ms at 418,388: floating (300, 400, 880, 660); middle pressed +591 ms at 418,388: floating (300, 400, 880, 660); middle released +702 ms at 418,388: floating (300, 400, 880, 660); move +833 ms at 490,420: floating (300, 400, 880, 660); release +967 ms at 490,420: floating (300, 400, 880, 660)
 FAIL 8 no double-click binding on the border: click, press and drag resizes
-     before: floating (300, 400, 880, 660); press +0 ms at 299,500: floating (300, 400, 880, 660); release +41 ms at 299,500: floating (300, 400, 880, 660); press +201 ms at 299,500: floating (300, 400, 880, 660); move +324 ms at 259,500: floating (300, 400, 880, 660); move +464 ms at 219,500: floating (300, 400, 880, 660); release +607 ms at 219,500: floating (300, 400, 880, 660)
+     before: floating (300, 400, 880, 660); press +0 ms at 299,500: floating (300, 400, 880, 660); release +33 ms at 299,500: floating (300, 400, 880, 660); press +200 ms at 299,500: floating (300, 400, 880, 660); move +307 ms at 259,500: floating (300, 400, 880, 660); move +455 ms at 219,500: floating (300, 400, 880, 660); release +609 ms at 219,500: floating (300, 400, 880, 660)
 FAIL 8 title bar of a window with a persistent pointer lock: click, press and drag
-     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +73 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); move +325 ms at 860,455: floating (670, 430, 1250, 690); move +463 ms at 940,500: floating (670, 430, 1250, 690); release +573 ms at 940,500: floating (670, 430, 1250, 690)
+     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +61 ms at 780,410: floating (670, 430, 1250, 690); press +201 ms at 780,410: floating (670, 430, 1250, 690); move +324 ms at 860,455: floating (670, 430, 1250, 690); move +470 ms at 940,500: floating (670, 430, 1250, 690); release +583 ms at 940,500: floating (670, 430, 1250, 690)
 
-=== no-press-clear: exit 1, 26 passed, 1 failed
+=== no-press-clear: exit 1, 28 passed, 1 failed
 -	clear_pending_click();
 -
 FAIL 8 middle press cancels the waiting left double-click even when held
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +49 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); middle pressed +326 ms at 410,380: floating (300, 400, 880, 660); release +439 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); middle released +630 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +47 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); middle pressed +309 ms at 410,380: floating (300, 400, 880, 660); release +408 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); middle released +604 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-release-clear: exit 1, 25 passed, 2 failed
+=== no-release-clear: exit 1, 27 passed, 2 failed
 -	clear_pending_click();
 -
 FAIL 8 two pointers press the same button: one double-click, one action
      [False, True, False]
 FAIL 9 a middle button held since before doesn't run its own double-click on release
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +36 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); middle released +326 ms at 410,380: floating (300, 400, 880, 660); release +457 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +38 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); middle released +303 ms at 410,380: floating (300, 400, 880, 660); release +407 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-reload-clear: exit 1, 26 passed, 1 failed
+=== no-reload-clear: exit 1, 28 passed, 1 failed
 -	clear_pending_click();
 FAIL 9 config reload while a double-click on a client is waiting
-     before: floating (300, 400, 880, 660); press +0 ms at 360,460: floating (300, 400, 880, 660); release +43 ms at 360,460: floating (300, 400, 880, 660); press +200 ms at 360,460: floating (300, 400, 880, 660); release +339 ms at 360,460: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 360,460: floating (300, 400, 880, 660); release +34 ms at 360,460: floating (300, 400, 880, 660); press +201 ms at 360,460: floating (300, 400, 880, 660); release +321 ms at 360,460: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-capture-clear: exit 1, 26 passed, 1 failed
+=== no-capture-clear: exit 1, 28 passed, 1 failed
 -	if (seat_bindings_inhibited(&server->seat)) {
 -		clear_pending_click();
 -	}
 FAIL 8 capture starts and ends while left is waiting
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +35 ms at 410,380: floating (300, 400, 880, 660); press +201 ms at 410,380: floating (300, 400, 880, 660); capture ended +201 ms at 410,380: floating (300, 400, 880, 660); release +436 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +34 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); capture ended +200 ms at 410,380: floating (300, 400, 880, 660); release +431 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-button-check: exit 1, 26 passed, 1 failed
+=== no-button-check: exit 1, 28 passed, 1 failed
 -	bool double_click = button == pending_click.button
--		&& ctx->type == pending_click.target.ctx.type
-+	bool double_click = ctx->type == pending_click.target.ctx.type
+-		&& ctx->type != LAB_NODE_NONE
++	bool double_click = ctx->type != LAB_NODE_NONE
 FAIL 9 a middle button held since before doesn't run its own double-click on release
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +32 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); middle released +303 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); release +466 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +37 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); middle released +307 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080); release +474 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-type-check: exit 1, 26 passed, 1 failed
+=== no-type-check: exit 1, 28 passed, 1 failed
 -		&& ctx->type == pending_click.target.ctx.type
 FAIL 9 release 4 px away on a different part of the window cancels it
-     before: floating (300, 400, 880, 660); press +0 ms at 550,398: floating (300, 400, 880, 660); release +56 ms at 550,398: floating (300, 400, 880, 660); press +200 ms at 550,398: floating (300, 400, 880, 660); move +376 ms at 550,402: floating (300, 400, 880, 660); release +552 ms at 550,402: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 550,398: floating (300, 400, 880, 660); release +58 ms at 550,398: floating (300, 400, 880, 660); press +200 ms at 550,398: floating (300, 400, 880, 660); move +322 ms at 550,402: floating (300, 400, 880, 660); release +456 ms at 550,402: MAXIMIZED (0, 40, 1920, 1080)
 
-=== no-view-check: exit 1, 26 passed, 1 failed
+=== no-view-check: exit 1, 28 passed, 1 failed
 -		&& ctx->type == pending_click.target.ctx.type
 -		&& ctx->view == pending_click.target.ctx.view;
 +		&& ctx->type == pending_click.target.ctx.type;
 FAIL 8 another window opens under the pointer before release
-     before: floating (600, 440, 1180, 700); press +0 ms at 960,415: floating (600, 440, 1180, 700); release +49 ms at 960,415: floating (600, 440, 1180, 700); press +200 ms at 960,415: floating (600, 440, 1180, 700); release +386 ms at 960,415: floating None; window above closed +386 ms at 960,415: floating (600, 440, 1180, 700); window that opened above (670, 430, 1250, 690), after the release (True, (0, 40, 1920, 1080))
+     before: floating (600, 440, 1180, 700); press +0 ms at 960,415: floating (600, 440, 1180, 700); release +64 ms at 960,415: floating (600, 440, 1180, 700); press +201 ms at 960,415: floating (600, 440, 1180, 700); release +400 ms at 960,415: floating None; window above closed +400 ms at 960,415: floating (600, 440, 1180, 700); window that opened above (670, 430, 1250, 690), after the release (True, (0, 40, 1920, 1080))
 
-=== old: exit 1, 25 passed, 2 failed
+=== old: exit 1, 26 passed, 3 failed
++#include "session-lock.h"
+-/*
+- * The second press of a double-click. Its bindings run on the release, as the
+- * press may still become a drag. The button is 0 while no press is waiting.
+- */
++/* The second press may still become a drag. */
+-	uint32_t button;
++	uint32_t button, modifiers;
+-static void
+-clear_pending_click(void)
+-{
++static bool
++double_click_allowed(struct seat *seat)
++{
++	return seat->server->input_mode == LAB_INPUT_STATE_PASSTHROUGH
++		&& !seat_bindings_inhibited(seat)
++		&& !seat->server->session_lock_manager->locked
++		&& !wlr_seat_pointer_has_grab(seat->seat)
++		&& !(seat->current_constraint
++			&& seat->current_constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED);
++}
++
++static bool
++double_click_moved(struct wlr_cursor *cursor)
++{
++	return fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK
++		|| fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK;
++}
++
++static void
++clear_pending_click(bool keep_drag)
++{
++	if (pending_click.button && !keep_drag) {
++		struct mousebind *mousebind;
++		wl_list_for_each(mousebind, &rc.mousebinds, link) {
++			if (mousebind->button == pending_click.button) {
++				mousebind->pressed_in_context = false;
++			}
++		}
++	}
+-	struct wlr_cursor *cursor = server->seat.cursor;
+-	if (fabs(cursor->x - pending_click.x) > DOUBLE_CLICK_SLACK
+-			|| fabs(cursor->y - pending_click.y) > DOUBLE_CLICK_SLACK) {
+-		clear_pending_click();
++	struct seat *seat = &server->seat;
++	struct cursor_context *target = &pending_click.target.ctx;
++	bool start_drag = false;
++	if (pending_click.button) {
++		if (!double_click_allowed(seat) || target->type == LAB_NODE_NONE
++				|| (target->view && target->view != server->grabbed_view)) {
++			clear_pending_click(false);
++		} else if (double_click_moved(seat->cursor)) {
++			start_drag = true;
++			clear_pending_click(true);
++		}
+-	struct seat *seat = &server->seat;
++	if (start_drag && (server->input_mode == LAB_INPUT_STATE_MOVE
++			|| server->input_mode == LAB_INPUT_STATE_RESIZE)) {
++		/* Apply the motion that crossed the threshold to the new grab. */
++		return cursor_process_motion(server, time, sx, sy);
++	}
++
+-	/* A capture layer can come and go without any pointer event */
+-	if (seat_bindings_inhibited(&server->seat)) {
+-		clear_pending_click();
+-	}
+-
++	/* A newly mapped capture layer can take focus without pointer motion. */
++	if (pending_click.button && seat_bindings_inhibited(&server->seat)) {
++		clear_pending_click(false);
++	}
+-		struct cursor_context *ctx, uint32_t button)
++		struct cursor_context *ctx, uint32_t button, bool deferred)
+-	uint32_t modifiers = keyboard_get_all_modifiers(&server->seat);
+-	bool double_click = button == pending_click.button
+-		&& ctx->type != LAB_NODE_NONE
+-		&& ctx->type == pending_click.target.ctx.type
+-		&& ctx->view == pending_click.target.ctx.view;
++	uint32_t modifiers = deferred ? pending_click.modifiers
++		: keyboard_get_all_modifiers(&server->seat);
++		if (deferred && (pending_click.target.ctx.type == LAB_NODE_NONE
++				|| !double_click_allowed(&server->seat))) {
++			break;
++		}
++		if ((mousebind->mouse_event == MOUSE_ACTION_DOUBLECLICK) != deferred) {
++			continue;
++		}
++			case MOUSE_ACTION_DOUBLECLICK:
+-			case MOUSE_ACTION_DOUBLECLICK:
+-				if (double_click) {
+-					break;
+-				}
+-				continue;
+-			if (double_click && pending_click.target.ctx.type == LAB_NODE_NONE) {
+-				/* The action destroyed the node that ctx points to */
+-				return;
+-			}
++	bool defer_click = double_click && double_click_allowed(&server->seat);
+-
+-	if (double_click) {
+-		/* Before a Press action can destroy the node under the cursor */
+-		cursor_context_save(&pending_click.target, ctx);
+-		pending_click.x = server->seat.cursor->x;
+-		pending_click.y = server->seat.cursor->y;
+-	}
+-				/*
+-				 * DRAG and CLICK actions will be processed on
+-				 * the release event, unless the press event is
+-				 * counted as a DOUBLECLICK, which can only
+-				 * become a DRAG.
+-				 */
++				/* A second press can still become a drag. */
+-					mousebind->pressed_in_context = true;
+-				} else if (mousebind->mouse_event == MOUSE_ACTION_DRAG) {
++				}
++				if (!double_click || (defer_click
++						&& mousebind->mouse_event == MOUSE_ACTION_DRAG)) {
+-				pending_click.button = button;
++				if (defer_click && !pending_click.button) {
++					cursor_context_save(&pending_click.target, ctx);
++					pending_click.button = button;
++					pending_click.modifiers = modifiers;
++					pending_click.x = server->seat.cursor->x;
++					pending_click.y = server->seat.cursor->y;
++				}
+-	clear_pending_click();
++	clear_pending_click(false);
++	if (button == pending_click.button && !double_click_allowed(seat)) {
++		clear_pending_click(false);
++	}
++
+-	process_release_mousebinding(server, &ctx, button);
++	process_release_mousebinding(server, &ctx, button, false);
+-	clear_pending_click();
++	/* The caller forwards any client release before bindings change focus. */
++	if (button == pending_click.button) {
++		struct cursor_context ctx = get_cursor_context(server);
++		struct cursor_context *target = &pending_click.target.ctx;
++		if (ctx.type == target->type && ctx.view == target->view
++				&& ctx.surface == target->surface
++				&& (!ctx.view || ctx.view == server->grabbed_view)
++				&& !double_click_moved(seat->cursor)) {
++			process_release_mousebinding(server, &ctx, button, true);
++		}
++		clear_pending_click(true);
++	}
+-	clear_pending_click();
++	clear_pending_click(false);
++	clear_pending_click(false);
 FAIL 8 title bar of a window with a persistent pointer lock: double-click
-     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +55 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); release +329 ms at 780,410: floating (670, 430, 1250, 690); pointer lock ['LOCKED', 'UNLOCKED', 'LOCKED']
+     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +48 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); release +302 ms at 780,410: floating (670, 430, 1250, 690); pointer lock ['LOCKED', 'UNLOCKED', 'LOCKED']
 FAIL 8 title bar of a window with a persistent pointer lock: click, press and drag
-     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +86 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); move +321 ms at 860,455: floating (670, 430, 1250, 690); move +461 ms at 940,500: floating (670, 430, 1250, 690); release +567 ms at 940,500: floating (670, 430, 1250, 690)
+     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +54 ms at 780,410: floating (670, 430, 1250, 690); press +201 ms at 780,410: floating (670, 430, 1250, 690); move +300 ms at 860,455: floating (670, 430, 1250, 690); move +414 ms at 940,500: floating (670, 430, 1250, 690); release +518 ms at 940,500: floating (670, 430, 1250, 690)
+FAIL 9 a double-click removes the frame: the same release opens no menu for its button
+     pixel where the title bar was (43, 40, 50), desktop (0, 0, 0); menu open after the double-click True
 
-=== old-no-mode-check: exit 1, 24 passed, 3 failed
+=== old-no-mode-check: exit 1, 25 passed, 4 failed
 -	return seat->server->input_mode == LAB_INPUT_STATE_PASSTHROUGH
 -		&& !seat_bindings_inhibited(seat)
 +	return !seat_bindings_inhibited(seat)
 FAIL 8 title bar of a window with a persistent pointer lock: double-click
-     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +72 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); release +330 ms at 780,410: floating (670, 430, 1250, 690); pointer lock ['LOCKED', 'UNLOCKED', 'LOCKED']
+     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +51 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); release +303 ms at 780,410: floating (670, 430, 1250, 690); pointer lock ['LOCKED', 'UNLOCKED', 'LOCKED']
 FAIL 8 title bar of a window with a persistent pointer lock: click, press and drag
-     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +66 ms at 780,410: floating (670, 430, 1250, 690); press +200 ms at 780,410: floating (670, 430, 1250, 690); move +332 ms at 860,455: floating (670, 430, 1250, 690); move +471 ms at 940,500: floating (670, 430, 1250, 690); release +594 ms at 940,500: floating (670, 430, 1250, 690)
+     before: floating (670, 430, 1250, 690); press +0 ms at 780,410: floating (670, 430, 1250, 690); release +52 ms at 780,410: floating (670, 430, 1250, 690); press +201 ms at 780,410: floating (670, 430, 1250, 690); move +306 ms at 860,455: floating (670, 430, 1250, 690); move +434 ms at 940,500: floating (670, 430, 1250, 690); release +538 ms at 940,500: floating (670, 430, 1250, 690)
 FAIL 9 a key opens the window menu while left is waiting, and the release closes it
-     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +49 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); release +668 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
+     before: floating (300, 400, 880, 660); press +0 ms at 410,380: floating (300, 400, 880, 660); release +41 ms at 410,380: floating (300, 400, 880, 660); press +200 ms at 410,380: floating (300, 400, 880, 660); release +657 ms at 410,380: MAXIMIZED (0, 40, 1920, 1080)
+FAIL 9 a double-click removes the frame: the same release opens no menu for its button
+     pixel where the title bar was (0, 0, 0), desktop (0, 0, 0); menu open after the double-click True
