@@ -101,6 +101,15 @@ class GateKeysTest {
     }
 
     @Test
+    void deathOrBuildModeEndsTheStopAfterARequest() {
+        assertEquals(TERMINAL, gate.tick(ms(3000), true));
+        assertNull(gate.tick(ms(3100), false));
+        assertDeclined();
+        gate.keyDown(W);
+        assertFalse(gate.blocksMovement(W));
+    }
+
+    @Test
     void leavingTheWorldCancelsTheWait() {
         gate.leaveWorld();
         assertDeclined();

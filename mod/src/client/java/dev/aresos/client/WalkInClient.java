@@ -8,6 +8,7 @@ import dev.aresos.client.mixin.GatePlayerAccess;
 import dev.aresos.zone.GateKeys;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.ToggleKeyMapping;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
@@ -35,14 +36,19 @@ public final class WalkInClient {
         updateHud(client);
     }
 
+    static boolean live(Minecraft client) {
+        return AppsScreen.active(client) && client.player.isAlive() && !ModeSwitchClient.pending();
+    }
+
     static GateKeys.Visit tick(Minecraft client) {
+        boolean live = live(client);
+        if (!live) AresOsClient.cancelWalkInReturn();
         if (KEYS.stoppedVisit() == null) return null;
         if (!client.getWindow().isFocused() || HomeScreen.active(client) && HomeScreen.appInFront()) {
             focusLost(client);
             return null;
         }
-        var ready = KEYS.tick(System.nanoTime(), AppsScreen.active(client) && client.player.isAlive()
-                && !ModeSwitchClient.pending());
+        var ready = KEYS.tick(System.nanoTime(), live);
         updateHud(client);
         return ready;
     }
@@ -81,6 +87,7 @@ public final class WalkInClient {
     }
 
     public static void leaveWorld(Minecraft client) {
+        AresOsClient.cancelWalkInReturn();
         KEYS.leaveWorld();
         updateHud(client);
     }
@@ -100,7 +107,8 @@ public final class WalkInClient {
     }
 
     private static void release(KeyMapping key) {
-        // Toggle sneak/sprint ignore setDown(false), so release their actual state and queued clicks.
+        // Consume any state a screen saved just before the payload, as well as the current toggle.
+        if (key instanceof ToggleKeyMapping toggle) toggle.shouldRestoreStateOnScreenClosed();
         ((GateKeyMappingAccess) key).aresos$setDownDirectly(false);
         while (key.consumeClick()) { }
     }

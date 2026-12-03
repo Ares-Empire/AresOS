@@ -57,10 +57,10 @@ public final class GateKeys {
 
     public Visit tick(long now, boolean live) {
         if (stopped == null) return null;
-        if (requested) {
+        if (!live) {
+            decline();
+        } else if (requested) {
             if (now - since >= STOP_NANOS) stopped = null;
-        } else if (!live) {
-            cancelWaiting();
         } else if (now - since >= WAIT_NANOS || down.isEmpty() && now - quietSince >= QUIET_NANOS) {
             requested = true;
             since = now;

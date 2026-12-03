@@ -62,6 +62,7 @@ public final class ShellFocusClient {
         if (HomePointer.focus(client, focus)) return;
         HomeScreen.appInFront(!focus.foreground());
         if (!focus.foreground()) {
+            AresOsClient.appTookFocus(focus.appId());
             WalkInClient.focusLost(client);
             client.mouseHandler.releaseMouse();
             return;

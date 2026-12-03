@@ -2,13 +2,17 @@ package dev.aresos.test;
 
 import dev.aresos.AresOs;
 import dev.aresos.client.AresOsClient;
+import dev.aresos.client.HomePointer;
 import dev.aresos.client.HomeScreen;
 import dev.aresos.client.LookSetting;
+import dev.aresos.client.ShellFocusClient;
 import dev.aresos.config.AppDefinition;
 import dev.aresos.config.LookMode;
+import dev.aresos.shell.ShellClient;
 import dev.aresos.test.mixin.AppsTestAccess;
 import dev.aresos.test.mixin.HudTestAccess;
 import dev.aresos.test.mixin.KeyboardTestAccess;
+import dev.aresos.test.mixin.MouseTestAccess;
 import dev.aresos.test.mixin.WindowTestAccess;
 import dev.aresos.zone.ZoneData;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -160,6 +164,17 @@ public final class GateKeysClientGameTest implements FabricClientGameTest {
             check(!client.options.keyUp.isDown(), "W was accepted before focus or failure");
             key(client, GLFW_RELEASE, W);
         });
+        if (look == LookMode.CLICK && fail) {
+            context.runOnClient(client -> {
+                client.mouseHandler.releaseMouse();
+                ((MouseTestAccess) (Object) client.mouseHandler).aresos$onMove(client.getWindow().handle(), 20, 20);
+                check(HomePointer.button(client, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS), "Click should choose the world");
+                HomePointer.button(client, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE);
+            });
+            context.waitTicks(4);
+            check(context.computeOnClient(client -> motionless(client, stopped)),
+                    "A world click returned the visit before Terminal took focus");
+        }
         if (fail) {
             context.runOnClient(client -> completion.completeExceptionally(new IOException("Fixture launch failure")));
             context.waitFor(client -> "Couldn't open Terminal".equals(overlay(client)), 100);
@@ -172,7 +187,14 @@ public final class GateKeysClientGameTest implements FabricClientGameTest {
                 context.takeScreenshot(TestScreenshotOptions.of("384a-opening-terminal").withDestinationDir(screenshots));
             }
             context.runOnClient(client -> completion.complete(null));
-            focusRoundTrip(context, true);
+            if (look == LookMode.EDGE) {
+                context.runOnClient(client -> {
+                    ShellFocusClient.apply(client, new ShellClient.Focus(false, "app_activated", "terminal", false));
+                    ShellFocusClient.apply(client, new ShellClient.Focus(true, "app_closed", "terminal", true));
+                });
+            } else {
+                focusRoundTrip(context, true);
+            }
             context.waitFor(client -> client.player.position().distanceToSqr(exit) < 0.01, 100);
         }
         var resumed = context.computeOnClient(client -> client.player.position());
