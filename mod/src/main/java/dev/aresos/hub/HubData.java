@@ -416,7 +416,7 @@ public final class HubData extends SavedData {
      * name's ID in a logo; and each logo's recorded blocks inside the place it names. {@link #add} goes through it,
      * and so does every town file read from the world ({@link #adopt}): one overlap and the whole file is refused.
      */
-    private void check(List<Logo> logos) {
+    void check(List<Logo> logos) {
         var apps = new HashSet<String>();
         var places = new HashSet<Place>();
         var blocks = new HashSet<BlockPos>();

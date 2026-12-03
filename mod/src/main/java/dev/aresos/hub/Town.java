@@ -4,6 +4,7 @@ import dev.aresos.config.AppDefinition;
 import dev.aresos.names.NameRules;
 import dev.aresos.zone.AppZone;
 import dev.aresos.zone.Entrance;
+import dev.aresos.zone.EntranceChange;
 import dev.aresos.zone.GateBuilder;
 import dev.aresos.zone.GatePalette;
 import dev.aresos.zone.GatePicture;
@@ -16,11 +17,11 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.io.IOException;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The town's logos in the world (HUB.md 3.3 and 3.4): whether a place can take an app's logo now, building it there,
@@ -42,53 +43,8 @@ public final class Town {
      * front of it and the way in is untouched grass or a block of the hub (HUB.md 3.3).
      */
     public static void check(MinecraftServer server, AppDefinition app, Place place, GatePicture picture) throws IOException {
-        check(server, app, place, picture, List.of());
-    }
-
-    /**
-     * {@link #check} as if the logos of the apps in {@code down} had come down first, as a swap or a move takes them
-     * down before it builds (package 37): the world as {@link #remove} would leave it, taken from the take-down's own
-     * code ({@link GateBuilder#checkRemoval}): their blocks as it leaves them (the blocks he changed stay his), their
-     * trigger zones and records gone, the signs it discards gone, a sign it leaves (one he moved or edited) standing
-     * and counting as his (review fixes 1, point 3). Whether they can come down is {@link #checkRemove}'s; one that
-     * cannot is refused here as well.
-     */
-    public static void check(MinecraftServer server, AppDefinition app, Place place, GatePicture picture, Collection<String> down) throws IOException {
         var hub = hub(server);
-        var level = level(server, hub);
-        prepare(level, hub, app.id(), plan(hub, app, place, picture), gone(server, hub, down));
-    }
-
-    /**
-     * Throws, changing nothing, unless {@link #remove} would take an app's logo down now: {@link GateBuilder.NotLoaded}
-     * while its place is not loaded, otherwise what of his hangs on it; in a frozen town, always. The check
-     * {@code remove} itself makes ({@link GateBuilder#checkRemoval}), with what the take-down will do.
-     */
-    public static GateBuilder.TakeDown checkRemove(MinecraftServer server, String app) throws IOException {
-        var hub = hub(server);
-        var logo = hub.logo(app).orElseThrow(() -> new IOException("No logo of " + app + " stands in the town."));
-        unfrozen(hub);
-        var level = level(server, hub);
-        var down = GateBuilder.checkRemoval(level, logo.gate(), hub.sign(logo).orElseThrow());
-        requireUnedited(level, hub, logo);
-        return down;
-    }
-
-    /**
-     * What taking these apps' logos down would leave, as {@link #remove} takes each down (the same sign, the same
-     * take-down code), and their zones: the town's own zones only.
-     */
-    private static GateBuilder.Gone gone(MinecraftServer server, HubData hub, Collection<String> down) throws IOException {
-        if (down.isEmpty()) return GateBuilder.Gone.NONE;
-        var takeDowns = new java.util.ArrayList<GateBuilder.TakeDown>();
-        var zones = new HashSet<String>();
-        for (var app : down) {
-            var logo = hub.logo(app);
-            if (logo.isEmpty()) continue;
-            takeDowns.add(checkRemove(server, app));
-            ZoneData.get(server).zones().stream().filter(zone -> hub.made(logo.get(), zone)).forEach(zone -> zones.add(zone.id()));
-        }
-        return GateBuilder.Gone.of(takeDowns, zones);
+        prepare(level(server, hub), hub, app.id(), plan(hub, app, place, picture), GateBuilder.Gone.NONE);
     }
 
     /**
@@ -176,14 +132,58 @@ public final class Town {
     }
 
     private static GateBuilder.Prepared prepare(ServerLevel level, HubData hub, String app, GatePlan plan, GateBuilder.Gone gone) throws IOException {
+        return prepare(level, hub, app, plan, gone, Set.of());
+    }
+
+    static GateBuilder.Prepared prepareEntrance(ServerLevel level, HubData hub, String app, GatePlan plan,
+                                                GateBuilder.Gone gone, Set<BlockPos> formerGrass) throws IOException {
+        var allowedDirt = new HashSet<>(formerGrass);
+        allowedDirt.addAll(plan.doormat());
+        var prepared = prepare(level, hub, app, plan, gone, allowedDirt);
+        for (var pos : plan.doormat()) {
+            var state = gone.blocks().getOrDefault(pos, level.getBlockState(pos));
+            if (!EntranceChange.matGround(state)) throw new IOException("The mat would cover " + EntranceChange.blockAt(state, pos) + ".");
+        }
+        return prepared;
+    }
+
+    /** For front, a vacant place with a foreign block can be passed by. An unloaded place is checked later. */
+    static String frontObstruction(ServerLevel level, HubData hub, Place at) {
+        var plan = hub.plan(at, "?", null);
+        var cells = new java.util.ArrayList<>(plan.space());
+        cells.addAll(plan.signSpace());
+        cells.addAll(plan.doormat());
+        if (!GateBuilder.loaded(level, cells)) return null;
+        for (var pos : plan.doormat()) {
+            var state = level.getBlockState(pos);
+            if (!EntranceChange.matGround(state)) return EntranceChange.blockAt(state, pos);
+        }
+        for (var pos : cells) {
+            if (plan.doormat().contains(pos)) continue;
+            var state = level.getBlockState(pos);
+            if (!state.isAir()) return EntranceChange.blockAt(state, pos);
+            if (pos.getY() != plan.origin().getY()) continue;
+            var floor = pos.below();
+            var ground = level.getBlockState(floor);
+            if (!ground.is(Blocks.GRASS_BLOCK) && !hub.holds(level, floor)
+                    && !(plan.doormat().contains(floor) && EntranceChange.matGround(ground)))
+                return EntranceChange.blockAt(ground, floor);
+        }
+        return null;
+    }
+
+    private static GateBuilder.Prepared prepare(ServerLevel level, HubData hub, String app, GatePlan plan,
+                                                GateBuilder.Gone gone, Set<BlockPos> allowedDirt) throws IOException {
         var prepared = GateBuilder.prepare(level, app, plan, gone);
         for (var pos : plan.space()) {
             if (pos.getY() != plan.origin().getY()) continue;
             var floor = pos.below();
             var left = gone.blocks().get(floor);
             // A block of a logo that comes down first counts as what its take-down leaves.
-            boolean grass = (left != null ? left : level.getBlockState(floor)).is(Blocks.GRASS_BLOCK);
-            if (!grass && (left != null || !hub.holds(level, floor)))
+            var ground = left != null ? left : level.getBlockState(floor);
+            boolean grass = ground.is(Blocks.GRASS_BLOCK);
+            boolean knownDirt = ground.is(Blocks.DIRT) && allowedDirt.contains(floor);
+            if (!grass && !knownDirt && (left != null || !hub.holds(level, floor)))
                 throw new IOException("The ground at " + floor.toShortString() + " isn't untouched grass. No blocks changed.");
         }
         return prepared;

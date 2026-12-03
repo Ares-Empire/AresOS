@@ -247,7 +247,7 @@ public final class TownKeeper {
         else PREPARING_HOMES.remove(path);
     }
 
-    private static boolean preparingHome(MinecraftServer server) {
+    static boolean preparingHome(MinecraftServer server) {
         return PREPARING_HOMES.contains(server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize());
     }
 
@@ -358,50 +358,25 @@ public final class TownKeeper {
      * @param pictures the picture of an app's logo, or empty when it has not been read yet
      */
     public Pass keep(MinecraftServer server, Programs programs, Function<AppDefinition, Optional<GatePicture>> pictures, Spots spots) {
-        return keep(server, programs, pictures, spots, false, Scope.TOWN);
+        return keep(server, programs, pictures, spots, false);
     }
 
-    /**
-     * The pass of a {@code swap} or {@code move} ({@link TownMoves}, review fixes 2, point 1): the same pass limited to
-     * the apps the command moves, each to the place the command checked ({@code scope}), after the command saved those
-     * places itself. Planning sees every app as an ordinary pass does. In this tick it takes down only the logos of
-     * {@link #down}, builds only the logos of the scope (their doormats with them), writes the counts and paves the
-     * roads of their groups only, and saves no place; every other logo stays as it is, even one due for renewal, and
-     * newcomers and leavers wait. It makes one round and blocks no place, so it never moves an app of the command on to
-     * another place; where the planning would not put each app at its checked place, it changes nothing. No line about
-     * the moved logos: the command's own line names their new places. The next ordinary pass ({@link #again}) does the
-     * rest.
-     */
-    Pass keep(MinecraftServer server, Programs programs, Function<AppDefinition, Optional<GatePicture>> pictures, Map<String, Place> scope) {
-        return keep(server, programs, pictures, places -> { }, false, new Scope(Map.copyOf(scope)));
-    }
-
-    /** Asks for the town's next ordinary pass, after the command (a swap or move), with the pictures already read. */
-    void again() { due = true; }
-
-    /**
-     * Which part of the town a pass may change: all of it ({@link #TOWN}), or the apps of a swap or move, each with the
-     * place the command checked.
-     */
-    private record Scope(Map<String, Place> places) {
-        static final Scope TOWN = new Scope(null);
-
-        boolean whole() { return places == null; }
-
-        /** Whether the pass may build, renew, pave for or speak of this app. */
-        boolean covers(String app) { return places == null || places.containsKey(app); }
-    }
-
-    /**
-     * The logos the pass of a swap or move takes down, and the checks of the command count as gone (one rule for
-     * both): the logos of its apps, and any logo of the town that still stands in one of their new places (a place
-     * that changes hands; it must come down first). No other.
-     */
-    static Set<String> down(HubData hub, Map<String, Place> scope) {
-        var down = new LinkedHashSet<String>();
-        for (var logo : hub.logos())
-            if (scope.containsKey(logo.app()) || Place.parse(logo.place()).filter(scope::containsValue).isPresent()) down.add(logo.app());
-        return down;
+    /** Refresh avenue counts and roads for the committed moves. Other apps wait for the ordinary pass. */
+    Pass arranged(MinecraftServer server, HubData hub, Map<String, Place> from, Map<String, Place> to,
+                  List<String> notices, boolean arrangeRoads) {
+        var affected = new HashSet<>(from.keySet());
+        affected.addAll(to.keySet());
+        renew.removeAll(affected);
+        affected.forEach(replacements::remove);
+        affected.forEach(entranceNotices::remove);
+        refused.removeAll(from.values());
+        refused.removeAll(to.values());
+        due = true;
+        var spoken = new ArrayList<>(firstBuild.finish());
+        spoken.addAll(notices);
+        var level = server.getLevel(hub.home().dimension());
+        boolean ready = !arrangeRoads || roads(level, hub, from, to);
+        return new Pass(spoken, !ready, Set.of());
     }
 
     /**
@@ -416,11 +391,11 @@ public final class TownKeeper {
         for (var logo : hub.logos()) renew.add(logo.app());
         said.clear();
         refused.clear();
-        return keep(server, programs, pictures, spots, true, Scope.TOWN);
+        return keep(server, programs, pictures, spots, true);
     }
 
     private Pass keep(MinecraftServer server, Programs programs, Function<AppDefinition, Optional<GatePicture>> pictures, Spots spots,
-                      boolean rebuilt, Scope scope) {
+                      boolean rebuilt) {
         if (!programs.complete() || !DesktopWorld.isEnabled(server) || preparingHome(server)) return Pass.NOTHING;
         var hub = HubData.get(server);
         // A town file that does not fit this world (point 3), or a frozen town (review fixes 2, point 1): the town
@@ -431,22 +406,12 @@ public final class TownKeeper {
 
         var apps = new LinkedHashMap<String, AppDefinition>();
         for (var app : programs.apps()) apps.putIfAbsent(app.id(), app);
-        // The pass of a swap or move: each of its apps where the command checked it, or nothing changes. The planning's
-        // inputs are the ones the command checked with in this tick, so they agree; this makes sure of it.
-        var from = new HashMap<String, Place>();
-        if (!scope.whole()) {
-            var planned = plan(server, hub, apps.values(), Set.of()).standing();
-            for (var move : scope.places().entrySet()) {
-                if (!move.getValue().equals(planned.get(move.getKey()))) return new Pass(List.of(), true, Set.of());
-                hub.logo(move.getKey()).flatMap(logo -> Place.parse(logo.place())).ifPresent(at -> from.put(move.getKey(), at));
-            }
-        }
         boolean first = hub.logos().isEmpty();
         var lines = new TownLines();
         var wanted = apps.values().stream().filter(TownKeeper::wanted).map(AppDefinition::id).collect(Collectors.toSet());
         for (var entries = replacements.entrySet().iterator(); entries.hasNext();) {
             var entry = entries.next();
-            if (!scope.covers(entry.getKey()) || wanted.contains(entry.getKey())) continue;
+            if (wanted.contains(entry.getKey())) continue;
             var replacement = entry.getValue();
             if (replacement.cameDown()) lines.add(TownLines.Kind.DOWN, gone(apps.get(entry.getKey()), replacement.app().name()));
             entries.remove();
@@ -458,24 +423,17 @@ public final class TownKeeper {
         // place in this same pass: a few more rounds, each only after a new refusal.
         for (int rounds = 1; ; rounds++) {
             int refusals = refused.size();
-            round = round(server, hub, apps, pictures, spots, lines, scope);
+            round = round(server, hub, apps, pictures, spots, lines);
             need.addAll(round.need());
-            // The pass of a swap or move makes one round: it never moves an app of the command on to another place.
-            if (!scope.whole() || refused.size() == refusals || rounds == ROUNDS) break;
+            if (refused.size() == refusals || rounds == ROUNDS) break;
         }
         renew.retainAll(hub.logos().stream().map(HubData.Logo::app).collect(Collectors.toSet()));
-        doorways(server, hub, lines, scope);
-        // 5. Roads and names.
-        boolean roads = scope.whole() ? roads(level, hub, round.assignment()) : roads(level, hub, scope, from);
+        doorways(server, hub, lines);
+        boolean roads = roads(level, hub, round.assignment());
         // Observe the actual pass, even when its first-build or replacement messages are still waiting.
-        if (scope.whole()) home.passed(server.getTickCount(), first, round.pending() || !need.isEmpty());
-        var spoken = new ArrayList<String>();
-        if (scope.whole()) spoken.addAll(firstBuild.said(lines, first, rebuilt, round.waiting(),
-                round.pending() || !need.isEmpty(), server.getTickCount(), wanted));
-        else {
-            spoken.addAll(firstBuild.finish());
-            spoken.addAll(lines.said(first, rebuilt, round.waiting()));
-        }
+        home.passed(server.getTickCount(), first, round.pending() || !need.isEmpty());
+        var spoken = firstBuild.said(lines, first, rebuilt, round.waiting(),
+                round.pending() || !need.isEmpty(), server.getTickCount(), wanted);
         return new Pass(spoken, round.pending() || !roads, need);
     }
 
@@ -484,7 +442,7 @@ public final class TownKeeper {
 
     /** Points 1 to 4 and 6 of HUB.md 3.4, once. */
     private Round round(MinecraftServer server, HubData hub, Map<String, AppDefinition> apps, Function<AppDefinition, Optional<GatePicture>> pictures,
-                        Spots spots, TownLines lines, Scope scope) {
+                        Spots spots, TownLines lines) {
         var saved = new HashMap<String, Place>();
         for (var app : apps.values()) {
             var place = saved(app, hub.logo(app.id()));
@@ -492,30 +450,27 @@ public final class TownKeeper {
         }
         var retained = new HashMap<String, Place>();
         var unknown = new HashSet<String>();
-        if (scope.whole()) {
-            var level = server.getLevel(hub.home().dimension());
-            for (var logo : hub.logos()) {
-                var place = Place.parse(logo.place()).orElseThrow();
-                try {
-                    var scanned = Town.inspect(level, hub, logo);
-                    hub.update(scanned);
-                    if (!scanned.his().orElseThrow().isEmpty()) retained.put(logo.app(), place);
-                } catch (GateBuilder.NotLoaded unloaded) {
-                    // Its empty cells may hold a build that was never in placed, even with a modern record.
-                    retained.put(logo.app(), place);
-                    unknown.add(logo.app());
-                }
+        var level = server.getLevel(hub.home().dimension());
+        for (var logo : hub.logos()) {
+            var place = Place.parse(logo.place()).orElseThrow();
+            try {
+                var scanned = Town.inspect(level, hub, logo);
+                hub.update(scanned);
+                if (!scanned.his().orElseThrow().isEmpty()) retained.put(logo.app(), place);
+            } catch (GateBuilder.NotLoaded unloaded) {
+                // Its empty cells may hold a build that was never in placed, even with a modern record.
+                retained.put(logo.app(), place);
+                unknown.add(logo.app());
             }
         }
         var assignment = plan(server, hub, apps.values(), Set.of(), retained);
-        if (scope.whole()) entranceNotices.keySet().removeIf(id -> hub.logo(id).isEmpty());
+        entranceNotices.keySet().removeIf(id -> hub.logo(id).isEmpty());
 
-        if (scope.whole()) save(apps.values(), assignment, spots, lines, unknown);
+        save(apps.values(), assignment, spots, lines, unknown);
         boolean pending = !unknown.isEmpty();
         int waiting = 0;
 
-        // 2. Take down what should not stand, or not there; in the pass of a swap or move, only the logos it moves.
-        var down = scope.whole() ? null : down(hub, scope.places());
+        // 2. Take down what should not stand or has been reassigned.
         var stays = new HashSet<String>();
         var waitingFor = new HashSet<Place>();
         for (var logo : hub.logos()) {
@@ -527,7 +482,6 @@ public final class TownKeeper {
                 continue;
             }
             if (target != null && at.equals(Optional.of(target))) continue;
-            if (down != null && !down.contains(logo.app())) continue;
             if (target != null) {
                 replacements.computeIfAbsent(logo.app(), id -> new Replacement(apps.get(id), at.orElseThrow(), false));
                 lines.changeStarted();
@@ -552,8 +506,6 @@ public final class TownKeeper {
         for (var entry : assignment.standing().entrySet()) {
             var app = apps.get(entry.getKey());
             var place = entry.getValue();
-            // Not an app of the swap or move: built, renewed or left by the next ordinary pass.
-            if (!scope.covers(app.id())) continue;
             // Its old logo stands somewhere else still; one logo an app.
             if (stays.contains(app.id())) continue;
             var standing = hub.logo(app.id());
@@ -589,25 +541,21 @@ public final class TownKeeper {
                 var kind = replacement == null ? TownLines.Kind.BUILT : replacement.completed(place);
                 boolean moved = kind == TownLines.Kind.MOVED;
                 if (kind == TownLines.Kind.RENEWED) lines.add(TownLines.Kind.RENEWED, "The logo of " + app.name() + " was renewed.");
-                else if (!(moved && !scope.whole()))
+                else
                     lines.add(moved ? TownLines.Kind.MOVED : TownLines.Kind.BUILT, built(app, place, saved.get(app.id()), moved));
             } catch (GateBuilder.NotLoaded notLoaded) {
                 pending = true;
             } catch (IOException refusal) {
                 // It looked free with a full front, but this app's logo cannot stand there: a longer name needs more
                 // air above the sign. The place is blocked from now
-                // on; the next round moves the app on and says so. The pass of a swap or move blocks nothing: the next
-                // ordinary pass tries that place again by its own rules.
-                if (scope.whole()) {
-                    refused.add(place);
-                }
+                // on. The next round moves the app on and says so.
+                refused.add(place);
                 pending = true;
             }
         }
 
         // 6. Blocked places, and apps with no place at all.
         for (var skip : assignment.skipped().entrySet()) {
-            if (!scope.covers(skip.getKey())) continue;
             var app = apps.get(skip.getKey());
             var to = assignment.standing().get(skip.getKey());
             var places = skip.getValue();
@@ -617,7 +565,7 @@ public final class TownKeeper {
             if (to != null) once(lines, named + (places.size() == 1 ? " is" : " are") + " blocked by something of yours, so "
                     + app.name() + " stands at " + to.name() + ".");
         }
-        for (var id : assignment.unplaced()) if (scope.covers(id))
+        for (var id : assignment.unplaced())
             once(lines, apps.get(id).name() + " has no free place in " + AppGroup.of(apps.get(id)).title() + ": every place there is blocked.");
         return new Round(assignment, pending, need, waiting);
     }
@@ -625,8 +573,7 @@ public final class TownKeeper {
     /**
      * Who stands where after a pass with these apps (HUB.md 3.3): pinned apps first, then the others in the order of
      * the apps file, each app with the place saved with it (or where its logo stands), the places that cannot be built
-     * on as the pass finds them. The pass's own planning, and the one {@link TownMoves} checks a swap or move with
-     * before it changes anything, so the two cannot plan apart.
+     * on as the pass finds them. An explicit move also uses this order to find its destination.
      *
      * @param also places taken as blocked on top of the ones the pass finds (a place where one app's logo cannot stand)
      */
@@ -654,10 +601,9 @@ public final class TownKeeper {
      * Otherwise the logo stays without a doorway, said once. A zone of his that took the logo's zone ID is his and
      * stays. Not in a frozen town, whose passes do nothing (review fixes 2, point 1).
      */
-    private void doorways(MinecraftServer server, HubData hub, TownLines lines, Scope scope) {
+    private void doorways(MinecraftServer server, HubData hub, TownLines lines) {
         var zones = ZoneData.get(server);
         for (var logo : hub.logos()) {
-            if (!scope.covers(logo.app())) continue;
             var made = hub.zone(logo);
             if (made.isEmpty()) continue;
             var named = zones.zones().stream().filter(zone -> zone.id().equals(logo.zone())).toList();
@@ -698,20 +644,20 @@ public final class TownKeeper {
     }
 
     /**
-     * Point 5 for the pass of a swap or move: only the groups its apps leave or enter. Each avenue is paved on to the
+     * Update the roads and counts for the groups an explicit command's apps leave or enter. Each avenue is paved on to the
      * farthest of their new places and the logos that stand in it; each count changes by the apps that left and came,
      * from the count this keeper last wrote (none written yet: the next ordinary pass writes it). A newcomer or a leaver
      * the planning sees does not change a count or a road in this tick.
      *
      * @param from where the moved apps' logos stood before the pass
      */
-    private boolean roads(ServerLevel level, HubData hub, Scope scope, Map<String, Place> from) {
+    private boolean roads(ServerLevel level, HubData hub, Map<String, Place> from, Map<String, Place> to) {
         var farthest = new EnumMap<AppGroup, Integer>(AppGroup.class);
         var change = new EnumMap<AppGroup, Integer>(AppGroup.class);
         for (var at : from.values()) change.merge(at.group(), -1, Integer::sum);
-        for (var to : scope.places().values()) {
-            change.merge(to.group(), 1, Integer::sum);
-            farthest.merge(to.group(), to.row(), Math::max);
+        for (var at : to.values()) {
+            change.merge(at.group(), 1, Integer::sum);
+            farthest.merge(at.group(), at.row(), Math::max);
         }
         for (var logo : hub.logos())
             Place.parse(logo.place()).filter(at -> change.containsKey(at.group())).ifPresent(at -> farthest.merge(at.group(), at.row(), Math::max));

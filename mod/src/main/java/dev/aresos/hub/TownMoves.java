@@ -4,95 +4,84 @@ import dev.aresos.AresOs;
 import dev.aresos.catalogue.AppGroup;
 import dev.aresos.config.AppDefinition;
 import dev.aresos.config.AppsConfig;
+import dev.aresos.save.WorldSaveState;
+import dev.aresos.world.DesktopWorld;
+import dev.aresos.zone.AppZone;
+import dev.aresos.zone.EntranceChange;
 import dev.aresos.zone.GateBuilder;
 import dev.aresos.zone.GatePicture;
+import dev.aresos.zone.ZoneData;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/**
- * {@code /aresos app swap} and {@code /aresos app move} (package 37): the two ways he arranges the town by hand in
- * version 1. Both are all or nothing. First they check, changing nothing: that the town may change at all (a town of
- * these rules whose records are its own, not frozen, on a complete program list); that each app's logo stands where its
- * place is saved; that the town holds the pictures of the new logos; that the town's own planning puts each app where
- * the command means to; that every logo involved can be taken down now (loaded, nothing of his hangs on it); and that
- * each new place can take its new logo once those logos came down. Only then, in the same server tick, are the places
- * saved and the moved logos built by the town's own pass limited to the command's apps ({@link TownKeeper}, review
- * fixes 2, point 1): there is no second way of building. In that tick the pass takes down and builds only what the
- * checks saw; every other logo, a newcomer, a leaver and a logo due for renewal wait for the next ordinary pass, which
- * the command asks for.
- *
- * <p>How the checks and the pass are kept from agreeing only by chance: each check is the function the pass itself
- * uses, asked before the pass does it. The new places come from {@link TownKeeper#plan}, the pass's own planning with
- * the places it finds blocked; the logos that come down are {@link TownKeeper#down}, the very set the limited pass
- * takes down; a logo's take-down is checked by {@link Town#checkRemove}, which is the check {@link Town#remove} makes;
- * a new logo by {@link Town#check} with the very picture the pass will use and the logos that come down read as their
- * take-downs leave them. Nothing in the world can change between the checks and the pass: one
- * command, one tick, the server thread. The catalogue can (a helper refresh runs on its own thread), so the command takes
- * it once and uses that snapshot throughout, and saves only while the catalogue is still that snapshot. Should the pass
- * still end otherwise, the command says so in one line instead of its own.
- */
+/** Explicit town commands, checked and applied in one server tick. */
 public final class TownMoves {
-    /** How many places a move passes by in which the moved logo alone cannot stand (its name needs more air). */
     private static final int TRIES = 3;
 
     private TownMoves() { }
 
-    /**
-     * What a swap or move answers: whether it changed the town, its one line, and the pass that followed (its own
-     * lines are said after the command's; {@link TownKeeper.Pass#NOTHING} when nothing changed).
-     */
     public record Said(boolean done, String line, TownKeeper.Pass pass) {
         static Said no(String line) { return new Said(false, line, TownKeeper.Pass.NOTHING); }
     }
 
-    /**
-     * The catalogue as a swap or move takes it, once, at the start (review fixes 1, point 2): his apps and whether the
-     * list is complete, for the checks, the saved places and the town's pass alike. {@code token} is what
-     * {@link Game#commit} compares when it saves: in this game the very list object the game held then.
-     */
+    /** The token is the catalogue object used for all checks and for saving the new places. */
     public record Snapshot(Object token, TownKeeper.Programs programs) { }
 
-    /** Saves the new places only while the catalogue is still the snapshot's (its token), under the catalogue's lock. */
     public interface Commit {
-        /** False, and nothing saved, when the catalogue changed since the snapshot was taken. */
+        /** False, with no places saved, when the catalogue has changed. */
         boolean save(Object token, Map<String, AppsConfig.Spot> spots) throws IOException;
     }
 
-    /**
-     * What the commands take from the game: the catalogue, the pictures the town holds, how to ask the town to read a
-     * picture it lacks, where an ordinary pass saves places (the command's own pass saves none), and how the command
-     * saves its own. A test gives its own.
-     */
     public record Game(Supplier<Snapshot> catalogue, Function<AppDefinition, Optional<GatePicture>> pictures,
                        Consumer<AppDefinition> read, TownKeeper.Spots spots, Commit commit) {
-        /** The catalogue as it is now. */
         public TownKeeper.Programs programs() { return catalogue.get().programs(); }
     }
 
-    /**
-     * {@code /aresos app swap} in this game: the town's own keeper, pictures and apps file. Server thread. The caller
-     * says its line, then {@link #told}.
-     */
+    // The helper publishes catalogue changes under this lock. Keep the token valid through the apps-file write.
     public static Said swap(MinecraftServer server, String first, String second) {
-        var keeper = TownKeeper.keeper(server);
-        return swap(server, keeper, game(server, keeper), first, second);
+        synchronized (AresOs.class) {
+            var keeper = TownKeeper.keeper(server);
+            return swap(server, keeper, game(server, keeper), first, second);
+        }
     }
 
-    /** {@code /aresos app move} in this game. Server thread. The caller says its line, then {@link #told}. */
     public static Said move(MinecraftServer server, String app, AppGroup group) {
-        var keeper = TownKeeper.keeper(server);
-        return move(server, keeper, game(server, keeper), app, group);
+        synchronized (AresOs.class) {
+            var keeper = TownKeeper.keeper(server);
+            return move(server, keeper, game(server, keeper), app, group);
+        }
+    }
+
+    public static Said front(MinecraftServer server) {
+        synchronized (AresOs.class) {
+            var keeper = TownKeeper.keeper(server);
+            return front(server, keeper, game(server, keeper));
+        }
+    }
+
+    public static Said clear(MinecraftServer server, String app) {
+        synchronized (AresOs.class) {
+            var keeper = TownKeeper.keeper(server);
+            return clear(server, keeper, game(server, keeper), app);
+        }
     }
 
     private static Game game(MinecraftServer server, TownKeeper keeper) {
@@ -102,240 +91,344 @@ public final class TownMoves {
         }, keeper::picture, app -> keeper.read(server, List.of(app)), AresOs::saveSpots, AresOs::saveSpotsIf);
     }
 
-    /**
-     * After the command's line: the pass's own lines go to his chat (about other apps, or something of his in the way),
-     * and what it left (a retry, pictures to read) is scheduled, as after any pass. Nothing when nothing changed.
-     */
     public static void told(MinecraftServer server, Said said) {
         if (said.done()) TownKeeper.keeper(server).tell(server, said.pass());
     }
 
-    /**
-     * The two apps exchange places. Across two groups each also takes the other place's group as its hand-set group,
-     * which is removed where it is the app's own group. Both logos come down and are built in their new places.
-     */
     public static Said swap(MinecraftServer server, TownKeeper keeper, Game game, String first, String second) {
         String verb = "swapped";
         var snapshot = game.catalogue().get();
-        var programs = snapshot.programs();
-        var refusal = refusal(server, programs.complete());
+        var refusal = refusal(server, snapshot.programs().complete());
         if (refusal.isPresent()) return Said.no(refusal.get());
         var hub = HubData.get(server);
-        var a = app(programs, first);
-        var b = app(programs, second);
-        if (a.isEmpty() || b.isEmpty()) return Said.no("Nothing was " + verb + ": " + (a.isEmpty() ? first : second) + " is not one of your installed apps.");
-        if (a.get().id().equals(b.get().id())) return Said.no("Nothing was " + verb + ": name two different apps.");
-        var from = standing(hub, a.get());
-        if (from.isEmpty()) return Said.no(why(server, hub, a.get(), verb));
-        var to = standing(hub, b.get());
-        if (to.isEmpty()) return Said.no(why(server, hub, b.get(), verb));
+        var apps = wanted(snapshot);
+        var a = apps.get(first);
+        var b = apps.get(second);
+        if (a == null || b == null) return Said.no("Nothing was " + verb + ": " + (a == null ? first : second) + " is not one of your installed apps.");
+        if (first.equals(second)) return Said.no("Nothing was " + verb + ": name two different apps.");
+        var from = hub.logo(first);
+        var to = hub.logo(second);
+        if (from.isEmpty()) return Said.no(why(server, a, verb));
+        if (to.isEmpty()) return Said.no(why(server, b, verb));
 
-        // Across two groups, each takes the other's group by hand; within one group, groups stay as they are.
-        boolean across = from.get().group() != to.get().group();
-        var movedA = a.get().withSpot(to.get().name(), across ? handSet(a.get(), to.get().group()) : a.get().group());
-        var movedB = b.get().withSpot(from.get().name(), across ? handSet(b.get(), from.get().group()) : b.get().group());
-        var moves = new LinkedHashMap<AppDefinition, Place>();
-        moves.put(movedA, to.get());
-        moves.put(movedB, from.get());
-        var refused = check(server, keeper, game, hub, programs, moves, verb);
-        if (refused.isPresent()) return Said.no(refused.get().line());
-        return change(server, keeper, game, snapshot, moves, verb, movedA.name() + " now stands at " + to.get().words()
-                + ", and " + movedB.name() + " at " + from.get().words() + ".");
+        var left = place(from.get());
+        var right = place(to.get());
+        var targets = new LinkedHashMap<String, Destination>();
+        targets.put(first, moved(a, right));
+        targets.put(second, moved(b, left));
+        return execute(server, keeper, game, snapshot, List.of(from.get(), to.get()), targets, true, verb,
+                a.name() + " now stands at " + right.words() + ", and " + b.name() + " at " + left.words() + ".", List.of());
     }
 
-    /**
-     * The app gets this group as its hand-set group (removed where it is the app's own group) and the first place of
-     * the group that is free and can take its logo. Its old logo comes down; its old place is free for others.
-     */
     public static Said move(MinecraftServer server, TownKeeper keeper, Game game, String id, AppGroup group) {
         String verb = "moved";
         var snapshot = game.catalogue().get();
-        var programs = snapshot.programs();
-        var refusal = refusal(server, programs.complete());
+        var refusal = refusal(server, snapshot.programs().complete());
         if (refusal.isPresent()) return Said.no(refusal.get());
         var hub = HubData.get(server);
-        var app = app(programs, id);
-        if (app.isEmpty()) return Said.no("Nothing was " + verb + ": " + id + " is not one of your installed apps.");
-        var from = standing(hub, app.get());
-        if (from.isEmpty()) return Said.no(why(server, hub, app.get(), verb));
-        if (from.get().group() == group)
-            return Said.no(app.get().name() + " already stands in " + group.title() + ", " + direction(group) + ". Nothing was " + verb + ".");
+        var app = wanted(snapshot).get(id);
+        if (app == null) return Said.no("Nothing was " + verb + ": " + id + " is not one of your installed apps.");
+        var logo = hub.logo(id);
+        if (logo.isEmpty()) return Said.no(why(server, app, verb));
+        if (place(logo.get()).group() == group)
+            return Said.no(app.name() + " already stands in " + group.title() + ", " + direction(group) + ". Nothing was " + verb + ".");
 
-        // No place saved: the town's planning gives it the first free place of the group, as it does a newcomer. A place
-        // its logo alone cannot take (a longer name needs more air above the sign) is passed by, as the pass would.
-        var placeless = app.get().withSpot(null, handSet(app.get(), group));
+        var placeless = app.withSpot(null, handSet(app, group));
+        var apps = snapshot.programs().apps().stream().map(entry -> entry.id().equals(id) ? placeless : entry).toList();
         var passed = new HashSet<Place>();
         for (int tries = 1; ; tries++) {
-            var plan = keeper.plan(server, hub, with(programs.apps(), List.of(placeless)), passed);
-            var to = plan.standing().get(app.get().id());
-            if (to == null) return Said.no("Nothing was " + verb + ": every place of " + group.title() + " is blocked by something of yours.");
-            var moved = placeless.withSpot(to.name(), placeless.group());
-            var moves = new LinkedHashMap<AppDefinition, Place>();
-            moves.put(moved, to);
-            var refused = check(server, keeper, game, hub, programs, moves, verb);
-            if (refused.isEmpty()) return change(server, keeper, game, snapshot, moves, verb, moved.name() + " now stands at " + to.words() + ".");
-            if (!to.equals(refused.get().unbuildable()) || tries == TRIES) return Said.no(refused.get().line());
-            passed.add(to);
+            var to = keeper.plan(server, hub, apps, passed).standing().get(id);
+            if (to == null) return Said.no("Nothing was moved: every place of " + group.title() + " is blocked by something of yours.");
+            var other = hub.logos().stream().filter(standing -> place(standing).equals(to)).findFirst();
+            if (other.isPresent())
+                return Said.no("Nothing was moved: " + down(other.get()) + " Another app still has this entrance.");
+            try {
+                var ready = prepare(server, game, hub, List.of(logo.get()), Map.of(id, moved(app, to)));
+                return change(server, keeper, game, snapshot, ready, true, verb, app.name() + " now stands at " + to.words() + ".", List.of());
+            } catch (Refused error) {
+                if (!to.equals(error.tryAnother) || tries == TRIES) return Said.no("Nothing was " + verb + ": " + error.getMessage());
+                passed.add(to);
+            }
         }
     }
 
-    /**
-     * Why a check refused: its one line, and the new place whose new logo cannot stand there (null for any other
-     * reason; a move passes such a place by).
-     */
-    private record Refusal(String line, Place unbuildable) {
-        Refusal(String line) { this(line, null); }
+    public static Said front(MinecraftServer server, TownKeeper keeper, Game game) {
+        String verb = "moved";
+        var snapshot = game.catalogue().get();
+        var refusal = refusal(server, snapshot.programs().complete());
+        if (refusal.isPresent()) return Said.no(refusal.get());
+        var hub = HubData.get(server);
+        var apps = wanted(snapshot);
+        var occupied = new LinkedHashMap<Place, HubData.Logo>();
+        var retained = new LinkedHashMap<String, Place>();
+        for (var logo : hub.logos()) {
+            occupied.put(place(logo), logo);
+            if (!apps.containsKey(logo.app())) retained.put(logo.app(), place(logo));
+        }
+        var order = apps.values().stream().sorted(Comparator.comparing(app -> !app.pinned()))
+                .map(app -> new Assignment.App(app.id(), AppGroup.of(app), null, true)).toList();
+        var skipped = new LinkedHashMap<Place, String>();
+        var level = server.getLevel(hub.home().dimension());
+        var assignment = Assignment.of(order, candidate -> {
+            if (occupied.containsKey(candidate)) return false;
+            var blocker = Town.frontObstruction(level, hub, candidate);
+            if (blocker == null) return false;
+            skipped.put(candidate, candidate.name() + " is blocked by " + blocker + ".");
+            return true;
+        }, retained);
+        if (!assignment.unplaced().isEmpty())
+            return Said.no("Nothing was moved: no free place for " + apps.get(assignment.unplaced().getFirst()).name() + ".");
+        var targets = new LinkedHashMap<String, Destination>();
+        var sources = new ArrayList<HubData.Logo>();
+        assignment.standing().forEach((id, to) -> {
+            var old = hub.logo(id);
+            if (old.filter(logo -> place(logo).equals(to)).isPresent()) return;
+            old.ifPresent(sources::add);
+            var app = apps.get(id);
+            targets.put(id, new Destination(app.withSpot(to.name(), app.group()), to, true));
+        });
+        var lines = List.copyOf(skipped.values());
+        if (targets.isEmpty()) return new Said(true, "Your logos already stand in their first available places.", new TownKeeper.Pass(lines, false, Set.of()));
+        return execute(server, keeper, game, snapshot, sources, targets, true, verb,
+                "The town is arranged from the front. " + targets.size() + (targets.size() == 1 ? " logo placed." : " logos placed."), lines);
     }
 
-    /**
-     * Every check, changing nothing. Empty when all passed; otherwise the refusal with the one line that says what is
-     * in the way and what he can do.
-     *
-     * @param moves each app as it will be saved (its new place and hand-set group), with its new place
-     */
-    private static Optional<Refusal> check(MinecraftServer server, TownKeeper keeper, Game game, HubData hub, TownKeeper.Programs programs,
-                                           Map<AppDefinition, Place> moves, String verb) {
-        String nothing = "Nothing was " + verb + ": ";
-        // The pictures the pass will build with. One the town has not read is read away from the server thread.
+    public static Said clear(MinecraftServer server, TownKeeper keeper, Game game, String query) {
+        String verb = "cleared";
+        var snapshot = game.catalogue().get();
+        var refusal = refusal(server, snapshot.programs().complete());
+        if (refusal.isPresent()) return Said.no(refusal.get());
+        var hub = HubData.get(server);
+        var apps = wanted(snapshot);
+        var matches = hub.logo(query).map(List::of).orElseGet(() -> hub.logos().stream()
+                .filter(logo -> logo.name().equalsIgnoreCase(query) || logo.shortName().stream().anyMatch(query::equalsIgnoreCase)
+                        || apps.containsKey(logo.app()) && apps.get(logo.app()).names().stream().anyMatch(query::equalsIgnoreCase)).toList());
+        if (matches.isEmpty()) return Said.no("No standing entrance matches " + query + ".");
+        if (matches.size() != 1) return Said.no("Several entrances match " + query + ". Use an app ID: "
+                + String.join(", ", matches.stream().map(HubData.Logo::app).toList()) + ".");
+        var source = matches.getFirst();
+        var app = apps.get(source.app());
+        var targets = app == null ? Map.<String, Destination>of() : Map.of(app.id(), new Destination(moved(app, place(source)).app(), place(source), false));
+        return execute(server, keeper, game, snapshot, matches, targets, app != null, verb,
+                app == null ? source.name() + "'s entrance was cleared." : source.name() + " now has a fresh entrance.", List.of());
+    }
+
+    private record Destination(AppDefinition app, Place place, boolean carry) { }
+
+    private static Destination moved(AppDefinition app, Place to) {
+        var group = AppGroup.of(app) == to.group() ? app.group() : handSet(app, to.group());
+        return new Destination(app.withSpot(to.name(), group), to, true);
+    }
+
+    private static final class Refused extends IOException {
+        final Place tryAnother;
+
+        Refused(String message) { this(message, null); }
+
+        Refused(String message, Place tryAnother) {
+            super(message);
+            this.tryAnother = tryAnother;
+        }
+    }
+
+    private record Ready(ServerLevel level, HubData hub, Map<String, EntranceChange.Source> sources,
+                         Map<String, Destination> destinations, List<EntranceChange.Target> targets,
+                         GateBuilder.Gone gone, EntranceChange.Writes writes) { }
+
+    private static Ready prepare(MinecraftServer server, Game game, HubData hub,
+                                 Collection<HubData.Logo> previous, Map<String, Destination> destinations) throws Refused {
         var pictures = new LinkedHashMap<String, GatePicture>();
-        for (var app : moves.keySet()) {
+        for (var dest : destinations.values()) {
+            var app = dest.app();
             var picture = game.pictures().apply(app);
             if (picture.isEmpty()) {
                 game.read().accept(app);
-                return Optional.of(new Refusal(nothing + "the town is still reading the picture of " + app.name() + ". Try again in a moment."));
+                throw new Refused("the town is still reading the picture of " + app.name() + ". Try again in a moment.");
             }
             pictures.put(app.id(), picture.get());
         }
-        // The town's own planning with the places as they will be saved puts each app where the command means to.
-        var plan = keeper.plan(server, hub, with(programs.apps(), moves.keySet()), Set.of());
-        for (var move : moves.entrySet())
-            if (!move.getValue().equals(plan.standing().get(move.getKey().id())))
-                return Optional.of(new Refusal(nothing + "the town would not put " + move.getKey().name() + " at " + move.getValue().words() + ". Try again in a moment."));
 
-        // The logos that come down: the moved apps' own, and any logo of the town that still stands in a new place
-        // (a place that changes hands waits for its old logo; it is not blocked). The limited pass takes down exactly
-        // these, by the same rule, and no other logo (review fixes 2, point 1).
-        var down = TownKeeper.down(hub, scope(moves));
-        for (var app : down) {
-            var logo = hub.logo(app).orElseThrow();
-            String where = Place.parse(logo.place()).map(Place::words).orElse(logo.place());
+        var level = server.getLevel(hub.home().dimension());
+        var sources = new LinkedHashMap<String, EntranceChange.Source>();
+        var zones = ZoneData.get(server);
+        var leaving = new HashSet<String>();
+        for (var logo : previous) {
             try {
-                Town.checkRemove(server, app);
+                var plan = hub.plan(place(logo), logo.name(), logo.shortName().orElse(null));
+                sources.put(logo.app(), EntranceChange.read(level, logo, plan));
             } catch (GateBuilder.NotLoaded notLoaded) {
-                return Optional.of(new Refusal(nothing + logo.name() + "'s logo at " + where + " is not loaded. Stand at home and try again."));
-            } catch (IOException his) {
-                return Optional.of(new Refusal(nothing + logo.name() + "'s logo at " + where + " cannot come down. " + his.getMessage()));
+                throw new Refused(logo.name() + "'s logo at " + place(logo).words() + " is not loaded. Stand at home and try again.");
+            } catch (IOException unsafe) {
+                throw new Refused(down(logo) + " " + unsafe.getMessage());
+            }
+            zones.zones().stream().filter(zone -> hub.made(logo, zone)).forEach(zone -> leaving.add(zone.id()));
+        }
+        var gone = EntranceChange.gone(sources.values(), leaving);
+        for (var source : sources.values()) {
+            try {
+                EntranceChange.checkSource(level, source, gone);
+            } catch (IOException unsafe) {
+                throw new Refused(down(source.logo()) + " " + unsafe.getMessage());
             }
         }
-        // Each new place takes its new logo once those logos came down, in the world as their take-downs leave it. No
-        // other logo changes in that tick, so the rest of the world is read as it stands.
-        for (var move : moves.entrySet()) {
-            var app = move.getKey();
-            var place = move.getValue();
+
+        var targets = new ArrayList<EntranceChange.Target>();
+        var arrivals = new ArrayList<AppZone>();
+        var formerGrass = new HashSet<BlockPos>();
+        previous.forEach(logo -> formerGrass.addAll(logo.gate().grass()));
+        for (var dest : destinations.values()) {
+            var app = dest.app();
+            var at = dest.place();
+            var picture = pictures.get(app.id());
+            var plan = Town.plan(hub, app, at, picture);
             try {
-                Town.check(server, app, place, pictures.get(app.id()), down);
+                EntranceChange.checkOccupants(level, plan, gone);
             } catch (GateBuilder.NotLoaded notLoaded) {
-                return Optional.of(new Refusal(nothing + place.words() + " is not loaded. Stand at home and try again."));
-            } catch (IOException his) {
-                return Optional.of(new Refusal(nothing + app.name() + "'s logo cannot stand at " + place.words() + ". " + his.getMessage(), place));
+                throw new Refused(at.words() + " is not loaded. Stand at home and try again.");
+            } catch (IOException unsafe) {
+                throw new Refused(cannotStand(dest, unsafe.getMessage()));
             }
+            GateBuilder.Prepared build;
+            try {
+                build = Town.prepareEntrance(level, hub, app.id(), plan, gone, formerGrass);
+            } catch (GateBuilder.NotLoaded notLoaded) {
+                throw new Refused(at.words() + " is not loaded. Stand at home and try again.");
+            } catch (IOException blocked) {
+                throw new Refused(cannotStand(dest, blocked.getMessage()), at);
+            }
+            var target = EntranceChange.target(build, gone, dest.carry() ? sources.get(app.id()) : null, at.name(), picture);
+            String conflict = zones.conflict(target.zone(), leaving, arrivals);
+            if (conflict != null) throw new Refused(cannotStand(dest, conflict));
+            arrivals.add(target.zone());
+            targets.add(target);
         }
-        return Optional.empty();
+
+        var remaining = new ArrayList<>(hub.logos().stream().filter(logo -> !sources.containsKey(logo.app())).toList());
+        targets.forEach(target -> remaining.add(target.logo()));
+        try {
+            hub.check(remaining);
+            var writes = EntranceChange.checkWrites(level, gone, targets);
+            return new Ready(level, hub, sources, destinations, targets, gone, writes);
+        } catch (IOException | IllegalArgumentException unsafe) {
+            throw new Refused(unsafe.getMessage());
+        }
     }
 
-    /** The line when a helper refresh changed his apps between the checks and the save. */
-    static String changed(String verb) { return "Your apps changed just now. Nothing was " + verb + "; try again."; }
+    private static String down(HubData.Logo logo) {
+        return logo.name() + "'s logo at " + place(logo).words() + " cannot come down.";
+    }
 
-    /**
-     * Saves the new places, then the town's pass limited to the moved apps builds them there. The save happens only
-     * while the catalogue is still the snapshot the checks used (compared under the catalogue's lock); otherwise
-     * nothing changes and one line says to try again. The pass works on that snapshot with the new places, the very
-     * apps the checks planned with, saves no place itself and never moves an app of the command on to another place.
-     * Then the town is asked for its next ordinary pass, which does what waited. Says {@code done} when every moved logo
-     * stands in its new place afterwards; otherwise the one line that says which does not.
-     */
-    private static Said change(MinecraftServer server, TownKeeper keeper, Game game, Snapshot snapshot, Map<AppDefinition, Place> moves,
-                               String verb, String done) {
-        var spots = new LinkedHashMap<String, AppsConfig.Spot>();
-        for (var app : moves.keySet()) spots.put(app.id(), new AppsConfig.Spot(app.place(), app.group()));
+    private static String cannotStand(Destination dest, String reason) {
+        return dest.app().name() + "'s logo cannot stand at " + dest.place().words() + ". " + reason;
+    }
+
+    private static Said execute(MinecraftServer server, TownKeeper keeper, Game game, Snapshot snapshot,
+                                Collection<HubData.Logo> sources, Map<String, Destination> destinations,
+                                boolean savePlaces, String verb, String done, List<String> lines) {
         try {
-            if (!game.commit().save(snapshot.token(), spots)) return Said.no(changed(verb));
+            var ready = prepare(server, game, HubData.get(server), sources, destinations);
+            return change(server, keeper, game, snapshot, ready, savePlaces, verb, done, lines);
+        } catch (Refused error) {
+            return Said.no("Nothing was " + verb + ": " + error.getMessage());
+        }
+    }
+
+    private static Said change(MinecraftServer server, TownKeeper keeper, Game game, Snapshot snapshot, Ready ready,
+                               boolean savePlaces, String verb, String done, List<String> lines) {
+        var from = new LinkedHashMap<String, Place>();
+        ready.sources().forEach((id, source) -> from.put(id, place(source.logo())));
+        var to = new LinkedHashMap<String, Place>();
+        var spots = new LinkedHashMap<String, AppsConfig.Spot>();
+        ready.destinations().forEach((id, dest) -> {
+            to.put(id, dest.place());
+            if (savePlaces) spots.put(id, new AppsConfig.Spot(dest.place().name(), dest.app().group()));
+        });
+        Path backup;
+        try {
+            backup = EntranceSnapshots.write(ready.level(), ready.sources().values(), to, ready.hub());
+            EntranceSnapshots.prune(backup);
         } catch (IOException | RuntimeException error) {
-            return Said.no("Nothing was " + verb + ": the apps file could not be saved (" + error.getMessage() + ").");
+            AresOs.LOGGER.error("Could not save an entrance snapshot", error);
+            return Said.no("Nothing was " + verb + ": the entrance snapshot could not be saved.");
         }
-        var programs = new TownKeeper.Programs(with(snapshot.programs().apps(), moves.keySet()), snapshot.programs().complete());
-        var pass = keeper.keep(server, programs, game.pictures(), scope(moves));
-        keeper.again();
-        var hub = HubData.get(server);
-        for (var move : moves.entrySet()) {
-            var stands = hub.logo(move.getKey().id()).map(HubData.Logo::place);
-            if (!stands.equals(Optional.of(move.getValue().name())))
-                return new Said(true, "The town did not finish: " + move.getKey().name() + "'s logo does not stand at "
-                        + move.getValue().words() + " yet. Its place is saved, and the town keeps trying.", pass);
+
+        try {
+            ready.writes().apply();
+            if (!game.commit().save(snapshot.token(), spots))
+                return rollback(ready, backup, "Your apps changed just now. Nothing was " + verb + "; try again.");
+        } catch (IOException | RuntimeException error) {
+            return rollback(ready, backup, "Nothing was " + verb + ": " + error.getMessage());
         }
+
+        var zones = ZoneData.get(server);
+        zones.remove(zone -> ready.gone().zones().contains(zone.id()));
+        ready.sources().keySet().forEach(ready.hub()::remove);
+        for (var target : ready.targets()) {
+            ready.hub().add(target.logo());
+            var zone = target.zone();
+            zones.add(new AppZone(zone.id(), zone.app(), zone.dimension(), zone.min(), zone.max(), zone.exit(), List.of()));
+        }
+        ready.gone().discarded().stream().map(ready.level()::getEntity).filter(Objects::nonNull).forEach(Entity::discard);
+        var pass = keeper.arranged(server, ready.hub(), from, to, lines, savePlaces);
+        if (!save(server)) done += " The world save did not finish. The entrance snapshot is " + backup.getFileName() + ".";
         return new Said(true, done, pass);
     }
 
-    /** Why the town cannot be changed now, before anything is checked: the answers of {@code hub rebuild}. */
+    private static Said rollback(Ready ready, Path backup, String message) {
+        try {
+            if (ready.writes().rollback()) return Said.no(message);
+        } catch (RuntimeException error) {
+            AresOs.LOGGER.error("Could not roll back an entrance change", error);
+        }
+        return Said.no("The entrance change stopped and could not be fully rolled back. Its snapshot is " + backup.getFileName() + ".");
+    }
+
+    private static boolean save(MinecraftServer server) {
+        var failures = WorldSaveState.of(server).failures;
+        var before = failures.begin();
+        try {
+            boolean finished = server.saveEverything(false, true, true);
+            failures.awaitWrites();
+            return finished && failures.begin().revision() == before.revision();
+        } catch (RuntimeException error) {
+            AresOs.LOGGER.error("Could not flush the world after an entrance change", error);
+            return false;
+        }
+    }
+
     private static Optional<String> refusal(MinecraftServer server, boolean complete) {
+        if (!DesktopWorld.isEnabled(server)) return Optional.of("Not an AresOS world.");
+        if (TownKeeper.preparingHome(server)) return Optional.of("The town is still getting ready. Try again in a moment.");
         var hub = HubData.get(server);
         if (hub == null) return Optional.of("This world is not a flat home: it has no town.");
         if (!HubLayout.LOOK.equals(hub.look())) return Optional.of("This town was built by other rules (" + hub.look() + "). This AresOS cannot change it.");
         if (hub.refusal().isPresent()) return Optional.of(TownKeeper.refused(server, hub.refusal().get()));
         if (hub.frozen()) return Optional.of(TownKeeper.frozen(hub));
+        if (server.getLevel(hub.home().dimension()) == null) return Optional.of("The town's dimension does not exist.");
         if (!complete) return Optional.of("The town waits for the system's list of programs. Nothing changed; try again in a moment.");
         return Optional.empty();
     }
 
-    /** One of his installed apps by ID. */
-    private static Optional<AppDefinition> app(TownKeeper.Programs programs, String id) {
-        return programs.apps().stream().filter(app -> app.id().equals(id) && TownKeeper.wanted(app)).findFirst();
+    private static Map<String, AppDefinition> wanted(Snapshot snapshot) {
+        var wanted = new LinkedHashMap<String, AppDefinition>();
+        snapshot.programs().apps().stream().filter(TownKeeper::wanted).forEach(app -> wanted.putIfAbsent(app.id(), app));
+        return wanted;
     }
 
-    /**
-     * The place his app's logo stands in, while it is in step: the town's record holds it in the place saved with the
-     * app (or the file saves none), in the app's group. Otherwise the town is still at work on it, or it has no logo.
-     */
-    private static Optional<Place> standing(HubData hub, AppDefinition app) {
-        var at = hub.logo(app.id()).flatMap(logo -> Place.parse(logo.place()));
-        if (at.isEmpty() || at.get().group() != AppGroup.of(app)) return Optional.empty();
-        var saved = Place.parse(app.place());
-        return saved.isEmpty() || saved.equals(at) ? at : Optional.empty();
-    }
+    private static Place place(HubData.Logo logo) { return Place.parse(logo.place()).orElseThrow(); }
 
-    /** Why an app's logo cannot be moved: it is not in step, or it does not stand. */
-    private static String why(MinecraftServer server, HubData hub, AppDefinition app, String verb) {
-        String nothing = "Nothing was " + verb + ": ";
-        if (hub.logo(app.id()).isPresent()) return nothing + "the town is still moving " + app.name() + "'s logo. Try again in a moment.";
+    private static String why(MinecraftServer server, AppDefinition app, String verb) {
         var where = Whereabouts.of(server, app, true);
-        return nothing + switch (where.kind()) {
+        return "Nothing was " + verb + ": " + switch (where.kind()) {
             case WAITS -> app.name() + "'s logo is not built yet: " + where.place().words() + " is not loaded. Stand at home and try again.";
             case NO_PLACE -> app.name() + " has no logo: every place of " + AppGroup.of(app).title() + " is blocked by something of yours.";
             default -> app.name() + "'s logo is not built yet. Try again in a moment.";
         };
     }
 
-    /** The group saved by hand for an app that now stands in {@code group}: none where it is the app's own group. */
     private static String handSet(AppDefinition app, AppGroup group) {
         return group == AppGroup.of(app.withSpot(app.place(), null)) ? null : group.key();
     }
 
-    /** Each moved app's ID with its new place: the scope of the town's pass for the command. */
-    private static Map<String, Place> scope(Map<AppDefinition, Place> moves) {
-        var scope = new LinkedHashMap<String, Place>();
-        for (var move : moves.entrySet()) scope.put(move.getKey().id(), move.getValue());
-        return scope;
-    }
-
-    /** His apps with these in place of the ones with their IDs. */
-    private static List<AppDefinition> with(List<AppDefinition> apps, Iterable<AppDefinition> changed) {
-        var byId = new LinkedHashMap<String, AppDefinition>();
-        for (var app : changed) byId.put(app.id(), app);
-        var all = new ArrayList<AppDefinition>();
-        for (var app : apps) all.add(byId.getOrDefault(app.id(), app));
-        return all;
-    }
-
-    /** "north", "east" …: the way its avenue runs from home. */
     public static String direction(AppGroup group) { return group.outward().getSerializedName(); }
 }
