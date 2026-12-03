@@ -36,6 +36,17 @@ SUPERVISOR = base.CONFIG / 'usr/libexec/aresos-desktop'
 WRAPPER = base.CONFIG / 'usr/libexec/aresos-desktop-java'
 SESSION_VARIABLES = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS')
 
+# Run the real CLI against the fixture's pin file, including commands that never open the socket.
+COMMAND = textwrap.dedent('''\
+    import runpy, sys
+    program, share, *words = sys.argv[1:]
+    desktop = runpy.run_path(program)
+    paths = desktop['Paths']
+    from_environ = paths.from_environ
+    paths.from_environ = lambda: from_environ(share=share)
+    sys.exit(desktop['main'](words))
+''')
+
 # Runs the real supervisor with stand-ins for Prism, the helper, the cover and the message window. There is no user
 # systemd under `env -i`, so the wrapper starts the game directly (the scope has its own tests).
 HARNESS = textwrap.dedent('''\
@@ -114,7 +125,7 @@ PRISM = textwrap.dedent('''\
 # Stands in for Minecraft with the AresOS mod. It speaks the lifecycle channel as LifecycleClient does: only with the
 # gate, a hello first, a fresh hello after a closed connection, and one world_saved per save_world. The file
 # save-mode says what it answers: saved, renamed (another world), hang (never), or one of the mod's refusals.
-# SIGTERM ends it with 143, as it ends Java; while the file ignore-term exists it ignores SIGTERM, as a hung game.
+# SIGTERM ends it with 143. With ignore-term it stays alive but stops reporting a ready world.
 GAME = textwrap.dedent('''\
     #!/usr/bin/python3
     import hashlib, json, os, signal, socket, sys, time
@@ -130,6 +141,7 @@ GAME = textwrap.dedent('''\
     def term(*args):
         if not os.path.exists(os.path.join(control, 'ignore-term')):
             sys.exit(143)
+        open(os.path.join(control, 'game-closing'), 'a').close()
 
     signal.signal(signal.SIGTERM, term)
     sys.stdin.readline()
@@ -302,7 +314,10 @@ HELPER = textwrap.dedent('''\
                 if send(dict(event='ack', seq=state['seq'], **silent())):
                     record(ack=state['seq'])
         if not dropped.exists() and launch is not None and start != 'never' and mode not in ('silent', 'ignore-term'):
-            send(dict(event='world_ready', world='AresHub'))
+            if (control / 'game-closing').exists():
+                send(dict(event='heartbeat', ready=False, world=None))
+            else:
+                send(dict(event='world_ready', world='AresHub'))
         time.sleep(0.02)
 ''')
 
@@ -556,7 +571,8 @@ class GuardianLoopTest(base.Base):
         """The real `aresos-desktop` command, under `env -i` too: (exit code, stdout, stderr)."""
         environment = self.environment if runtime is None else [
             self.environment[0], f'XDG_RUNTIME_DIR={runtime}', self.environment[2]]
-        done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', str(SUPERVISOR), *words],
+        done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', '-c', COMMAND,
+                               str(SUPERVISOR), self.paths.share, *words],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, cwd=self.root)
         if words == ('status',) and runtime is None:
             self.runtime()
