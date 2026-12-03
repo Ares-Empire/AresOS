@@ -1643,6 +1643,22 @@ class MissedSearchTest(StatusServerBase):
             packet['style'] = style
         return json.dumps(packet).encode()
 
+    def test_a_late_search_answer_clears_the_queued_miss(self):
+        for closing in (False, True):
+            with self.subTest(closing=closing):
+                server, parent = self.server()
+                helper = server.helper
+                packet = self.switched(1)
+                helper.apply_session_state(shell.parse_status(packet))
+                home = self.searching(helper) if closing else self.home(helper)
+                self.press(helper)
+                self.now[0] += shell.NATIVE_SEARCH_WAIT + 0.01
+                helper.tick()  # The search deadline has run, but its extra ack has not been sent yet.
+                self.assertTrue(self.focus(helper, home, not closing, 'search', request_id='late')['ok'])
+                parent.send(packet)
+                server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=1)])
+
     def test_super_without_a_home_reports_only_when_switched_and_the_world_is_off(self):
         for world, mode, style, reported in (('off', 'view', 'picture', True), ('off', 'view', None, False),
                                              ('awake', 'world', 'minecraft', False),

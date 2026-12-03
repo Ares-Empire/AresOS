@@ -133,6 +133,7 @@ or false on absence or timeout. This exchange does not affect the keyboard watch
 When Super gets no native search answer and the state offers no awake world,
 `home_search_missed` on the ack reports the missed press. It counts separately
 from `home_silent` and is repeated with subsequent OFF acks after the report.
+A search focus answer clears the pending miss while the count stays monotonic.
 
 The supervisor's notice shares the socket, best effort, with no seq and no ack:
   {"op": "notice", "text": "The search stopped responding, so it was restarted."}
@@ -4395,9 +4396,13 @@ class Helper:
         if focused and surface == 'search':
             # It counts as a beat (part C): the search that just took the keyboard is judged from here.
             conn.alive_at = self.clock()
+            if conn is self.search_view():
+                self.report_search_missed = False
             if not searching:
                 self.native_search_answered(conn)
         elif searching:
+            if conn is self.search_view():
+                self.report_search_missed = False
             if self.native_request is not None and self.native_request.conn is conn:
                 self.native_request = None
             LOG.info('Super: the native search closed')
