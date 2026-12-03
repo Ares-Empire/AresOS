@@ -426,7 +426,13 @@ public final class GettingAroundGameTests {
                 }))
                 .thenExecute(() -> {
                     try (var host = state.host) {
-                        for (var logo : HubData.get(host.server).logos()) if (logo.app().startsWith("go-")) Town.remove(host.server, logo.app());
+                        var hub = HubData.get(host.server);
+                        var apps = hub.logos().stream().map(logo -> AresOs.app(logo.app())).toList();
+                        // The stones he removed from Discord's front layer remain his until a redraw sees air.
+                        check(!hub.logo("go-discord").orElseThrow().his().orElseThrow().isEmpty(), "Lost the entrance edits before redraw");
+                        new TownKeeper().rebuild(host.server, new TownKeeper.Programs(apps, true), app -> Optional.of(picture()), spots -> {});
+                        check(hub.logo("go-discord").orElseThrow().his().orElseThrow().isEmpty(), "Redraw did not reclaim the cleared way in");
+                        for (var logo : hub.logos()) if (logo.app().startsWith("go-")) Town.remove(host.server, logo.app());
                     } catch (Exception error) {
                         throw new AssertionError(error.getMessage(), error);
                     } finally {
