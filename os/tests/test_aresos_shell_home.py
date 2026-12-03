@@ -512,6 +512,33 @@ class CoveredTest(Base):
         self.finish_world_choice()
         self.assertEqual(self.minimized(), [SMALL], 'the next direct switch puts it away')
 
+    def test_acknowledged_return_clears_its_marker_after_focus_moves_on_in_the_same_read(self):
+        ack = mock.Mock(return_value=False)
+        helper = self.start(barrier=lambda: ack)
+        screens = self.screens
+        left = [screens.left]
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
+        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
+        screens.window(SMALL, 'aresos.terminal', [], left)
+        self.changed()
+        screens.close(APP)
+        self.changed()
+        self.assertIsNotNone(helper.returning_world)
+
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        screens.change(DESKTOP, [MAXIMIZED])
+        screens.change(SMALL, [ACTIVATED])
+        ack.return_value = True
+        self.changed()
+        self.assertIsNone(helper.returning_world)
+        self.assertEqual(self.minimized(), [])
+
+        screens.change(SMALL, [])
+        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.finish_world_choice()
+        self.assertEqual(self.minimized(), [SMALL])
+
     def test_focus_is_rechecked_after_the_compositors_pending_events(self):
         answer = mock.Mock(return_value=False)
         self.start(barrier=lambda: answer)

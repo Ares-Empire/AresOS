@@ -3200,6 +3200,7 @@ class WorldFocus:
 @dataclasses.dataclass
 class WorldReturn:
     world: Toplevel
+    last_active: int
     deadline: float
     barrier: object
 
@@ -5159,8 +5160,12 @@ class Helper:
         if returning is None:
             return
         world = returning.world
+        # Focus can land and move on again before the same compositor read reaches follow_windows.
+        landed = world.last_active > returning.last_active
+        settled = not world.activated or self.windows.alone_active(world.handle)
+        acknowledged = returning.barrier is None or returning.barrier()
         if (now >= returning.deadline or self.windows.toplevels.get(world.handle) is not world
-                or (self.windows.alone_active(world.handle) and (returning.barrier is None or returning.barrier()))):
+                or (landed and settled and acknowledged)):
             self.returning_world = None
 
     def uncover_world_focus(self, now, after_requests=False):
@@ -5650,7 +5655,7 @@ class Helper:
                      and self.activate_window(world.handle))
         if requested:
             barrier = self.activation_barrier() if self.activation_barrier is not None else None
-            self.returning_world = WorldReturn(world, now + WORLD_RETURN_TIMEOUT, barrier)
+            self.returning_world = WorldReturn(world, world.last_active, now + WORLD_RETURN_TIMEOUT, barrier)
         activated = requested or (world is not None and world.activated)
         self.shell = 'foreground'
         self.returning_until = now + HANDOFF if requested else None
