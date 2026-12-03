@@ -22,7 +22,8 @@ sequence in `reviews/380-style-switch/PROGRESS.md` and stops.
    Picture writes `home = picture` and, if the file has no `picture`, `picture = black` in the same write. When a later
    package adds `plain` and makes it the default, his home stays as he picked it (T626).
 3. **No question before the switch.** It saves the world first, is called off if the save is not confirmed, and can be
-   turned back the same way.
+   turned back the same way. It is how his home feels, so the owner tries the menu screen and the search's rows before step g
+   starts. The lead arranges that without touching his running session, and shows him pictures of what can't be tried that way.
 4. **The search never starts the world by accident.** With nothing typed, the row about the world is shown first but not
    framed: Super and then Enter does nothing. He presses Down, clicks it, or types a part of its name.
 5. **One writer.** Every pick of `home` goes to the supervisor, whoever sends it. The only exception is the keeper's
@@ -171,6 +172,8 @@ After `world off` Prism stays in memory: about 418 MiB on the laptop while the g
 
 ## 380g: the switch goes
 
+- `image-checks.sh` refuses the switch file in the base image today. That check stays until the file's last reader is gone, and
+  both go in the same commit.
 - Remove `WORLD_SWITCH` from both programs, `image-checks.sh`, the overlay (`world-switch.service`, `world-switch.sh`, the
   credential in `vm.py`) and the tests. `world` and `set home` answer on every image. The two sentences "not part of this
   AresOS version yet" go.
@@ -186,4 +189,5 @@ After `world off` Prism stays in memory: about 418 MiB on the laptop while the g
 ## Tell the owner when it ships
 
 In plain words, a few lines: where the switch is, that his world is saved first, that a nearly full memory makes the world wait and how to start it
-anyway, that Prism's own Launch button does not start a closed world, and that going back to the older release starts the world again.
+anyway, that Prism's own Launch button does not start a closed world, and that going back to the older release starts the world again. If he changes any setting there, his pick is gone and he has to pick
+Picture again after the update (release 30 drops names it doesn't know; GATE-2-OFF, known limit 2).
