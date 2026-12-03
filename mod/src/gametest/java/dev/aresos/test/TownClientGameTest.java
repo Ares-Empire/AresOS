@@ -155,8 +155,8 @@ public final class TownClientGameTest implements FabricClientGameTest {
                 context.runOnClient(client -> client.player.connection.sendCommand("aresos app name browser web"));
                 waitForServer(context, world, server -> sign(server, "browser").equals("Chrome\n/web"), "Chrome's sign did not follow its new name", 600);
                 context.waitFor(client -> messages.contains("The logo of Chrome was renewed."), 100);
-                world.getServer().runOnServer(server -> check(server.overworld().getEntity(oldSign) == null && HubData.get(server).logos().size() == 4,
-                        "The old sign stayed, or the town changed: " + HubData.get(server).logos()));
+                world.getServer().runOnServer(server -> check(HubData.get(server).logo("browser").orElseThrow().gate().sign().orElseThrow().equals(oldSign) && HubData.get(server).logos().size() == 4,
+                        "The redraw replaced the display or changed the town: " + HubData.get(server).logos()));
                 stood = world.getServer().computeOnServer(server -> new Stood(HubData.get(server).logo("browser").orElseThrow().gate().sign().orElseThrow(),
                         HubData.get(server).logos().stream().collect(Collectors.toMap(HubData.Logo::app, HubData.Logo::zone))));
             }
@@ -166,7 +166,7 @@ public final class TownClientGameTest implements FabricClientGameTest {
             // Tests that reopen (review fixes 1, step B, point 7): the world is saved, left and opened again as he does
             // it, through the game's own way of opening a world (its level.dat is written before the server starts,
             // and the town's seal follows it). The town is sealed, says nothing about its records, and builds nothing
-            // twice. Then Chrome's short name goes back: the sign read back from the saved world is taken down.
+            // twice. Then Chrome's short name goes back: the sign read back from the saved world changes in place.
             messages.clear();
             try (TestSingleplayerContext world = new TestWorldSaveImpl(context, directory).open()) {
                 world.getConnection().waitForChunksRender();
@@ -178,23 +178,42 @@ public final class TownClientGameTest implements FabricClientGameTest {
                     var hub = HubData.get(server);
                     check(!hub.frozen() && hub.refusal().isEmpty() && hub.logos().size() == 4, "After the reopen: frozen " + hub.frozen()
                             + ", refused " + hub.refusal() + ", " + hub.logos().size() + " logos");
-                    check(server.overworld().getEntity(left.webSign()) == null, "The sign read back from the saved world stayed");
+                    check(hub.logo("browser").orElseThrow().gate().sign().orElseThrow().equals(left.webSign()), "Redraw replaced the reloaded display");
                     var zones = ZoneData.get(server).zones();
                     for (var logo : hub.logos()) {
                         check(zones.stream().filter(zone -> zone.app().equals(logo.app())).count() == 1 && zones.stream().anyMatch(zone -> hub.made(logo, zone)),
                                 "Not one zone of the town for " + logo.app() + ": " + zones);
-                        if (!logo.app().equals("browser")) check(logo.zone().equals(left.zones().get(logo.app())), logo.app() + " was built again after the reopen");
+                        check(logo.zone().equals(left.zones().get(logo.app())), logo.app() + " was built again after the reopen");
                     }
                 });
                 context.waitFor(client -> messages.contains("The logo of Chrome was renewed."), 100);
                 check(messages.stream().noneMatch(line -> line.startsWith("This world was opened without the town's records")
                         || line.startsWith("The town's file") || line.contains(" is new. ") || line.startsWith("The town is built")
                         || line.startsWith("The town changed")), "After the reopen: " + messages);
+
+                // A retained, missing app still has a real walk-in doorway after catalogue reconciliation.
+                world.getServer().runOnServer(server -> {
+                    var hub = HubData.get(server);
+                    var logo = hub.logo("browser").orElseThrow();
+                    var place = dev.aresos.hub.Place.parse(logo.place()).orElseThrow();
+                    server.overworld().setBlockAndUpdate(place.origin(hub.home().pos()).above(4),
+                            net.minecraft.world.level.block.Blocks.DIAMOND_BLOCK.defaultBlockState());
+                    AppsTestAccess.aresos$setApps(AresOs.apps().stream().filter(app -> !app.id().equals("browser")).toList());
+                    dev.aresos.hub.TownKeeper.ask();
+                });
+                context.waitFor(client -> messages.stream().anyMatch(line -> line.contains("/aresos hub clear browser")), 600);
+                world.getServer().runOnServer(server -> {
+                    var hub = HubData.get(server);
+                    var zone = hub.zone(hub.logo("browser").orElseThrow()).orElseThrow();
+                    var pos = zone.min();
+                    world.getConnection().getServerPlayer().teleportTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+                });
+                context.waitFor(client -> messages.contains("Chrome isn't installed."), 150);
             }
             AresOs.LOGGER.info("36 client checks passed: the town stands up after the host joins (a complete list, the picture thread, "
                     + "the pass), day one's one line and the counts; app remove takes a logo down; hub rebuild says one line; /aresos logo "
                     + "builds in a later tick and not after he moved; a new name renews the sign; reopened, the town is sealed, builds "
-                    + "nothing twice and takes down a sign read back from the saved world");
+                    + "nothing twice and updates a sign read back from the saved world");
         } catch (IOException error) {
             throw new RuntimeException(error);
         } finally {

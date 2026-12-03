@@ -37,6 +37,12 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.WallTorchBlock;
+import net.minecraft.world.level.block.WallSignBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LightBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -44,6 +50,9 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.SavedDataStorage;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -287,15 +296,21 @@ public final class TownGameTests {
             var left = hub.logo("town-discord").orElseThrow().gate().placed();
             check(left.size() == expected.size() - 1 && left.stream().noneMatch(placed -> placed.pos().equals(corner)), "The record kept a block he changed");
 
-            // Taken down: the world as it was, except what he changed; no sign, no zone, no record.
-            var removal = Town.remove(server, "town-discord");
-            check(removal.removed() == expected.size() - 1 && removal.kept() == 0, "Removal: " + removal);
+            // The take-down itself also refuses an edited entrance, including callers outside the ordinary pass.
+            var editedWorld = snapshot(level, from, to);
+            refused(() -> Town.remove(server, discord.id()), "built on this entrance");
+            check(snapshot(level, from, to).equals(editedWorld) && hub.logo(discord.id()).isPresent()
+                    && !sign.isRemoved() && ZoneData.get(server).zones().contains(zone), "A refused take-down changed the entrance");
+            level.setBlockAndUpdate(corner, expected.get(corner));
+            new TownKeeper().rebuild(server, new TownKeeper.Programs(List.of(discord.withMine(true).withSpot(place.name(), place.group().key())), true),
+                    app -> Optional.of(picture), spots -> {});
+            check(hub.holds(level, corner), "Redraw did not reclaim the restored block");
+            var removal = Town.remove(server, discord.id());
+            check(removal.removed() == expected.size() && removal.kept() == 0, "Removal: " + removal);
             for (var cell : before.entrySet()) {
-                if (cell.getKey().equals(corner)) continue;
                 check(level.getBlockState(cell.getKey()).equals(cell.getValue()), "After removal " + cell.getKey().subtract(home)
                         + " is " + level.getBlockState(cell.getKey()) + ", was " + cell.getValue());
             }
-            check(level.getBlockState(corner).is(Blocks.DIAMOND_BLOCK), "What he changed did not stay");
             check(sign.isRemoved() && ZoneData.get(server).zones().stream().noneMatch(other -> other.id().equals(logo.zone())), "The sign or the zone stayed");
             check(hub.logos().isEmpty() && !HubData.town(server, zone) && !hub.blocks(level.dimension()).containsKey(plan.at(1, 1, 1)), "The record stayed");
             refused(() -> Town.remove(server, "town-discord"), "No logo");
@@ -487,11 +502,15 @@ public final class TownGameTests {
                         && hub.logos().size() == 40 && place(server, moving).equals("E0L0"), "Completed move: " + completed);
                 check(fake.pass(server).lines().isEmpty(), "Completed move spoke twice");
 
-                // A renewal can also lose its old record before its replacement is ready.
+                // A half-loaded redraw keeps the original zone and sign and explains the delay once.
+                var old = hub.logo(moving).orElseThrow();
                 fake.pictures.put(moving, picture(0xff376627));
-                TownLoading.delayed = (world, pos) -> world == level && pos.equals(loadingMarker(destination, home)) && hub.logo(moving).isEmpty();
+                TownLoading.delayed = (world, pos) -> world == level && pos.equals(loadingMarker(destination, home));
                 var renewal = fake.pass(server);
-                check(renewal.lines().isEmpty() && renewal.pending() && hub.logo(moving).isEmpty(), "Deferred renewal: " + renewal);
+                check(renewal.lines().size() == 1 && renewal.lines().getFirst().contains("loaded") && renewal.pending()
+                        && hub.logo(moving).orElseThrow().equals(old) && ZoneData.get(server).zones().stream().anyMatch(zone -> hub.made(old, zone)),
+                        "Deferred renewal: " + renewal);
+                check(fake.pass(server).lines().isEmpty(), "Repeated the redraw refusal");
                 TownLoading.delayed = null;
                 check(fake.pass(server).lines().equals(List.of("The logo of App 0 was renewed.")), "Deferred renewal lost its kind");
             } finally {
@@ -541,6 +560,46 @@ public final class TownGameTests {
                         if (removalWaits) delayed.add(loadingMarker(original, home));
                         TownLoading.delayed = (world, pos) -> world == level && delayed.contains(pos)
                                 && (removalWaits || hub.logo(id).isEmpty());
+                        if (operation == ReplacementOperation.RENEWAL) {
+                            // Delay a cell in the entrance, or only the sign space examined after the cell scan.
+                            var source = Town.plan(hub, fake.get(id), original, fake.ring);
+                            var marker = removalWaits ? loadingMarker(original, home) : source.signSpace().getLast();
+                            TownLoading.delayed = (world, pos) -> world == level && pos.equals(marker);
+                            var old = hub.logo(id).orElseThrow();
+                            for (int retry = 0; retry < 3; retry++) {
+                                var waiting = fake.pass(server);
+                                check(waiting.pending() && waiting.lines().size() == (retry == 0 ? 1 : 0)
+                                        && hub.logo(id).orElseThrow().equals(old), row + ": partial redraw " + waiting);
+                            }
+                            TownLoading.delayed = null;
+                            if (destination == ReplacementDestination.OBSTRUCTED)
+                                level.setBlock(obstruction, Blocks.GLASS.defaultBlockState(), 2);
+                            if (destination == ReplacementDestination.DIFFERENT)
+                                fake.change(id, app -> app.withSpot(other.name(), AppGroup.GAMES.key()));
+                            var returning = fake.get(id);
+                            if (outcome != ReplacementOutcome.COMPLETES) {
+                                fake.change(id, app -> app.withMine(false));
+                                if (outcome == ReplacementOutcome.RETURNS_BEFORE_RETRY) {
+                                    check(fake.pass(server, false).lines().isEmpty(), row + ": incomplete catalogue");
+                                } else {
+                                    var left = fake.pass(server);
+                                    boolean edited = destination == ReplacementDestination.OBSTRUCTED && !removalWaits;
+                                    check(hub.logo(id).isPresent() == edited && left.lines().size() == 1, row + ": cancellation " + left);
+                                    check(fake.pass(server).lines().isEmpty(), row + ": repeated cancellation");
+                                    if (outcome == ReplacementOutcome.CANCELLED) { cases++; continue; }
+                                }
+                                fake.change(id, app -> returning);
+                            }
+                            var complete = fake.pass(server);
+                            var logo = hub.logo(id).orElseThrow();
+                            check(logo.place().equals(destination == ReplacementDestination.DIFFERENT ? other.name() : original.name())
+                                    && logo.picture().equals(fake.pictures.get(id).hash()) && !complete.lines().isEmpty(), row + ": " + complete);
+                            if (destination == ReplacementDestination.OBSTRUCTED)
+                                check(level.getBlockState(obstruction).is(Blocks.GLASS), row + ": the redraw took the glass");
+                            check(fake.pass(server).lines().isEmpty(), row + ": repeated completion");
+                            cases++;
+                            continue;
+                        }
                         for (int retry = 0; retry < 3; retry++) {
                             var waiting = fake.pass(server);
                             check(waiting.lines().isEmpty() && waiting.pending() && hub.logo(id).isPresent() == removalWaits,
@@ -614,7 +673,7 @@ public final class TownGameTests {
                         TownLoading.delayed = null;
                         level.setBlock(obstruction, Blocks.AIR.defaultBlockState(), 2);
                         try {
-                            for (var logo : hub.logos()) Town.remove(server, logo.app());
+                            for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
                         } finally {
                             fake.clearZones(server);
                         }
@@ -808,31 +867,30 @@ public final class TownGameTests {
         check(gone.lines().equals(List.of("Chrome is no longer installed. Its logo came down; its place is kept for its return.")), "Chrome gone: " + gone.lines());
         check(place(server, "keep-chrome").equals("none") && "N1R0".equals(fake.get("keep-chrome").place()), "Chrome's place is not remembered");
 
-        // A light he changed is his and stays, however he changed it and even when he changed it back (review fixes 1,
-        // step B, point 1): the record lets go of it the moment its state changes, without anyone asking. One light
-        // goes 15 -> 3 -> 15, the other wet -> dry; both are as the mod placed them again when Mail leaves. Neither holds
-        // the logo up (the orchestrator's decision 2).
-        var mailPlan = Town.plan(HubData.get(server), fake.get("keep-mail"), Place.parse("N0L0").orElseThrow(), fake.ring);
+        // A redraw leaves a dim or wet lamp alone. Restoring it to full and dry gives it back on the next redraw.
+        var mailPlan = Town.plan(town, fake.get("keep-mail"), Place.parse("N0L0").orElseThrow(), fake.ring);
         BlockPos light = mailPlan.lights().getFirst(), wet = mailPlan.lights().getLast();
         var full = Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15);
-        level.setBlockAndUpdate(light, full.setValue(LightBlock.LEVEL, 3));
+        var dim = full.setValue(LightBlock.LEVEL, 3);
+        var water = full.setValue(LightBlock.WATERLOGGED, true);
+        level.setBlockAndUpdate(light, dim);
+        level.setBlockAndUpdate(wet, water);
+        fake.pictures.put("keep-mail", picture(0xff8f2d2d));
+        var edited = fake.pass(server);
+        check(edited.lines().contains("The logo of Mail was renewed.") && level.getBlockState(light).equals(dim)
+                && level.getBlockState(wet).equals(water) && !town.holds(level, light) && !town.holds(level, wet), "Edited lights: " + edited);
         level.setBlockAndUpdate(light, full);
-        level.setBlockAndUpdate(wet, full.setValue(LightBlock.WATERLOGGED, true));
         level.setBlockAndUpdate(wet, full);
-        var mailRecord = HubData.get(server).logo("keep-mail").orElseThrow().gate().placed();
-        check(!wet.equals(light) && mailRecord.stream().noneMatch(placed -> placed.pos().equals(light) || placed.pos().equals(wet))
-                && !HubData.get(server).blocks(level.dimension()).containsKey(light) && !HubData.get(server).blocks(level.dimension()).containsKey(wet),
-                "A light he changed and changed back is still in the record");
+        fake.pictures.remove("keep-mail");
+        check(fake.pass(server).lines().contains("The logo of Mail was renewed.") && town.holds(level, light) && town.holds(level, wet),
+                "A redraw did not reclaim restored lights");
         fake.change("keep-mail", app -> app.withMine(false));
         var left = fake.pass(server);
         check(left.lines().equals(List.of("Mail left My apps. Its logo came down.")), "Mail left: " + left.lines());
-        check(level.getBlockState(light).equals(full) && level.getBlockState(wet).equals(full), "His lights did not stay: " + level.getBlockState(light) + ", " + level.getBlockState(wet));
         var area = new HashSet<BlockPos>(mailPlan.space());
         area.addAll(mailPlan.floor());
         area.addAll(mailPlan.doormat());
         area.addAll(mailPlan.blocks().keySet());
-        area.remove(light);
-        area.remove(wet);
         for (var pos : area) check(level.getBlockState(pos).equals(before.get(pos)), "After Mail left " + pos.subtract(home) + " is " + level.getBlockState(pos));
         level.setBlockAndUpdate(light, Blocks.AIR.defaultBlockState());
         level.setBlockAndUpdate(wet, Blocks.AIR.defaultBlockState());
@@ -1007,8 +1065,7 @@ public final class TownGameTests {
             check(fake.pass(server).lines().isEmpty(), "A second visit renewed again");
         }
 
-        // Point 3: hub rebuild. His glass in place of a block of Discord's logo stays his; Discord cannot stand in N0L0
-        // again and goes one place on; every other logo is built again where it stood; his cobblestone stays.
+        // Hub rebuild redraws Discord around his glass at N0L0. Every doorway and his cobblestone stay.
         var discord = hub.logo("re-discord").orElseThrow();
         var plan = Town.plan(hub, fake.get("re-discord"), Place.parse("N0L0").orElseThrow(), fake.ring);
         BlockPos glass = plan.blocks().keySet().stream().filter(pos -> pos.getY() == home.getY() + 6).findFirst().orElseThrow();
@@ -1019,15 +1076,18 @@ public final class TownGameTests {
             fake.saves.add(spots);
             fake.apps.replaceAll(app -> spots.containsKey(app.id()) ? app.withSpot(spots.get(app.id()).place(), spots.get(app.id()).group()) : app);
         });
-        check(rebuilt.lines().size() == 3 && rebuilt.lines().get(0).equals("The town was rebuilt from the rules: 5 logos built again, 1 moved.")
-                && rebuilt.lines().get(1).startsWith("The logo of Discord came down to be renewed but cannot stand at N0L0 again: ")
-                && rebuilt.lines().get(2).equals("N0L0 is blocked by something of yours, so Discord stands at N1L0."), "Rebuild: " + rebuilt.lines());
+        check(rebuilt.lines().equals(List.of("The town was rebuilt from the rules: 6 logos built again.")), "Rebuild: " + rebuilt.lines());
         check(level.getBlockState(glass).is(Blocks.GLASS) && level.getBlockState(cobble).is(Blocks.COBBLESTONE), "His glass or cobblestone went");
-        check(place(server, "re-discord").equals("N1L0") && "N1L0".equals(fake.get("re-discord").place()), "Discord one place on");
+        check(place(server, "re-discord").equals("N0L0") && "N0L0".equals(fake.get("re-discord").place()), "Discord kept its place");
         for (var app : List.of("re-chrome", "re-lunar", "re-terminal", "re-notepad", "re-spotify"))
             check(place(server, app).equals(fake.get(app).place()), app + " moved in the rebuild");
-        check(hub.logos().stream().map(HubData.Logo::zone).noneMatch(zones::contains), "A logo was not built again");
+        check(hub.logos().stream().map(HubData.Logo::zone).toList().equals(zones), "Rebuild interrupted a doorway");
         check(text(level, hub.fixed().names().getFirst()).equals("INTERNET \u00b7 2"), "The rebuild's count");
+
+        // Restoring his glass to the planned block and redrawing releases this entrance too.
+        level.setBlockAndUpdate(glass, block(plan.blocks().get(glass)));
+        fake.keeper.rebuild(server, new TownKeeper.Programs(fake.apps, true), app -> Optional.of(fake.ring), spots -> {});
+        check(hub.holds(level, glass), "Rebuild did not reclaim the restored panel");
 
         // The town comes down: one line for six, and nothing of it is left but his things.
         fake.apps.replaceAll(app -> app.withMine(false));
@@ -1202,7 +1262,7 @@ public final class TownGameTests {
             fake.pictures.put("seal-chrome", picture(0xff2d8f2d));
             var renewedChrome = fake.pass(server);
             var newChrome = reopened.logo("seal-chrome").orElseThrow();
-            check(renewedChrome.lines().equals(List.of("The logo of Chrome was renewed.")) && level.getEntity(oldChrome.gate().sign().orElseThrow()) == null
+            check(renewedChrome.lines().equals(List.of("The logo of Chrome was renewed.")) && newChrome.gate().sign().equals(oldChrome.gate().sign())
                     && level.getEntity(newChrome.gate().sign().orElseThrow()) instanceof Display.TextDisplay
                     && ZoneData.get(server).zones().stream().filter(zone -> zone.app().equals("seal-chrome")).map(AppZone::id).toList().equals(List.of(newChrome.zone())),
                     "Renewed from the records read back: " + renewedChrome.lines());
@@ -1322,26 +1382,26 @@ public final class TownGameTests {
             HubData.store(server, older);
 
             // He looks the logos over (the block he wants to keep, he changes: it is his) and trusts the records. The
-            // pass runs: Discord comes down, Chrome is renewed and Mail gets a logo.
+            // pass runs: Discord stays with his edit, Chrome is renewed and Mail gets a logo.
             level.setBlockAndUpdate(his, Blocks.DIAMOND_BLOCK.defaultBlockState());
             check(TownKeeper.trust(server).equals(Optional.of("The town trusts its records again and keeps their 2 logos in step with your apps. Anything of a logo"
                     + " they do not hold is yours from now on, and the town may build that app a logo of its own."))
                     && !HubData.get(server).frozen() && TownKeeper.trust(server).isEmpty() && TownKeeper.notice(server).isEmpty(), "Trust");
             var trusted = fake.pass(server);
-            check(trusted.lines().containsAll(List.of("Discord left My apps. Its logo came down.", "The logo of Chrome Browser was renewed."))
+            check(trusted.lines().containsAll(List.of("The logo of Discord stays because you built on it. Use /aresos hub clear seal-discord to take it down.", "The logo of Chrome Browser was renewed."))
                     && trusted.lines().stream().anyMatch(line -> line.startsWith("Mail ")), "After trust: " + trusted.lines());
-            check(level.getBlockState(his).is(Blocks.DIAMOND_BLOCK) && place(server, "seal-discord").equals("none") && !place(server, "seal-mail").equals("none"),
+            check(level.getBlockState(his).is(Blocks.DIAMOND_BLOCK) && place(server, "seal-discord").equals("N0R0") && !place(server, "seal-mail").equals("none"),
                     "His diamond, Discord's logo or Mail's: " + place(server, "seal-mail"));
             // The next save renews the seal.
             server.saveAllChunks(true, true, true);
-            check(!reopen(server, world).frozen() && reopen(server, world).logos().size() == 2, "The seal was not renewed after trust");
+            check(!reopen(server, world).frozen() && reopen(server, world).logos().size() == 3, "The seal was not renewed after trust");
 
             // Package 39's renewal waits for trust too (39b, 39's review N5): an older mod saves the world once more, and
             // Chrome's logo is recorded as drawn by converter 1, its only change. Frozen, the town leaves it as it is;
             // after /aresos hub trust the next pass draws it again where it stands.
             olderModSaves(access, TownSeal.lastPlayed(world).orElseThrow() + 1);
             var drawnBefore = reopen(server, world);
-            check(drawnBefore.frozen() && drawnBefore.logos().size() == 2, "Fixture: the world an older mod saved again: frozen " + drawnBefore.frozen());
+            check(drawnBefore.frozen() && drawnBefore.logos().size() == 3, "Fixture: the world an older mod saved again: frozen " + drawnBefore.frozen());
             older(drawnBefore, "seal-chrome");
             HubData.store(server, drawnBefore);
             var waits = fake.pass(server);
@@ -1367,6 +1427,14 @@ public final class TownGameTests {
             var withoutFile = reopen(server, movedAway);
             check(withoutFile.refusal().isEmpty() && withoutFile.frozen() && withoutFile.logos().isEmpty(), "town.dat moved away: frozen " + withoutFile.frozen());
 
+            // Restore the retained cells, then explicitly redraw before the apps leave.
+            fake.change("seal-discord", app -> app.withMine(true));
+            level.setBlockAndUpdate(his, Placing.state(recorded.block()));
+            var present = HubData.get(server);
+            var chromePlan = Town.plan(present, fake.get("seal-chrome"), Place.parse("N0L0").orElseThrow(), fake.pictures.get("seal-chrome"));
+            for (var entry : chromePlan.blocks().entrySet()) if (level.getBlockState(entry.getKey()).isAir())
+                level.setBlockAndUpdate(entry.getKey(), block(entry.getValue()));
+            fake.keeper.rebuild(server, new TownKeeper.Programs(fake.apps, true), app -> Optional.of(fake.pictures.getOrDefault(app.id(), fake.ring)), spots -> {});
             // The end: everything leaves. A town with no logos and no seal needs no trust, nor one whose seal shows an
             // empty town of this home after an older mod saved the world.
             fake.apps.replaceAll(app -> app.withMine(false));
@@ -1438,37 +1506,67 @@ public final class TownGameTests {
         var renewed = loaded.logo(chrome.app()).orElseThrow();
         check(enabled.lines().equals(List.of("The logo of " + chrome.name() + " was renewed."))
                 && renewed.converter() == GatePicture.CONVERTER && renewed.place().equals(chrome.place()), "Desktop mode on: " + enabled.lines());
-        check(level.getBlockState(opening).equals(panel), "Desktop mode on: the renewed gate did not fill the opening");
+        check(level.getBlockState(opening).isAir() && !loaded.holds(level, opening), "Desktop mode on: the renewed gate filled his opening");
+    }
+
+    /** A test may finish with an edited entrance. Release its own gate and records before the next fixture. */
+    private static void dismantleFixture(ServerLevel level, HubData hub, HubData.Logo logo) throws IOException {
+        GateBuilder.takeDown(level, logo.gate(), hub.sign(logo).orElseThrow());
+        ZoneData.get(level.getServer()).remove(zone -> hub.made(logo, zone));
+        hub.remove(logo.app());
     }
 
     /** Exercise the keeper with the field set release 29 wrote, including absent placed entries. */
     @GameTest(environment = "aresos-test:entrance_redraw", maxTicks = MAX_TICKS)
     public void thePictureChangesAroundTheOldEntrance(GameTestHelper helper) {
-        inTown(helper, 39200, (level, home) -> {
+        inTown(helper, 39200, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
             var server = level.getServer();
             var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
             HubData.store(server, hub);
             var fake = new Fake();
             var edits = new HashMap<BlockPos, BlockState>();
-            for (int i = 0; i < 4; i++) fake.apps.add(app("edited-" + i, "Gate " + i, null, AppGroup.INTERNET, false, true));
+            var places = List.of("N1R0", "N1L1", "N1R1", "S1R1", "S1R0", "S1L1", "E0R0");
+            for (var name : places) {
+                var place = Place.parse(name).orElseThrow();
+                fake.apps.add(app("edited-" + name.toLowerCase(java.util.Locale.ROOT), "Gate " + name, null, place.group(), false, true)
+                        .withSpot(name, place.group().key()));
+            }
             fake.pass(server);
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < fake.apps.size(); i++) {
                 var app = fake.apps.get(i);
                 var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
-                if (i < 3) for (var pos : plan.doormat()) edits.put(pos, switch (i) {
-                    case 0 -> block("red_concrete");
-                    case 1 -> block("black_concrete");
-                    default -> pos.getX() % 2 == 0 ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.DIRT.defaultBlockState();
-                });
-                if (i == 0) for (int u = 5; u <= 6; u++) for (int v = 0; v < 3; v++) edits.put(plan.at(2, u, v), block("red_concrete"));
+                var accent = List.of("red_concrete", "blue_concrete", "cyan_concrete", "white_concrete",
+                        "black_concrete", "black_concrete", "black_concrete").get(i);
+                for (var pos : plan.doormat())
+                    edits.put(pos, i != 2 ? block(accent) : pos.getX() % 2 == 0 ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.DIRT.defaultBlockState());
+                if (i == 0 || i == 1 || i == 3) for (int u = 5; u <= 6; u++) for (int v = 0; v < 3; v++)
+                    edits.put(plan.at(2, u, v), block(accent));
                 if (i == 2) for (int depth = 0; depth < 3; depth++) for (int u = 5; u <= 6; u++)
-                    edits.put(plan.at(depth, u, 0), block("cyan_concrete"));
-                if (i == 3) edits.put(plan.at(-1, 0, 5), Blocks.GLASS.defaultBlockState());
+                    edits.put(plan.at(depth, u, 0), block(accent));
+                if (i == 6) edits.put(plan.at(-1, 0, 5), Blocks.GLASS.defaultBlockState());
             }
+            // Release 29 could not record a mined picture hole. Fixed holes still have a known location.
+            var last = fake.apps.getLast();
+            var legacy = Town.plan(hub, last, Place.parse(last.place()).orElseThrow(), fake.ring);
+            level.setBlockAndUpdate(legacy.at(0, 0, 6), Blocks.AIR.defaultBlockState());
+            edits.put(legacy.at(2, 5, 2), Blocks.AIR.defaultBlockState());
+            edits.put(legacy.lights().getFirst(), Blocks.AIR.defaultBlockState());
+            var approach = legacy.at(-4, 5, 1);
+            var grass = legacy.at(0, 0, -1);
+            level.setBlockAndUpdate(approach, Blocks.GLASS.defaultBlockState());
+            level.setBlockAndUpdate(grass, Blocks.DIRT.defaultBlockState());
             edits.forEach(level::setBlockAndUpdate);
             var starts = Map.copyOf(fake.apps.stream().collect(java.util.stream.Collectors.toMap(AppDefinition::id, AppDefinition::place)));
             for (var app : fake.apps) older(hub, app.id());
             for (var color : List.of("lime_concrete", "pink_concrete")) {
+                if (color.equals("pink_concrete")) {
+                    var loaded = HubData.get(server);
+                    for (var logo : loaded.logos()) {
+                        loaded.remove(logo.app());
+                        loaded.add(new HubData.Logo(logo.app(), logo.place(), logo.picture(), GatePicture.CONVERTER - 1, logo.name(),
+                                logo.shortName(), logo.zone(), logo.gate(), logo.his()));
+                    }
+                }
                 var next = GatePicture.plain(color, HubLayout.SIZE);
                 fake.apps.forEach(app -> fake.pictures.put(app.id(), next));
                 fake.pass(server);
@@ -1477,18 +1575,46 @@ public final class TownGameTests {
                     check(starts.get(app.id()).equals(logo.place()), "Rule 1 moved the edited entrance of " + app.id());
                     check(logo.converter() == GatePicture.CONVERTER && logo.picture().equals(next.hash()), "Stale picture record");
                     var plan = Town.plan(hub, app, Place.parse(logo.place()).orElseThrow(), next);
-                    plan.blocks().forEach((pos, id) -> check(level.getBlockState(pos).equals(edits.getOrDefault(pos, block(id))), "Wrong panel at " + pos));
+                    var expected = new HashMap<BlockPos, BlockState>();
+                    plan.blocks().forEach((pos, id) -> expected.put(pos, block(id)));
+                    plan.lights().forEach(pos -> expected.put(pos, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15)));
+                    plan.doormat().forEach(pos -> expected.put(pos, block(plan.doormatBlock())));
+                    var cells = new ArrayList<>(plan.doormat());
+                    for (int d = -1; d <= 2; d++) for (int u = 0; u < 12; u++) for (int v = 0; v < 12; v++)
+                        cells.add(plan.at(d, u, v));
+                    var his = new HashSet<>(cells);
+                    his.retainAll(edits.keySet());
+                    check(his.equals(Set.copyOf(logo.his().orElseThrow())), "Wrong saved edits at " + logo.place());
+                    for (var pos : cells) {
+                        var state = edits.getOrDefault(pos, expected.getOrDefault(pos, Blocks.AIR.defaultBlockState()));
+                        check(level.getBlockState(pos).equals(state), "Wrong entrance block at " + pos);
+                        check(HubData.get(server).holds(level, pos) == (expected.containsKey(pos) && !his.contains(pos)), "Wrong ownership at " + pos);
+                    }
                 }
                 edits.forEach((pos, state) -> check(level.getBlockState(pos).equals(state) && !HubData.get(server).holds(level, pos), "Lost an edit at " + pos));
+                check(level.getBlockState(approach).is(Blocks.GLASS) && level.getBlockState(grass).is(Blocks.DIRT),
+                        "Redraw disturbed the approach or restored grass under the picture");
                 server.saveAllChunks(true, true, true);
                 var loaded = reopen(server, server.getWorldPath(LevelResource.ROOT));
                 check(!loaded.frozen() && loaded.logos().equals(HubData.get(server).logos()), "Edited entrances did not round-trip");
                 HubData.store(server, loaded);
                 // The next pass uses the reloaded world-local records.
             }
-            for (var app : fake.apps) Town.remove(server, app.id());
+            for (var logo : HubData.get(server).logos()) dismantleFixture(level, HubData.get(server), logo);
         });
     }
+
+    /** The eight-field logo codec from release 30, exercised independently of the current reader. */
+    private static final Codec<HubData.Logo> RELEASE_30_LOGO =
+            RecordCodecBuilder.create(i -> i.group(
+                    Codec.STRING.fieldOf("app").forGetter(HubData.Logo::app),
+                    Codec.STRING.fieldOf("place").forGetter(HubData.Logo::place),
+                    Codec.STRING.fieldOf("picture").forGetter(HubData.Logo::picture),
+                    Codec.INT.fieldOf("converter").forGetter(HubData.Logo::converter),
+                    Codec.STRING.fieldOf("name").forGetter(HubData.Logo::name),
+                    Codec.STRING.optionalFieldOf("short_name").forGetter(HubData.Logo::shortName),
+                    Codec.STRING.fieldOf("zone").forGetter(HubData.Logo::zone),
+                    AppZone.Gate.CODEC.fieldOf("gate").forGetter(HubData.Logo::gate)).apply(i, HubData.Logo::new));
 
     @GameTest(environment = "aresos-test:entrance_absent", maxTicks = MAX_TICKS)
     public void anEditedEntranceKeepsItsPlaceForAnAbsentApp(GameTestHelper helper) {
@@ -1508,19 +1634,97 @@ public final class TownGameTests {
             fake.pass(server);
             check(original.place().equals(place(server, id)) && original.place().equals(fake.get(id).place()), "Rule 2 moved a decorated logo on a group change");
             var returning = fake.get(id);
+            fake.change(id, app -> app.withAbsent(true));
+            var uninstalled = fake.pass(server);
+            check(uninstalled.lines().size() == 1 && uninstalled.lines().getFirst().contains("/aresos hub clear " + id)
+                    && original.place().equals(place(server, id)), "Uninstall lost the edited entrance");
             fake.apps.clear();
             fake.apps.add(app("another-app", "Another", null, AppGroup.INTERNET, true, true));
             var absent = fake.pass(server);
-            check(absent.lines().stream().anyMatch(line -> line.contains("/aresos hub clear " + id)), "Missing clear command: " + absent);
+            check(absent.lines().size() == 1 && absent.lines().getFirst().startsWith("Another is new."), "Repeated the absence notice for a missing record: " + absent);
             check(fake.pass(server).lines().isEmpty(), "Repeated the absence notice");
             server.saveAllChunks(true, true, true);
             var reopened = reopen(server, server.getWorldPath(LevelResource.ROOT));
             HubData.store(server, reopened);
             check(reopened.logo(id).orElseThrow().zone().equals(original.zone()) && !returning.place().equals(fake.get("another-app").place()), "Lost the absent app's doorway");
+            // Release 30 decodes only its eight logo fields and fingerprints their re-encoding.
+            // Save that representation on the same seal, then open it in the newer game.
+            Path world = server.getWorldPath(LevelResource.ROOT);
+            rewrite(world, logos -> {
+                for (int i = 0; i < logos.size(); i++) {
+                    var tag = logos.getCompoundOrEmpty(i);
+                    var old = RELEASE_30_LOGO.parse(NbtOps.INSTANCE, tag).getOrThrow();
+                    logos.set(i, RELEASE_30_LOGO.encodeStart(NbtOps.INSTANCE, old).getOrThrow());
+                }
+            });
+            var afterRollback = reopen(server, world);
+            check(afterRollback.frozen(), "The release 30 representation still fits the seal");
+            HubData.store(server, afterRollback);
+            check(TownKeeper.notice(server).orElseThrow().contains("/aresos hub trust") && fake.pass(server).lines().isEmpty(),
+                    "A frozen town ran or did not explain trust");
+            check(TownKeeper.trust(server).isPresent(), "Could not trust the old records");
+            fake.pass(server);
+            check(original.place().equals(place(server, id)) && level.getBlockState(front).is(Blocks.GLASS),
+                    "Trust did not rediscover the absent app's edit");
             fake.apps.add(returning);
             fake.pass(server);
             check(original.place().equals(place(server, id)) && level.getBlockState(front).is(Blocks.GLASS), "Return moved his entrance");
-            for (var app : fake.apps) Town.remove(server, app.id());
+            for (var logo : HubData.get(server).logos()) dismantleFixture(level, HubData.get(server), logo);
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_safety", maxTicks = MAX_TICKS)
+    public void aRedrawThatWouldDisturbHisBuildWaitsWithItsDoorway(GameTestHelper helper) {
+        inTown(helper, 40400, (level, home) -> {
+            var server = level.getServer();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var fake = new Fake();
+            String id = "supported-app";
+            fake.apps.add(app(id, "Supported", null, AppGroup.INTERNET, false, true));
+            var solid = GatePicture.plain("blue_concrete", HubLayout.SIZE);
+            fake.pictures.put(id, solid);
+            fake.pass(server);
+            var old = hub.logo(id).orElseThrow();
+            var place = Place.parse(old.place()).orElseThrow();
+            var plan = Town.plan(hub, fake.get(id), place, solid);
+            var sparse = new String[HubLayout.SIZE * HubLayout.SIZE];
+            sparse[0] = "red_concrete";
+            fake.pictures.put(id, GatePicture.ofBlocks(sparse, HubLayout.SIZE));
+            var panel = plan.at(0, 3, 5);
+            var niche = plan.at(1, 5, 1);
+            var facing = place.facing().getOpposite();
+            for (var state : List.of(Blocks.SAND.defaultBlockState(), Blocks.WALL_TORCH.defaultBlockState()
+                            .setValue(WallTorchBlock.FACING, facing),
+                    Blocks.CHEST.defaultBlockState(), Blocks.OAK_WALL_SIGN.defaultBlockState()
+                            .setValue(WallSignBlock.FACING, facing))) {
+                var cell = state.is(Blocks.SAND) ? panel.above() : state.is(Blocks.WALL_TORCH) ? panel.relative(facing) : niche;
+                level.setBlockAndUpdate(cell, state);
+                var entity = level.getBlockEntity(cell);
+                if (entity instanceof ChestBlockEntity chest)
+                    chest.setItem(0, new ItemStack(Items.DIAMOND, 7));
+                if (entity instanceof SignBlockEntity sign)
+                    sign.setText(sign.getFrontText().setMessage(0, Component.literal("Keep this line")), true);
+                var before = snapshot(level, home.offset(-20, -1, -24), home.offset(20, 14, -14));
+                var record = hub.logo(id).orElseThrow();
+                var pass = fake.pass(server);
+                check(pass.pending() && pass.lines().size() == 1 && pass.lines().getFirst().contains(Placing.id(state)),
+                        "Did not explain the refused redraw: " + pass);
+                check(record.equals(hub.logo(id).orElseThrow()) && before.equals(snapshot(level, home.offset(-20, -1, -24), home.offset(20, 14, -14)))
+                        && ZoneData.get(server).zones().stream().anyMatch(zone -> hub.made(old, zone))
+                        && level.getEntity(old.gate().sign().orElseThrow()) != null, "Refusal changed the entrance");
+                check(fake.pass(server).lines().isEmpty(), "Repeated the refusal");
+                if (entity instanceof ChestBlockEntity chest)
+                    check(level.getBlockEntity(cell) == chest && chest.getItem(0).getCount() == 7, "Lost the chest's contents");
+                if (entity instanceof SignBlockEntity sign)
+                    check(level.getBlockEntity(cell) == sign && sign.getFrontText().getMessage(0, false).getString().equals("Keep this line"),
+                            "Lost the sign's text");
+                if (entity instanceof ChestBlockEntity chest) chest.clearContent();
+                level.setBlockAndUpdate(cell, state.is(Blocks.SAND) ? block("blue_concrete") : Blocks.AIR.defaultBlockState());
+            }
+            check(fake.pass(server).lines().equals(List.of("The logo of Supported was renewed.")) && level.getBlockState(panel).isAir(),
+                    "A cleared refusal did not retry at the original place");
+            dismantleFixture(level, hub, hub.logo(id).orElseThrow());
         });
     }
 
@@ -1548,7 +1752,7 @@ public final class TownGameTests {
             fake.pass(server);
             check(place.name().equals(place(server, id)) && hub.holds(level, done), "Rule 6 did not reclaim the partial drawing in place");
             check(level.getBlockState(his).is(Blocks.GLASS) && !hub.holds(level, his), "Claimed his front block during recovery");
-            Town.remove(server, id);
+            dismantleFixture(level, hub, hub.logo(id).orElseThrow());
         });
     }
 
