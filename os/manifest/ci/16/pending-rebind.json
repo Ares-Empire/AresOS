@@ -17,12 +17,15 @@
     "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30.",
     "T713: record R29 booted on the laptop, R28 retained as rollback and owner tools version 7; update the status expectations in test_owner_path and test_owner_equality.",
     "T713 review 1: test_owner_path pins R29's laptop label, sentence and status row",
-    "373: title-bar drags: doubleClickTime and the outer snapping range in rc.xml, and their image checks; the checkout bytes wait here for the next rehearsal (R30)."
+    "373: title-bar drags: doubleClickTime and the outer snapping range in rc.xml, and their image checks; the checkout bytes wait here for the next rehearsal (R30).",
+    "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
+    "368b fix round 1: use the private release package and give store fills their own queue",
+    "368b step 2 pulls the pinned Fedora store before building the image"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "7f5e10b067d2bd52906d5e6535d9cb0a40093005d9a042dff4e758c0bc879304",
+      "sha256": "4859115f1e79e0d712f536476cf1c51ece7a87e40cb4ef36e0a426d6f706e5f2",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -74,7 +77,7 @@
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "3f84c3d2ad23fc6c311143cff12d961f35e373e93d16f03c714de7702c9556f2",
+      "sha256": "174dfd9cd2a6ceaebb15829b8b41ea632da16d98738321136e733b568759ed84",
       "path": "os/tests/test_ci_api_permissions.py"
     },
     {
@@ -84,6 +87,10 @@
     {
       "sha256": "4261f99d6a7030beef45723c9441c8e848e2e8037c1b89775929e4b3c98828d7",
       "path": "os/tests/test_owner_path.py"
+    },
+    {
+      "sha256": "624bc9184a6184fc9171239af975c59f67a5b530bf907e0007caa71b26b0bb60",
+      "path": "os/tests/test_owner_staged_release.py"
     },
     {
       "sha256": "a21164fccf3ab47d22eea4c5fbae2e0d5a062e0670f9fca68a625cabc9c5516d",
