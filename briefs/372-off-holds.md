@@ -432,3 +432,35 @@ round only its own diff is confirmed.
 **End** as before: the nine modules, a mutation for each changed line, `rebind.py pending`, `PROGRESS.md`. Commit, push, stop.
 
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`.
+
+## 372e: `world off`, a style on the stop, and OFF (`quit`)
+
+**What.** Step 5 of the note's section 12. On an image with the switch, `aresos-desktop world off` saves the home, closes Minecraft and makes the picture his home, now and at every login, whatever process dies in between. A quit in the
+game gives OFF (`quit`) there: his home with the search, no window. **On a published image nothing changes:** `world` answers "Home styles are not part of this AresOS version yet.", and a quit stays today's window.
+
+**Build,** from the note's section 6 ("Off" and "Off after power loss"), section 5's table (rows 13 to 15, 22, 23, 26 to 28) and section 7:
+- **The command and its one socket operation.** `aresos-desktop world off [--style picture]`. `world on` is 372f: until then it is refused on every image with a plain sentence. The supervisor validates the style.
+  It refuses a switch while the session is ending or a stop is in flight, and says why.
+- **The writer.** The supervisor writes the style through `aresos-settings`' own code, loaded as in `read_home_style()`, with this session's file. File and folder are synced; a folder the writer had to create is made durable in its parent too.
+  A file that can't be read as a whole is told apart from one ignored entry (a small change of what the reader returns, its other users unchanged). An explicit pick replaces an unreadable file; a replay never does.
+- **The style is a field on an ordinary stop,** not a kind. The five steps of section 6's table in that order: one durable write with the open record, its style and `closed`; the save; the recorded result and mark before SIGTERM; the proof of the exit, then the free lock; the style and the
+  folder sync, then `rest()`'s copy; the accounting and the close of the record; the answer. No Picture before all proofs, and no closed record before the style is durable.
+- **With nothing running** (no Java, no hand-off, a free lock): `closed` alone, then the style, then the answer, with no stop record.
+- **Joins, overruns, replacements, reboots:** every bullet of section 6. The ones a first build gets wrong: a shutdown that joins keeps the style and the deadline; the overrun keeps the pick open and finishes it later with no caller; a request after the 60 s
+  joins the same close and never opens a new record over the pick. **372c changed this last point:** a game that is still ready and never got its signal (`overran()`) gets a new save. The new record then takes over the old one's style. While a styled record is open, both doors stay shut.
+- **OFF (`quit`)** with the switch: `closed` for this login gives the state `OFF` with the reason `quit`. `retry` and `restart` are his explicit start from there. `aresos-after-update` and the helper know it already (372d).
+  Door 2 refuses it and tells him to start the world from home.
+- **The answers** are promises (the verdict's C6): write each sentence once, and test that it is still true after the last process has died.
+
+**Leave out:** `world on`, `waits`, `admit()`, the sampler, anything in the mod or the menu, the check that a home view is there (package 7), the settings folder lock (package 7).
+
+**Tests.** Section 11's rows "Style and save", "Style writes" (off only), "Keep the answer", "Replace at rest and in hand-off", and the table "Off after power loss" as one test per pair:
+- The sweep gets `world off` as an operation, with a game, without one, from a due restart, and joined by a stop, a logout, a restart and a shutdown, at every cut, with the successor cut too and a reboot at each. The judge's new rules: the style on the disk is
+  Picture only with a confirmed save, a proven exit and a free lock; once he was told that his home has changed or will change, every later state leads there; no start after that; the old style and `unsaved` after an unconfirmed close. The old rows stay as they are.
+- The timelines get `world off` among the requests.
+- Failing writes: before the rename, at the folder sync, at the record's close, each with the words he gets and what a repeated pick does.
+- The published image: the six modules once with the switch absent and a styled record on the disk from a test image. It finishes the stop as a plain one and ignores the style, as section 4 says for release 29.
+
+**End** as before: the nine modules; at least fifteen mutations, among them the order of the five steps; `rebind.py pending`; `PROGRESS.md`. Commit, push, stop. If the note leaves a case open, take the reading that keeps the home and the old style, and say so in the report.
+
+**Builder:** a fresh Codex `gpt-6.2-astra`, `high`: records through joins, overruns and deaths, where a miss stays hidden, as in 372b's fix round. **Review (the lead):** together with 372f, two fresh Claude reviewers with different focuses, since both steps are one switch for him and neither reaches a published image.
