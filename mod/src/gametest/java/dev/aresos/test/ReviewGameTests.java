@@ -239,7 +239,7 @@ public final class ReviewGameTests {
         inTown(helper, 46200, BLUE, site -> {
             var server = site.level.getServer();
             var otherPlace = Place.parse("N0L0").orElseThrow();
-            var other = new AppDefinition(site.app.id() + "-second", "Second", List.of(), "minecraft:paper", false)
+            var other = new AppDefinition(site.app.id() + "-second", "Second", List.of("second"), "minecraft:paper", false)
                     .withMine(true).withSpot(otherPlace.name(), AppGroup.INTERNET.key());
             Town.build(server, other, otherPlace, BLUE);
             try {
@@ -272,7 +272,7 @@ public final class ReviewGameTests {
     public void anUnchangedUnloadedLogoDoesNotKeepTheTownPending(GameTestHelper helper) {
         inTown(helper, 46800, BLUE, site -> {
             var place = Place.parse("N12R12").orElseThrow();
-            var far = new AppDefinition(site.app.id() + "-far", "Far", List.of(), "minecraft:paper", false)
+            var far = new AppDefinition(site.app.id() + "-far", "Far", List.of("far"), "minecraft:paper", false)
                     .withMine(true).withSpot(place.name(), AppGroup.INTERNET.key());
             var plan = Town.plan(site.hub, far, place, BLUE);
             site.check(!GateBuilder.loaded(site.level, plan.entranceCells()), "Fixture far entrance is loaded");
