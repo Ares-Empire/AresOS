@@ -156,8 +156,7 @@ public final class GateBuilder {
     public record Prepared(ServerLevel level, GatePlan plan, AppZone zone, Map<BlockPos, BlockState> placed, Entity sign) { }
 
     /**
-     * Gates due to come down before a build, as the build is checked while they still stand (package 37's swap and
-     * move), each as its own take-down will leave things ({@link #checkRemoval}): {@code blocks}, the blocks that
+     * The old entrances in a command, as the destination checks see them after clearing: {@code blocks}, the blocks that
      * change and what comes back; {@code zones}, the IDs of their trigger zones, which go with them; {@code disowned},
      * every block their records hold, which is the mod's no longer (a block he changed stays and is his);
      * {@code unrecorded}, their signs' IDs, which leave the records; {@code discarded}, the signs the take-downs
@@ -174,21 +173,6 @@ public final class GateBuilder {
             disowned = java.util.Set.copyOf(disowned);
             unrecorded = java.util.Set.copyOf(unrecorded);
             discarded = java.util.Set.copyOf(discarded);
-        }
-
-        /** What these take-downs leave, with the trigger zones that go with them. */
-        public static Gone of(java.util.Collection<TakeDown> takeDowns, java.util.Set<String> zones) {
-            var blocks = new HashMap<BlockPos, BlockState>();
-            var disowned = new HashSet<BlockPos>();
-            var unrecorded = new HashSet<UUID>();
-            var discarded = new HashSet<UUID>();
-            for (var down : takeDowns) {
-                blocks.putAll(down.back());
-                down.gate().placed().forEach(placed -> disowned.add(placed.pos()));
-                down.gate().sign().ifPresent(unrecorded::add);
-                down.discards().ifPresent(discarded::add);
-            }
-            return new Gone(blocks, zones, disowned, unrecorded, discarded);
         }
 
         /** A block as it will be once these gates came down. */
@@ -379,7 +363,7 @@ public final class GateBuilder {
      * Whether the world around these blocks is loaded with its entities. Where it is not, entities in the way
      * and a gate's own sign cannot be seen, so nothing is built or removed there.
      */
-    static boolean loaded(ServerLevel level, Iterable<BlockPos> cells) {
+    public static boolean loaded(ServerLevel level, Iterable<BlockPos> cells) {
         var chunks = new HashSet<Long>();
         for (var pos : cells) chunks.add(ChunkPos.pack(pos));
         for (long chunk : chunks)

@@ -45,15 +45,27 @@ public final class Placing {
     public static Optional<Change> set(ServerLevel level, BlockPos pos, String recorded, BlockState next, int flags) {
         var state = level.getBlockState(pos);
         if (recorded == null ? !untouched(level, pos, state) : !still(state, recorded)) return Optional.empty();
+        if (!write(level, pos, state, next, flags)) return Optional.empty();
+        return Optional.of(new Change(pos.immutable(), id(next), id(state)));
+    }
+
+    /** For a checked entrance transaction, which has already proved ownership and saved the full old state. */
+    static boolean setExactly(ServerLevel level, BlockPos pos, BlockState expected, BlockState next) {
+        return level.getBlockState(pos) == expected
+                && write(level, pos, expected, next, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE
+                        | Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_ON_PLACE)
+                && level.getBlockState(pos) == next;
+    }
+
+    private static boolean write(ServerLevel level, BlockPos pos, BlockState before, BlockState next, int flags) {
         var previous = WRITING.get();
         WRITING.set(new Write(level, pos));
         try {
-            if (!level.setBlock(pos, next, flags) && !state.equals(next)) return Optional.empty();
+            return level.setBlock(pos, next, flags) || before == next;
         } finally {
             if (previous == null) WRITING.remove();
             else WRITING.set(previous);
         }
-        return Optional.of(new Change(pos.immutable(), id(next), id(state)));
     }
 
     /** {@link #set} with every update a placed block normally causes. */
