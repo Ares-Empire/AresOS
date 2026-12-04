@@ -2233,7 +2233,7 @@ public final class TownGameTests {
     }
 
     @GameTest(environment = "aresos-test:entrance_review_return_dirt", maxTicks = MAX_TICKS)
-    public void entranceReviewReturnsToVacatedDirt(GameTestHelper helper) {
+    public void entranceReviewBuildsOnDirtAndFrontReusesIt(GameTestHelper helper) {
         inTown(helper, 50600, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
             var server = level.getServer();
             var fake = new Fake();
@@ -2254,20 +2254,39 @@ public final class TownGameTests {
                 var away = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
                 check(away.done() && dirt.stream().allMatch(pos -> level.getBlockState(pos).is(Blocks.DIRT)),
                         "Move away disturbed the original dirt: " + away.line());
-                var back = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.INTERNET);
-                check(back.done() && place(server, app.id()).equals(rough.name()), "Move did not return straight to the dirt: " + back.line());
-                check(hub.logo(app.id()).orElseThrow().gate().ground().contains(new AppZone.Placed(dirt.getLast(), "minecraft:dirt")),
-                        "Move back lost the original dirt under the mat");
-                away = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
-                check(away.done(), "Could not leave the dirt for front: " + away.line());
                 fake.change(app.id(), entry -> entry.withSpot(entry.place(), AppGroup.INTERNET.key()));
                 var front = TownMoves.front(server, fake.keeper, commandGame(fake));
                 check(front.done() && place(server, app.id()).equals(rough.name())
                         && front.pass().lines().stream().noneMatch(line -> line.contains("blocked")),
                         "Front skipped the vacant dirt: " + front.line() + " " + front.pass().lines());
+                check(hub.logo(app.id()).orElseThrow().gate().ground().contains(new AppZone.Placed(dirt.getLast(), "minecraft:dirt")),
+                        "Front lost the original dirt under the mat");
             } finally {
                 finishCommandTown(level, hub);
                 dirt.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState()));
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_move_back", maxTicks = MAX_TICKS)
+    public void entranceReviewMovesStraightBackToDirt(GameTestHelper helper) {
+        inTown(helper, 52600, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "dirt-move-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+            var floor = plan.at(0, 0, -1);
+            try {
+                level.setBlockAndUpdate(floor, Blocks.DIRT.defaultBlockState());
+                var away = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
+                check(away.done() && level.getBlockState(floor).is(Blocks.DIRT), "Move away disturbed the dirt: " + away.line());
+                var back = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.INTERNET);
+                check(back.done() && place(server, app.id()).equals(app.place()) && level.getBlockState(floor).is(Blocks.DIRT),
+                        "Move did not return straight to the dirt: " + back.line());
+            } finally {
+                finishCommandTown(level, hub);
+                level.setBlockAndUpdate(floor, Blocks.GRASS_BLOCK.defaultBlockState());
             }
         });
     }
