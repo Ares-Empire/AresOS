@@ -1530,7 +1530,7 @@ public final class TownGameTests {
         logo.gate().ground().forEach(cell -> legacyBlocks.put(cell.pos(), place.group().concrete()));
         hub.remove(logo.app());
         legacyBlocks.forEach((pos, id) -> {
-            if (!Placing.still(level.getBlockState(pos), id)) level.setBlockAndUpdate(pos, block(id));
+            if (!Placing.still(level.getBlockState(pos), id)) level.setBlockAndUpdate(pos, Placing.state(id));
         });
         edits.forEach((pos, state) -> {
             level.setBlockAndUpdate(pos, state);
