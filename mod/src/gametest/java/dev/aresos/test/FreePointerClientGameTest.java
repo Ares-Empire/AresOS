@@ -293,6 +293,15 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
         context.waitTicks(3);
         check(helper.launches.get() == requests, "The stale shortcut reached the launch helper");
         check(helper.received("world_picked").isEmpty(), "An app-slot click reported choosing the world");
+        // A middle click on an app's slot only enters the world, as before. It says nothing about his windows.
+        background(helper, "notepad"); context.waitTicks(2);
+        context.runOnClient(client -> {
+            pointAtSlot(client, 3);
+            check(HomePointer.hoveredSlot(client) == 3, "The middle click missed the app slot");
+            click(client, GLFW.GLFW_MOUSE_BUTTON_MIDDLE);
+        });
+        context.waitTicks(3);
+        check(helper.received("world_picked").isEmpty(), "A middle click on an app slot reported choosing the world");
         int worldPicks = 0;
         for (int slot : new int[]{1, 2, -1}) {
             background(helper, "notepad"); context.waitTicks(2);

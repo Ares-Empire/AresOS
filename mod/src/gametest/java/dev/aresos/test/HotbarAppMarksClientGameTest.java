@@ -243,10 +243,12 @@ public final class HotbarAppMarksClientGameTest implements FabricClientGameTest 
         });
         try {
             Frame plain = frame(context);
-            require(indicatorOff.slot(0, 199, -1) != plain.slot(0, 199, -1), "Attack indicator did not render");
+            // The black tip of the sword in the indicator's own picture. The row above it is empty.
+            require(indicatorOff.slot(0, 199, 0) != 0, "The sky behind the attack indicator is black");
+            near(0, plain.slot(0, 199, 0), "Attack indicator");
             states(context, helper, shell, OPEN);
             Frame marked = frame(context);
-            near(plain.slot(0, 199, -1), marked.slot(0, 199, -1), "Attack indicator beside marked slots");
+            near(plain.slot(0, 199, 0), marked.slot(0, 199, 0), "Attack indicator beside marked slots");
             int countPixels = 0;
             for (int x = 13; x < 17; x++) for (int y = 9; y < 17; y++) {
                 if (plain.slot(2, x, y) != 0xffffff) continue;

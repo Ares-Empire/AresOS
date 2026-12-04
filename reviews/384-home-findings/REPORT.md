@@ -265,3 +265,10 @@ Focused runs produced two newly numbered screenshots. Both were removed after ve
 ## Open questions
 
 - How often a physical press arrives before the helper learns that the previous app lost focus.
+
+From the review by the other family (`REVIEW-PR1.md`), accepted by the lead:
+
+- A click on the world and then on a slot, both read by a stalled helper in one go: the app comes and goes down with the rest. He clicks the slot again.
+- A gate can decline a visit without a word while an app from a slot failed or is slow to show its window. A click on the world clears it.
+- While an app he asked for hasn't shown a window yet, for at most 45 s, a click on the world puts nothing away.
+- A click is dropped if the helper still reads the old app as active. The next one works.

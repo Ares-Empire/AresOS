@@ -62,9 +62,10 @@ public final class HomePointer {
         return true;
     }
 
+    /** A press on an app's slot is about that app, whatever the button. */
     static boolean canPickWorld(Minecraft client) {
         return HomeScreen.active(client) && client.gui.screen() == null && client.gui.overlay() == null
-                && !ModeSwitchClient.pending() && !WalkInClient.stopped();
+                && !ModeSwitchClient.pending() && !WalkInClient.stopped() && hoveredSlot(client) < 0;
     }
 
     public static void worldPicked(Minecraft client) {
