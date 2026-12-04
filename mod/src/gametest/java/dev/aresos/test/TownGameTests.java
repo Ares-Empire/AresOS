@@ -516,15 +516,16 @@ public final class TownGameTests {
                         && hub.logos().size() == 40 && place(server, moving).equals("E0L0"), "Completed move: " + completed);
                 check(fake.pass(server).lines().isEmpty(), "Completed move spoke twice");
 
-                // A half-loaded redraw keeps the original zone and sign and explains the delay once.
+                // A half-loaded redraw keeps the original zone and sign and waits quietly.
                 var old = hub.logo(moving).orElseThrow();
+                var sign = old.gate().sign().map(level::getEntity).orElseThrow();
                 fake.pictures.put(moving, picture(0xff376627));
                 TownLoading.delayed = (world, pos) -> world == level && pos.equals(loadingMarker(destination, home));
                 var renewal = fake.pass(server);
-                check(renewal.lines().size() == 1 && renewal.lines().getFirst().contains("loaded") && renewal.pending()
+                check(renewal.lines().isEmpty() && renewal.pending() && level.getEntity(sign.getUUID()) == sign
                         && hub.logo(moving).orElseThrow().equals(old) && ZoneData.get(server).zones().stream().anyMatch(zone -> hub.made(old, zone)),
                         "Deferred renewal: " + renewal);
-                check(fake.pass(server).lines().isEmpty(), "Repeated the redraw refusal");
+                check(fake.pass(server).lines().isEmpty(), "A retry spoke while the entrance was still unloaded");
                 TownLoading.delayed = null;
                 check(fake.pass(server).lines().equals(List.of("The logo of App 0 was renewed.")), "Deferred renewal lost its kind");
             } finally {
