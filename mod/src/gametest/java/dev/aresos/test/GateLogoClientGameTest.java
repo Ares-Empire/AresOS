@@ -71,7 +71,7 @@ public final class GateLogoClientGameTest implements FabricClientGameTest {
         try {
             Path icons = Path.of("gate-fixtures").toAbsolutePath();
             Files.createDirectories(icons);
-            // The starter IDs have a group, and with it a doormat colour; any other app's doormat is light grey.
+            // The starter IDs have a group, which supplies the plain picture when there is no icon.
             var pinwheel = new AppDefinition("browser", "Pinwheel", List.of("fixture-pinwheel.exe"), "minecraft:compass", false,
                     "command", null, write(icons.resolve("pinwheel.png"), pinwheel()));
             var sunny = new AppDefinition("terminal", "Sunny Notes", List.of("fixture-sunny.exe"), "minecraft:book", false,
@@ -104,13 +104,13 @@ public final class GateLogoClientGameTest implements FabricClientGameTest {
                 // The command builds each gate six blocks in front of him, facing him, with its door on his line.
                 var apps = List.of(pinwheel, sunny, tree, plain);
                 int[] lines = {PINWHEEL, SUNNY, TREE, PLAIN};
-                // Every app has a group: the tree says nothing about itself, so it is System & Tools.
-                String[] doormats = {"light_blue_concrete", "yellow_concrete", "yellow_concrete", "yellow_concrete"};
                 for (int i = 0; i < apps.size(); i++) {
                     int line = lines[i], index = i;
                     stand(context, world, new Vec3(line, Y, BUILD_Z), 180, 0);
                     command(context, world, "aresos logo " + apps.get(i).id());
                     check(zoneCount(world) == i + 1, "No gate was built for " + apps.get(i).id());
+                    var app = apps.get(index);
+                    var picture = GateBuilder.picture(app, GateNumbers.SIZE);
                     world.getServer().runOnServer(server -> {
                         var level = world.getConnection().getServerLevel();
                         var zone = ZoneData.get(server).zones().getLast();
@@ -119,8 +119,12 @@ public final class GateLogoClientGameTest implements FabricClientGameTest {
                         check(zone.exit().position().equals(new Vec3(line, Y, BUILD_Z)) && zone.exit().yaw() == 180 && zone.exit().pitch() == -10, "Exit is not where he stood: " + zone.exit());
                         for (var placed : gate.placed()) check(id(level, placed.pos()).equals(placed.block()), "Recorded block is not in the world: " + placed);
                         for (var pos : BlockPos.betweenClosed(zone.min(), zone.max())) check(level.getBlockState(pos).isAir(), "The niche is not open at " + pos);
-                        for (int x = line - 1; x <= line; x++) for (int z = 13; z <= 16; z++)
-                            check(id(level, new BlockPos(x, Y - 1, z)).equals("minecraft:" + doormats[index]), "Doormat at " + x + ", " + z + ": " + id(level, new BlockPos(x, Y - 1, z)));
+                        var plan = GateBuilder.planInFrontOf(new Vec3(line, Y, BUILD_Z), Direction.NORTH, level.dimension(), app, picture);
+                        plan.doormatBlocks().forEach((pos, block) -> check(id(level, pos).equals("minecraft:" + block), "Mat at " + pos));
+                        for (int u = 5; u <= 6; u++) for (int v = 0; v < 3; v++) {
+                            var pos = plan.at(2, u, v);
+                            check(id(level, pos).equals("minecraft:" + plan.blocks().get(pos)), "Back at " + pos);
+                        }
                         check(level.getEntity(gate.sign().orElseThrow()) instanceof Display.TextDisplay sign
                                 && sign.position().equals(new Vec3(line, Y + GateNumbers.SIZE + 0.5, 14.5)), "The sign is missing or misplaced");
                     });
@@ -128,9 +132,9 @@ public final class GateLogoClientGameTest implements FabricClientGameTest {
                 pinwheelGate = world.getServer().computeOnServer(server -> ZoneData.get(server).zones().get(0));
                 sunnyGate = world.getServer().computeOnServer(server -> ZoneData.get(server).zones().get(1));
                 world.getServer().runOnServer(server -> {
-                    // No icon: a plain front in the group's colour with the black door frame's back.
+                    // The plain yellow front supplies the back and the mat, so the record has just yellow and lights.
                     var blocks = ZoneData.get(server).zones().get(3).gate().orElseThrow().placed().stream().map(AppZone.Placed::block).collect(java.util.stream.Collectors.toSet());
-                    check(blocks.equals(Set.of("minecraft:yellow_concrete", "minecraft:black_concrete", "minecraft:light")), "Plain gate is built from " + blocks);
+                    check(blocks.equals(Set.of("minecraft:yellow_concrete", "minecraft:light")), "Plain gate is built from " + blocks);
                     check(pinwheelGate.gate().orElseThrow().placed().stream().noneMatch(placed -> placed.pos().equals(new BlockPos(PINWHEEL - GateNumbers.SIZE / 2, Y + GateNumbers.SIZE - 1, 14))),
                             "The round icon's gate has a block in its top corner");
                 });
@@ -167,8 +171,9 @@ public final class GateLogoClientGameTest implements FabricClientGameTest {
                     // Live mode protects everything the gate placed.
                     var front = new BlockPos(PINWHEEL - 3, Y + 5, 14);
                     var doormat = new BlockPos(PINWHEEL, Y - 1, 16);
+                    var before = level(world).getBlockState(doormat);
                     check(!level(world).getBlockState(front).isAir() && !player.gameMode.destroyBlock(front) && !player.gameMode.destroyBlock(doormat), "Live mode broke a gate block");
-                    check(!level(world).getBlockState(front).isAir() && id(level(world), doormat).equals("minecraft:light_blue_concrete"), "A refused break changed a block");
+                    check(!level(world).getBlockState(front).isAir() && level(world).getBlockState(doormat).equals(before), "A refused break changed a block");
                 });
 
                 // What he sees, from eye height.
@@ -182,7 +187,13 @@ public final class GateLogoClientGameTest implements FabricClientGameTest {
                 screenshot(context, world, corner, (float)Math.toDegrees(Math.atan2(-towards.x, towards.z)),
                         (float)-Math.toDegrees(Math.atan2(towards.y, Math.hypot(towards.x, towards.z))), "gate-pinwheel-from-the-corner");
                 screenshot(context, world, new Vec3(PINWHEEL, Y, 12 - 20), 0, -12, "gate-pinwheel-from-behind");
-                screenshot(context, world, new Vec3((PINWHEEL + PLAIN) / 2.0, Y, FACE_Z + 34), 180, -8, "gates-in-a-row");
+                // Lift the view so the mats are visible in front of the doorway backs.
+                world.getServer().runOnServer(server -> world.getConnection().getServerPlayer().setNoGravity(true));
+                try {
+                    screenshot(context, world, new Vec3((PINWHEEL + PLAIN) / 2.0, Y + 10, FACE_Z + 31), 180, 10, "gates-in-a-row");
+                } finally {
+                    world.getServer().runOnServer(server -> world.getConnection().getServerPlayer().setNoGravity(false));
+                }
                 world.getServer().runOnServer(server -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 18000"));
                 context.waitTicks(40);
                 screenshot(context, world, new Vec3((PINWHEEL + PLAIN) / 2.0, Y, FACE_Z + 34), 180, -8, "gates-at-night");
@@ -260,7 +271,7 @@ public final class GateLogoClientGameTest implements FabricClientGameTest {
                 stand(context, world, new Vec3(110 + 20 * i, Y, FACE_Z + 20), 180, -12);
                 built.add(world.getServer().computeOnServer(server -> {
                     try {
-                        return GateBuilder.build(level(world), "look-" + name, GatePlan.of(GatePicture.of(icon, size), level(world).dimension(), origin, Direction.NORTH, name, null, "light_gray_concrete"));
+                        return GateBuilder.build(level(world), "look-" + name, GatePlan.of(GatePicture.of(icon, size), level(world).dimension(), origin, Direction.NORTH, name, null));
                     } catch (IOException error) { throw new AssertionError(error); }
                 }));
                 shot(context, world, new Vec3(110 + 20 * i, Y, FACE_Z + 20), 180, -12, out, name + "-" + size + "-from-20");

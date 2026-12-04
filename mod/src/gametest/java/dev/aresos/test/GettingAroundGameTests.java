@@ -185,7 +185,8 @@ public final class GettingAroundGameTests {
             GettingAround.register(dispatcher);
             // The game test server registers AresOS's commands only after a reload (as an integrated server); here they
             // are as the host's own world has them, whichever test ran first.
-            dispatcher.register(net.minecraft.commands.Commands.literal("aresos").then(dev.aresos.item.AppCommands.app()));
+            dispatcher.register(net.minecraft.commands.Commands.literal("aresos")
+                    .then(dev.aresos.item.AppCommands.app()).then(dev.aresos.hub.HubCommands.hub()));
             DesktopWorld.setEnabled(server, true);
             SlashCommands.refresh(server);
             ZoneData.get(server).remove(zone -> zone.app().startsWith(prefix));
@@ -426,7 +427,13 @@ public final class GettingAroundGameTests {
                 }))
                 .thenExecute(() -> {
                     try (var host = state.host) {
-                        for (var logo : HubData.get(host.server).logos()) if (logo.app().startsWith("go-")) Town.remove(host.server, logo.app());
+                        var hub = HubData.get(host.server);
+                        var apps = hub.logos().stream().map(logo -> AresOs.app(logo.app())).toList();
+                        // The removed stones stood in unpainted front-layer cells. Air there needs no saved edit.
+                        check(hub.logo("go-discord").orElseThrow().his().orElseThrow().isEmpty(), "Released front cells still reserve edits");
+                        new TownKeeper().rebuild(host.server, new TownKeeper.Programs(apps, true), app -> Optional.of(picture()), spots -> {});
+                        check(hub.logo("go-discord").orElseThrow().his().orElseThrow().isEmpty(), "Redraw did not reclaim the cleared way in");
+                        for (var logo : hub.logos()) if (logo.app().startsWith("go-")) Town.remove(host.server, logo.app());
                     } catch (Exception error) {
                         throw new AssertionError(error.getMessage(), error);
                     } finally {
@@ -726,12 +733,16 @@ public final class GettingAroundGameTests {
         }, game.pictures(), game.read(), game.spots(), game.commit());
     }
 
-    /** A flat home of these rules on new ground, built by a first pass of the test's own keeper. */
+    /** A flat home on this fixture's own ground, which a previous run can have paved or left as dirt. */
     private static HubData town(ServerLevel level, BlockPos home, TownKeeper keeper, TownMoves.Game game, int logos) throws IOException {
+        for (var pos : BlockPos.betweenClosed(home.offset(-40, -1, -40), home.offset(39, -1, 39))) {
+            if (!level.getBlockState(pos).is(Blocks.GRASS_BLOCK)) level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
+        }
         var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
         HubData.store(level.getServer(), hub);
         var first = keeper.keep(level.getServer(), game.programs(), game.pictures(), game.spots());
-        check(first.lines().equals(List.of("The town is built: " + logos + " logos. /apps lists them.")), "The first build: " + first.lines());
+        check(first.lines().equals(List.of("The town is built: " + logos + " logos. /apps lists them.")),
+                "The first build: " + first + ", standing " + hub.logos().stream().map(HubData.Logo::place).toList() + ", refusal " + hub.refusal());
         return hub;
     }
 
@@ -748,12 +759,12 @@ public final class GettingAroundGameTests {
     }
 
     /** What his app's logo shows on its sign and has for a doormat, as built now. */
-    private static void looks(ServerLevel level, HubData hub, String id, String name, AppGroup group) {
+    private static void looks(ServerLevel level, HubData hub, String id, String name) {
         var logo = hub.logo(id).orElseThrow();
         check(text(level, logo.gate().sign().orElseThrow()).startsWith(name), id + "'s sign: " + text(level, logo.gate().sign().orElseThrow()));
         var plan = Town.plan(hub, AresOs.app(id), Place.parse(logo.place()).orElseThrow(), picture());
-        for (var pos : plan.doormat())
-            check(Placing.id(level.getBlockState(pos)).equals(group.concrete()), id + "'s doormat at " + pos + ": " + level.getBlockState(pos));
+        plan.doormatBlocks().forEach((pos, block) ->
+                check(Placing.id(level.getBlockState(pos)).equals("minecraft:" + block), id + "'s doormat at " + pos + ": " + level.getBlockState(pos)));
     }
 
     private static List<String> names(ServerLevel level, HubData hub) {
@@ -778,6 +789,8 @@ public final class GettingAroundGameTests {
         } finally {
             hold(level, near, false);
         }
+        // The commands flushed their town partway through the test. Save the restored fixture once it is closed.
+        host.server.saveEverything(true, true, true);
     }
 
     /**
@@ -826,8 +839,8 @@ public final class GettingAroundGameTests {
         check(said.pass().lines().isEmpty(), "The town's own lines after a swap: " + said.pass().lines());
         stands(server, "sw-chrome", "N0R0", null);
         stands(server, "sw-discord", "N0L0", null);
-        looks(level, hub, "sw-chrome", "Chrome", AppGroup.INTERNET);
-        looks(level, hub, "sw-discord", "Discord", AppGroup.INTERNET);
+        looks(level, hub, "sw-chrome", "Chrome");
+        looks(level, hub, "sw-discord", "Discord");
 
         // Across two groups: each takes the other's group by hand, with its doormat; the counts stay two and two.
         said = TownMoves.swap(server, keeper, game, "sw-chrome", "sw-lunar");
@@ -835,8 +848,8 @@ public final class GettingAroundGameTests {
                 "Across two groups: " + said.line());
         stands(server, "sw-chrome", "E0L0", "games");
         stands(server, "sw-lunar", "N0R0", "internet");
-        looks(level, hub, "sw-chrome", "Chrome", AppGroup.GAMES);
-        looks(level, hub, "sw-lunar", "Lunar Client", AppGroup.INTERNET);
+        looks(level, hub, "sw-chrome", "Chrome");
+        looks(level, hub, "sw-lunar", "Lunar Client");
         check(names(level, hub).subList(0, 3).equals(List.of("INTERNET · 2", "GAMES · 2", "SYSTEM & TOOLS · 1")), "The counts: " + names(level, hub));
         // The group /apps names (the place in words) and the one the Apps screen shows (the app's group).
         check(Whereabouts.of(server, AresOs.app("sw-chrome"), true).place().words().equals("Games, east, front row, left")
@@ -848,8 +861,8 @@ public final class GettingAroundGameTests {
                 "The swap back: " + said.line());
         stands(server, "sw-chrome", "N0R0", null);
         stands(server, "sw-lunar", "E0L0", null);
-        looks(level, hub, "sw-chrome", "Chrome", AppGroup.INTERNET);
-        looks(level, hub, "sw-lunar", "Lunar Client", AppGroup.GAMES);
+        looks(level, hub, "sw-chrome", "Chrome");
+        looks(level, hub, "sw-lunar", "Lunar Client");
 
         // A picture the town has not read: never read here; the town is asked to read it, and nothing changes.
         unread.add("sw-steam");
@@ -921,8 +934,9 @@ public final class GettingAroundGameTests {
         logos = hub.logos();
         try {
             said = TownMoves.swap(server, keeper, game, "sw-chrome", "sw-lunar");
-            check(!said.done() && said.line().equals("Nothing was swapped: Chrome's logo cannot stand at Games, east, front row, left. "
-                    + "An entity occupies the gate's place. Move it away, then retry."), "His moved sign in Chrome's new place: " + said.line());
+            check(!said.done() && said.line().startsWith("Nothing was swapped: Lunar Client's logo at Games, east, front row, left cannot come down. ")
+                    && said.line().contains("minecraft:text_display at " + fill.toShortString()),
+                    "His moved sign in Chrome's new place: " + said.line());
             check(java.util.Arrays.equals(Files.readAllBytes(path), bytes) && hub.logos().equals(logos) && ZoneData.get(server).zones().equals(zones),
                     "A refused swap changed the apps file, the town's records or the zones");
             check(snapshot(level, home.offset(-40, -1, -40), home.offset(40, 12, 40)).equals(before), "A refused swap changed a block");
@@ -984,10 +998,9 @@ public final class GettingAroundGameTests {
         keeper.keep(server, game.programs(), game.pictures(), game.spots());
         stands(server, "sw-notes", "S0L0", null);
 
-        // Review fixes 2, point 1: the review's three apps. Chrome is due for renewal (its picture changed) and comes
-        // first in the pass's order; his hand moved Chrome's sign into a block Lunar Client's logo fills at Steam's
-        // place. The swap's pass touches only Lunar's and Steam's logos, so Chrome's sign is still the town's in that
-        // tick, as the checks saw it: the swap is done, and Chrome's logo is untouched until the next ordinary pass.
+        // A moved display in Steam's entrance refuses the swap even when its recorded logo is outside the command.
+        // Once the display is clear, the swap touches only Lunar's and Steam's logos. Chrome is due for renewal and
+        // waits for the next ordinary pass.
         var other = picture(0xff8f2d2f);
         var renewing = new TownMoves.Game(game.catalogue(), app -> app.id().equals("sw-chrome") ? Optional.of(other) : game.pictures().apply(app),
                 game.read(), game.spots(), game.commit());
@@ -996,6 +1009,15 @@ public final class GettingAroundGameTests {
         var into = Town.plan(hub, AresOs.app("sw-lunar"), Place.parse("E0R0").orElseThrow(), picture()).blocks().keySet().iterator().next();
         chromeSign.snapTo(into.getX() + 0.5, into.getY() + 0.5, into.getZ() + 0.5, 0, 0);
         try {
+            var unchanged = hub.logos();
+            var zonesBefore = ZoneData.get(server).zones();
+            var appsBefore = AresOs.apps();
+            said = TownMoves.swap(server, keeper, renewing, "sw-lunar", "sw-steam");
+            check(!said.done() && said.line().contains("minecraft:text_display at " + into.toShortString())
+                    && hub.logos().equals(unchanged) && ZoneData.get(server).zones().equals(zonesBefore) && AresOs.apps().equals(appsBefore),
+                    "The display in Steam's entrance did not refuse the whole swap: " + said.line());
+            var aside = Vec3.atCenterOf(home.above(8));
+            chromeSign.snapTo(aside.x, aside.y, aside.z, 0, 0);
             said = TownMoves.swap(server, keeper, renewing, "sw-lunar", "sw-steam");
             check(said.done() && said.line().equals("Lunar Client now stands at Games, east, front row, right, and Steam at Games, east, front row, left."),
                     "Three apps, one due for renewal: " + said.line());
@@ -1003,12 +1025,12 @@ public final class GettingAroundGameTests {
             stands(server, "sw-lunar", "E0R0", null);
             stands(server, "sw-steam", "E0L0", null);
             check(hub.logo("sw-chrome").orElseThrow().equals(chromeLogo), "The swap's pass touched Chrome's logo");
-            check(level.getEntity(chromeSign.getUUID()) == chromeSign && chromeSign.position().equals(Vec3.atCenterOf(into)), "The swap moved or took his sign");
+            check(level.getEntity(chromeSign.getUUID()) == chromeSign && chromeSign.position().equals(aside), "The swap moved or took his sign");
             // The next ordinary pass renews Chrome; the sign he moved is his from then on and stays where he put it.
             var renewed = keeper.keep(server, renewing.programs(), renewing.pictures(), renewing.spots());
             check(renewed.lines().equals(List.of("The logo of Chrome was renewed.")), "The next pass: " + renewed.lines());
             check(hub.logo("sw-chrome").orElseThrow().picture().equals(other.hash()), "Chrome's logo was not renewed");
-            check(level.getEntity(chromeSign.getUUID()) == chromeSign && chromeSign.position().equals(Vec3.atCenterOf(into)), "The renewal moved or took his sign");
+            check(level.getEntity(chromeSign.getUUID()) == chromeSign && chromeSign.position().equals(aside), "The renewal moved or took his sign");
             stands(server, "sw-lunar", "E0R0", null);
         } finally {
             // The test's own sign: gone, so Lunar's logo can come down later.
@@ -1057,6 +1079,10 @@ public final class GettingAroundGameTests {
         host.ran("aresos app move lunar west", 0);
         lines = host.lines();
         check(lines.equals(List.of(waits)), "The typed move: " + lines);
+        host.ran("aresos hub front", 0);
+        check(host.lines().equals(List.of(waits)), "The typed front");
+        host.ran("aresos hub clear sw-steam", 0);
+        check(host.lines().equals(List.of(waits)), "The typed clear");
         var dispatcher = server.getCommands().getDispatcher();
         var source = host.player.createCommandSourceStack();
         var apps = dispatcher.getCompletionSuggestions(dispatcher.parse("aresos app swap chrome di", source)).join().getList().stream()
@@ -1072,8 +1098,8 @@ public final class GettingAroundGameTests {
     /**
      * {@code /aresos app move}: to a free place (counts, sign, doormat, its old place free); to the group it stands
      * in (nothing changes); where the first place of the group is blocked by his build (the next place, the road grows);
-     * back to its own group (no hand-set group, the road stays); a place that changes hands waits for the town's old
-     * logo there (point 3: the move refuses, the town's pass keeps a newcomer waiting, then builds it); a place that is
+     * back to its own group (no hand-set group, the road stays); a move skips a standing logo while the town's
+     * ordinary pass keeps a newcomer waiting for that logo to come down, then builds it; a place that is
      * not loaded (file and world unchanged).
      */
     @GameTest(environment = MOVE, maxTicks = MAX_TICKS)
@@ -1112,7 +1138,7 @@ public final class GettingAroundGameTests {
         check(said.done() && said.line().equals("Steam now stands at Work & Media, west, front row, left."), "To a free place: " + said.line());
         check(said.pass().lines().isEmpty(), "The town's own lines after a move: " + said.pass().lines());
         stands(server, "mv-steam", "W0L0", "work_media");
-        looks(level, hub, "mv-steam", "Steam", AppGroup.WORK_MEDIA);
+        looks(level, hub, "mv-steam", "Steam");
         check(hub.logos().stream().noneMatch(logo -> logo.place().equals("E0R0")), "E0R0 still holds a logo");
         check(names(level, hub).equals(List.of("INTERNET · 2", "GAMES · 1", "SYSTEM & TOOLS · 1", "WORK & MEDIA · 1")), "The counts: " + names(level, hub));
 
@@ -1133,7 +1159,7 @@ public final class GettingAroundGameTests {
         said = TownMoves.move(server, keeper, game, "mv-lunar", AppGroup.GAMES);
         check(said.done() && said.line().equals("Lunar Client now stands at Games, east, front row, left."), "Back to its group: " + said.line());
         stands(server, "mv-lunar", "E0L0", null);
-        looks(level, hub, "mv-lunar", "Lunar Client", AppGroup.GAMES);
+        looks(level, hub, "mv-lunar", "Lunar Client");
         for (int outward = 3; outward <= HubLayout.avenueEnd(1); outward++) check(paved(level, hub, AppGroup.WORK_MEDIA, outward), "West road unpaved at " + outward);
         level.setBlockAndUpdate(his, Blocks.AIR.defaultBlockState());
 
@@ -1144,11 +1170,12 @@ public final class GettingAroundGameTests {
         var pass = keeper.keep(server, left.programs(), left.pictures(), left.spots());
         check(pass.lines().size() == 1 && pass.lines().getFirst().startsWith("The logo of Discord stays: ") && hub.logo("mv-discord").isPresent(),
                 "Discord's logo with his torch: " + pass.lines());
-        // A move there refuses (all or nothing) instead of going on to another place.
+        // An explicit move passes the occupied place without disturbing its logo or the torch.
         said = TownMoves.move(server, keeper, left, "mv-steam", AppGroup.INTERNET);
-        check(!said.done() && said.line().startsWith("Nothing was moved: Discord's logo at Internet, north, front row, right cannot come down. "),
-                "A move to a place that waits: " + said.line());
-        stands(server, "mv-steam", "W0L0", "work_media");
+        check(said.done() && said.line().equals("Steam now stands at Internet, north, row 2, left."), "A move past a standing logo: " + said.line());
+        stands(server, "mv-steam", "N1L0", "internet");
+        stands(server, "mv-discord", "N0R0", null);
+        check(level.getBlockState(torch).is(Blocks.TORCH), "The move disturbed the torch at the standing logo");
         // The town's pass gives that place to a newcomer of Internet, which waits there and is not sent on.
         java.util.function.UnaryOperator<AppDefinition> joining = app -> app.id().equals("mv-discord") ? app.withMine(false)
                 : app.id().equals("mv-new") ? app.withMine(true) : app;

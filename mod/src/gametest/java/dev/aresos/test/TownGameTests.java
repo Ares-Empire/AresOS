@@ -9,15 +9,20 @@ import dev.aresos.hub.HubLayout;
 import dev.aresos.hub.Place;
 import dev.aresos.hub.Town;
 import dev.aresos.hub.TownKeeper;
+import dev.aresos.hub.TownMoves;
 import dev.aresos.hub.TownSeal;
 import dev.aresos.world.DesktopWorld;
+import dev.aresos.world.NetherHome;
 import dev.aresos.zone.AppZone;
+import dev.aresos.zone.Entrance;
 import dev.aresos.zone.GateBuilder;
 import dev.aresos.zone.GatePicture;
+import dev.aresos.zone.GatePlan;
 import dev.aresos.zone.Placing;
 import dev.aresos.zone.ZoneData;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -29,21 +34,34 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import dev.aresos.mixin.TextDisplayAccess;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.WallTorchBlock;
+import net.minecraft.world.level.block.WallSignBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LightBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.SavedDataStorage;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -185,6 +203,8 @@ public final class TownGameTests {
                 check(level.getBlockState(home.below()).is(Blocks.GRASS_BLOCK) && level.getBlockState(home).isAir(), "Fixture: no grass surface at " + home);
                 DesktopWorld.setEnabled(server, true);
                 body.run(level, home);
+            } catch (AssertionError error) {
+                helper.assertTrue(false, error.getMessage());
             } catch (IOException error) {
                 throw new AssertionError(error.getMessage(), error);
             } finally {
@@ -203,7 +223,7 @@ public final class TownGameTests {
             var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), fixed);
             HubData.store(server, hub);
             var discord = new AppDefinition("town-discord", "Discord", List.of("discord"), "minecraft:ender_pearl", false).withNames(List.of("towndc"));
-            var picture = picture();
+            var picture = twoColours();
             var place = Place.parse("N0R0").orElseThrow();
             var listed = withinTown(hub, discord, picture, "N0R0", "N0L0", "N1L0");
             var plan = Town.plan(hub, discord, place, picture);
@@ -213,12 +233,15 @@ public final class TownGameTests {
             Town.check(server, discord, place, picture);
             var logo = Town.build(server, discord, place, picture);
 
-            // The world holds the plan: the logo, its niche's black back, the two lights and the doormat in Internet's colour.
+            // The world holds the plan: the logo, its niche back, the two lights and the mat.
             var expected = new HashMap<BlockPos, BlockState>();
             plan.blocks().forEach((pos, name) -> expected.put(pos, block(name)));
             plan.lights().forEach(pos -> expected.put(pos, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15)));
-            plan.doormat().forEach(pos -> expected.put(pos, Blocks.CONCRETE.lightBlue().defaultBlockState()));
+            plan.doormatBlocks().forEach((pos, name) -> expected.put(pos, block(name)));
             expected.forEach((pos, state) -> check(level.getBlockState(pos).is(state.getBlock()), "At " + pos.subtract(home) + ": " + level.getBlockState(pos)));
+            checkMat(level, plan, "orange_concrete", "cyan_concrete");
+            check(level.getBlockState(plan.at(2, 5, 0)).equals(block("orange_wool"))
+                    && level.getBlockState(plan.at(2, 6, 0)).equals(block("cyan_concrete")), "The first build lost the picture's back colours");
             check(plan.origin().equals(home.offset(4, 0, -20)), "N0R0 does not start where HUB.md 3.2 puts it: " + plan.origin().subtract(home));
 
             // hub.dat: app, place, picture, sign and zone, and every block placed with the ground the doormat replaced.
@@ -287,15 +310,21 @@ public final class TownGameTests {
             var left = hub.logo("town-discord").orElseThrow().gate().placed();
             check(left.size() == expected.size() - 1 && left.stream().noneMatch(placed -> placed.pos().equals(corner)), "The record kept a block he changed");
 
-            // Taken down: the world as it was, except what he changed; no sign, no zone, no record.
-            var removal = Town.remove(server, "town-discord");
-            check(removal.removed() == expected.size() - 1 && removal.kept() == 0, "Removal: " + removal);
+            // The take-down itself also refuses an edited entrance, including callers outside the ordinary pass.
+            var editedWorld = snapshot(level, from, to);
+            refused(() -> Town.remove(server, discord.id()), "built on this entrance");
+            check(snapshot(level, from, to).equals(editedWorld) && hub.logo(discord.id()).isPresent()
+                    && !sign.isRemoved() && ZoneData.get(server).zones().contains(zone), "A refused take-down changed the entrance");
+            level.setBlockAndUpdate(corner, expected.get(corner));
+            new TownKeeper().rebuild(server, new TownKeeper.Programs(List.of(discord.withMine(true).withSpot(place.name(), place.group().key())), true),
+                    app -> Optional.of(picture), spots -> {});
+            check(hub.holds(level, corner), "Redraw did not reclaim the restored block");
+            var removal = Town.remove(server, discord.id());
+            check(removal.removed() == expected.size() && removal.kept() == 0, "Removal: " + removal);
             for (var cell : before.entrySet()) {
-                if (cell.getKey().equals(corner)) continue;
                 check(level.getBlockState(cell.getKey()).equals(cell.getValue()), "After removal " + cell.getKey().subtract(home)
                         + " is " + level.getBlockState(cell.getKey()) + ", was " + cell.getValue());
             }
-            check(level.getBlockState(corner).is(Blocks.DIAMOND_BLOCK), "What he changed did not stay");
             check(sign.isRemoved() && ZoneData.get(server).zones().stream().noneMatch(other -> other.id().equals(logo.zone())), "The sign or the zone stayed");
             check(hub.logos().isEmpty() && !HubData.town(server, zone) && !hub.blocks(level.dimension()).containsKey(plan.at(1, 1, 1)), "The record stayed");
             refused(() -> Town.remove(server, "town-discord"), "No logo");
@@ -394,7 +423,7 @@ public final class TownGameTests {
         final GatePicture ring = picture();
         final Map<String, GatePicture> pictures = new HashMap<>();
         final List<Map<String, AppsConfig.Spot>> saves = new ArrayList<>();
-        final TownKeeper keeper = new TownKeeper();
+        TownKeeper keeper = new TownKeeper();
         HubData previous;
         BlockPos home, planks;
         Set<Long> far = Set.of();
@@ -487,11 +516,16 @@ public final class TownGameTests {
                         && hub.logos().size() == 40 && place(server, moving).equals("E0L0"), "Completed move: " + completed);
                 check(fake.pass(server).lines().isEmpty(), "Completed move spoke twice");
 
-                // A renewal can also lose its old record before its replacement is ready.
+                // A half-loaded redraw keeps the original zone and sign and waits quietly.
+                var old = hub.logo(moving).orElseThrow();
+                var sign = old.gate().sign().map(level::getEntity).orElseThrow();
                 fake.pictures.put(moving, picture(0xff376627));
-                TownLoading.delayed = (world, pos) -> world == level && pos.equals(loadingMarker(destination, home)) && hub.logo(moving).isEmpty();
+                TownLoading.delayed = (world, pos) -> world == level && pos.equals(loadingMarker(destination, home));
                 var renewal = fake.pass(server);
-                check(renewal.lines().isEmpty() && renewal.pending() && hub.logo(moving).isEmpty(), "Deferred renewal: " + renewal);
+                check(renewal.lines().isEmpty() && renewal.pending() && level.getEntity(sign.getUUID()) == sign
+                        && hub.logo(moving).orElseThrow().equals(old) && ZoneData.get(server).zones().stream().anyMatch(zone -> hub.made(old, zone)),
+                        "Deferred renewal: " + renewal);
+                check(fake.pass(server).lines().isEmpty(), "A retry spoke while the entrance was still unloaded");
                 TownLoading.delayed = null;
                 check(fake.pass(server).lines().equals(List.of("The logo of App 0 was renewed.")), "Deferred renewal lost its kind");
             } finally {
@@ -541,9 +575,19 @@ public final class TownGameTests {
                         if (removalWaits) delayed.add(loadingMarker(original, home));
                         TownLoading.delayed = (world, pos) -> world == level && delayed.contains(pos)
                                 && (removalWaits || hub.logo(id).isEmpty());
+                        boolean redraw = operation == ReplacementOperation.RENEWAL;
+                        var originalLogo = hub.logo(id).orElseThrow();
+                        if (redraw) {
+                            // Delay either the entrance scan or just the larger sign-space check.
+                            var source = Town.plan(hub, fake.get(id), original, fake.ring);
+                            var marker = removalWaits ? loadingMarker(original, home) : source.signSpace().getLast();
+                            TownLoading.delayed = (world, pos) -> world == level && !delayed.isEmpty() && pos.equals(marker);
+                        }
                         for (int retry = 0; retry < 3; retry++) {
                             var waiting = fake.pass(server);
-                            check(waiting.lines().isEmpty() && waiting.pending() && hub.logo(id).isPresent() == removalWaits,
+                            var messages = waiting.lines();
+                            check(waiting.pending() && (redraw ? hub.logo(id).equals(Optional.of(originalLogo)) : hub.logo(id).isPresent() == removalWaits)
+                                    && messages.isEmpty(),
                                     row + ": waiting " + retry + ": " + waiting);
                         }
 
@@ -555,6 +599,8 @@ public final class TownGameTests {
                                 .withSystem(new dev.aresos.config.SystemInfo("user", null, List.of(category), null, null, null, null, null)));
                         if (destination == ReplacementDestination.OBSTRUCTED) level.setBlock(obstruction, Blocks.GLASS.defaultBlockState(), 2);
 
+                        // An edit made in the still-standing source pins it. A blocked empty destination is still skipped.
+                        boolean edited = redraw && destination == ReplacementDestination.OBSTRUCTED && !removalWaits;
                         boolean cancelled = outcome == ReplacementOutcome.CANCELLED || outcome == ReplacementOutcome.CANCELLED_THEN_RETURNS;
                         if (cancelled || outcome == ReplacementOutcome.RETURNS_BEFORE_RETRY) {
                             var returning = fake.get(id);
@@ -571,13 +617,15 @@ public final class TownGameTests {
                             };
                             if (cancelled) {
                                 var cancellation = fake.pass(server);
-                                check(cancellation.lines().equals(removalWaits ? List.of() : List.of(down)), row + ": cancellation " + cancellation);
+                                String retained = "The logo of Replacement app stays because you built on it. Use /aresos hub clear " + id + " to take it down.";
+                                check(cancellation.lines().equals(removalWaits ? List.of() : List.of(edited ? retained : down)),
+                                        row + ": cancellation " + cancellation);
                                 for (int retry = 0; retry < 3; retry++) check(fake.pass(server).lines().isEmpty(), row + ": cancellation repeated");
                                 // If removal was refused, the standing logo's ordinary removal path speaks when loaded.
                                 if (outcome == ReplacementOutcome.CANCELLED) {
                                     delayed.clear();
                                     check(fake.pass(server).lines().equals(removalWaits ? List.of(down) : List.of()), row + ": final removal");
-                                    check(hub.logo(id).isEmpty(), row + ": cancelled logo still stands");
+                                    check(hub.logo(id).isPresent() == edited, row + ": wrong standing logo after cancellation");
                                     for (int retry = 0; retry < 3; retry++) check(fake.pass(server).lines().isEmpty(), row + ": removal repeated");
                                     cases++;
                                     continue;
@@ -594,17 +642,17 @@ public final class TownGameTests {
                         var complete = fake.pass(server);
                         var at = Place.parse(hub.logo(id).orElseThrow().place()).orElseThrow();
                         boolean moved = !at.equals(original);
-                        check(destination == ReplacementDestination.ORIGINAL ? !moved : moved, row + ": wrong destination " + at);
+                        check(moved == (destination != ReplacementDestination.ORIGINAL && !edited), row + ": wrong destination " + at);
                         if (destination == ReplacementDestination.DIFFERENT) check(at.equals(other), row + ": category destination " + at);
                         if (destination == ReplacementDestination.OBSTRUCTED) check(level.getBlockState(obstruction).is(Blocks.GLASS), row + ": obstruction removed");
-                        boolean fresh = outcome == ReplacementOutcome.CANCELLED_THEN_RETURNS && !removalWaits;
+                        boolean fresh = outcome == ReplacementOutcome.CANCELLED_THEN_RETURNS && !removalWaits && !edited;
                         boolean unchanged = removalWaits && operation == ReplacementOperation.MOVE && !moved;
                         String expected = fresh ? "Replacement app stands in " + at.group().title() + ", " + at.group().outward().getSerializedName() + "."
                                 : moved ? "Replacement app moved to " + at.group().title() + ", " + at.group().outward().getSerializedName() + "."
                                 : "The logo of Replacement app was renewed.";
                         var ordinary = complete.lines().stream().filter(line -> !line.contains("blocked by something of yours")).toList();
                         check(ordinary.equals(unchanged ? List.of() : List.of(expected)), row + ": completion " + complete);
-                        check(complete.lines().size() == ordinary.size() + (destination == ReplacementDestination.OBSTRUCTED ? 1 : 0),
+                        check(complete.lines().size() == ordinary.size() + (destination == ReplacementDestination.OBSTRUCTED && !edited ? 1 : 0),
                                 row + ": unexpected WAY lines " + complete);
                         for (int retry = 0; retry < 3; retry++) check(fake.pass(server).lines().isEmpty(), row + ": completion repeated");
                         cases++;
@@ -614,7 +662,7 @@ public final class TownGameTests {
                         TownLoading.delayed = null;
                         level.setBlock(obstruction, Blocks.AIR.defaultBlockState(), 2);
                         try {
-                            for (var logo : hub.logos()) Town.remove(server, logo.app());
+                            for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
                         } finally {
                             fake.clearZones(server);
                         }
@@ -808,31 +856,30 @@ public final class TownGameTests {
         check(gone.lines().equals(List.of("Chrome is no longer installed. Its logo came down; its place is kept for its return.")), "Chrome gone: " + gone.lines());
         check(place(server, "keep-chrome").equals("none") && "N1R0".equals(fake.get("keep-chrome").place()), "Chrome's place is not remembered");
 
-        // A light he changed is his and stays, however he changed it and even when he changed it back (review fixes 1,
-        // step B, point 1): the record lets go of it the moment its state changes, without anyone asking. One light
-        // goes 15 -> 3 -> 15, the other wet -> dry; both are as the mod placed them again when Mail leaves. Neither holds
-        // the logo up (the orchestrator's decision 2).
-        var mailPlan = Town.plan(HubData.get(server), fake.get("keep-mail"), Place.parse("N0L0").orElseThrow(), fake.ring);
+        // A redraw leaves a dim or wet lamp alone. Restoring it to full and dry gives it back on the next redraw.
+        var mailPlan = Town.plan(town, fake.get("keep-mail"), Place.parse("N0L0").orElseThrow(), fake.ring);
         BlockPos light = mailPlan.lights().getFirst(), wet = mailPlan.lights().getLast();
         var full = Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15);
-        level.setBlockAndUpdate(light, full.setValue(LightBlock.LEVEL, 3));
+        var dim = full.setValue(LightBlock.LEVEL, 3);
+        var water = full.setValue(LightBlock.WATERLOGGED, true);
+        level.setBlockAndUpdate(light, dim);
+        level.setBlockAndUpdate(wet, water);
+        fake.pictures.put("keep-mail", picture(0xff8f2d2d));
+        var edited = fake.pass(server);
+        check(edited.lines().contains("The logo of Mail was renewed.") && level.getBlockState(light).equals(dim)
+                && level.getBlockState(wet).equals(water) && !town.holds(level, light) && !town.holds(level, wet), "Edited lights: " + edited);
         level.setBlockAndUpdate(light, full);
-        level.setBlockAndUpdate(wet, full.setValue(LightBlock.WATERLOGGED, true));
         level.setBlockAndUpdate(wet, full);
-        var mailRecord = HubData.get(server).logo("keep-mail").orElseThrow().gate().placed();
-        check(!wet.equals(light) && mailRecord.stream().noneMatch(placed -> placed.pos().equals(light) || placed.pos().equals(wet))
-                && !HubData.get(server).blocks(level.dimension()).containsKey(light) && !HubData.get(server).blocks(level.dimension()).containsKey(wet),
-                "A light he changed and changed back is still in the record");
+        fake.pictures.remove("keep-mail");
+        check(fake.pass(server).lines().contains("The logo of Mail was renewed.") && town.holds(level, light) && town.holds(level, wet),
+                "A redraw did not reclaim restored lights");
         fake.change("keep-mail", app -> app.withMine(false));
         var left = fake.pass(server);
         check(left.lines().equals(List.of("Mail left My apps. Its logo came down.")), "Mail left: " + left.lines());
-        check(level.getBlockState(light).equals(full) && level.getBlockState(wet).equals(full), "His lights did not stay: " + level.getBlockState(light) + ", " + level.getBlockState(wet));
         var area = new HashSet<BlockPos>(mailPlan.space());
         area.addAll(mailPlan.floor());
         area.addAll(mailPlan.doormat());
         area.addAll(mailPlan.blocks().keySet());
-        area.remove(light);
-        area.remove(wet);
         for (var pos : area) check(level.getBlockState(pos).equals(before.get(pos)), "After Mail left " + pos.subtract(home) + " is " + level.getBlockState(pos));
         level.setBlockAndUpdate(light, Blocks.AIR.defaultBlockState());
         level.setBlockAndUpdate(wet, Blocks.AIR.defaultBlockState());
@@ -1007,8 +1054,7 @@ public final class TownGameTests {
             check(fake.pass(server).lines().isEmpty(), "A second visit renewed again");
         }
 
-        // Point 3: hub rebuild. His glass in place of a block of Discord's logo stays his; Discord cannot stand in N0L0
-        // again and goes one place on; every other logo is built again where it stood; his cobblestone stays.
+        // Hub rebuild redraws Discord around his glass at N0L0. Every doorway and his cobblestone stay.
         var discord = hub.logo("re-discord").orElseThrow();
         var plan = Town.plan(hub, fake.get("re-discord"), Place.parse("N0L0").orElseThrow(), fake.ring);
         BlockPos glass = plan.blocks().keySet().stream().filter(pos -> pos.getY() == home.getY() + 6).findFirst().orElseThrow();
@@ -1019,15 +1065,18 @@ public final class TownGameTests {
             fake.saves.add(spots);
             fake.apps.replaceAll(app -> spots.containsKey(app.id()) ? app.withSpot(spots.get(app.id()).place(), spots.get(app.id()).group()) : app);
         });
-        check(rebuilt.lines().size() == 3 && rebuilt.lines().get(0).equals("The town was rebuilt from the rules: 5 logos built again, 1 moved.")
-                && rebuilt.lines().get(1).startsWith("The logo of Discord came down to be renewed but cannot stand at N0L0 again: ")
-                && rebuilt.lines().get(2).equals("N0L0 is blocked by something of yours, so Discord stands at N1L0."), "Rebuild: " + rebuilt.lines());
+        check(rebuilt.lines().equals(List.of("The town was rebuilt from the rules: 6 logos built again.")), "Rebuild: " + rebuilt.lines());
         check(level.getBlockState(glass).is(Blocks.GLASS) && level.getBlockState(cobble).is(Blocks.COBBLESTONE), "His glass or cobblestone went");
-        check(place(server, "re-discord").equals("N1L0") && "N1L0".equals(fake.get("re-discord").place()), "Discord one place on");
+        check(place(server, "re-discord").equals("N0L0") && "N0L0".equals(fake.get("re-discord").place()), "Discord kept its place");
         for (var app : List.of("re-chrome", "re-lunar", "re-terminal", "re-notepad", "re-spotify"))
             check(place(server, app).equals(fake.get(app).place()), app + " moved in the rebuild");
-        check(hub.logos().stream().map(HubData.Logo::zone).noneMatch(zones::contains), "A logo was not built again");
+        check(hub.logos().stream().map(HubData.Logo::zone).toList().equals(zones), "Rebuild interrupted a doorway");
         check(text(level, hub.fixed().names().getFirst()).equals("INTERNET \u00b7 2"), "The rebuild's count");
+
+        // Restoring his glass to the planned block and redrawing releases this entrance too.
+        level.setBlockAndUpdate(glass, block(plan.blocks().get(glass)));
+        fake.keeper.rebuild(server, new TownKeeper.Programs(fake.apps, true), app -> Optional.of(fake.ring), spots -> {});
+        check(hub.holds(level, glass), "Rebuild did not reclaim the restored panel");
 
         // The town comes down: one line for six, and nothing of it is left but his things.
         fake.apps.replaceAll(app -> app.withMine(false));
@@ -1202,7 +1251,7 @@ public final class TownGameTests {
             fake.pictures.put("seal-chrome", picture(0xff2d8f2d));
             var renewedChrome = fake.pass(server);
             var newChrome = reopened.logo("seal-chrome").orElseThrow();
-            check(renewedChrome.lines().equals(List.of("The logo of Chrome was renewed.")) && level.getEntity(oldChrome.gate().sign().orElseThrow()) == null
+            check(renewedChrome.lines().equals(List.of("The logo of Chrome was renewed.")) && newChrome.gate().sign().equals(oldChrome.gate().sign())
                     && level.getEntity(newChrome.gate().sign().orElseThrow()) instanceof Display.TextDisplay
                     && ZoneData.get(server).zones().stream().filter(zone -> zone.app().equals("seal-chrome")).map(AppZone::id).toList().equals(List.of(newChrome.zone())),
                     "Renewed from the records read back: " + renewedChrome.lines());
@@ -1322,26 +1371,26 @@ public final class TownGameTests {
             HubData.store(server, older);
 
             // He looks the logos over (the block he wants to keep, he changes: it is his) and trusts the records. The
-            // pass runs: Discord comes down, Chrome is renewed and Mail gets a logo.
+            // pass runs: Discord stays with his edit, Chrome is renewed and Mail gets a logo.
             level.setBlockAndUpdate(his, Blocks.DIAMOND_BLOCK.defaultBlockState());
-            check(TownKeeper.trust(server).equals(Optional.of("The town trusts its records again and keeps their 2 logos in step with your apps. Anything of a logo"
-                    + " they do not hold is yours from now on, and the town may build that app a logo of its own."))
+            check(TownKeeper.trust(server).equals(Optional.of("The town trusts its records again and keeps their 2 logos in step with your apps."
+                    + " The town checks each recorded entrance for your changes before drawing. An app missing from the records may get another logo."))
                     && !HubData.get(server).frozen() && TownKeeper.trust(server).isEmpty() && TownKeeper.notice(server).isEmpty(), "Trust");
             var trusted = fake.pass(server);
-            check(trusted.lines().containsAll(List.of("Discord left My apps. Its logo came down.", "The logo of Chrome Browser was renewed."))
+            check(trusted.lines().containsAll(List.of("The logo of Discord stays because you built on it. Use /aresos hub clear seal-discord to take it down.", "The logo of Chrome Browser was renewed."))
                     && trusted.lines().stream().anyMatch(line -> line.startsWith("Mail ")), "After trust: " + trusted.lines());
-            check(level.getBlockState(his).is(Blocks.DIAMOND_BLOCK) && place(server, "seal-discord").equals("none") && !place(server, "seal-mail").equals("none"),
+            check(level.getBlockState(his).is(Blocks.DIAMOND_BLOCK) && place(server, "seal-discord").equals("N0R0") && !place(server, "seal-mail").equals("none"),
                     "His diamond, Discord's logo or Mail's: " + place(server, "seal-mail"));
             // The next save renews the seal.
             server.saveAllChunks(true, true, true);
-            check(!reopen(server, world).frozen() && reopen(server, world).logos().size() == 2, "The seal was not renewed after trust");
+            check(!reopen(server, world).frozen() && reopen(server, world).logos().size() == 3, "The seal was not renewed after trust");
 
             // Package 39's renewal waits for trust too (39b, 39's review N5): an older mod saves the world once more, and
             // Chrome's logo is recorded as drawn by converter 1, its only change. Frozen, the town leaves it as it is;
             // after /aresos hub trust the next pass draws it again where it stands.
             olderModSaves(access, TownSeal.lastPlayed(world).orElseThrow() + 1);
             var drawnBefore = reopen(server, world);
-            check(drawnBefore.frozen() && drawnBefore.logos().size() == 2, "Fixture: the world an older mod saved again: frozen " + drawnBefore.frozen());
+            check(drawnBefore.frozen() && drawnBefore.logos().size() == 3, "Fixture: the world an older mod saved again: frozen " + drawnBefore.frozen());
             older(drawnBefore, "seal-chrome");
             HubData.store(server, drawnBefore);
             var waits = fake.pass(server);
@@ -1367,6 +1416,14 @@ public final class TownGameTests {
             var withoutFile = reopen(server, movedAway);
             check(withoutFile.refusal().isEmpty() && withoutFile.frozen() && withoutFile.logos().isEmpty(), "town.dat moved away: frozen " + withoutFile.frozen());
 
+            // Restore the retained cells, then explicitly redraw before the apps leave.
+            fake.change("seal-discord", app -> app.withMine(true));
+            level.setBlockAndUpdate(his, Placing.state(recorded.block()));
+            var present = HubData.get(server);
+            var chromePlan = Town.plan(present, fake.get("seal-chrome"), Place.parse("N0L0").orElseThrow(), fake.pictures.get("seal-chrome"));
+            for (var entry : chromePlan.blocks().entrySet()) if (level.getBlockState(entry.getKey()).isAir())
+                level.setBlockAndUpdate(entry.getKey(), block(entry.getValue()));
+            fake.keeper.rebuild(server, new TownKeeper.Programs(fake.apps, true), app -> Optional.of(fake.pictures.getOrDefault(app.id(), fake.ring)), spots -> {});
             // The end: everything leaves. A town with no logos and no seal needs no trust, nor one whose seal shows an
             // empty town of this home after an older mod saved the world.
             fake.apps.replaceAll(app -> app.withMine(false));
@@ -1438,7 +1495,963 @@ public final class TownGameTests {
         var renewed = loaded.logo(chrome.app()).orElseThrow();
         check(enabled.lines().equals(List.of("The logo of " + chrome.name() + " was renewed."))
                 && renewed.converter() == GatePicture.CONVERTER && renewed.place().equals(chrome.place()), "Desktop mode on: " + enabled.lines());
-        check(level.getBlockState(opening).equals(panel), "Desktop mode on: the renewed gate did not fill the opening");
+        check(level.getBlockState(opening).isAir() && !loaded.holds(level, opening), "Desktop mode on: the renewed gate filled his opening");
+    }
+
+    /** A test may finish with an edited entrance. Release its own gate and records before the next fixture. */
+    private static void dismantleFixture(ServerLevel level, HubData hub, HubData.Logo logo) throws IOException {
+        GateBuilder.takeDown(level, logo.gate(), hub.sign(logo).orElseThrow());
+        ZoneData.get(level.getServer()).remove(zone -> hub.made(logo, zone));
+        hub.remove(logo.app());
+    }
+
+    private static GatePicture twoColours() {
+        var cells = new String[HubLayout.SIZE * HubLayout.SIZE];
+        for (int i = 0; i < cells.length; i++)
+            cells[i] = i % HubLayout.SIZE < 6 ? "orange_wool" : "cyan_concrete";
+        return GatePicture.ofBlocks(cells, HubLayout.SIZE);
+    }
+
+    private static void checkMat(ServerLevel level, GatePlan plan, String left, String right) {
+        for (int depth = -2; depth < 2; depth++) {
+            check(level.getBlockState(plan.at(depth, 5, -1)).equals(block(left)), "Wrong left mat block at depth " + depth);
+            check(level.getBlockState(plan.at(depth, 6, -1)).equals(block(right)), "Wrong right mat block at depth " + depth);
+        }
+    }
+
+    /** Release 29 stored its own block IDs and dropped entries that the owner changed. Ground stayed recorded. */
+    private static void release29(ServerLevel level, HubData hub, AppDefinition app, GatePicture picture,
+                                  Map<BlockPos, BlockState> edits) {
+        var logo = hub.logo(app.id()).orElseThrow();
+        var place = Place.parse(logo.place()).orElseThrow();
+        var plan = Town.plan(hub, app, place, picture);
+        var legacyBlocks = new HashMap<BlockPos, String>();
+        logo.gate().placed().forEach(cell -> legacyBlocks.put(cell.pos(), cell.block()));
+        for (int u = 5; u <= 6; u++) for (int v = 0; v < 3; v++)
+            legacyBlocks.put(plan.at(2, u, v), "minecraft:black_concrete");
+        logo.gate().ground().forEach(cell -> legacyBlocks.put(cell.pos(), place.group().concrete()));
+        hub.remove(logo.app());
+        legacyBlocks.forEach((pos, id) -> {
+            if (!Placing.still(level.getBlockState(pos), id)) level.setBlockAndUpdate(pos, Placing.state(id));
+        });
+        edits.forEach((pos, state) -> {
+            level.setBlockAndUpdate(pos, state);
+            legacyBlocks.remove(pos);
+        });
+        var placed = legacyBlocks.entrySet().stream().map(cell -> new AppZone.Placed(cell.getKey(), cell.getValue())).toList();
+        var gate = new AppZone.Gate(placed, logo.gate().ground(), logo.gate().sign(), logo.gate().grass());
+        var face = new StringBuilder().append(picture.size());
+        for (int v = 0; v < picture.size(); v++) for (int u = 0; u < picture.size(); u++)
+            face.append(',').append(java.util.Objects.toString(picture.at(u, v), ""));
+        var legacy = new HubData.Logo(logo.app(), logo.place(),
+                com.google.common.hash.Hashing.sha256().hashString(face, java.nio.charset.StandardCharsets.UTF_8).toString(),
+                3, logo.name(), logo.shortName(), logo.zone(), gate);
+        // Release 30 used the same field set as release 29.
+        var saved = RELEASE_30_LOGO.encodeStart(NbtOps.INSTANCE, legacy).getOrThrow();
+        hub.add(HubData.Logo.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow());
+    }
+
+    @GameTest(environment = "aresos-test:entrance_colours_legacy", maxTicks = MAX_TICKS)
+    public void entranceColoursRedrawAroundRelease29Edits(GameTestHelper helper) {
+        inTown(helper, 48600, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var picture = twoColours();
+            fake.pictures.put("recolour-edits-0", picture);
+            var hub = commandTown(level, home, fake, "recolour-edits-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), picture);
+            var back = plan.at(2, 5, 0);
+            var left = plan.at(-2, 5, -1);
+            var right = plan.at(-2, 6, -1);
+            var matching = plan.at(2, 6, 1);
+            var edits = Map.of(back, block("purple_concrete"), left, Blocks.DIRT.defaultBlockState(), matching, block("cyan_concrete"));
+            try {
+                release29(level, hub, app, picture, edits);
+                var legacy = hub.logo(app.id()).orElseThrow();
+                check(legacy.his().isEmpty() && legacy.gate().ground().size() == 8,
+                        "The release 29 record has the wrong ownership or ground fields");
+                check(legacy.gate().placed().stream().noneMatch(cell -> edits.containsKey(cell.pos())), "An edit is still in release 29's placed list");
+                check(legacy.gate().placed().contains(new AppZone.Placed(right, "minecraft:light_blue_concrete"))
+                        && legacy.gate().placed().contains(new AppZone.Placed(plan.at(2, 6, 0), "minecraft:black_concrete")),
+                        "An untouched fixed cell has the wrong release 29 block ID");
+
+                fake.pass(server);
+                var redrawn = hub.logo(app.id()).orElseThrow();
+                check(level.getBlockState(back).equals(edits.get(back)) && level.getBlockState(left).equals(edits.get(left)),
+                        "Redraw lost an edited fixed cell");
+                check(level.getBlockState(right).equals(block("cyan_concrete"))
+                        && level.getBlockState(plan.at(2, 5, 1)).equals(block("orange_wool")),
+                        "Redraw kept the old block in an untouched fixed cell");
+                check(redrawn.converter() == 4 && redrawn.zone().equals(legacy.zone()) && redrawn.place().equals(legacy.place()),
+                        "The edited release 29 entrance did not redraw in place with converter 4");
+                check(Set.copyOf(redrawn.his().orElseThrow()).equals(Set.of(back, left))
+                        && hub.holds(level, matching) && !hub.holds(level, back) && !hub.holds(level, left),
+                        "Wrong ownership after redrawing fixed cells");
+                var before = plan.entranceCells().stream().collect(java.util.stream.Collectors.toMap(pos -> pos, level::getBlockState));
+                var second = fake.pass(server);
+                check(second.lines().isEmpty() && hub.logo(app.id()).orElseThrow().equals(redrawn)
+                        && before.entrySet().stream().allMatch(cell -> level.getBlockState(cell.getKey()).equals(cell.getValue())),
+                        "A second pass changed the redrawn entrance");
+            } finally {
+                // Let the existing removal restore the ground even when the assertion stopped the pass.
+                finishCommandTown(level, hub);
+                level.setBlockAndUpdate(back, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(matching, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(left, Blocks.GRASS_BLOCK.defaultBlockState());
+                server.saveEverything(true, true, true);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_colours_clean", maxTicks = MAX_TICKS)
+    public void entranceColoursRedrawCleanTownExactlyLikeFirstBuild(GameTestHelper helper) {
+        inTown(helper, 49000, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var picture = twoColours();
+            for (int i = 0; i < 2; i++) fake.pictures.put("recolour-clean-" + i, picture);
+            var hub = commandTown(level, home, fake, "recolour-clean-", "N0L0", "N0R0");
+            try {
+                var plans = fake.apps.stream().map(app -> Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), picture)).toList();
+                var from = home.offset(-16, -1, -24);
+                var to = home.offset(16, 11, 0);
+                var fresh = snapshot(level, from, to);
+                var recorded = hub.logos().stream().collect(java.util.stream.Collectors.toMap(HubData.Logo::app,
+                        logo -> Set.copyOf(logo.gate().placed())));
+                for (var app : fake.apps) release29(level, hub, app, picture, Map.of());
+                for (var plan : plans) {
+                    checkMat(level, plan, "light_blue_concrete", "light_blue_concrete");
+                    check(level.getBlockState(plan.at(2, 5, 0)).equals(block("black_concrete")), "Release 29 back was not black");
+                }
+                fake.pass(server);
+                check(snapshot(level, from, to).equals(fresh), "An untouched release 29 town differs from a fresh build");
+                for (var plan : plans) {
+                    checkMat(level, plan, "orange_concrete", "cyan_concrete");
+                    for (int v = 0; v < 3; v++) {
+                        check(level.getBlockState(plan.at(2, 5, v)).equals(block("orange_wool")), "Wrong left back");
+                        check(level.getBlockState(plan.at(2, 6, v)).equals(block("cyan_concrete")), "Wrong right back");
+                    }
+                }
+                for (var logo : hub.logos()) {
+                    check(logo.converter() == 4 && logo.picture().equals(picture.hash()) && logo.his().orElseThrow().isEmpty()
+                            && Set.copyOf(logo.gate().placed()).equals(recorded.get(logo.app())), "An untouched gate acquired different ownership");
+                }
+                check(paved(level, hub, AppGroup.INTERNET, 20), "The road lost its group colour");
+            } finally {
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    /** Exercise the keeper with the field set release 29 wrote, including absent placed entries. */
+    @GameTest(environment = "aresos-test:entrance_redraw", maxTicks = MAX_TICKS)
+    public void thePictureChangesAroundTheOldEntrance(GameTestHelper helper) {
+        inTown(helper, 39200, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var fake = new Fake();
+            var edits = new HashMap<BlockPos, BlockState>();
+            var places = List.of("N1R0", "N1L1", "N1R1", "S1R1", "S1R0", "S1L1", "E0R0");
+            for (var name : places) {
+                var place = Place.parse(name).orElseThrow();
+                fake.apps.add(app("edited-" + name.toLowerCase(java.util.Locale.ROOT), "Gate " + name, null, place.group(), false, true)
+                        .withSpot(name, place.group().key()));
+            }
+            fake.pass(server);
+            for (int i = 0; i < fake.apps.size(); i++) {
+                var app = fake.apps.get(i);
+                var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+                var accent = List.of("red_concrete", "blue_concrete", "cyan_concrete", "white_concrete",
+                        "black_concrete", "black_concrete", "black_concrete").get(i);
+                for (var pos : plan.doormat())
+                    edits.put(pos, i != 2 ? block(accent) : pos.getX() % 2 == 0 ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.DIRT.defaultBlockState());
+                if (i == 0 || i == 1 || i == 3) for (int u = 5; u <= 6; u++) for (int v = 0; v < 3; v++)
+                    edits.put(plan.at(2, u, v), block(accent));
+                if (i == 2) for (int depth = 0; depth < 3; depth++) for (int u = 5; u <= 6; u++)
+                    edits.put(plan.at(depth, u, 0), block(accent));
+                if (i == 6) edits.put(plan.at(-1, 0, 5), Blocks.GLASS.defaultBlockState());
+            }
+            // Release 29 could not record a mined picture hole. Fixed holes still have a known location.
+            var last = fake.apps.getLast();
+            var legacy = Town.plan(hub, last, Place.parse(last.place()).orElseThrow(), fake.ring);
+            edits.put(legacy.at(2, 5, 2), Blocks.AIR.defaultBlockState());
+            edits.put(legacy.lights().getFirst(), Blocks.AIR.defaultBlockState());
+            var approach = legacy.at(-4, 5, 1);
+            var grass = legacy.at(0, 0, -1);
+            level.setBlockAndUpdate(approach, Blocks.GLASS.defaultBlockState());
+            level.setBlockAndUpdate(grass, Blocks.DIRT.defaultBlockState());
+            var starts = Map.copyOf(fake.apps.stream().collect(java.util.stream.Collectors.toMap(AppDefinition::id, AppDefinition::place)));
+            for (var app : fake.apps) {
+                var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+                var local = new HashMap<>(edits);
+                local.keySet().retainAll(plan.entranceCells());
+                if (app.equals(last)) local.put(legacy.at(0, 0, 6), Blocks.AIR.defaultBlockState());
+                release29(level, hub, app, fake.ring, local);
+            }
+            for (var color : List.of("lime_concrete", "pink_concrete")) {
+                if (color.equals("pink_concrete")) {
+                    var loaded = HubData.get(server);
+                    for (var logo : loaded.logos()) {
+                        loaded.remove(logo.app());
+                        loaded.add(new HubData.Logo(logo.app(), logo.place(), logo.picture(), GatePicture.CONVERTER - 1, logo.name(),
+                                logo.shortName(), logo.zone(), logo.gate(), logo.his()));
+                    }
+                }
+                var next = GatePicture.plain(color, HubLayout.SIZE);
+                fake.apps.forEach(app -> fake.pictures.put(app.id(), next));
+                fake.pass(server);
+                for (var app : fake.apps) {
+                    var logo = HubData.get(server).logo(app.id()).orElseThrow();
+                    check(starts.get(app.id()).equals(logo.place()), "Rule 1 moved the edited entrance of " + app.id());
+                    check(logo.converter() == GatePicture.CONVERTER && logo.picture().equals(next.hash()), "Stale picture record");
+                    var plan = Town.plan(hub, app, Place.parse(logo.place()).orElseThrow(), next);
+                    var expected = new HashMap<BlockPos, BlockState>();
+                    plan.blocks().forEach((pos, id) -> expected.put(pos, block(id)));
+                    plan.lights().forEach(pos -> expected.put(pos, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15)));
+                    plan.doormatBlocks().forEach((pos, name) -> expected.put(pos, block(name)));
+                    var cells = new ArrayList<>(plan.doormat());
+                    for (int d = -1; d <= 2; d++) for (int u = 0; u < 12; u++) for (int v = 0; v < 12; v++)
+                        cells.add(plan.at(d, u, v));
+                    var his = new HashSet<>(cells);
+                    his.retainAll(edits.keySet());
+                    check(his.equals(Entrance.inspect(level, logo, plan).edits()), "Wrong edits at " + logo.place());
+                    for (var pos : cells) {
+                        var state = edits.getOrDefault(pos, expected.getOrDefault(pos, Blocks.AIR.defaultBlockState()));
+                        check(level.getBlockState(pos).equals(state), "Wrong entrance block at " + pos);
+                        check(HubData.get(server).holds(level, pos) == (expected.containsKey(pos) && !his.contains(pos)), "Wrong ownership at " + pos);
+                    }
+                }
+                edits.forEach((pos, state) -> check(level.getBlockState(pos).equals(state) && !HubData.get(server).holds(level, pos), "Lost an edit at " + pos));
+                check(level.getBlockState(approach).is(Blocks.GLASS) && level.getBlockState(grass).is(Blocks.DIRT),
+                        "Redraw disturbed the approach or restored grass under the picture");
+                server.saveAllChunks(true, true, true);
+                var loaded = reopen(server, server.getWorldPath(LevelResource.ROOT));
+                check(!loaded.frozen() && loaded.logos().equals(HubData.get(server).logos()), "Edited entrances did not round-trip");
+                HubData.store(server, loaded);
+                // The next pass uses the reloaded world-local records.
+            }
+            var beforeFront = HubData.get(server);
+            var expectedPlaces = List.of("N0L0", "N0R0", "N1L0", "S0L0", "S0R0", "S1L0", "E0L0");
+            var expectedEdits = new HashMap<BlockPos, BlockState>();
+            var vacated = new HashMap<BlockPos, BlockState>();
+            for (int i = 0; i < fake.apps.size(); i++) {
+                var app = fake.apps.get(i);
+                var old = beforeFront.logo(app.id()).orElseThrow();
+                var current = Town.plan(beforeFront, app, Place.parse(old.place()).orElseThrow(), fake.ring);
+                var target = Town.plan(beforeFront, app, Place.parse(expectedPlaces.get(i)).orElseThrow(), fake.ring);
+                var from = current.entranceCells();
+                var to = target.entranceCells();
+                for (var pos : Entrance.inspect(level, old, current).edits())
+                    expectedEdits.put(to.get(from.indexOf(pos)), edits.get(pos));
+                if (!old.place().equals(expectedPlaces.get(i))) {
+                    current.entranceCells().forEach(pos -> vacated.put(pos, Blocks.AIR.defaultBlockState()));
+                    old.gate().ground().forEach(ground -> vacated.put(ground.pos(), Placing.state(ground.block())));
+                }
+            }
+            var arranged = TownMoves.front(server, fake.keeper, commandGame(fake));
+            check(arranged.done(), "Front refused the seven saved entrances: " + arranged.line());
+            for (int i = 0; i < fake.apps.size(); i++)
+                check(place(server, fake.apps.get(i).id()).equals(expectedPlaces.get(i)), "Front put an entrance in the wrong place");
+            expectedEdits.forEach((pos, state) -> check(level.getBlockState(pos).equals(state), "Front lost an entrance edit at " + pos));
+            vacated.forEach((pos, state) -> check(level.getBlockState(pos).equals(state), "Front left a vacated entrance block at " + pos));
+            check(level.getBlockState(approach).is(Blocks.GLASS) && level.getBlockState(grass).is(Blocks.DIRT),
+                    "Front disturbed the approach or ground outside the entrance");
+            finishCommandTown(level, beforeFront);
+        });
+    }
+
+    /** The eight-field logo codec from release 30, exercised independently of the current reader. */
+    private static final Codec<HubData.Logo> RELEASE_30_LOGO =
+            RecordCodecBuilder.create(i -> i.group(
+                    Codec.STRING.fieldOf("app").forGetter(HubData.Logo::app),
+                    Codec.STRING.fieldOf("place").forGetter(HubData.Logo::place),
+                    Codec.STRING.fieldOf("picture").forGetter(HubData.Logo::picture),
+                    Codec.INT.fieldOf("converter").forGetter(HubData.Logo::converter),
+                    Codec.STRING.fieldOf("name").forGetter(HubData.Logo::name),
+                    Codec.STRING.optionalFieldOf("short_name").forGetter(HubData.Logo::shortName),
+                    Codec.STRING.fieldOf("zone").forGetter(HubData.Logo::zone),
+                    AppZone.Gate.CODEC.fieldOf("gate").forGetter(HubData.Logo::gate)).apply(i, HubData.Logo::new));
+
+    @GameTest(environment = "aresos-test:entrance_absent", maxTicks = MAX_TICKS)
+    public void anEditedEntranceKeepsItsPlaceForAnAbsentApp(GameTestHelper helper) {
+        inTown(helper, 39600, (level, home) -> {
+            var server = level.getServer();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var fake = new Fake();
+            String id = "retained-app";
+            fake.apps.add(app(id, "Retained", null, AppGroup.INTERNET, false, true));
+            fake.pass(server);
+            var original = hub.logo(id).orElseThrow();
+            var place = Place.parse(original.place()).orElseThrow();
+            var front = Town.plan(hub, fake.get(id), place, fake.ring).at(-1, 0, 1);
+            level.setBlockAndUpdate(front, Blocks.GLASS.defaultBlockState());
+            fake.change(id, app -> app.withSpot(null, AppGroup.GAMES.key()));
+            fake.pass(server);
+            check(original.place().equals(place(server, id)) && original.place().equals(fake.get(id).place()), "Rule 2 moved a decorated logo on a group change");
+            var returning = fake.get(id);
+            fake.change(id, app -> app.withAbsent(true));
+            var uninstalled = fake.pass(server);
+            check(uninstalled.lines().size() == 1 && uninstalled.lines().getFirst().contains("/aresos hub clear " + id)
+                    && original.place().equals(place(server, id)), "Uninstall lost the edited entrance");
+            fake.apps.clear();
+            fake.apps.add(app("another-app", "Another", null, AppGroup.INTERNET, true, true));
+            var absent = fake.pass(server);
+            check(absent.lines().size() == 1 && absent.lines().getFirst().startsWith("Another is new."), "Repeated the absence notice for a missing record: " + absent);
+            check(fake.pass(server).lines().isEmpty(), "Repeated the absence notice");
+            server.saveAllChunks(true, true, true);
+            var reopened = reopen(server, server.getWorldPath(LevelResource.ROOT));
+            HubData.store(server, reopened);
+            fake.keeper = new TownKeeper();
+            check(fake.pass(server).lines().stream().anyMatch(line -> line.contains("/aresos hub clear " + id))
+                    && fake.pass(server).lines().isEmpty(), "A fresh keeper did not retain the missing app across a visit");
+            check(reopened.logo(id).orElseThrow().zone().equals(original.zone()) && !returning.place().equals(fake.get("another-app").place()), "Lost the absent app's doorway");
+            // Release 30 decodes only its eight logo fields and fingerprints their re-encoding.
+            // Save that representation on the same seal, then open it in the newer game.
+            Path world = server.getWorldPath(LevelResource.ROOT);
+            rewrite(world, logos -> {
+                for (int i = 0; i < logos.size(); i++) {
+                    var tag = logos.getCompoundOrEmpty(i);
+                    var old = RELEASE_30_LOGO.parse(NbtOps.INSTANCE, tag).getOrThrow();
+                    logos.set(i, RELEASE_30_LOGO.encodeStart(NbtOps.INSTANCE, old).getOrThrow());
+                }
+            });
+            var afterRollback = reopen(server, world);
+            check(afterRollback.frozen(), "The release 30 representation still fits the seal");
+            HubData.store(server, afterRollback);
+            check(TownKeeper.notice(server).orElseThrow().contains("/aresos hub trust") && fake.pass(server).lines().isEmpty(),
+                    "A frozen town ran or did not explain trust");
+            check(TownKeeper.trust(server).isPresent(), "Could not trust the old records");
+            fake.pass(server);
+            check(original.place().equals(place(server, id)) && level.getBlockState(front).is(Blocks.GLASS),
+                    "Trust did not rediscover the absent app's edit");
+            fake.apps.add(returning);
+            fake.pass(server);
+            check(original.place().equals(place(server, id)) && level.getBlockState(front).is(Blocks.GLASS), "Return moved his entrance");
+            for (var logo : HubData.get(server).logos()) dismantleFixture(level, HubData.get(server), logo);
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_safety", maxTicks = MAX_TICKS)
+    public void aRedrawThatWouldDisturbHisBuildWaitsWithItsDoorway(GameTestHelper helper) {
+        inTown(helper, 40400, (level, home) -> {
+            var server = level.getServer();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var fake = new Fake();
+            String id = "supported-app";
+            fake.apps.add(app(id, "Supported", null, AppGroup.INTERNET, false, true));
+            var solid = GatePicture.plain("blue_concrete", HubLayout.SIZE);
+            fake.pictures.put(id, solid);
+            fake.pass(server);
+            var old = hub.logo(id).orElseThrow();
+            var place = Place.parse(old.place()).orElseThrow();
+            var plan = Town.plan(hub, fake.get(id), place, solid);
+            var sparse = new String[HubLayout.SIZE * HubLayout.SIZE];
+            sparse[0] = "red_concrete";
+            fake.pictures.put(id, GatePicture.ofBlocks(sparse, HubLayout.SIZE));
+            var panel = plan.at(0, 3, 5);
+            var niche = plan.at(1, 5, 1);
+            var facing = place.facing().getOpposite();
+            for (var state : List.of(Blocks.SAND.defaultBlockState(), Blocks.WALL_TORCH.defaultBlockState()
+                            .setValue(WallTorchBlock.FACING, facing),
+                    Blocks.CHEST.defaultBlockState(), Blocks.OAK_WALL_SIGN.defaultBlockState()
+                            .setValue(WallSignBlock.FACING, facing))) {
+                var cell = state.is(Blocks.SAND) ? panel.above() : state.is(Blocks.WALL_TORCH) ? panel.relative(facing) : niche;
+                level.setBlockAndUpdate(cell, state);
+                var entity = level.getBlockEntity(cell);
+                if (entity instanceof ChestBlockEntity chest)
+                    chest.setItem(0, new ItemStack(Items.DIAMOND, 7));
+                if (entity instanceof SignBlockEntity sign)
+                    sign.setText(sign.getFrontText().setMessage(0, Component.literal("Keep this line")), true);
+                var before = snapshot(level, home.offset(-20, -1, -24), home.offset(20, 14, -14));
+                var record = hub.logo(id).orElseThrow();
+                var pass = fake.pass(server);
+                check(pass.pending() && pass.lines().size() == 1 && pass.lines().getFirst().contains(Placing.id(state)),
+                        "Did not explain the refused redraw: " + pass);
+                check(record.equals(hub.logo(id).orElseThrow()) && before.equals(snapshot(level, home.offset(-20, -1, -24), home.offset(20, 14, -14)))
+                        && ZoneData.get(server).zones().stream().anyMatch(zone -> hub.made(old, zone))
+                        && level.getEntity(old.gate().sign().orElseThrow()) != null, "Refusal changed the entrance");
+                check(fake.pass(server).lines().isEmpty(), "Repeated the refusal");
+                if (entity instanceof ChestBlockEntity chest)
+                    check(level.getBlockEntity(cell) == chest && chest.getItem(0).getCount() == 7, "Lost the chest's contents");
+                if (entity instanceof SignBlockEntity sign)
+                    check(level.getBlockEntity(cell) == sign && sign.getFrontText().getMessage(0, false).getString().equals("Keep this line"),
+                            "Lost the sign's text");
+                if (entity instanceof ChestBlockEntity chest) chest.clearContent();
+                level.setBlockAndUpdate(cell, state.is(Blocks.SAND) ? block("blue_concrete") : Blocks.AIR.defaultBlockState());
+            }
+            check(fake.pass(server).lines().equals(List.of("The logo of Supported was renewed.")) && level.getBlockState(panel).isAir(),
+                    "A cleared refusal did not retry at the original place");
+            dismantleFixture(level, hub, hub.logo(id).orElseThrow());
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_crash", maxTicks = MAX_TICKS)
+    public void aPartialRedrawHealsFromTheOldRecord(GameTestHelper helper) {
+        inTown(helper, 40000, (level, home) -> {
+            var server = level.getServer();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var fake = new Fake();
+            String id = "partial-app";
+            fake.apps.add(app(id, "Partial", null, AppGroup.INTERNET, false, true));
+            var pixels = new String[HubLayout.SIZE * HubLayout.SIZE];
+            Arrays.fill(pixels, "blue_concrete");
+            pixels[6 * HubLayout.SIZE + 2] = null;
+            fake.pictures.put(id, GatePicture.ofBlocks(pixels, HubLayout.SIZE));
+            fake.pass(server);
+            var old = hub.logo(id).orElseThrow();
+            var place = Place.parse(old.place()).orElseThrow();
+            Arrays.fill(pixels, "lime_concrete");
+            pixels[6 * HubLayout.SIZE + 1] = null;
+            var next = GatePicture.ofBlocks(pixels, HubLayout.SIZE);
+            var plan = Town.plan(hub, fake.get(id), place, next);
+            var done = plan.at(0, 0, 6);
+            var cleared = plan.at(0, 1, 6);
+            var filled = plan.at(0, 2, 6);
+            var his = plan.at(-1, 1, 6);
+            level.setBlockAndUpdate(his, Blocks.GLASS.defaultBlockState());
+            level.setBlockAndUpdate(done, block("lime_concrete"));
+            level.setBlockAndUpdate(cleared, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(filled, block("lime_concrete"));
+            hub.remove(id);
+            hub.add(old); // Simulate the old town.dat with one already-written chunk.
+            fake.pictures.put(id, next);
+            fake.pass(server);
+            check(place.name().equals(place(server, id)) && hub.holds(level, done), "Rule 6 did not reclaim the partial drawing in place");
+            check(level.getBlockState(cleared).isAir() && !hub.holds(level, cleared) && hub.holds(level, filled)
+                    && Entrance.inspect(level, hub.logo(id).orElseThrow(), plan).edits().equals(Set.of(his)),
+                    "Partial air or new solid mistaken for his edit");
+            check(level.getBlockState(his).is(Blocks.GLASS) && !hub.holds(level, his), "Claimed his front block during recovery");
+            dismantleFixture(level, hub, hub.logo(id).orElseThrow());
+        });
+    }
+
+    private static void finishCommandTown(ServerLevel level, HubData hub) throws IOException {
+        for (var logo : hub.logos()) dismantleFixture(level, hub, logo);
+        // A command flushed the fixture while its logos stood. Leave the reused test save with the cleanup too.
+        level.getServer().saveEverything(true, true, true);
+    }
+
+    private static HubData commandTown(ServerLevel level, BlockPos home, Fake fake, String prefix, String... places) throws IOException {
+        var server = level.getServer();
+        var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+        HubData.store(server, hub);
+        fake.prefix = prefix;
+        fake.clearZones(server);
+        for (int i = 0; i < places.length; i++) {
+            var at = Place.parse(places[i]).orElseThrow();
+            fake.apps.add(app(prefix + i, "Gate " + i, null, at.group(), false, true).withSpot(at.name(), at.group().key()));
+        }
+        fake.pass(server);
+        check(hub.logos().size() == places.length, "Command fixture failed to build every logo");
+        return hub;
+    }
+
+    private static TownMoves.Game commandGame(Fake fake) {
+        return new TownMoves.Game(() -> new TownMoves.Snapshot(fake.apps, new TownKeeper.Programs(List.copyOf(fake.apps), true)),
+                app -> Optional.of(fake.pictures.getOrDefault(app.id(), fake.ring)), app -> { }, spots -> { }, (token, spots) -> {
+                    fake.saves.add(spots);
+                    spots.forEach((id, spot) -> fake.change(id, app -> app.withSpot(spot.place(), spot.group())));
+                    return true;
+                });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_carry", maxTicks = MAX_TICKS)
+    public void entranceCommandCarriesFullStatesAndHoles(GameTestHelper helper) {
+        inTown(helper, 41600, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            fake.pictures.put("carry-1", twoColours());
+            var hub = commandTown(level, home, fake, "carry-", "N0L0", "E0L0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.getLast();
+            var north = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.ring);
+            var east = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.ring);
+            var stair = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.WEST).setValue(StairBlock.HALF, Half.TOP);
+            level.setBlockAndUpdate(north.at(0, 0, 6), stair);
+            level.setBlockAndUpdate(east.at(2, 5, 1), Blocks.AIR.defaultBlockState());
+            for (var pos : north.doormat()) level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState());
+            older(hub, a.id());
+            older(hub, b.id());
+            try {
+                var swapped = TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                check(swapped.done(), "Rule 3 refused the stair and missing mat exchange: " + swapped.line());
+                check(level.getBlockState(east.at(0, 0, 6)).equals(stair.setValue(StairBlock.FACING, Direction.NORTH)),
+                        "The exchanged stair did not keep its half and rotate its facing");
+                check(level.getBlockState(north.at(2, 5, 1)).isAir(), "The exchanged hole filled in");
+                checkMat(level, north, "orange_concrete", "cyan_concrete");
+                check(east.doormat().stream().allMatch(pos -> level.getBlockState(pos).is(Blocks.DIRT)), "The removed mat came back");
+                var moved = TownMoves.move(server, fake.keeper, commandGame(fake), a.id(), AppGroup.SYSTEM_TOOLS);
+                check(moved.done(), "Rule 3 refused to move a turned stair: " + moved.line());
+                var south = Town.plan(hub, fake.get(a.id()), Place.parse("S0L0").orElseThrow(), fake.ring);
+                check(level.getBlockState(south.at(0, 0, 6)).equals(stair.setValue(StairBlock.FACING, Direction.EAST)),
+                        "The moved stair lost a property");
+                check(east.entranceCells().stream().allMatch(pos -> pos.getY() == home.getY() - 1
+                        ? level.getBlockState(pos).is(Blocks.GRASS_BLOCK) : level.getBlockState(pos).isAir()), "Vacated entrance did not restore its ground");
+                check(hub.logo(a.id()).orElseThrow().his().orElseThrow().containsAll(south.doormat()), "Moved mat is missing from ownership");
+            } finally {
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_clear", maxTicks = MAX_TICKS)
+    public void entranceCommandClearsWantedAndAbsentApps(GameTestHelper helper) {
+        inTown(helper, 42400, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "clear-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+            var edit = plan.at(2, 5, 1);
+            try {
+                var niche = plan.at(1, 5, 1);
+                var wallSign = Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, plan.outward().getOpposite());
+                for (var state : List.of(Blocks.CHEST.defaultBlockState(), wallSign)) {
+                    level.setBlockAndUpdate(niche, state);
+                    var entity = level.getBlockEntity(niche);
+                    if (entity instanceof ChestBlockEntity chest) chest.setItem(0, new ItemStack(Items.DIAMOND, 7));
+                    if (entity instanceof SignBlockEntity sign)
+                        sign.setText(sign.getFrontText().setMessage(0, Component.literal("Keep this line")), true);
+                    var original = hub.logo(app.id()).orElseThrow();
+                    var zones = ZoneData.get(server).zones();
+                    var blocks = plan.entranceCells().stream().map(level::getBlockState).toList();
+                    var saves = List.copyOf(fake.saves);
+                    var clear = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
+                    var move = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
+                    check(!clear.done() && clear.line().contains(Placing.id(state)) && !move.done() && move.line().contains(Placing.id(state)),
+                            "A command did not name the block entity: " + clear.line() + " / " + move.line());
+                    check(hub.logo(app.id()).orElseThrow().equals(original) && ZoneData.get(server).zones().equals(zones)
+                            && plan.entranceCells().stream().map(level::getBlockState).toList().equals(blocks) && fake.saves.equals(saves),
+                            "A refused command changed the entrance, doorway or saved place");
+                    if (entity instanceof ChestBlockEntity chest) {
+                        check(level.getBlockEntity(niche) == chest && chest.getItem(0).getCount() == 7, "Clear or move lost the chest's contents");
+                        chest.clearContent();
+                    }
+                    if (entity instanceof SignBlockEntity sign)
+                        check(level.getBlockEntity(niche) == sign && sign.getFrontText().getMessage(0, false).getString().equals("Keep this line"),
+                                "Clear or move lost the written sign");
+                    level.setBlockAndUpdate(niche, Blocks.AIR.defaultBlockState());
+                }
+                level.setBlockAndUpdate(edit, Blocks.GLASS.defaultBlockState());
+                var cleared = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
+                check(cleared.done(), "Rule 4 could not refresh a wanted entrance: " + cleared.line());
+                check(!level.getBlockState(edit).is(Blocks.GLASS) && hub.logo(app.id()).orElseThrow().his().orElseThrow().isEmpty(),
+                        "The wanted logo did not get a fresh entrance");
+                fake.apps.clear();
+                level.setBlockAndUpdate(edit, Blocks.GLASS.defaultBlockState());
+                cleared = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
+                check(cleared.done() && hub.logos().isEmpty() && !fake.zoneLeft(server) && level.getBlockState(edit).isAir(),
+                        "Rule 4 did not clear the absent app: " + cleared.line());
+            } finally {
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_backup", maxTicks = MAX_TICKS)
+    public void entranceCommandRequiresABackupBeforeWriting(GameTestHelper helper) {
+        inTown(helper, 43200, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "backup-", "N0L0", "N0R0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.getLast();
+            var directory = TownSeal.file(server.getWorldPath(LevelResource.ROOT)).resolveSibling("entrance-snapshots");
+            var saved = directory.resolveSibling("entrance-snapshots-fixture");
+            Files.createDirectories(directory.getParent());
+            boolean existed = Files.exists(directory);
+            if (existed) Files.move(directory, saved);
+            Files.createFile(directory);
+            var logos = hub.logos();
+            var zones = ZoneData.get(server).zones();
+            var apps = List.copyOf(fake.apps);
+            try {
+                var result = TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                check(!result.done() && result.line().contains("snapshot"), "Rule 5 moved logos without a writable snapshot: " + result.line());
+                check(hub.logos().equals(logos) && ZoneData.get(server).zones().equals(zones) && fake.apps.equals(apps),
+                        "A failed snapshot changed the records");
+                for (var logo : logos) for (var block : logo.gate().placed())
+                    check(Placing.still(level.getBlockState(block.pos()), block.block()), "A failed snapshot changed the world");
+
+                Files.delete(directory);
+                Files.createDirectory(directory);
+                for (int i = 0; i < 20; i++) {
+                    var name = String.format(java.util.Locale.ROOT, "%019d-00000000-0000-0000-0000-000000000000.dat", i);
+                    NbtIo.writeCompressed(new CompoundTag(), directory.resolve(name));
+                }
+                var moved = TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                check(moved.done(), "A writable snapshot did not allow the checked swap: " + moved.line());
+                try (var files = Files.list(directory)) {
+                    var names = files.map(file -> file.getFileName().toString()).sorted().toList();
+                    check(names.size() == 20 && names.getFirst().startsWith("0000000000000000001-")
+                            && !names.getLast().endsWith("-00000000-0000-0000-0000-000000000000.dat"),
+                            "Snapshot retention did not keep the newest 20 files");
+                }
+            } finally {
+                if (Files.isDirectory(directory)) try (var files = Files.list(directory)) {
+                    for (var file : files.toList()) Files.delete(file);
+                }
+                Files.deleteIfExists(directory);
+                if (existed) Files.move(saved, directory);
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_front", maxTicks = MAX_TICKS)
+    public void entranceCommandFrontExchangesLogosAroundABlockedMat(GameTestHelper helper) {
+        inTown(helper, 44000, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "front-", "N0R0", "N0L0", "E1L0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.get(1);
+            var c = fake.apps.getLast();
+            var right = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.ring);
+            var left = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.ring);
+            var east = Town.plan(hub, c, Place.parse("E0L0").orElseThrow(), fake.ring);
+            level.setBlockAndUpdate(right.at(2, 5, 1), block("red_concrete"));
+            level.setBlockAndUpdate(left.at(2, 5, 1), block("blue_concrete"));
+            level.setBlockAndUpdate(right.lights().getFirst(), Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 9));
+            for (var pos : east.doormat()) level.setBlockAndUpdate(pos, block("black_concrete"));
+            try {
+                var where = left.at(1, 5, 0);
+                var stand = new ArmorStand(level, where.getX() + 0.5, where.getY(), where.getZ() + 0.5);
+                check(level.addFreshEntity(stand), "Could not add the fixture's armor stand");
+                var logos = hub.logos();
+                var zones = ZoneData.get(server).zones();
+                var apps = List.copyOf(fake.apps);
+                try {
+                    var refused = TownMoves.front(server, fake.keeper, commandGame(fake));
+                    check(!refused.done() && refused.line().contains("armor_stand"), "Front did not refuse and name the entity: " + refused.line());
+                    check(!stand.isRemoved() && hub.logos().equals(logos) && ZoneData.get(server).zones().equals(zones)
+                            && fake.apps.equals(apps) && level.getBlockState(right.at(2, 5, 1)).is(block("red_concrete").getBlock()),
+                            "A refused front began the exchange");
+                } finally {
+                    stand.discard();
+                }
+                var world = server.getWorldPath(LevelResource.ROOT);
+                var directory = TownSeal.file(world).resolveSibling("entrance-snapshots");
+                var olderSnapshots = snapshotFiles(directory);
+                var sources = Map.of(a.id(), right, b.id(), left,
+                        c.id(), Town.plan(hub, c, Place.parse(c.place()).orElseThrow(), fake.ring));
+                var destinations = Map.of(a.id(), left, b.id(), right,
+                        c.id(), Town.plan(hub, c, Place.parse("E0R0").orElseThrow(), fake.ring));
+                var sourceCells = entranceStates(level, sources);
+                var destinationCells = entranceStates(level, destinations);
+                var result = TownMoves.front(server, fake.keeper, commandGame(fake));
+                check(result.done(), "Front refused a safe exchange: " + result.line());
+                check(place(server, a.id()).equals("N0L0") && place(server, b.id()).equals("N0R0")
+                        && place(server, c.id()).equals("E0R0"), "Front chose the wrong places");
+                check(level.getBlockState(left.at(2, 5, 1)).is(block("red_concrete").getBlock())
+                        && level.getBlockState(right.at(2, 5, 1)).is(block("blue_concrete").getBlock()), "Front mixed up the two entrances");
+                check(east.doormat().stream().allMatch(pos -> level.getBlockState(pos).is(block("black_concrete").getBlock())), "Front paved over a foreign mat");
+                check(result.pass().lines().stream().anyMatch(line -> line.contains("E0L0") && line.contains("black_concrete")),
+                        "Front did not name the blocked place and block: " + result.pass().lines());
+                var reopened = reopen(server, world);
+                check(!reopened.frozen() && reopened.logos().equals(hub.logos()), "Front did not flush the new town and seal");
+                var created = new HashSet<>(snapshotFiles(directory));
+                created.removeAll(olderSnapshots);
+                check(created.size() == 1, "Front should create exactly one new recovery file");
+                var backup = NbtIo.readCompressed(created.iterator().next(), net.minecraft.nbt.NbtAccounter.uncompressedQuota());
+                var from = Map.of(a.id(), "N0R0", b.id(), "N0L0", c.id(), "E1L0");
+                var to = Map.of(a.id(), "N0L0", b.id(), "N0R0", c.id(), "E0R0");
+                checkSnapshot(backup.getListOrEmpty("entrances"), from, to, sourceCells);
+                checkSnapshot(backup.getListOrEmpty("destinations"), to, Map.of(), destinationCells);
+            } finally {
+                for (var pos : east.doormat()) level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_clear", maxTicks = MAX_TICKS)
+    public void entranceReviewClearOverDirt(GameTestHelper helper) {
+        inTown(helper, 49400, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "dirt-clear-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+            var edit = plan.at(-1, 0, 0);
+            var floor = edit.below();
+            try {
+                level.setBlockAndUpdate(floor, Blocks.DIRT.defaultBlockState());
+                level.setBlockAndUpdate(edit, block("red_concrete"));
+                var cleared = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
+                check(cleared.done(), "Clear refused the concrete over dirt: " + cleared.line());
+                check(level.getBlockState(edit).isAir() && level.getBlockState(floor).is(Blocks.DIRT),
+                        "Clear did not clear the concrete and leave the dirt");
+            } finally {
+                level.setBlockAndUpdate(edit, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(floor, Blocks.GRASS_BLOCK.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_swap_dirt", maxTicks = MAX_TICKS)
+    public void entranceReviewSwapOverDirt(GameTestHelper helper) {
+        entranceReviewExchangeOverDirt(helper, 49800, false);
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_front_dirt", maxTicks = MAX_TICKS)
+    public void entranceReviewFrontOverDirt(GameTestHelper helper) {
+        entranceReviewExchangeOverDirt(helper, 50200, true);
+    }
+
+    private static void entranceReviewExchangeOverDirt(GameTestHelper helper, int offset, boolean front) {
+        inTown(helper, offset, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "dirt-exchange-", "N0R0", "N0L0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.getLast();
+            var from = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.ring).at(-1, 0, 0);
+            var to = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.ring).at(-1, 0, 0);
+            var concrete = block("red_concrete");
+            try {
+                level.setBlockAndUpdate(from.below(), Blocks.DIRT.defaultBlockState());
+                level.setBlockAndUpdate(from, concrete);
+                var result = front ? TownMoves.front(server, fake.keeper, commandGame(fake))
+                        : TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                check(result.done(), "Exchange refused the concrete over dirt: " + result.line());
+                check(place(server, a.id()).equals(b.place()) && place(server, b.id()).equals(a.place())
+                        && level.getBlockState(to).equals(concrete) && level.getBlockState(from).isAir()
+                        && level.getBlockState(from.below()).is(Blocks.DIRT), "Exchange misplaced the concrete or changed its ground");
+            } finally {
+                level.setBlockAndUpdate(from, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(to, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(from.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_return_dirt", maxTicks = MAX_TICKS)
+    public void entranceReviewBuildsOnDirtAndFrontReusesIt(GameTestHelper helper) {
+        inTown(helper, 50600, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var rough = Place.parse("N0L0").orElseThrow();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var app = app("dirt-return-app", "Dirt return", null, AppGroup.INTERNET, false, true);
+            fake.apps.add(app);
+            var plan = Town.plan(hub, app, rough, fake.ring);
+            var dirt = List.of(plan.at(-1, 0, -1), plan.at(0, 0, -1), plan.doormat().getFirst());
+            try {
+                dirt.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState()));
+                var first = fake.pass(server);
+                check(place(server, app.id()).equals(rough.name()) && first.lines().equals(List.of("The town is built: 1 logo. /apps lists it.")),
+                        "The ordinary pass skipped the dirt: " + first.lines());
+                check(hub.logo(app.id()).orElseThrow().gate().ground().contains(new AppZone.Placed(dirt.getLast(), "minecraft:dirt")),
+                        "First build lost the original dirt under the mat");
+                var away = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
+                check(away.done() && dirt.stream().allMatch(pos -> level.getBlockState(pos).is(Blocks.DIRT)),
+                        "Move away disturbed the original dirt: " + away.line());
+                fake.change(app.id(), entry -> entry.withSpot(entry.place(), AppGroup.INTERNET.key()));
+                var front = TownMoves.front(server, fake.keeper, commandGame(fake));
+                check(front.done() && place(server, app.id()).equals(rough.name())
+                        && front.pass().lines().stream().noneMatch(line -> line.contains("blocked")),
+                        "Front skipped the vacant dirt: " + front.line() + " " + front.pass().lines());
+                check(hub.logo(app.id()).orElseThrow().gate().ground().contains(new AppZone.Placed(dirt.getLast(), "minecraft:dirt")),
+                        "Front lost the original dirt under the mat");
+            } finally {
+                finishCommandTown(level, hub);
+                dirt.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState()));
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_move_back", maxTicks = MAX_TICKS)
+    public void entranceReviewMovesStraightBackToDirt(GameTestHelper helper) {
+        inTown(helper, 52600, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "dirt-move-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+            var floor = plan.at(0, 0, -1);
+            try {
+                level.setBlockAndUpdate(floor, Blocks.DIRT.defaultBlockState());
+                var away = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
+                check(away.done() && level.getBlockState(floor).is(Blocks.DIRT), "Move away disturbed the dirt: " + away.line());
+                var back = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.INTERNET);
+                check(back.done() && place(server, app.id()).equals(app.place()) && level.getBlockState(floor).is(Blocks.DIRT),
+                        "Move did not return straight to the dirt: " + back.line());
+            } finally {
+                finishCommandTown(level, hub);
+                level.setBlockAndUpdate(floor, Blocks.GRASS_BLOCK.defaultBlockState());
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_other_ground", maxTicks = MAX_TICKS)
+    public void entranceReviewStillNamesHolesAndStone(GameTestHelper helper) {
+        inTown(helper, 51000, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "other-ground-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+            var floor = plan.at(-1, 0, -1);
+            try {
+                for (var ground : List.of(Blocks.AIR, Blocks.STONE)) {
+                    var state = ground.defaultBlockState();
+                    level.setBlockAndUpdate(floor, state);
+                    var before = hub.logos();
+                    var result = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
+                    check(!result.done() && result.line().contains(Placing.id(state) + " at " + floor.toShortString()),
+                            "Clear did not refuse and name the ground: " + result.line());
+                    check(hub.logos().equals(before) && level.getBlockState(floor).equals(state), "Refused clear changed the site");
+                }
+            } finally {
+                level.setBlockAndUpdate(floor, Blocks.GRASS_BLOCK.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_trigger", maxTicks = MAX_TICKS)
+    public void entranceReviewSwapProtectsAnotherTrigger(GameTestHelper helper) {
+        entranceReviewProtectDoorway(helper, 51400, false);
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_return_floor", maxTicks = MAX_TICKS)
+    public void entranceReviewSwapProtectsAnotherReturnFloor(GameTestHelper helper) {
+        entranceReviewProtectDoorway(helper, 51800, true);
+    }
+
+    private static void entranceReviewProtectDoorway(GameTestHelper helper, int offset, boolean returnFloor) {
+        inTown(helper, offset, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var pixels = new String[HubLayout.SIZE * HubLayout.SIZE];
+            pixels[1] = "blue_concrete";
+            var thin = GatePicture.ofBlocks(pixels, HubLayout.SIZE);
+            var full = GatePicture.plain("orange_concrete", HubLayout.SIZE);
+            fake.pictures.put("protected-door-0", returnFloor ? full : thin);
+            fake.pictures.put("protected-door-1", returnFloor ? thin : full);
+            var hub = commandTown(level, home, fake, "protected-door-", "N0L0", "N0R0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.getLast();
+            var left = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.pictures.get(a.id()));
+            var right = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.pictures.get(b.id()));
+            var protectedCell = left.at(0, 0, returnFloor ? 11 : 6);
+            var trigger = returnFloor ? home.offset(-6, 0, 0) : protectedCell;
+            var exit = returnFloor ? protectedCell.above() : home.offset(-6, 0, 0);
+            var his = new AppZone("protected-door-manual", "protected-door-handmade", level.dimension(), trigger, trigger,
+                    new NetherHome.Home(level.dimension(), net.minecraft.world.phys.Vec3.atBottomCenterOf(exit), 0, 0), List.of());
+            var zones = ZoneData.get(server);
+            try {
+                check(level.getBlockState(protectedCell).isAir() != returnFloor, "The fixture has the wrong protected cell");
+                zones.add(his);
+                var before = hub.logos();
+                var beforeZones = zones.zones();
+                var beforeCells = entranceStates(level, Map.of(a.id(), left, b.id(), right));
+                var saves = List.copyOf(fake.saves);
+                var directory = TownSeal.file(server.getWorldPath(LevelResource.ROOT)).resolveSibling("entrance-snapshots");
+                var snapshots = snapshotFiles(directory);
+                var result = TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                var reason = returnFloor ? "floor under the return point of " : "doorway of ";
+                check(!result.done() && result.line().contains(reason + his.app()), "Swap did not name the protected doorway: " + result.line());
+                check(hub.logos().equals(before) && zones.zones().equals(beforeZones) && fake.saves.equals(saves)
+                        && snapshotFiles(directory).equals(snapshots)
+                        && entranceStates(level, Map.of(a.id(), left, b.id(), right)).equals(beforeCells),
+                        "A refused swap began making changes");
+            } finally {
+                zones.remove(zone -> zone.id().equals(his.id()));
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_loading", maxTicks = MAX_TICKS)
+    public void entranceReviewWaitsQuietlyUntilItCanRedraw(GameTestHelper helper) {
+        inTown(helper, 52200, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "load-review-", "N0L0", "N0R0", "N1L0");
+            var original = List.copyOf(fake.apps);
+            var plans = original.stream()
+                    .map(app -> Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring)).toList();
+            var blocked = original.getLast();
+            fake.change(blocked.id(), app -> app.withNames(List.of("blocked")));
+            var blocker = Town.plan(hub, fake.get(blocked.id()), Place.parse(blocked.place()).orElseThrow(), fake.ring).signSpace().getLast();
+            var markers = plans.stream().map(plan -> plan.at(0, 0, 6)).toList();
+            var delayed = new HashSet<>(markers);
+            try {
+                for (var app : original) older(hub, app.id());
+                level.setBlockAndUpdate(blocker, Blocks.GLASS.defaultBlockState());
+                fake.keeper = new TownKeeper();
+                TownLoading.delayed = (world, pos) -> world == level && delayed.contains(pos);
+                var waiting = fake.pass(server);
+                check(waiting.pending() && waiting.lines().isEmpty(), "First visit spoke before loading: " + waiting.lines());
+                var rebuilt = fake.keeper.rebuild(server, new TownKeeper.Programs(fake.apps, true), app -> Optional.of(fake.ring), spots -> { });
+                check(rebuilt.lines().stream().anyMatch(line -> line.contains("3 more are") || line.contains("isn't loaded")),
+                        "Rebuild did not report the unloaded entrances: " + rebuilt.lines());
+                var swapped = TownMoves.swap(server, fake.keeper, commandGame(fake), original.getFirst().id(), original.get(1).id());
+                check(!swapped.done() && swapped.line().contains("not loaded"), "Swap did not report the unloaded entrance: " + swapped.line());
+                for (int i = 0; i < 2; i++) {
+                    delayed.remove(markers.get(i));
+                    var ready = fake.pass(server);
+                    check(ready.lines().equals(List.of("The logo of " + original.get(i).name() + " was renewed.")),
+                            "Loading did not renew just the ready logo: " + ready.lines());
+                }
+                delayed.clear();
+                var refused = fake.pass(server);
+                check(refused.pending() && refused.lines().size() == 1 && refused.lines().getFirst().contains("The sign needs space at ")
+                        && refused.lines().getFirst().contains(blocker.toShortString()), "The lasting obstruction was not named: " + refused.lines());
+                delayed.add(markers.getLast());
+                check(fake.pass(server).lines().isEmpty(), "Unloading spoke after a lasting refusal");
+                delayed.clear();
+                check(fake.pass(server).lines().isEmpty(), "The same obstruction spoke twice");
+            } finally {
+                TownLoading.delayed = null;
+                level.setBlockAndUpdate(blocker, Blocks.AIR.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    private static Set<Path> snapshotFiles(Path directory) throws IOException {
+        if (!Files.isDirectory(directory)) return Set.of();
+        try (var files = Files.list(directory)) { return Set.copyOf(files.toList()); }
+    }
+
+    private static Map<String, Map<BlockPos, CompoundTag>> entranceStates(ServerLevel level, Map<String, GatePlan> plans) {
+        var result = new HashMap<String, Map<BlockPos, CompoundTag>>();
+        plans.forEach((app, plan) -> {
+            var cells = new HashMap<BlockPos, CompoundTag>();
+            for (var pos : plan.entranceCells()) cells.put(pos, NbtUtils.writeBlockState(level.getBlockState(pos)));
+            result.put(app, cells);
+        });
+        return result;
+    }
+
+    private static void checkSnapshot(ListTag entries, Map<String, String> places, Map<String, String> next,
+                                      Map<String, Map<BlockPos, CompoundTag>> expected) {
+        var remaining = new HashMap<>(expected);
+        for (var entry : entries) {
+            var tag = (CompoundTag) entry;
+            var app = tag.getStringOr("app", "");
+            var cells = remaining.remove(app);
+            check(cells != null && places.get(app).equals(tag.getStringOr("place", ""))
+                    && next.getOrDefault(app, "").equals(tag.getStringOr("next_place", "")), "Unexpected snapshot entry for " + app);
+            for (var value : tag.getListOrEmpty("cells")) {
+                var cell = (CompoundTag) value;
+                var pos = BlockPos.CODEC.parse(NbtOps.INSTANCE, cell.get("pos")).getOrThrow();
+                check(cell.getCompoundOrEmpty("state").equals(cells.remove(pos)), "Wrong or repeated snapshot state for " + app + " at " + pos);
+            }
+            check(cells.isEmpty(), "Snapshot missed cells for " + app);
+        }
+        check(remaining.isEmpty(), "Snapshot missed entrances " + remaining.keySet());
     }
 
     private interface Action { void run() throws IOException; }

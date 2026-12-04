@@ -16,6 +16,8 @@
       "dev.aresos.test.MyAppsGameTests",
       "dev.aresos.test.SlashNamesGameTests",
       "dev.aresos.test.TownGameTests",
+      "dev.aresos.test.ReviewGameTests",
+      "dev.aresos.test.EntranceCommandReviewGameTests",
       "dev.aresos.test.GettingAroundGameTests",
       "dev.aresos.test.LiveFlightGameTests"
     ],
