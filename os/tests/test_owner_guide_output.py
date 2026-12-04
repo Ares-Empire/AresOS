@@ -2,9 +2,12 @@
 import ast
 import itertools
 import json
+import pathlib
 import re
 import shlex
 import subprocess
+import tempfile
+from types import SimpleNamespace
 import unittest
 
 from test_owner_path import ROOT, documents, section
@@ -159,7 +162,14 @@ class OwnerGuideOutputTest(unittest.TestCase):
         candidates = output_templates(source, values) | output_templates((TOOLS / 'media.py').read_text(), values)
         candidates |= {'STOP: ' + line for line in candidates}
         candidates |= set(reader.ANSWERS.values())
-        candidates |= output_templates((TOOLS / 'result.py').read_text(), {"health['result']": ['stop']})
+        self.assertIn("    return 'not-yet'\n", (ROOT / 'os/config/usr/libexec/aresos-after-update').read_text())
+        candidates |= output_templates((TOOLS / 'result.py').read_text(), {"health['result']": ['stop', 'not-yet']})
+        # A change that AresOS 30's own check closed before the owner's check: what the tools say about it afterwards.
+        for action in ('update', 'forward'):
+            closed = dict(word=action, reference='…', status='confirmed', time='2026-12-04T05:00:00+00:00')
+            candidates |= set(owner.Tools.last_change(SimpleNamespace(
+                store=pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())), latest=lambda closed=closed: closed,
+                change=owner.Tools.change)))
         # These are sudo's messages, recorded during the checked password-window trial.
         sudo_trial = (ROOT / 'reviews/22d-tools-without-stick/STEP-0.md').read_text()
         candidates |= {quote for quote in re.findall(r'`([^`\n]+)`', sudo_trial)
