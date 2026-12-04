@@ -118,7 +118,7 @@ public record GatePlan(ResourceKey<Level> dimension, BlockPos origin, Direction 
     /** Every cell whose contents belong to this entrance, including the outer row of the mat. */
     public List<BlockPos> entranceCells() {
         var cells = faceAndBox();
-        cells.addAll(doormat);
+        cells.addAll(doormat());
         return cells;
     }
 
