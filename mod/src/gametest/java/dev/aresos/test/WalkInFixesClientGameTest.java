@@ -51,19 +51,30 @@ public final class WalkInFixesClientGameTest implements FabricClientGameTest {
                 move(context, world, new Vec3(3, Y, -1.5));
                 int before = calls.size();
                 // B remains intersected throughout B -> A+B -> B -> A+B -> B.
-                for (double x : new double[]{2.4, 2.0, 2.4, 2.0, 2.4}) move(context, world, new Vec3(x, Y, 3.5));
+                int entered = 0;
+                for (double x : new double[]{2.4, 2.0, 2.4, 2.0, 2.4}) {
+                    move(context, world, new Vec3(x, Y, 3.5));
+                    if (entered == 0 || x == 2.0) {
+                        int expected = before + ++entered;
+                        context.waitFor(client -> calls.size() >= expected);
+                    }
+                }
+                context.waitTicks(8);
                 long b = calls.subList(before, calls.size()).stream().filter(c -> c.equals(List.of("b.exe"))).count();
                 long a = calls.subList(before, calls.size()).stream().filter(c -> c.equals(List.of("a.exe"))).count();
                 try {
                     check(b == 1 && a == 2, "Seam entry counts: A=" + a + ", B=" + b + " (expected A=2, B=1)");
                     move(context, world, new Vec3(3, Y, -1.5));
                     move(context, world, new Vec3(2.4, Y, 3.5));
+                    context.waitFor(client -> calls.size() == before + 4);
                     check(calls.stream().filter(c -> c.equals(List.of("b.exe"))).count() == 2, "B did not rearm after real exit");
                     AresOs.LOGGER.info("08b seam regression passed");
                 } catch (AssertionError error) { errors.add(error); AresOs.LOGGER.error("08b seam regression failed", error); }
 
                 move(context, world, new Vec3(3, Y, -1.5));
+                int beforeInventory = calls.size();
                 move(context, world, new Vec3(0.5, Y, 3.5));
+                context.waitFor(client -> calls.size() == beforeInventory + 1);
                 context.runOnClient(client -> {
                     var screen = new InventoryScreen(client.player);
                     client.gui.setScreen(screen);

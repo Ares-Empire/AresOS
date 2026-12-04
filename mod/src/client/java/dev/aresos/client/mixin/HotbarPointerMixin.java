@@ -8,9 +8,11 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.Hud;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -21,13 +23,29 @@ public abstract class HotbarPointerMixin {
     @Shadow private ItemStack lastToolHighlight;
     @Shadow private int toolHighlightTimer;
 
+    @Unique private int aresos$minimizedSlots;
+
+    // Vanilla has extracted the bar here and is about to put the selected frame over it.
+    @Inject(method = "extractItemHotbar", at = @At(value = "FIELD",
+            target = "Lnet/minecraft/client/gui/Hud;HOTBAR_SELECTION_SPRITE:Lnet/minecraft/resources/Identifier;"))
+    private void aresos$appSlots(GuiGraphicsExtractor graphics, DeltaTracker delta, CallbackInfo ci) {
+        aresos$minimizedSlots = HotbarAppMarks.backgrounds(Minecraft.getInstance(), graphics);
+    }
+
+    // The item and its pickup transform are finished, and the count and cooldown are about to be drawn.
+    @Inject(method = "extractSlot", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/gui/GuiGraphicsExtractor;itemDecorations(Lnet/minecraft/client/gui/Font;Lnet/minecraft/world/item/ItemStack;II)V"))
+    private void aresos$minimizedVeil(GuiGraphicsExtractor graphics, int x, int y, DeltaTracker delta,
+                                     Player player, ItemStack stack, int seed, CallbackInfo ci) {
+        HotbarAppMarks.veil(graphics, x, y, aresos$minimizedSlots);
+    }
+
     @Inject(method = "extractItemHotbar", at = @At("TAIL"))
     private void aresos$hover(GuiGraphicsExtractor graphics, DeltaTracker delta, CallbackInfo ci) {
         int slot = HomePointer.hoveredSlot(Minecraft.getInstance());
         if (slot >= 0) graphics.blitSprite(RenderPipelines.GUI_TEXTURED,
                 Identifier.withDefaultNamespace("hud/hotbar_selection"),
                 graphics.guiWidth() / 2 - 92 + slot * 20, graphics.guiHeight() - 23, 24, 23);
-        HotbarAppMarks.draw(Minecraft.getInstance(), graphics);
     }
 
     // Reuse the game's name line, including its font, rarity, backdrop and position. Hover never changes the held slot.

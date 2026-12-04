@@ -1,6 +1,7 @@
 package dev.aresos.client.mixin;
 
 import dev.aresos.client.AresOsClient;
+import dev.aresos.client.WalkInClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import org.spongepowered.asm.mixin.Mixin;
@@ -21,6 +22,7 @@ public abstract class MinecraftFocusMixin {
                 && AresOsClient.regainedFocus(client.gui.screen())) {
             client.gui.setScreen(null);
         } else if (!client.getWindow().isFocused()) {
+            WalkInClient.focusLost(client);
             AresOsClient.FOCUS_RETURN.focusLost(System.nanoTime(), client.gui.screen());
         }
     }

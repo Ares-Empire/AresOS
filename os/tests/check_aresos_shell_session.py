@@ -5,6 +5,7 @@ The check uses a stand-in scope launcher to keep the app out of the user's syste
 manager. The helper, Foot windows and Wayland and shell sockets are real.
 """
 from contextlib import ExitStack
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -16,20 +17,28 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
+
+from PIL import Image, ImageChops
 
 from check_aresos_shell_headless import SESSION_BUS
+from home_headless import rig_rc
+from laptop_home_headless import Headless
 from test_aresos_shell import ROOT, shell
 
 
 INSTANCE = 'session-check'
 APP_ID = 'session-check-app'
+OTHER_APP = 'session-check-other'
 DESKTOP = 'aresos-desktop'
-WIRE = 'aresos-shell/1.2'
+WIRE = 'aresos-shell/1.3'
+APP_COLOR = (34, 89, 116)
 HELPER_BOOTSTRAP = """
 import sys
 from test_aresos_shell import shell
 shell.LOG.disabled = False
 shell.SYSTEMD_RUN = sys.argv.pop(1)
+shell.LIST_SCOPES = ['/usr/bin/false']
 sys.exit(shell.main())
 """
 
@@ -53,8 +62,16 @@ def stop(process):
             process.wait(timeout=4)
 
 
-def window_command(app_id):
-    return ['/usr/bin/foot', '--app-id', app_id, '/usr/bin/sleep', '60']
+def window_command(app_id, *options):
+    return ['/usr/bin/foot', '--app-id', app_id, *options, '/usr/bin/sleep', '60']
+
+
+def app_box(env):
+    capture = subprocess.check_output(['/usr/bin/grim', '-t', 'ppm', '-'], env=env, timeout=5)
+    with Image.open(BytesIO(capture)) as image:
+        red, green, blue = (band.point(lambda value: 255 if value == target else 0)
+                            for band, target in zip(image.convert('RGB').split(), APP_COLOR))
+        return ImageChops.multiply(ImageChops.multiply(red, green), blue).getbbox()
 
 
 class FocusHistory(shell.Windows):
@@ -103,11 +120,14 @@ class Peer:
         self.sock.sendall(json.dumps(message).encode() + b'\n')
         return self.until(lambda reply: reply.get('id') == request_id, op)
 
-    def hello(self, **fields):
-        return self.request('hello', major=1, minor=2, instance=INSTANCE, **fields)
+    def hello(self, minor=2, **fields):
+        return self.request('hello', major=1, minor=minor, instance=INSTANCE, **fields)
 
-    def desktop(self, nonce):
-        return self.hello(nonce=nonce, capabilities=['open_app', 'home_state', 'world_ready', 'shell_search'])
+    def desktop(self, nonce, *, focus_events=False):
+        caps = ['open_app', 'home_state', 'world_ready', 'shell_search', 'activate_app', 'world_picked']
+        if focus_events:
+            caps.append('shell_focus')
+        return self.hello(minor=3, nonce=nonce, capabilities=caps)
 
     def expect_closed(self):
         assert self.reader.readline() == b'', 'old peer still receives data'
@@ -164,6 +184,7 @@ def main():
             return process
 
         runtime = Path(env['XDG_RUNTIME_DIR'])
+        (runtime / 'wayland-0.lock').mkdir()  # Reserve the owner's usual socket name even inside the private runtime.
         bus = runtime / 'bus'
         bus_config = folder / 'bus.conf'
         bus_config.write_text(SESSION_BUS.format(path=bus))
@@ -171,9 +192,11 @@ def main():
                    DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={runtime / "no-system-bus"}')
         spawn(['/usr/bin/dbus-daemon', '--config-file=' + str(bus_config), '--nofork', '--nopidfile'])
         wait_for('the private bus', bus.is_socket)
+        (Path(env['XDG_CONFIG_HOME']) / 'rc.xml').write_text(rig_rc(folder))
         spawn(['/usr/bin/labwc', '--config-dir', env['XDG_CONFIG_HOME']])
         display = wait_for('the private Wayland socket',
                            lambda: next((p for p in runtime.glob('wayland-*') if p.is_socket()), None))
+        assert display.name != 'wayland-0'
         env['WAYLAND_DISPLAY'] = str(display)
         windows = FocusHistory()
         observer = shell.ForeignToplevels.connect(windows, env)
@@ -192,8 +215,12 @@ def main():
 
         registry = folder / 'registry'
         registry.mkdir()
+        color = bytes(APP_COLOR).hex()
         (registry / 'app.json').write_text(json.dumps(dict(schema=1, id=APP_ID, name='Session check app',
-            argv=window_command(APP_ID), window=dict(app_ids=[APP_ID], instance='single'))))
+            argv=window_command(APP_ID, '--window-size-pixels=600x360', '-o', 'colors-dark.background=' + color),
+            window=dict(app_ids=[APP_ID], instance='single'))))
+        (registry / 'other.json').write_text(json.dumps(dict(schema=1, id=OTHER_APP, name='Session check other',
+            argv=window_command(OTHER_APP), window=dict(app_ids=[OTHER_APP], instance='single'))))
         scope_launcher = folder / 'scope-launcher'
         scope_launcher.write_text('#!/usr/bin/sh\nwhile [ "$#" -gt 0 ]; do\n'
                                   '    if [ "$1" = -- ]; then shift; exec "$@"; fi\n'
@@ -276,7 +303,7 @@ def main():
         expect_ack(status, 4)
         desktop.expect_closed()
         desktop = Peer(resources, listener)
-        assert desktop.desktop(restored_nonce)['ok'], 'restored desktop hello refused'
+        assert desktop.desktop(restored_nonce, focus_events=True)['ok'], 'restored desktop hello refused'
         windows.activations.clear()
         spawn(window_command(DESKTOP))
         wait_for('the desktop to take focus and give it back',
@@ -289,7 +316,61 @@ def main():
         helper.send_signal(signal.SIGUSR1)
         desktop.until(lambda message: message.get('event') == 'shell_search', 'shell_search after SIGUSR1')
         wait_for('Super to focus the desktop', lambda: observe(lambda: windows.focused(DESKTOP)))
+        app, = [window for window in windows.toplevels.values() if window.app_id == APP_ID]
+        assert not app.minimized, 'Super minimized the part-screen app'
         print('SIGUSR1 focuses the desktop and sends shell_search: PASS', flush=True)
+
+        before = wait_for('the app pixels', lambda: app_box(env))
+        x, y = 60, 1000
+        assert not (before[0] <= x < before[2] and before[1] <= y < before[3]), 'click must be beside the app'
+        rig = SimpleNamespace(runtime=runtime, parent=lambda: {'display': display})
+        with Headless.virtual_input(rig, layout='us') as device:
+            device.click(x, y)
+        other = spawn(window_command(OTHER_APP))
+        wait_for('the other app to take focus', lambda: observe(lambda: windows.focused(OTHER_APP)))
+        desktop.until(lambda message: message.get('reason') == 'app_activated' and message.get('app_id') == OTHER_APP,
+                      'helper sees the newly opened app in focus')
+        # A click that reaches the helper this late must leave both windows up.
+        assert desktop.request('world_picked')['ok']
+        new_app, = [window for window in windows.toplevels.values() if window.app_id == OTHER_APP]
+        time.sleep(0.55)
+        assert observe(lambda: windows.focused(OTHER_APP) and not new_app.minimized and not app.minimized), (
+            'a stale world click put away an app')
+        print('a delayed click leaves the newly opened app and its neighbor up: PASS', flush=True)
+
+        stop(other)
+        desktop.until(lambda message: message.get('reason') == 'app_closed'
+                      and message.get('app_id') == OTHER_APP, 'helper return after the other app closed')
+        wait_for('the helper to return focus to the world', lambda: observe(lambda: windows.focused(DESKTOP)))
+        assert not app.minimized, 'the helper return minimized the part-screen app'
+        print('closing the other app returns to the world and keeps the part-screen app: PASS', flush=True)
+
+        assert desktop.request('activate_app', app_id=APP_ID).get('state') == 'activated'
+        wait_for('the app to regain focus', lambda: observe(lambda: windows.focused(APP_ID)))
+        wait_for('the app pixels at their original bounds', lambda: app_box(env) == before)
+        time.sleep(0.55)  # Keep the switch separate from the preceding slot activation.
+        with Headless.virtual_input(rig, layout='us') as device:
+            device.key('Alt_L', True)
+            device.press('Tab')
+            device.key('Alt_L', False)
+        wait_for('the world to take focus from the window switcher', lambda: observe(lambda: windows.focused(DESKTOP)))
+        # Give the helper a turn after the focus event. The window must remain painted beside the world.
+        time.sleep(0.55)
+        assert observe(lambda: not app.minimized) and app_box(env) == before, 'window switching put the app away'
+        print('keyboard window switching leaves the part-screen app in place: PASS', flush=True)
+
+        with Headless.virtual_input(rig, layout='us') as device:
+            device.click(x, y)
+        # The Foot stand-in has no mod. Send the request a real client sends when the press reaches the world.
+        assert desktop.request('world_picked')['ok']
+        wait_for('the part-screen app to minimize', lambda: observe(lambda: app.minimized))
+        wait_for('the minimized app to disappear from the output', lambda: app_box(env) is None)
+        assert desktop.request('activate_app', app_id=APP_ID).get('state') == 'activated'
+        wait_for('the same app window to regain focus', lambda: observe(lambda: windows.focused(APP_ID)
+                 and not app.minimized and windows.toplevels.get(app.handle) is app))
+        after = wait_for('the restored app pixels', lambda: app_box(env))
+        assert before == after, f'app moved or changed size: {before} -> {after}'
+        print(f'world click minimizes the app; activate_app restores the same window at {after}: PASS', flush=True)
         status.close()
         assert helper.wait(timeout=4) == 0, 'managed helper failed to exit cleanly on status EOF'
         logged = log.read_text()

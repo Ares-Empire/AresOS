@@ -23,7 +23,8 @@
     "SavingTextTestMixin",
     "AutosaveTestAccess",
     "IntegratedServerTestMixin",
-    "EdgeClickTestMixin"
+    "EdgeClickTestMixin",
+    "HotbarRenderTestMixin"
   ],
   "injectors": {
     "defaultRequire": 1

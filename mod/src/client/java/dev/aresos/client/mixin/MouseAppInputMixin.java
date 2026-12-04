@@ -39,9 +39,11 @@ public abstract class MouseAppInputMixin {
             ci.cancel(); return;
         }
         if (pending) { ci.cancel(); return; }
-        if (handle == client.getWindow().handle()
-                && client.options.keyUse.matchesMouse(new MouseButtonEvent(0, 0, button))) {
-            AppInput.onUseInput(client, action);
+        if (handle != client.getWindow().handle()) return;
+        if (client.options.keyUse.matchesMouse(new MouseButtonEvent(0, 0, button))) {
+            AppInput.onUseInput(client, action, true);
+        } else if (action == GLFW.GLFW_PRESS) {
+            HomePointer.worldPicked(client);
         }
     }
 
