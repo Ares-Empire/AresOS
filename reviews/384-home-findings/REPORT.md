@@ -231,11 +231,23 @@ Tracked review screenshots were restored with `git checkout`. The focused 384c c
 | `python3 reviews/27-first-update-release/rebind.py pending '384b revised: Explicit world clicks minimize apps on the active world output and discard a stale click. Focus and gate returns use the main behavior.'` | `pending: 37 bound files differ from the active bindings, 0 removed`. |
 | `git diff --check` | Exit 0. |
 
-The old helper failed 11 assertions in the initial 29-test home run and one in the 73-test search run. Its private labwc run failed when keyboard switching put away the part-screen window. With the new click action disabled, the private labwc check timed out waiting for the small window to minimize. Setting the new wait to zero failed the arrival-within-the-bound test at 490 ms. Extending it to 600 ms failed the expiry test at 500 ms. Each timer mutation ran one test with one failure. Both headless rigs used private runtime directories and reserved the owner's usual Wayland socket name.
+The old helper failed 11 assertions in the initial 29-test home run and one in the 73-test search run. Its private labwc run failed when keyboard switching put away the part-screen window. With the new click action disabled, the private labwc check timed out waiting for the small window to minimize. Setting the new wait to zero failed the arrival-within-the-bound test at 490 ms. Extending it to 600 ms failed the expiry test at 500 ms. Removing output membership, the special-window exclusions or readiness invalidation each failed its home test. Each of these Python mutations ran one test and produced one failure. The final 405 Python tests also passed with their temporary files in the worktree. Both headless rigs used private runtime directories and reserved the owner's usual Wayland socket name.
+
+The two-minute availability checks found the laptop free after 1,201 s with 10,098,208 KiB available.
+
+| Run | Result |
+| --- | --- |
+| `nice -n 15 mod/dev/build.sh --console=plain` | All 106 required server game tests passed. JUnit ran 383 tests with 1 failure, 6 skips and 376 passes. Gradle ended with `BUILD FAILED in 2m 43s`. The failing click test exposed a race between launch completion and removing the completed launch from the pending map. The guard now checks for unfinished launch futures. |
+| Isolated JUnit Platform rerun of `ShellClientTest` at `nice -n 15` using the rebuilt classes | 30 passed, 0 failed. With the unfinished-launch guard removed, the one focused test failed because a click reached the helper during a pending launch. |
+| `nice -n 15 mod/dev/client-test.sh --console=plain` with only `GateKeysClientGameTest` | Six scenarios passed across Classic, Click and Edge. The Click scenario verifies main's return during a still-pending launch. `BUILD SUCCESSFUL in 36s`. |
+| Same command with only `FreePointerClientGameTest` | One entrypoint passed, including the unknown slot, menu and overlay, keyboard Use, gate stop and captured mouse Use checks. `BUILD SUCCESSFUL in 55s`. |
+| The same focused commands with four individual client mutations | Each returned exit 1. Treating keyboard Use as a mouse press, allowing a click during the gate stop, and sending a click from an unknown slot each failed the corresponding FreePointer assertion. Requiring the gate to stop waiting before a click could return it made the Click scenario time out at the early return. The mutations were restored. |
+
+Focused runs produced two newly numbered screenshots. Both were removed after verification so the prior review screenshots are the retained evidence.
 
 ## Not verified
 
-- Mod build and focused client results are pending the laptop availability check. The full client suite belongs to the lead after merging with main.
+- The full build ran once. After the launch-completion fix, both focused client runs and the affected JUnit class passed. The full client suite belongs to the lead after merging with main.
 - Physical input on two monitors and the slow real-Terminal return remain unverified. No file in the worktree's `.work/` was over 500 MB.
 
 ## JUDGMENT-CALL
