@@ -12,6 +12,7 @@ import dev.aresos.hub.TownKeeper;
 import dev.aresos.hub.TownMoves;
 import dev.aresos.hub.TownSeal;
 import dev.aresos.world.DesktopWorld;
+import dev.aresos.world.NetherHome;
 import dev.aresos.zone.AppZone;
 import dev.aresos.zone.Entrance;
 import dev.aresos.zone.GateBuilder;
@@ -585,7 +586,7 @@ public final class TownGameTests {
                             var waiting = fake.pass(server);
                             var messages = waiting.lines();
                             check(waiting.pending() && (redraw ? hub.logo(id).equals(Optional.of(originalLogo)) : hub.logo(id).isPresent() == removalWaits)
-                                    && (redraw && retry == 0 ? messages.size() == 1 && messages.getFirst().contains("loaded") : messages.isEmpty()),
+                                    && messages.isEmpty(),
                                     row + ": waiting " + retry + ": " + waiting);
                         }
 
@@ -2163,6 +2164,237 @@ public final class TownGameTests {
                 checkSnapshot(backup.getListOrEmpty("destinations"), to, Map.of(), destinationCells);
             } finally {
                 for (var pos : east.doormat()) level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_clear", maxTicks = MAX_TICKS)
+    public void entranceReviewClearOverDirt(GameTestHelper helper) {
+        inTown(helper, 49400, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "dirt-clear-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+            var edit = plan.at(-1, 0, 0);
+            var floor = edit.below();
+            try {
+                level.setBlockAndUpdate(floor, Blocks.DIRT.defaultBlockState());
+                level.setBlockAndUpdate(edit, block("red_concrete"));
+                var cleared = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
+                check(cleared.done(), "Clear refused the concrete over dirt: " + cleared.line());
+                check(level.getBlockState(edit).isAir() && level.getBlockState(floor).is(Blocks.DIRT),
+                        "Clear did not clear the concrete and leave the dirt");
+            } finally {
+                level.setBlockAndUpdate(edit, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(floor, Blocks.GRASS_BLOCK.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_swap_dirt", maxTicks = MAX_TICKS)
+    public void entranceReviewSwapOverDirt(GameTestHelper helper) {
+        entranceReviewExchangeOverDirt(helper, 49800, false);
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_front_dirt", maxTicks = MAX_TICKS)
+    public void entranceReviewFrontOverDirt(GameTestHelper helper) {
+        entranceReviewExchangeOverDirt(helper, 50200, true);
+    }
+
+    private static void entranceReviewExchangeOverDirt(GameTestHelper helper, int offset, boolean front) {
+        inTown(helper, offset, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "dirt-exchange-", "N0R0", "N0L0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.getLast();
+            var from = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.ring).at(-1, 0, 0);
+            var to = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.ring).at(-1, 0, 0);
+            var concrete = block("red_concrete");
+            try {
+                level.setBlockAndUpdate(from.below(), Blocks.DIRT.defaultBlockState());
+                level.setBlockAndUpdate(from, concrete);
+                var result = front ? TownMoves.front(server, fake.keeper, commandGame(fake))
+                        : TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                check(result.done(), "Exchange refused the concrete over dirt: " + result.line());
+                check(place(server, a.id()).equals(b.place()) && place(server, b.id()).equals(a.place())
+                        && level.getBlockState(to).equals(concrete) && level.getBlockState(from).isAir()
+                        && level.getBlockState(from.below()).is(Blocks.DIRT), "Exchange misplaced the concrete or changed its ground");
+            } finally {
+                level.setBlockAndUpdate(from, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(to, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(from.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_return_dirt", maxTicks = MAX_TICKS)
+    public void entranceReviewReturnsToVacatedDirt(GameTestHelper helper) {
+        inTown(helper, 50600, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var rough = Place.parse("N0L0").orElseThrow();
+            var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), FlatHub.build(level, home));
+            HubData.store(server, hub);
+            var app = app("dirt-return-app", "Dirt return", null, AppGroup.INTERNET, false, true);
+            fake.apps.add(app);
+            var plan = Town.plan(hub, app, rough, fake.ring);
+            var dirt = List.of(plan.at(-1, 0, -1), plan.at(0, 0, -1), plan.doormat().getFirst());
+            try {
+                dirt.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.DIRT.defaultBlockState()));
+                var first = fake.pass(server);
+                check(place(server, app.id()).equals(rough.name()) && first.lines().equals(List.of("The town is built: 1 logo. /apps lists it.")),
+                        "The ordinary pass skipped the dirt: " + first.lines());
+                check(hub.logo(app.id()).orElseThrow().gate().ground().contains(new AppZone.Placed(dirt.getLast(), "minecraft:dirt")),
+                        "First build lost the original dirt under the mat");
+                var away = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
+                check(away.done() && dirt.stream().allMatch(pos -> level.getBlockState(pos).is(Blocks.DIRT)),
+                        "Move away disturbed the original dirt: " + away.line());
+                var back = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.INTERNET);
+                check(back.done() && place(server, app.id()).equals(rough.name()), "Move did not return straight to the dirt: " + back.line());
+                check(hub.logo(app.id()).orElseThrow().gate().ground().contains(new AppZone.Placed(dirt.getLast(), "minecraft:dirt")),
+                        "Move back lost the original dirt under the mat");
+                away = TownMoves.move(server, fake.keeper, commandGame(fake), app.id(), AppGroup.GAMES);
+                check(away.done(), "Could not leave the dirt for front: " + away.line());
+                fake.change(app.id(), entry -> entry.withSpot(entry.place(), AppGroup.INTERNET.key()));
+                var front = TownMoves.front(server, fake.keeper, commandGame(fake));
+                check(front.done() && place(server, app.id()).equals(rough.name())
+                        && front.pass().lines().stream().noneMatch(line -> line.contains("blocked")),
+                        "Front skipped the vacant dirt: " + front.line() + " " + front.pass().lines());
+            } finally {
+                finishCommandTown(level, hub);
+                dirt.forEach(pos -> level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState()));
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_other_ground", maxTicks = MAX_TICKS)
+    public void entranceReviewStillNamesHolesAndStone(GameTestHelper helper) {
+        inTown(helper, 51000, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "other-ground-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+            var floor = plan.at(-1, 0, -1);
+            try {
+                for (var ground : List.of(Blocks.AIR, Blocks.STONE)) {
+                    var state = ground.defaultBlockState();
+                    level.setBlockAndUpdate(floor, state);
+                    var before = hub.logos();
+                    var result = TownMoves.clear(server, fake.keeper, commandGame(fake), app.id());
+                    check(!result.done() && result.line().contains(Placing.id(state) + " at " + floor.toShortString()),
+                            "Clear did not refuse and name the ground: " + result.line());
+                    check(hub.logos().equals(before) && level.getBlockState(floor).equals(state), "Refused clear changed the site");
+                }
+            } finally {
+                level.setBlockAndUpdate(floor, Blocks.GRASS_BLOCK.defaultBlockState());
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_trigger", maxTicks = MAX_TICKS)
+    public void entranceReviewSwapProtectsAnotherTrigger(GameTestHelper helper) {
+        entranceReviewProtectDoorway(helper, 51400, false);
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_return_floor", maxTicks = MAX_TICKS)
+    public void entranceReviewSwapProtectsAnotherReturnFloor(GameTestHelper helper) {
+        entranceReviewProtectDoorway(helper, 51800, true);
+    }
+
+    private static void entranceReviewProtectDoorway(GameTestHelper helper, int offset, boolean returnFloor) {
+        inTown(helper, offset, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var pixels = new String[HubLayout.SIZE * HubLayout.SIZE];
+            pixels[1] = "blue_concrete";
+            var thin = GatePicture.ofBlocks(pixels, HubLayout.SIZE);
+            var full = GatePicture.plain("orange_concrete", HubLayout.SIZE);
+            fake.pictures.put("protected-door-0", returnFloor ? full : thin);
+            fake.pictures.put("protected-door-1", returnFloor ? thin : full);
+            var hub = commandTown(level, home, fake, "protected-door-", "N0L0", "N0R0");
+            var a = fake.apps.getFirst();
+            var b = fake.apps.getLast();
+            var left = Town.plan(hub, a, Place.parse(a.place()).orElseThrow(), fake.pictures.get(a.id()));
+            var right = Town.plan(hub, b, Place.parse(b.place()).orElseThrow(), fake.pictures.get(b.id()));
+            var protectedCell = left.at(0, 0, returnFloor ? 11 : 6);
+            var trigger = returnFloor ? home.offset(-6, 0, 0) : protectedCell;
+            var exit = returnFloor ? protectedCell.above() : home.offset(-6, 0, 0);
+            var his = new AppZone("protected-door-manual", "protected-door-handmade", level.dimension(), trigger, trigger,
+                    new NetherHome.Home(level.dimension(), net.minecraft.world.phys.Vec3.atBottomCenterOf(exit), 0, 0), List.of());
+            var zones = ZoneData.get(server);
+            try {
+                check(level.getBlockState(protectedCell).isAir() != returnFloor, "The fixture has the wrong protected cell");
+                zones.add(his);
+                var before = hub.logos();
+                var beforeZones = zones.zones();
+                var beforeCells = entranceStates(level, Map.of(a.id(), left, b.id(), right));
+                var saves = List.copyOf(fake.saves);
+                var directory = TownSeal.file(server.getWorldPath(LevelResource.ROOT)).resolveSibling("entrance-snapshots");
+                var snapshots = snapshotFiles(directory);
+                var result = TownMoves.swap(server, fake.keeper, commandGame(fake), a.id(), b.id());
+                var reason = returnFloor ? "floor under the return point of " : "doorway of ";
+                check(!result.done() && result.line().contains(reason + his.app()), "Swap did not name the protected doorway: " + result.line());
+                check(hub.logos().equals(before) && zones.zones().equals(beforeZones) && fake.saves.equals(saves)
+                        && snapshotFiles(directory).equals(snapshots)
+                        && entranceStates(level, Map.of(a.id(), left, b.id(), right)).equals(beforeCells),
+                        "A refused swap began making changes");
+            } finally {
+                zones.remove(zone -> zone.id().equals(his.id()));
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_review_loading", maxTicks = MAX_TICKS)
+    public void entranceReviewWaitsQuietlyUntilItCanRedraw(GameTestHelper helper) {
+        inTown(helper, 52200, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var hub = commandTown(level, home, fake, "load-review-", "N0L0", "N0R0", "N1L0");
+            var original = List.copyOf(fake.apps);
+            var plans = original.stream()
+                    .map(app -> Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring)).toList();
+            var blocked = original.getLast();
+            fake.change(blocked.id(), app -> app.withNames(List.of("blocked")));
+            var blocker = Town.plan(hub, fake.get(blocked.id()), Place.parse(blocked.place()).orElseThrow(), fake.ring).signSpace().getLast();
+            var markers = plans.stream().map(plan -> plan.at(0, 0, 6)).toList();
+            var delayed = new HashSet<>(markers);
+            try {
+                for (var app : original) older(hub, app.id());
+                level.setBlockAndUpdate(blocker, Blocks.GLASS.defaultBlockState());
+                fake.keeper = new TownKeeper();
+                TownLoading.delayed = (world, pos) -> world == level && delayed.contains(pos);
+                var waiting = fake.pass(server);
+                check(waiting.pending() && waiting.lines().isEmpty(), "First visit spoke before loading: " + waiting.lines());
+                var rebuilt = fake.keeper.rebuild(server, new TownKeeper.Programs(fake.apps, true), app -> Optional.of(fake.ring), spots -> { });
+                check(rebuilt.lines().stream().anyMatch(line -> line.contains("3 more are") || line.contains("isn't loaded")),
+                        "Rebuild did not report the unloaded entrances: " + rebuilt.lines());
+                var swapped = TownMoves.swap(server, fake.keeper, commandGame(fake), original.getFirst().id(), original.get(1).id());
+                check(!swapped.done() && swapped.line().contains("not loaded"), "Swap did not report the unloaded entrance: " + swapped.line());
+                for (int i = 0; i < 2; i++) {
+                    delayed.remove(markers.get(i));
+                    var ready = fake.pass(server);
+                    check(ready.lines().equals(List.of("The logo of " + original.get(i).name() + " was renewed.")),
+                            "Loading did not renew just the ready logo: " + ready.lines());
+                }
+                delayed.clear();
+                var refused = fake.pass(server);
+                check(refused.pending() && refused.lines().size() == 1 && refused.lines().getFirst().contains("The sign needs space at ")
+                        && refused.lines().getFirst().contains(blocker.toShortString()), "The lasting obstruction was not named: " + refused.lines());
+                delayed.add(markers.getLast());
+                check(fake.pass(server).lines().isEmpty(), "Unloading spoke after a lasting refusal");
+                delayed.clear();
+                check(fake.pass(server).lines().isEmpty(), "The same obstruction spoke twice");
+            } finally {
+                TownLoading.delayed = null;
+                level.setBlockAndUpdate(blocker, Blocks.AIR.defaultBlockState());
                 finishCommandTown(level, hub);
             }
         });
