@@ -137,7 +137,7 @@ class Screens:
 class CoveredTest(Base):
     """The helper tells the game when a window hides the world, per screen, and uncovers it when it gets the focus."""
 
-    def start(self, keep_foreground=False, before=None, barrier=None, registry=None):
+    def start(self, keep_foreground=False, before=None, registry=None):
         self.windows = shell.Windows(clock=self.clock)
         self.screens = Screens(self, self.windows)
         if before is not None:
@@ -145,8 +145,7 @@ class CoveredTest(Base):
         helper = shell.Helper(str(REGISTRY), INSTANCE, NONCE, self.journal, launcher=self.launcher(),
                               windows=self.windows, activate=self.screens.client.activate,
                               minimize=self.screens.client.minimize, clock=self.clock,
-                              executable=lambda path: True, keep_foreground=keep_foreground,
-                              activation_barrier=barrier, registry=registry)
+                              executable=lambda path: True, keep_foreground=keep_foreground, registry=registry)
         self.addCleanup(helper.watcher.stop)
         self.helper_ = helper
         return helper
@@ -168,6 +167,128 @@ class CoveredTest(Base):
 
     def minimized(self):
         return [handle for handle, opcode, _ in self.screens.requests() if opcode == 2]
+
+    def pick(self, conn):
+        helper = self.helper_
+        self.assertTrue(self.request(helper, conn, 'world_picked')['ok'])
+        helper.tick()
+
+    def pick_fixture(self, active=()):
+        helper = self.start()
+        conn = self.hello(minor=3, capabilities=ALL + ['shell_covered', 'world_picked'])
+        self.request(helper, conn, 'world_ready', instance=INSTANCE, nonce=NONCE,
+                     world={'desktop': True, 'id': 'test'})
+        screens = self.screens
+        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], [screens.right])
+        screens.window(APP, 'org.kde.kwrite', active, [screens.right])
+        self.changed()
+        return conn
+
+    def activate_world(self):
+        self.screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
+        self.changed()
+        self.helper_.tick()
+
+    def test_switching_to_the_world_keeps_the_small_window_until_a_click(self):
+        conn = self.pick_fixture([ACTIVATED])
+        self.screens.change(APP, [])
+        self.activate_world()
+        self.now[0] += 0.5
+        self.helper_.tick()
+        self.assertEqual(self.minimized(), [])
+        self.pick(conn)
+        self.assertEqual((self.minimized(), self.covered(conn)), ([APP], []))
+
+    def test_pick_minimizes_visible_apps_and_dialogs_on_the_active_worlds_screen(self):
+        conn = self.pick_fixture()
+        screens = self.screens
+        left, right = [screens.left], [screens.right]
+        other_world, unknown, notice, full_notice, home, black, dialog, minimized = range(COVER + 1, COVER + 9)
+        screens.window(other_world, 'aresos-desktop', [MAXIMIZED], left)
+        screens.window(SMALL, 'unregistered-app', [], right)
+        screens.window(OTHER, 'other-screen-app', [MAXIMIZED], left)
+        screens.window(unknown, 'unknown-screen-app')
+        screens.window(COVER, shell.STARTUP_COVER_APP_ID, [FULLSCREEN], right)
+        screens.window(black, shell.BLACK_APP_ID, [FULLSCREEN], right)
+        screens.window(home, shell.LAPTOP_HOME_APP_ID, [MAXIMIZED], right)
+        screens.window(notice, shell.MESSAGE_WINDOW_APP_ID, [], right)
+        screens.window(full_notice, shell.MESSAGE_WINDOW_APP_ID, [FULLSCREEN], right)
+        screens.window(dialog, 'dialog', [], right)
+        screens.parent(dialog, APP)
+        screens.window(minimized, 'already-minimized', [MINIMIZED], right)
+        self.activate_world()
+        self.assertEqual(self.windows.toplevels[dialog].owner, 'notepad')
+        self.assertEqual(self.minimized(), [])
+        self.pick(conn)
+        self.assertCountEqual(self.minimized(), [APP, SMALL, dialog, full_notice])
+
+    def test_pick_waits_up_to_half_a_second_for_the_world_to_become_active(self):
+        for delay, expected in ((0.49, [APP]), (0.50, [])):
+            with self.subTest(delay=delay):
+                conn = self.pick_fixture()
+                self.pick(conn)
+                self.assertEqual(self.minimized(), [])
+                self.now[0] += delay
+                self.activate_world()
+                self.assertEqual(self.minimized(), expected)
+
+    def test_pick_arriving_after_a_new_app_takes_focus_is_discarded(self):
+        conn = self.pick_fixture()
+        self.activate_world()  # The click reached the game while the world was active.
+        screens = self.screens
+        screens.change(DESKTOP, [MAXIMIZED])
+        screens.window(SMALL, 'aresos.terminal', [ACTIVATED], [screens.right])
+        self.changed()
+        self.pick(conn)
+        self.assertEqual(self.minimized(), [])
+        screens.change(SMALL, [])
+        self.activate_world()
+        self.assertEqual(self.minimized(), [], 'the old click must stay discarded')
+
+    def test_a_new_app_taking_focus_discards_a_pick_that_is_waiting(self):
+        for split in (False, True):
+            with self.subTest(split=split):
+                conn = self.pick_fixture()
+                self.pick(conn)
+                screens = self.screens
+                screens.window(SMALL, 'aresos.terminal', [ACTIVATED], [screens.right])
+                if split:
+                    self.changed()
+                    self.helper_.tick()
+                screens.change(SMALL, [])
+                self.activate_world()
+                self.assertEqual(self.minimized(), [])
+
+    def test_both_reported_active_during_a_split_focus_update_discards_the_pick(self):
+        conn = self.pick_fixture([ACTIVATED])
+        self.activate_world()
+        self.pick(conn)
+        self.assertEqual(self.minimized(), [])
+        self.screens.change(APP, [])
+        self.changed()
+        self.helper_.tick()
+        self.assertEqual(self.minimized(), [])
+
+    def test_compositor_updates_in_the_requests_round_win_over_a_pick(self):
+        conn = self.pick_fixture()
+        self.activate_world()
+        helper = self.helper_
+        self.assertTrue(self.request(helper, conn, 'world_picked')['ok'])
+        self.screens.change(DESKTOP, [MAXIMIZED])
+        self.screens.window(SMALL, 'aresos.terminal', [ACTIVATED], [self.screens.right])
+        self.changed()
+        helper.tick()
+        self.assertEqual(self.minimized(), [])
+
+    def test_a_waiting_pick_is_discarded_when_the_world_reloads(self):
+        conn = self.pick_fixture()
+        self.pick(conn)
+        helper = self.helper_
+        self.request(helper, conn, 'heartbeat', instance=INSTANCE, nonce=NONCE, ready=False)
+        self.request(helper, conn, 'world_ready', instance=INSTANCE, nonce=NONCE,
+                     world={'desktop': True, 'id': 'test'})
+        self.activate_world()
+        self.assertEqual(self.minimized(), [])
 
     def test_a_new_desktop_gets_existing_app_focus_after_hello_and_on_reconnect(self):
         self.start()
@@ -306,7 +427,7 @@ class CoveredTest(Base):
         self.helper_.tick()
         self.assertEqual((self.covered(again), self.covered(fresh)), ([True, False], []))
 
-    def test_alt_tab_puts_away_same_screen_apps_and_a_close_only_uncovers(self):
+    def test_the_world_getting_the_focus_minimizes_only_what_covers_it_on_its_screen(self):
         self.start()
         conn = self.hello()
         screens = self.screens
@@ -316,15 +437,12 @@ class CoveredTest(Base):
         screens.window(APP, 'org.kde.kwrite', [MAXIMIZED, ACTIVATED], [screens.right])
         self.changed()
         self.assertEqual((self.covered(conn), self.minimized()), ([True], []))
-        # 384b: deliberately choosing the world also puts the smaller app away.
+        # Alt+Tab to the world while the maximized app hides it.
         screens.change(APP, [MAXIMIZED])
         screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
         self.changed()
-        self.assertEqual(self.minimized(), [])
-        self.finish_world_choice()
-        self.assertCountEqual(self.minimized(), [APP, SMALL])
+        self.assertEqual(self.minimized(), [APP])
         screens.change(APP, [MAXIMIZED, MINIMIZED])
-        screens.change(SMALL, [MINIMIZED])
         self.changed()
         self.assertEqual(self.covered(conn), [True, False])
         # Back to the app: the compositor brings it back, the world is covered again and nothing is minimized.
@@ -351,215 +469,6 @@ class CoveredTest(Base):
         self.changed()
         self.assertEqual(self.covered(conn), [True, False, True, False])
 
-    def test_one_part_screen_app_is_minimized_without_a_pause(self):
-        self.start()
-        conn = self.hello()
-        screens = self.screens
-        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], [screens.left])
-        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], [screens.left])
-        self.changed()
-        screens.change(APP, [])
-        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.finish_world_choice()
-        self.assertEqual((self.minimized(), self.covered(conn)), ([APP], []))
-
-    def test_focus_puts_away_apps_and_dialogs_on_the_worlds_screen(self):
-        self.start()
-        screens = self.screens
-        left, right = [screens.left], [screens.right]
-        unknown, message, home, black, dialog, minimized = range(COVER + 1, COVER + 7)
-        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
-        screens.window(APP, 'org.kde.kwrite', [], left)
-        screens.window(SMALL, 'unregistered-app', [], left)
-        screens.window(OTHER, 'other-screen-app', [], right)
-        screens.window(unknown, 'unknown-screen-app')
-        screens.window(COVER, shell.STARTUP_COVER_APP_ID, [FULLSCREEN], left)
-        screens.window(black, shell.BLACK_APP_ID, [FULLSCREEN], left)
-        screens.window(home, shell.LAPTOP_HOME_APP_ID, [MAXIMIZED], left)
-        screens.window(message, shell.MESSAGE_WINDOW_APP_ID, [], left)
-        screens.window(dialog, 'dialog', [ACTIVATED], left)
-        screens.parent(dialog, APP)
-        screens.window(minimized, 'already-minimized', [MINIMIZED], left)
-        self.changed()
-        self.assertEqual(self.windows.toplevels[dialog].owner, 'notepad')
-        screens.change(dialog, [])
-        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.finish_world_choice()
-        self.assertCountEqual(self.minimized(), [APP, SMALL, dialog])
-
-        screens.change(DESKTOP, [MAXIMIZED])
-        for handle in [APP, SMALL, dialog]:
-            screens.change(handle, [MINIMIZED])
-        screens.change(message, [FULLSCREEN, ACTIVATED])
-        self.changed()
-        screens.change(message, [FULLSCREEN])
-        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.finish_world_choice()
-        self.assertEqual(self.minimized(), [message])
-
-    def finish_world_choice(self):
-        self.now[0] += 0.25
-        self.helper_.tick()
-
-    def prepare_world_choice(self):
-        helper = self.start()
-        conn = self.hello(minor=3, capabilities=ALL + ['world_picked', 'activate_app'])
-        self.request(helper, conn, 'world_ready', instance=INSTANCE, nonce=NONCE,
-                     world={'desktop': True, 'id': 'test'})
-        screens = self.screens
-        left = [screens.left]
-        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
-        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
-        screens.window(SMALL, 'aresos.terminal', [], left)
-        self.changed()
-        return helper, conn
-
-    def choose_world(self):
-        self.screens.change(APP, [])
-        self.screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-
-    def test_world_picked_puts_apps_away_even_when_world_stays_focused(self):
-        helper, conn = self.prepare_world_choice()
-        self.screens.change(APP, [MINIMIZED])
-        self.screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.finish_world_choice()
-        self.assertEqual(self.minimized(), [])
-        self.assertTrue(self.request(helper, conn, 'world_picked')['ok'])
-        self.assertEqual(self.minimized(), [SMALL])
-
-    def test_slot_requests_cancel_ambiguous_world_focus_in_either_order(self):
-        for op in ('open_app', 'activate_app'):
-            for focus_first in (True, False):
-                with self.subTest(op=op, focus_first=focus_first):
-                    helper, conn = self.prepare_world_choice()
-                    if focus_first:
-                        self.choose_world()
-                    self.request(helper, conn, op, app_id='notepad')
-                    if not focus_first:
-                        self.choose_world()
-                    self.finish_world_choice()
-                    self.assertEqual(self.minimized(), [])
-
-    def test_a_new_focus_elsewhere_cancels_the_world_choice(self):
-        self.prepare_world_choice()
-        self.choose_world()
-        self.screens.change(SMALL, [ACTIVATED])
-        self.changed()
-        self.finish_world_choice()
-        self.assertEqual(self.minimized(), [])
-
-    def test_a_close_with_the_world_already_active_needs_no_activation(self):
-        helper, _ = self.prepare_world_choice()
-        # The world became active in the round that reported the close.
-        self.screens.close(APP)
-        self.screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.assertEqual([(h, op) for h, op, _ in self.screens.requests()], [(APP, 7)])
-        self.assertIsNone(helper.returning_world)
-
-    def test_unanswered_return_expires_before_the_next_world_choice(self):
-        self.prepare_world_choice()
-        self.screens.close(APP)
-        self.changed()
-        self.screens.requests()
-        self.screens.change(SMALL, [ACTIVATED])
-        self.changed()
-        self.now[0] += 1.01
-        self.helper_.tick()
-        self.screens.change(SMALL, [])
-        self.screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.finish_world_choice()
-        self.assertEqual(self.minimized(), [SMALL])
-
-    def test_a_delayed_helper_return_keeps_the_compositors_interim_pick(self):
-        ack = mock.Mock(return_value=False)
-        helper = self.start(barrier=lambda: ack)
-        screens = self.screens
-        left = [screens.left]
-        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
-        screens.window(SMALL, 'aresos.terminal', [], left)
-        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
-        self.changed()
-        screens.close(APP)
-        self.changed()
-        self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(APP, 7), (DESKTOP, 4)])
-        self.now[0] += shell.HANDOFF + 0.1
-        screens.change(SMALL, [ACTIVATED])
-        self.changed()
-        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.assertEqual(self.minimized(), [], 'the app is still reported active in the split reply')
-        screens.change(SMALL, [])
-        self.changed()
-        self.assertEqual(self.minimized(), [], 'the reply belongs to the helper, even after its reporting deadline')
-        self.assertIsNotNone(helper.returning_world, 'focus by itself does not acknowledge the request')
-        ack.return_value = True
-        self.changed()
-        self.assertIsNone(helper.returning_world)
-
-        screens.change(DESKTOP, [MAXIMIZED])
-        screens.change(SMALL, [ACTIVATED])
-        self.changed()
-        screens.change(SMALL, [])
-        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.finish_world_choice()
-        self.assertEqual(self.minimized(), [SMALL], 'the next direct switch puts it away')
-
-    def test_acknowledged_return_clears_its_marker_after_focus_moves_on_in_the_same_read(self):
-        ack = mock.Mock(return_value=False)
-        helper = self.start(barrier=lambda: ack)
-        screens = self.screens
-        left = [screens.left]
-        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
-        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
-        screens.window(SMALL, 'aresos.terminal', [], left)
-        self.changed()
-        screens.close(APP)
-        self.changed()
-        self.assertIsNotNone(helper.returning_world)
-
-        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        screens.change(DESKTOP, [MAXIMIZED])
-        screens.change(SMALL, [ACTIVATED])
-        ack.return_value = True
-        self.changed()
-        self.assertIsNone(helper.returning_world)
-        self.assertEqual(self.minimized(), [])
-
-        screens.change(SMALL, [])
-        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.finish_world_choice()
-        self.assertEqual(self.minimized(), [SMALL])
-
-    def test_focus_is_rechecked_after_the_compositors_pending_events(self):
-        answer = mock.Mock(return_value=False)
-        self.start(barrier=lambda: answer)
-        screens = self.screens
-        left = [screens.left]
-        screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
-        screens.window(APP, 'org.kde.kwrite', [ACTIVATED], left)
-        self.changed()
-        screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-        self.changed()
-        self.assertEqual(self.minimized(), [])
-        screens.change(APP, [])
-        self.changed()
-        self.assertEqual(self.minimized(), [])
-        answer.return_value = True
-        self.changed()
-        self.finish_world_choice()
-        self.assertEqual(self.minimized(), [APP])
-        self.changed()
-        self.assertEqual(self.minimized(), [])
-
     def test_a_discovered_apps_return_after_its_close_grace_keeps_the_other_app(self):
         apps, revision = shell.load_registry(REGISTRY)
         app = shell.discovered_app('editor.desktop', '/test/editor.desktop',
@@ -585,27 +494,6 @@ class CoveredTest(Base):
         self.changed()
         self.assertEqual(self.minimized(), [])
 
-    def test_a_dialog_closes_after_the_world_focus_event_and_leaves_its_parent(self):
-        for covering in (False, True):
-            with self.subTest(covering=covering):
-                answer = mock.Mock(return_value=False)
-                self.start(barrier=lambda: answer)
-                screens = self.screens
-                left = [screens.left]
-                screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
-                screens.window(APP, 'org.kde.kwrite', [MAXIMIZED] if covering else [], left)
-                screens.window(SMALL, 'editor-dialog', [ACTIVATED], left)
-                screens.parent(SMALL, APP)
-                self.changed()
-                screens.change(SMALL, [])
-                screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
-                self.changed()
-                self.assertEqual(screens.requests(), [])
-                screens.close(SMALL)
-                answer.return_value = True
-                self.changed()
-                self.assertEqual([(h, op) for h, op, _ in screens.requests()], [(SMALL, 7)])
-
     def test_labwc_can_pick_the_world_after_a_minimize_or_a_close(self):
         for cause in ('minimize', 'close'):
             with self.subTest(cause=cause):
@@ -624,14 +512,14 @@ class CoveredTest(Base):
                 self.changed()
                 self.assertEqual(self.minimized(), [])
 
-    def test_a_close_keeps_an_unregistered_sibling_or_parent(self):
+    def test_closing_one_window_leaves_its_part_screen_sibling_or_parent(self):
         for dialog in (False, True):
             with self.subTest(dialog=dialog):
                 self.start()
                 screens = self.screens
                 left = [screens.left]
                 screens.window(DESKTOP, 'aresos-desktop', [MAXIMIZED], left)
-                screens.window(APP, 'unregistered-editor', [MAXIMIZED], left)
+                screens.window(APP, 'unregistered-editor', [], left)
                 screens.window(SMALL, 'unregistered-dialog' if dialog else 'unregistered-editor', [ACTIVATED], left)
                 if dialog:
                     screens.parent(SMALL, APP)
@@ -749,7 +637,6 @@ class CoveredTest(Base):
         conn = self.hello()
         screens = self.screens
         screens.window(APP, 'org.kde.kwrite', [MAXIMIZED, ACTIVATED], [screens.left])
-        screens.window(SMALL, 'aresos.terminal', [], [screens.left])
         self.changed()
         # The supervisor restarted the game: its new window takes the focus as it appears and gives it back.
         screens.change(APP, [MAXIMIZED])
@@ -767,7 +654,7 @@ class CoveredTest(Base):
         self.changed()
         self.assertEqual(self.minimized(), [])
         self.assertEqual(self.covered(conn), [True])
-        # A later deliberate switch puts away both apps (384b).
+        # Later he goes to the app and back to the world himself: the world is uncovered as usual.
         screens.change(DESKTOP, [MAXIMIZED])
         screens.change(APP, [MAXIMIZED, ACTIVATED])
         self.changed()
@@ -775,8 +662,7 @@ class CoveredTest(Base):
         screens.change(APP, [MAXIMIZED])
         screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
         self.changed()
-        self.finish_world_choice()
-        self.assertCountEqual(self.minimized(), [APP, SMALL])
+        self.assertEqual(self.minimized(), [APP])
 
     def test_uncovering_minimizes_only_windows_known_to_be_on_the_worlds_screen(self):
         self.start()
@@ -793,7 +679,6 @@ class CoveredTest(Base):
         screens.change(APP, [MAXIMIZED])
         screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
         self.changed()
-        self.finish_world_choice()
         self.assertEqual(self.minimized(), [])
         # Once labwc names the world's screen for it, the next activation of the world minimizes it.
         screens.change(DESKTOP, [MAXIMIZED])
@@ -802,7 +687,6 @@ class CoveredTest(Base):
         screens.change(APP, [MAXIMIZED])
         screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
         self.changed()
-        self.finish_world_choice()
         self.assertEqual(self.minimized(), [APP])
         screens.change(APP, [MAXIMIZED, MINIMIZED])
         self.changed()
@@ -815,6 +699,5 @@ class CoveredTest(Base):
         screens.change(APP, [MAXIMIZED])
         screens.change(DESKTOP, [MAXIMIZED, ACTIVATED])
         self.changed()
-        self.finish_world_choice()
         self.assertEqual(self.minimized(), [])
         self.assertEqual(self.covered(conn), [True, False, True])

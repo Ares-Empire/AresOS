@@ -367,7 +367,7 @@ class EventTest(SearchBase):
         self.assertEqual([event['event'] for event in conn.events() if event['event'] in ('shell_focus', 'shell_search')]
                          [-2:], ['shell_focus', 'shell_search'])
 
-    def test_super_keeps_the_small_window_but_a_later_world_switch_puts_it_away(self):
+    def test_super_keeps_the_small_window_and_a_later_focus_switch_keeps_it(self):
         helper, conn = self.ready()
         helper.windows.state(1, False)
         helper.windows.done(1)
@@ -391,27 +391,9 @@ class EventTest(SearchBase):
         helper.windows.done(1)
         helper.windows_changed()
         self.assertEqual(self.minimized, [])
-        self.now[0] += 0.25
-        helper.tick()
-        self.assertEqual(self.minimized, [2])
-
-    def test_super_cancels_a_world_focus_choice_still_waiting(self):
-        helper, conn = self.ready()
-        windows = helper.windows
-        windows.state(1, False)
-        windows.done(1)
-        self.show(windows, 2, NOTEPAD, active=True, outputs=(MONITOR,))
-        helper.windows_changed()
-        windows.state(2, False)
-        windows.done(2)
-        windows.state(1, True)
-        windows.done(1)
-        helper.windows_changed()
-        helper.search()
-        self.now[0] += 0.25
+        self.now[0] += 0.5
         helper.tick()
         self.assertEqual(self.minimized, [])
-        self.assertEqual(len(conn.events('shell_search')), 1)
 
     def test_the_world_already_active(self):
         helper, conn = self.ready()

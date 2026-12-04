@@ -320,10 +320,24 @@ def main():
         assert not app.minimized, 'Super minimized the part-screen app'
         print('SIGUSR1 focuses the desktop and sends shell_search: PASS', flush=True)
 
-        assert desktop.request('activate_app', app_id=APP_ID).get('state') == 'activated'
-        wait_for('the app to regain focus', lambda: observe(lambda: windows.focused(APP_ID)))
+        before = wait_for('the app pixels', lambda: app_box(env))
+        x, y = 60, 1000
+        assert not (before[0] <= x < before[2] and before[1] <= y < before[3]), 'click must be beside the app'
+        rig = SimpleNamespace(runtime=runtime, parent=lambda: {'display': display})
+        with Headless.virtual_input(rig, layout='us') as device:
+            device.click(x, y)
         other = spawn(window_command(OTHER_APP))
         wait_for('the other app to take focus', lambda: observe(lambda: windows.focused(OTHER_APP)))
+        desktop.until(lambda message: message.get('reason') == 'app_activated' and message.get('app_id') == OTHER_APP,
+                      'helper sees the newly opened app in focus')
+        # A click that reaches the helper this late must leave both windows up.
+        assert desktop.request('world_picked')['ok']
+        new_app, = [window for window in windows.toplevels.values() if window.app_id == OTHER_APP]
+        time.sleep(0.55)
+        assert observe(lambda: windows.focused(OTHER_APP) and not new_app.minimized and not app.minimized), (
+            'a stale world click put away an app')
+        print('a delayed click leaves the newly opened app and its neighbor up: PASS', flush=True)
+
         stop(other)
         desktop.until(lambda message: message.get('reason') == 'app_closed'
                       and message.get('app_id') == OTHER_APP, 'helper return after the other app closed')
@@ -333,29 +347,21 @@ def main():
 
         assert desktop.request('activate_app', app_id=APP_ID).get('state') == 'activated'
         wait_for('the app to regain focus', lambda: observe(lambda: windows.focused(APP_ID)))
-        before = wait_for('the app pixels', lambda: app_box(env))
-        x, y = 60, 1000
-        assert not (before[0] <= x < before[2] and before[1] <= y < before[3]), 'click must be beside the app'
-        rig = SimpleNamespace(runtime=runtime, parent=lambda: {'display': display})
+        wait_for('the app pixels at their original bounds', lambda: app_box(env) == before)
+        time.sleep(0.55)  # Keep the switch separate from the preceding slot activation.
         with Headless.virtual_input(rig, layout='us') as device:
-            device.click(x, y)
-        wait_for('the clicked world to take focus', lambda: observe(lambda: windows.focused(DESKTOP)))
-        # The Foot stand-in has no mod. Send the slot request a real client would send from this click.
-        assert desktop.request('activate_app', app_id=APP_ID).get('state') == 'activated'
-        wait_for('the slot to give the app focus again', lambda: observe(lambda: windows.focused(APP_ID)))
-        wait_for('the selected app still at its original bounds', lambda: app_box(env) == before)
-        print('slot activation cancels click-induced focus on the world: PASS', flush=True)
+            device.key('Alt_L', True)
+            device.press('Tab')
+            device.key('Alt_L', False)
+        wait_for('the world to take focus from the window switcher', lambda: observe(lambda: windows.focused(DESKTOP)))
+        # Give the helper a turn after the focus event. The window must remain painted beside the world.
+        time.sleep(0.55)
+        assert observe(lambda: not app.minimized) and app_box(env) == before, 'window switching put the app away'
+        print('keyboard window switching leaves the part-screen app in place: PASS', flush=True)
 
-        # The world can already have focus after an automatic return, with a part-screen app still visible.
-        other = spawn(window_command(OTHER_APP))
-        wait_for('the other app to regain focus', lambda: observe(lambda: windows.focused(OTHER_APP)))
-        stop(other)
-        desktop.until(lambda message: message.get('reason') == 'app_closed'
-                      and message.get('app_id') == OTHER_APP, 'second helper return')
-        wait_for('the world to regain focus', lambda: observe(lambda: windows.focused(DESKTOP)))
-        assert not app.minimized
         with Headless.virtual_input(rig, layout='us') as device:
             device.click(x, y)
+        # The Foot stand-in has no mod. Send the request a real client sends when the press reaches the world.
         assert desktop.request('world_picked')['ok']
         wait_for('the part-screen app to minimize', lambda: observe(lambda: app.minimized))
         wait_for('the minimized app to disappear from the output', lambda: app_box(env) is None)

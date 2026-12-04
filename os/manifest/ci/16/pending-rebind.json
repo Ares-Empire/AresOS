@@ -75,7 +75,8 @@
     "372g: the fix check's limits and the design's status.",
     "372d to 372g on main with 375d (Chrome 158).",
     "384b: Direct world focus minimizes same-screen app windows and retains automatic close and search behavior.",
-    "384b review: distinguish world clicks from app shortcuts and bound the compositor acknowledgement of an automatic return."
+    "384b review: distinguish world clicks from app shortcuts and bound the compositor acknowledgement of an automatic return.",
+    "384b revised: Explicit world clicks minimize apps on the active world output and discard a stale click. Focus and gate returns use the main behavior."
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -156,7 +157,7 @@
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "459a063c0e5b7786fff7b42345dbe5fa7268a374696113cc6af407297b4a9e3d",
+      "sha256": "a115614d2e64f44130b42a217bd993f2fe2f7568e6561fe1d81cbb81dfd1bb6c",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
