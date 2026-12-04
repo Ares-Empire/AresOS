@@ -242,6 +242,23 @@ class OpenAppsTest(ViewBase):
             self.assertEqual(events[-1]['screens'], [
                 dict(name='eDP-1', home=True, world=False, covered=False, bar='none', reserve=False)])
 
+    def test_screens_reports_style_only_and_wait_only_changes_with_an_empty_output_list(self):
+        helper = self.start(tracked=True)
+        home, _ = self.hello13(helper, view='home', capabilities=['screens'])
+        for seq, fields in enumerate(({}, dict(style='picture', waits=False), dict(style='minecraft', waits=False),
+                                      dict(style='minecraft', waits=True), dict(style='minecraft', waits=False)), 1):
+            helper.apply_session_state(shell.SessionState(seq, None, False, 'off', **fields))
+            helper.tick()
+            expected = dict(world='off', screens=[])
+            if fields:
+                expected['style'] = fields['style']
+            if fields.get('waits'):
+                expected['waits'] = 'memory'
+            messages = home.events('screens')
+            self.assertEqual(len(messages), seq)
+            self.assertEqual({k: v for k, v in messages[-1].items() if k not in ('protocol', 'id', 'event')},
+                             expected)
+
     def test_screens_chooses_a_named_output_in_announcement_order_and_filters_its_name(self):
         helper = self.start(tracked=True)
         windows = helper.windows

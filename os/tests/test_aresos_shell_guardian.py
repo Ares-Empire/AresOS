@@ -317,6 +317,19 @@ class SessionStatusTest(SessionSocketBase):
         self.read_reports(parent)
         return server
 
+    def test_ping_and_state_can_share_a_status_drain(self):
+        parent, child = self.sockets()
+        server = self.server(parent, child)
+        parent.send(state_packet(4, None, world='off', style='minecraft', waits=True))
+        parent.send(b'{"op":"view_ping","ping":17}')
+        server.step(0)
+        self.assertEqual(self.read_reports(parent), [dict(event='ack', seq=4),
+                                                    dict(event='view_alive', ping=17, alive=False)])
+        self.assertTrue(server.helper.supervisor_waits)
+        for invalid in (False, 0, -1, 1.0, shell.SEQUENCE_LIMIT, None):
+            with self.assertRaises(ValueError):
+                shell.parse_status(json.dumps(dict(op='view_ping', ping=invalid)).encode())
+
     def test_valid_shape_and_limits(self):
         nonce = secrets.token_urlsafe(24)
         state = shell.parse_status(state_packet(shell.SEQUENCE_LIMIT - 1, nonce, True, 'starting', future={}))
@@ -330,6 +343,8 @@ class SessionStatusTest(SessionSocketBase):
             state_packet(True, nonce), state_packet(0, nonce), state_packet(-1, nonce), state_packet(1.0, nonce),
             state_packet(shell.SEQUENCE_LIMIT, nonce), state_packet(1, nonce, world=[]),
             state_packet(1, nonce, world=None), state_packet(1, nonce, world='sleeping'),
+            state_packet(1, nonce, style='video'), state_packet(1, None, style=None),
+            state_packet(1, nonce, style='picture', waits=1), state_packet(1, None, waits='memory'),
             state_packet(1, nonce, launch=[]), state_packet(1, nonce, launch={}),
             state_packet(1, nonce, launch=dict(nonce=nonce, keep_foreground=1)),
             state_packet(1, nonce, launch=dict(nonce=nonce)), state_packet(1, 'short'),
@@ -345,6 +360,7 @@ class SessionStatusTest(SessionSocketBase):
         request = 'a' * 32
         parent.send(f'windows {request}'.encode())
         parent.send(b'[]')
+        parent.send(b'{"op":"view_ping","ping":1}')  # before listen, no view could have connected
         parent.send(state_packet(3, None))
         parent.send(state_packet(4, None))
         with mock.patch.object(shell.LOG, 'disabled', False), self.assertLogs(shell.LOG, 'WARNING') as logs:
@@ -609,7 +625,7 @@ class SessionMainTest(SessionSocketBase):
         nonce = secrets.token_urlsafe(24)
         request = 'a' * 32
         parent.send(f'windows {request}'.encode())
-        parent.send(state_packet(4, nonce, True, 'awake'))
+        parent.send(state_packet(4, nonce, True, 'awake', style='minecraft', waits=False))
         parent.send(state_packet(5, nonce, False, 'starting'))
         step = shell.Server.step
 
@@ -617,6 +633,7 @@ class SessionMainTest(SessionSocketBase):
             self.assertTrue(server.managed and server.helper.nonce == nonce)
             self.assertTrue(server.helper.keep_foreground)
             self.assertEqual(server.helper.supervisor_world, 'awake')
+            self.assertEqual(server.helper.supervisor_style, 'minecraft')
             self.assertEqual(self.read_reports(parent), [dict(event='windows', count=None, names=[]),
                                                         dict(event='ack', seq=4)])
             step(server, 0)
