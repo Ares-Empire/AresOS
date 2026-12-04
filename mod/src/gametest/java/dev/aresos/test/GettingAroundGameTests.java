@@ -1098,8 +1098,8 @@ public final class GettingAroundGameTests {
     /**
      * {@code /aresos app move}: to a free place (counts, sign, doormat, its old place free); to the group it stands
      * in (nothing changes); where the first place of the group is blocked by his build (the next place, the road grows);
-     * back to its own group (no hand-set group, the road stays); a place that changes hands waits for the town's old
-     * logo there (point 3: the move refuses, the town's pass keeps a newcomer waiting, then builds it); a place that is
+     * back to its own group (no hand-set group, the road stays); a move skips a standing logo while the town's
+     * ordinary pass keeps a newcomer waiting for that logo to come down, then builds it; a place that is
      * not loaded (file and world unchanged).
      */
     @GameTest(environment = MOVE, maxTicks = MAX_TICKS)
@@ -1170,11 +1170,12 @@ public final class GettingAroundGameTests {
         var pass = keeper.keep(server, left.programs(), left.pictures(), left.spots());
         check(pass.lines().size() == 1 && pass.lines().getFirst().startsWith("The logo of Discord stays: ") && hub.logo("mv-discord").isPresent(),
                 "Discord's logo with his torch: " + pass.lines());
-        // A move there refuses (all or nothing) instead of going on to another place.
+        // An explicit move passes the occupied place without disturbing its logo or the torch.
         said = TownMoves.move(server, keeper, left, "mv-steam", AppGroup.INTERNET);
-        check(!said.done() && said.line().startsWith("Nothing was moved: Discord's logo at Internet, north, front row, right cannot come down. "),
-                "A move to a place that waits: " + said.line());
-        stands(server, "mv-steam", "W0L0", "work_media");
+        check(said.done() && said.line().equals("Steam now stands at Internet, north, row 2, left."), "A move past a standing logo: " + said.line());
+        stands(server, "mv-steam", "N1L0", "internet");
+        stands(server, "mv-discord", "N0R0", null);
+        check(level.getBlockState(torch).is(Blocks.TORCH), "The move disturbed the torch at the standing logo");
         // The town's pass gives that place to a newcomer of Internet, which waits there and is not sent on.
         java.util.function.UnaryOperator<AppDefinition> joining = app -> app.id().equals("mv-discord") ? app.withMine(false)
                 : app.id().equals("mv-new") ? app.withMine(true) : app;
