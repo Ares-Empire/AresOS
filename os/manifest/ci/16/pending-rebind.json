@@ -74,9 +74,18 @@
     "372g: the memory wait must be shown, a second frame after the cut logout, greetd and the user's manager count.",
     "372g: the fix check's limits and the design's status.",
     "372d to 372g on main with 375d (Chrome 158).",
+    "380a serializes settings writes, routes home picks through the supervisor and preserves the keeper terminal's later pick across replay.",
+    "380b checks the native home drawing loop before a Picture pick and reports the home style and memory wait on switched images",
+    "380a review A1 binds keeper picks to open styled launches, serializes no-game staging and supervisor startup, and reports durable home choices",
+    "380b review: bind the Picture echo to the live home and its GTK catalogue, and keep the pick waiting when a stop is refused",
+    "380c keeps the closed-world home visible, adds search recovery, and sends one-shot OFF notices",
+    "380a revised home picks: settle prior exits first, retire superseded keeper picks, report outstanding retries, and preserve login recovery across bounded supervisor starts and listener replacement.",
+    "380c review fixes for home recovery, empty shutdown and notices",
+    "380: the home style switch, and release 29's receipt check keeps the helper hash it was taken with",
     "384b: Direct world focus minimizes same-screen app windows and retains automatic close and search behavior.",
     "384b review: distinguish world clicks from app shortcuts and bound the compositor acknowledgement of an automatic return.",
-    "384b revised: Explicit world clicks minimize apps on the active world output and discard a stale click. Focus and gate returns use the main behavior."
+    "384b revised: Explicit world clicks minimize apps on the active world output and discard a stale click. Focus and gate returns use the main behavior.",
+    "384: gates stop him first, a click on the world puts windows away, white hotbar slots"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -133,6 +142,10 @@
       "path": "os/ci/rehearsal_guard.py"
     },
     {
+      "sha256": "7c05d818bdfc0f4b6c6a4ad6f324712092830726d1295b48a53efcb813fd8307",
+      "path": "os/ci/release29_probes.py"
+    },
+    {
       "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
       "path": "os/ci/toolchain-fill.sh"
     },
@@ -153,11 +166,11 @@
       "path": "os/ci/vm.py"
     },
     {
-      "sha256": "49e5d094316290f7dceb83bde66fb80d9229a8e9d8cc115c1b3c3b075e1083dc",
+      "sha256": "e34824f07131042f2f8ebee34e9351139134a40ec68100324afa330f467dc5ad",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "a115614d2e64f44130b42a217bd993f2fe2f7568e6561fe1d81cbb81dfd1bb6c",
+      "sha256": "3bb82717c354dda728cacf738c78e7190df5323b96478fd6cfefe4849a07d9be",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
@@ -215,6 +228,10 @@
     {
       "sha256": "9e53306435df3dc97779aef510da3bf8f73d4b9a7afa11f0e3806f630caece60",
       "path": "os/tests/test_release28_rehearsal.py"
+    },
+    {
+      "sha256": "5751956909de898cd7cfc13ac64807f80ccb4c87de5abde8beb4c662d9d4b0bd",
+      "path": "os/tests/test_release29_rehearsal.py"
     },
     {
       "sha256": "02f48221b9716154c83148c2b3fdfb3b10d4559514760dc188c9b8b5efe0b25d",

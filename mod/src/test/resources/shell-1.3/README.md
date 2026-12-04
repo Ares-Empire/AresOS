@@ -27,3 +27,9 @@ Package 366 adds three named capabilities for views. `view_alive` and `notices` 
   replies `{}`. A client without the `view_alive` grant gets `invalid_state`.
 - `notice-event.json` is a line from the supervisor for the views, such as why the search was restarted. It goes only
   to a view that holds `notices`: at once, and to a view connection that gains `notices` within 90 s of it, once.
+
+- `view-ping-event.json` asks the connected home holding `search_view` to run a callback on its drawing loop.
+  `view-alive-ping-request.json` echoes the same positive integer on the same connection, even without keyboard
+  focus. The numbered request gets the usual empty success reply. Only the unnumbered request is a keyboard beat.
+- On a switched image `screens` also carries the effective `style` (`picture` or `minecraft`).
+  While a start waits for memory it includes `"waits":"memory"`.

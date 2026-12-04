@@ -162,6 +162,8 @@ class FakeRunner:
         self.helpers = []
         self.helper_packets = []
         self.on_status = None
+        self.home_pings = []
+        self.ping_reply = True  # None models a helper that never answers
         self.ack_helper = True
         self.helper_error = None
         self.helper_kills = []
@@ -273,6 +275,11 @@ class FakeRunner:
 
     def send_helper(self, packet):
         state = json.loads(packet)
+        if state.get('op') == 'view_ping':
+            self.home_pings.append(state['ping'])
+            if self.ping_reply is not None:
+                self.on_status(dict(event='view_alive', ping=state['ping'], alive=self.ping_reply))
+            return True
         if state.get('op') == 'notice':
             self.notices.append(state)
             return True

@@ -1063,6 +1063,102 @@ class NativeGrantTest(NativeBase):
                                                                   event='search_requested')])
 
 
+class ViewPingTest(NativeBase):
+    def setUp(self):
+        super().setUp()
+        self.helper = self.start()
+        self.helper.apply_session_state(shell.SessionState(1, None, False, 'off', style='picture'))
+        self.reports = []
+        self.helper.status = lambda **fields: self.reports.append(fields)
+
+    def ping_reports(self):
+        return [(r['ping'], r['alive']) for r in self.reports if r['event'] == 'view_alive']
+
+    def answer(self, conn, number):
+        return self.send(self.helper, conn, dict(protocol='aresos-shell/1.3', op='view_alive', id='reply',
+                                                  ping=number))
+
+    def test_without_a_style_the_old_wire_ignores_extra_beat_fields(self):
+        helper = self.helper
+        helper.apply_session_state(shell.SessionState(2, None, False, 'off'))
+        home = self.home(helper)
+        helper.ping_home(17)
+        self.assertEqual((home.events('view_ping'), self.ping_reports()), ([], []))
+        self.focus(helper, home, True, 'search')
+        self.now[0] += 1
+        self.assertTrue(self.answer(home, 'ignored extension')['ok'])
+        self.assertEqual(home.alive_at, self.now[0])
+
+    def test_absence_or_missing_search_grant_refuses_immediately(self):
+        self.helper.ping_home(1)
+        home, _ = self.view13(self.helper, capabilities=('views', 'view_alive'))
+        other, _ = self.view13(self.helper, name='other')
+        self.helper.ping_home(2)
+        self.assertEqual(self.ping_reports(), [(1, False), (2, False)])
+        for conn in (home, other):
+            self.assertEqual(conn.events('view_ping'), [])
+            self.assertEqual(self.answer(conn, 2)['error'], 'invalid_state')
+
+    def test_unfocused_home_answers_only_the_question_from_its_own_connection(self):
+        helper = self.helper
+        home = self.home(helper)
+        helper.ping_home(16)
+        new = self.home(helper)
+        self.answer(new, 16)
+        self.tick(helper)
+        self.assertEqual(self.ping_reports(), [(16, False)])
+        helper.ping_home(17)
+        examples = pathlib.Path(__file__).resolve().parents[2] / 'mod/src/test/resources/shell-1.3'
+        self.assertEqual(new.events('view_ping'), [json.loads((examples / 'view-ping-event.json').read_text())])
+        self.assertFalse(new.focused)
+        for wrong in (True, 16, 17.0, '17'):
+            self.answer(new, wrong)
+        self.answer(home, 17)
+        self.assertEqual(self.ping_reports(), [(16, False)])
+        reply = json.loads((examples / 'view-alive-ping-request.json').read_text())
+        self.assertTrue(self.send(helper, new, reply)['ok'])
+        self.answer(new, 17)
+        self.assertEqual(self.ping_reports(), [(16, False), (17, True)])
+        self.assertIsNone(new.alive_at)
+
+    def test_a_hung_home_or_a_late_answer_only_refuses_the_switch(self):
+        helper = self.helper
+        home = self.home(helper)
+        for number in (1, 2):
+            helper.ping_home(number)
+            self.now[0] += 1.01
+            if number == 1:
+                self.answer(home, number)  # arrived before the tick that would expire it
+            self.tick(helper)
+            self.assertFalse(home.closing)
+            self.assertFalse(home.silent)
+        self.assertEqual(self.ping_reports(), [(1, False), (2, False)])
+        self.assertEqual(helper.home_silent, 0)
+        self.assertIsNone(helper.native_request)
+
+    def test_focus_and_beats_cannot_answer_and_numbered_replies_cannot_mask_silence(self):
+        helper = self.helper
+        home = self.home(helper)
+        helper.ping_home(3)
+        self.focus(helper, home, True, 'search')
+        self.alive(helper, home)
+        self.assertEqual(self.ping_reports(), [])
+        beat = home.alive_at
+        self.now[0] += .9
+        self.answer(home, 3)
+        self.assertEqual(self.ping_reports(), [(3, True)])
+        self.assertEqual(home.alive_at, beat)
+        self.now[0] = beat + 3.01
+        self.tick(helper)
+        self.assertEqual(helper.home_silent, 1)
+        # The supervisor can have had no watched home to end. This connection can recover.
+        self.focus(helper, home, False, 'search')
+        helper.ping_home(4)
+        self.answer(home, 4)
+        self.assertEqual(self.ping_reports(), [(3, True), (4, True)])
+        self.assertEqual(helper.home_silent, 1)
+
+
 class NativeRouteTest(NativeBase):
     def test_route_1_asks_the_native_search_and_touches_nothing(self):
         helper, desktop, home = self.native()
@@ -1562,6 +1658,91 @@ class BeatTest(StatusServerBase):
         self.assertEqual(self.reports(parent), [dict(event='ack', seq=1, home_silent=1)])
 
 
+class MissedSearchTest(StatusServerBase):
+    def switched(self, seq, *, world='off', search='view', style='picture'):
+        packet = dict(op='state', seq=seq, launch=None, world=world, search=search)
+        if style is not None:
+            packet['style'] = style
+        return json.dumps(packet).encode()
+
+    def test_a_late_search_answer_clears_the_queued_miss(self):
+        for closing in (False, True):
+            with self.subTest(closing=closing):
+                server, parent = self.server()
+                helper = server.helper
+                packet = self.switched(1)
+                helper.apply_session_state(shell.parse_status(packet))
+                home = self.searching(helper) if closing else self.home(helper)
+                self.press(helper)
+                self.now[0] += shell.NATIVE_SEARCH_WAIT + 0.01
+                helper.tick()  # The search deadline has run, but its extra ack has not been sent yet.
+                self.assertTrue(self.focus(helper, home, not closing, 'search', request_id='late')['ok'])
+                parent.send(packet)
+                server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=1)])
+
+    def test_super_without_a_home_reports_only_when_switched_and_the_world_is_off(self):
+        for world, mode, style, reported in (('off', 'view', 'picture', True), ('off', 'view', None, False),
+                                             ('awake', 'world', 'minecraft', False),
+                                             ('starting', 'view', 'minecraft', False),
+                                             ('off', 'none', 'minecraft', False)):
+            with self.subTest(world=world, mode=mode, style=style):
+                server, parent = self.server(initial_seq=0)
+                packet = self.switched(1, world=world, search=mode, style=style)
+                parent.send(packet)
+                server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=1)])
+                self.press(server.helper)
+                server.step(0)
+                initial = dict(event='ack', seq=1, home_search_missed=1)
+                self.assertEqual(self.reports(parent), [initial] if reported else [])
+                server.step(0)
+                self.assertEqual(self.reports(parent), [])
+                parent.send(packet)
+                server.step(0)
+                self.assertEqual(self.reports(parent), [initial if reported else dict(event='ack', seq=1)])
+                parent.send(self.switched(2, world='starting'))
+                server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=2)])
+                parent.send(self.switched(3))
+                server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=3)])
+
+    def test_unanswered_super_reports_after_deadline_with_or_without_the_keyboard(self):
+        for focused in (False, True):
+            with self.subTest(focused=focused):
+                server, parent = self.server(initial_seq=0)
+                parent.send(self.switched(1))
+                server.step(0)
+                self.reports(parent)
+                helper = server.helper
+                home = self.searching(helper) if focused else self.home(helper)
+                self.press(helper)
+                server.step(0)
+                self.assertEqual(self.reports(parent), [])
+                self.assertEqual(len(home.events('search_requested')), 1)
+                self.now[0] += shell.NATIVE_SEARCH_WAIT + 0.01
+                with self.assertLogs(shell.LOG, 'WARNING'):
+                    server.step(0)
+                self.assertEqual(self.reports(parent), [dict(event='ack', seq=1, home_search_missed=1)])
+
+    def test_an_answer_from_an_older_home_can_still_open_and_close_search(self):
+        server, parent = self.server(initial_seq=0)
+        parent.send(self.switched(1))
+        server.step(0)
+        helper = server.helper
+        self.reports(parent)
+        home = self.home(helper)
+        self.press(helper)
+        self.focus(helper, home, True, 'search')
+        self.press(helper)
+        self.focus(helper, home, False, 'search', request_id='f-2')
+        self.now[0] += shell.NATIVE_SEARCH_WAIT + 0.01
+        server.step(0)
+        self.assertEqual(self.reports(parent), [])
+        self.assertEqual(len(home.events('search_requested')), 2)
+
+
 class NoticeTest(StatusServerBase):
     @staticmethod
     def texts(conn):
@@ -1630,6 +1811,16 @@ class NoticeTest(StatusServerBase):
         self.assertEqual([report for report in reports if report['event'] == 'ack'], [dict(event='ack', seq=2)])
         self.assertEqual([report.get('request') for report in reports if report['event'] == 'windows'], [request])
         self.assertFalse(any('First.' in line or NOTICE in line for line in logs.output))
+
+    def test_off_transition_notice_is_never_replayed_to_a_reconnected_view(self):
+        server, parent = self.server()
+        helper = server.helper
+        home = self.home(helper)
+        parent.send(json.dumps(dict(op='notice', text=NOTICE, live_only=True)).encode())
+        server.step(0)
+        self.assertEqual(self.texts(home), [NOTICE])
+        self.assertEqual(self.texts(self.home(helper)), [])
+        self.assertEqual(self.texts(self.home(helper)), [])
 
 
 if __name__ == '__main__':
