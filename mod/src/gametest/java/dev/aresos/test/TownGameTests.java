@@ -1549,9 +1549,9 @@ public final class TownGameTests {
         hub.add(HubData.Logo.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow());
     }
 
-    @GameTest(environment = "aresos-test:entrance_redraw", maxTicks = MAX_TICKS)
+    @GameTest(environment = "aresos-test:entrance_colours_legacy", maxTicks = MAX_TICKS)
     public void entranceColoursRedrawAroundRelease29Edits(GameTestHelper helper) {
-        inTown(helper, 39200, (level, home) -> {
+        inTown(helper, 48600, (level, home) -> {
             var server = level.getServer();
             var fake = new Fake();
             var picture = twoColours();
@@ -1602,9 +1602,9 @@ public final class TownGameTests {
         });
     }
 
-    @GameTest(environment = "aresos-test:entrance_redraw", maxTicks = MAX_TICKS)
+    @GameTest(environment = "aresos-test:entrance_colours_clean", maxTicks = MAX_TICKS)
     public void entranceColoursRedrawCleanTownExactlyLikeFirstBuild(GameTestHelper helper) {
-        inTown(helper, 39400, (level, home) -> {
+        inTown(helper, 49000, (level, home) -> {
             var server = level.getServer();
             var fake = new Fake();
             var picture = twoColours();
