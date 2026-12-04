@@ -16,6 +16,7 @@ import dev.aresos.zone.AppZone;
 import dev.aresos.zone.Entrance;
 import dev.aresos.zone.GateBuilder;
 import dev.aresos.zone.GatePicture;
+import dev.aresos.zone.GatePlan;
 import dev.aresos.zone.Placing;
 import dev.aresos.zone.ZoneData;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -32,6 +33,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import dev.aresos.mixin.TextDisplayAccess;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Display;
@@ -1963,6 +1965,7 @@ public final class TownGameTests {
             var east = Town.plan(hub, c, Place.parse("E0L0").orElseThrow(), fake.ring);
             level.setBlockAndUpdate(right.at(2, 5, 1), block("red_concrete"));
             level.setBlockAndUpdate(left.at(2, 5, 1), block("blue_concrete"));
+            level.setBlockAndUpdate(right.lights().getFirst(), Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 9));
             for (var pos : east.doormat()) level.setBlockAndUpdate(pos, block("black_concrete"));
             try {
                 var where = left.at(1, 5, 0);
@@ -1980,6 +1983,15 @@ public final class TownGameTests {
                 } finally {
                     stand.discard();
                 }
+                var world = server.getWorldPath(LevelResource.ROOT);
+                var directory = TownSeal.file(world).resolveSibling("entrance-snapshots");
+                var olderSnapshots = snapshotFiles(directory);
+                var sources = Map.of(a.id(), right, b.id(), left,
+                        c.id(), Town.plan(hub, c, Place.parse(c.place()).orElseThrow(), fake.ring));
+                var destinations = Map.of(a.id(), left, b.id(), right,
+                        c.id(), Town.plan(hub, c, Place.parse("E0R0").orElseThrow(), fake.ring));
+                var sourceCells = entranceStates(level, sources);
+                var destinationCells = entranceStates(level, destinations);
                 var result = TownMoves.front(server, fake.keeper, commandGame(fake));
                 check(result.done(), "Front refused a safe exchange: " + result.line());
                 check(place(server, a.id()).equals("N0L0") && place(server, b.id()).equals("N0R0")
@@ -1989,33 +2001,55 @@ public final class TownGameTests {
                 check(east.doormat().stream().allMatch(pos -> level.getBlockState(pos).is(block("black_concrete").getBlock())), "Front paved over a foreign mat");
                 check(result.pass().lines().stream().anyMatch(line -> line.contains("E0L0") && line.contains("black_concrete")),
                         "Front did not name the blocked place and block: " + result.pass().lines());
-                var world = server.getWorldPath(LevelResource.ROOT);
                 var reopened = reopen(server, world);
                 check(!reopened.frozen() && reopened.logos().equals(hub.logos()), "Front did not flush the new town and seal");
-                var directory = TownSeal.file(world).resolveSibling("entrance-snapshots");
-                try (var files = Files.list(directory)) {
-                    var found = false;
-                    for (var file : files.toList()) {
-                        var backup = NbtIo.readCompressed(file, net.minecraft.nbt.NbtAccounter.uncompressedQuota());
-                        var entrances = backup.getListOrEmpty("entrances");
-                        for (var entry : entrances) {
-                            if (!(entry instanceof CompoundTag tag) || !tag.getStringOr("app", "").equals(a.id())) continue;
-                            check(entrances.size() == 3 && tag.getStringOr("place", "").equals("N0R0")
-                                    && tag.getStringOr("next_place", "").equals("N0L0"), "Front backup lost the original exchange");
-                            var cells = tag.getListOrEmpty("cells");
-                            check(cells.size() == right.entranceCells().size() && cells.stream().anyMatch(cell -> cell instanceof CompoundTag saved
-                                    && saved.getCompoundOrEmpty("state").getStringOr("Name", "").equals("minecraft:red_concrete")),
-                                    "Front backup did not record every full state before the exchange");
-                            found = true;
-                        }
-                    }
-                    check(found, "Front did not back up the original entrance");
-                }
+                var created = new HashSet<>(snapshotFiles(directory));
+                created.removeAll(olderSnapshots);
+                check(created.size() == 1, "Front should create exactly one new recovery file");
+                var backup = NbtIo.readCompressed(created.iterator().next(), net.minecraft.nbt.NbtAccounter.uncompressedQuota());
+                var from = Map.of(a.id(), "N0R0", b.id(), "N0L0", c.id(), "E1L0");
+                var to = Map.of(a.id(), "N0L0", b.id(), "N0R0", c.id(), "E0R0");
+                checkSnapshot(backup.getListOrEmpty("entrances"), from, to, sourceCells);
+                checkSnapshot(backup.getListOrEmpty("destinations"), to, Map.of(), destinationCells);
             } finally {
                 for (var pos : east.doormat()) level.setBlockAndUpdate(pos, Blocks.GRASS_BLOCK.defaultBlockState());
                 finishCommandTown(level, hub);
             }
         });
+    }
+
+    private static Set<Path> snapshotFiles(Path directory) throws IOException {
+        if (!Files.isDirectory(directory)) return Set.of();
+        try (var files = Files.list(directory)) { return Set.copyOf(files.toList()); }
+    }
+
+    private static Map<String, Map<BlockPos, CompoundTag>> entranceStates(ServerLevel level, Map<String, GatePlan> plans) {
+        var result = new HashMap<String, Map<BlockPos, CompoundTag>>();
+        plans.forEach((app, plan) -> {
+            var cells = new HashMap<BlockPos, CompoundTag>();
+            for (var pos : plan.entranceCells()) cells.put(pos, NbtUtils.writeBlockState(level.getBlockState(pos)));
+            result.put(app, cells);
+        });
+        return result;
+    }
+
+    private static void checkSnapshot(ListTag entries, Map<String, String> places, Map<String, String> next,
+                                      Map<String, Map<BlockPos, CompoundTag>> expected) {
+        var remaining = new HashMap<>(expected);
+        for (var entry : entries) {
+            var tag = (CompoundTag) entry;
+            var app = tag.getStringOr("app", "");
+            var cells = remaining.remove(app);
+            check(cells != null && places.get(app).equals(tag.getStringOr("place", ""))
+                    && next.getOrDefault(app, "").equals(tag.getStringOr("next_place", "")), "Unexpected snapshot entry for " + app);
+            for (var value : tag.getListOrEmpty("cells")) {
+                var cell = (CompoundTag) value;
+                var pos = BlockPos.CODEC.parse(NbtOps.INSTANCE, cell.get("pos")).getOrThrow();
+                check(cell.getCompoundOrEmpty("state").equals(cells.remove(pos)), "Wrong or repeated snapshot state for " + app + " at " + pos);
+            }
+            check(cells.isEmpty(), "Snapshot missed cells for " + app);
+        }
+        check(remaining.isEmpty(), "Snapshot missed entrances " + remaining.keySet());
     }
 
     private interface Action { void run() throws IOException; }
