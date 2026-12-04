@@ -129,13 +129,13 @@ public final class GateBuilder {
         return GatePicture.ofBlocks(blocks, size);
     }
 
-    /** The concrete of the app's group, named as the gate names blocks: its doormat and its plain front. */
+    /** The concrete of the app's group, named as the gate names blocks, for an app without an icon. */
     public static String concrete(AppDefinition app) { return GatePalette.name(AppGroup.of(app).concrete()); }
 
     /** The gate `/aresos logo <app>` builds with this picture: in front of where he stood, facing him, on the ground he stood on. */
     public static GatePlan planInFrontOf(Vec3 feet, Direction facing, ResourceKey<Level> dimension, AppDefinition app, GatePicture picture) {
         return GatePlan.of(picture, dimension, GatePlan.originInFrontOf(feet, facing, GateNumbers.SIZE), facing, app.name(),
-                dev.aresos.names.NameRules.mainName(app), concrete(app));
+                dev.aresos.names.NameRules.mainName(app));
     }
 
     /** Builds the gate and saves its zone, or throws with the reason and changes nothing. */
@@ -309,7 +309,7 @@ public final class GateBuilder {
         plan.blocks().forEach((pos, id) -> placed.put(pos, Neighbors.block(id).defaultBlockState()));
         var light = Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, LightBlock.MAX_LEVEL);
         plan.lights().forEach(pos -> placed.put(pos, light));
-        for (var pos : mat) placed.put(pos, Neighbors.block(plan.doormatBlock()).defaultBlockState());
+        for (var pos : mat) placed.put(pos, Neighbors.block(plan.doormatBlocks().get(pos)).defaultBlockState());
         return placed;
     }
 

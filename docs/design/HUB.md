@@ -16,6 +16,8 @@ Design, 2026-11-13, by a Fable design agent. Nothing here is built yet.
 
 **385b, after the review (2026-12-04).** Explicit commands respect other logos' recorded cells and retain the site's grass record during an exchange. Front saves stationary assignments and checks the incoming sign at each vacant site. Moves reserve other standing entrances. A successful flush is required before pruning recovery history.
 
+**385c, doorway colours (2026-12-04).** The back and mat take their colours from the logo before the doorway is cut. Converter 4 hashes both and redraws standing town logos in place under the entrance ownership rules. The record's original block IDs still decide whether a release 29 back or mat has been edited. Hand-built gates use the same colours.
+
 **Corrections from building it (2026-11-13).** Where the packages found the text wrong or silent, the text follows the build:
 - **3.6, step 2 (the plate test):** a pixel counts as visible from half opacity, not from the 12% of step 1. With 12% the glow around Lunar Client's tile counts as figure and the moon is not enlarged, against 2.3; with half, the 24 test icons give exactly the four named there (package 33).
 - **Signs and group names** stand on a dark plate (three quarters black); the default plate was too pale against the noon sky. GAMES is written in a lighter red (`0xFF6257`) and WORK & MEDIA in a lighter purple (`0xC774F2`) for the same reason (packages 32 and 33).
@@ -26,7 +28,7 @@ Design, 2026-11-13, by a Fable design agent. Nothing here is built yet.
 
 **Corrections from building the town (package 36, 2026-11-14).**
 - **3.5, where the standing logos are saved:** in the world's `data/aresos/town.dat` (the home block and the logos), not in `hub.dat`. A mod of packages 32 to 35 writes `hub.dat` again whenever a pad or road block changes, in the shape it knows, and would drop the logos from it. The newer mod would then no longer know what stands, take every standing logo for something of his, and build each app a second time one place on. So `hub.dat` keeps package 32's shape (look, numbers, home block, fixed things) and the logos have a file of their own that no older mod touches.
-- **3.5, a logo's record** also holds the name and the short name on its sign, so a change is noticed without loading the sign. Its hash is of the 12 x 12 blocks as built, not of the icon file: an icon change that gives the same blocks rebuilds nothing, and a plain front has a hash too.
+- **3.5, a logo's record** also holds the name and the short name on its sign, so a change is noticed without loading the sign. Its hash covers the blocks as built, including the back and mat since converter 4. An icon change that gives the same blocks rebuilds nothing, and a plain front has a hash too.
 - **3.5, "marked as the hub's":** a zone is the town's while a logo's record names its ID and the zone is still the one the town made (the same app, dimension and box; review fixes 1). Nothing is added to `zones.dat`. The two files can still disagree: a mod of packages 33 to 35 sees the town's zones as plain zones, and its `zone remove` takes one away while the logo's record stays. So every pass checks each standing logo's zone: a missing one is put back as the town made it if no other zone lies in its box or at its exit; otherwise the logo stays without a doorway and one chat line names it ("The logo of Spotify opens nothing: …"). A zone of his that took the recorded ID is his and stays.
 - **3.5, the apps file:** `place` and `group` are optional fields of schema 4 (package 35's schema). No new schema number was needed: package 35's parser keeps fields it does not know, also when it saves. `group`, which package 37 will write when he moves an app by hand, holds the group's key (`internet`, `games`, `work_media`, `system_tools`) and not its letter: the letter is the flat look's direction, and a group he chose must mean the same in another look.
 - **3.4, when it runs:** on a complete program list that arrived in this game session (after a restart with the helper down the town waits), and only while the host is in the world, so its lines reach him. A short name that changes (`/aresos app name`, `unname`, or a name given or moved by itself) also starts a pass, so the signs follow (review fixes 1). On Windows, where nothing lists the programs, there is no town. Work for a place or a stretch of road that is not loaded is tried again every 5 seconds.
@@ -208,11 +210,11 @@ The first nine apps are on average 24 blocks from home: 2.9 seconds sprinting.
 - **Upright, not on the floor.** A logo lying on the ground is a thin stripe from eye height: one that is 12 deep and starts 8 blocks ahead covers 7 degrees of height against 46 of width.
 - **Shape.** The build has the icon's own outline: a round icon gives a round build. Each of the 12 x 12 columns is 3 blocks deep and one kind of block, so the logo is a solid thing with coloured sides, not a thin sheet. From behind he sees the same picture mirrored.
 - **Figure on a plate.** Many icons are a small figure on a plain plate (Discord's face on its blue disc, Lunar's moon on its black tile). At 12 blocks the plate would eat the pixels. So if the icon's rim is one colour, the figure is enlarged and the plate's colour fills the whole 12 x 12. Discord becomes a dark blue front with a big white face. Tested on 24 icons: it enlarged Discord, Lunar Client, Haruna and ProtonPlus and left the other 20 alone. The exact test is in section 3.6.
-- **Doorway.** 2 wide, 3 high, 2 deep, always in the bottom middle. It is cut out of the picture: 6 of the 144 cells. The block at the back of the niche is black concrete. If the icon has no blocks beside or above the doorway, black concrete fills in the two posts and the bar over the door, so there is always a real door to walk into.
+- **Doorway.** 2 wide, 3 high, 2 deep, always in the bottom middle. Its six cells are cut out of the picture. Their colours go on the back of the niche (3.2). If the icon has no blocks beside or above the doorway, black concrete fills in the two posts and the bar over the door, so there is always a real door to walk into.
 - **Trigger.** The niche itself, and nothing else. Stepping into it opens the app. Walking past a logo, or along its front, does nothing. Today the whole front of a wall is the trigger.
 - **Exit.** When the app closes he stands on the doorway's centre line, 5.5 blocks in front of the logo's front face, looking at the door.
 - **Name.** One text display floats above the logo: the app's name in white, and on a second line its main short name with the slash, in gold. It always turns to face him and it is as bright at night as by day.
-- **Doormat.** The two floor blocks under the niche and the two rows in front of it are concrete in the group's colour. It marks the door and tells him which group he is in.
+- **Doormat.** The two columns of floor under and in front of the niche carry on the colours of the lowest row of the niche's back.
 - **Night.** There is no night in version 1. If he ever turns the day cycle on, two hidden vanilla `light` blocks in front of each logo keep it lit without lamps. They are built from the start, so nothing changes later.
 - **Loose pixels.** No frame and no backing wall are needed. The 3-block depth makes every part a solid piece, plate icons become a full front, and a speck smaller than a cell is not drawn as a line: it shows only where it covers most of a cell (a thin line is kept, one cell wide; section 3.6): none of the 24 test icons was left with a single loose cell by version 1's rules. A cell that touches nothing would be dropped (section 3.6).
 - **No icon.** If a program has no readable icon, its gate is a plain front in the group's colour. The sign says what it is.
@@ -291,7 +293,7 @@ Reasons: one notion is easier to live with than three. "What is in my inventory 
 - **The roads.** Four avenues, 5 blocks wide, dark stone with a coloured line down the middle. They are paved as far as the group has logos. A road always leads home.
 - **Everything faces home.** Wherever he is, the logos look towards the pad. Walking against their gaze is the way out, with it the way home.
 - **Group names.** Over each avenue, between the two front logos, hangs the group's name and how many apps it has: `INTERNET · 2`.
-- **Colours.** Each doormat has its group's colour, and so does the line on the road.
+- **Colours.** The doormat uses the logo's colours. The line on the road has the group's colour.
 - **Signs.** Every logo carries its name and its command. They turn to face him, so he reads them from the side and from behind too.
 - **`/go <app>`** puts him at that logo's exit point, looking at its door. One step and he is in.
 - **`/apps`** lists his apps in the chat with their commands and where they stand ("Lunar Client: /lunar. Games, east, front row, left"). Clicking a line opens the app.
@@ -352,12 +354,12 @@ For place (group, r, side, k):
 - **Outward:** the front layer is at `a0 = ROW0 + STEP × r`. The logo fills `a0`, `a0 + 1`, `a0 + 2`.
 - **Sideways:** column `u` (0 to 11, counted from his left as he looks at the front) is at `b = FIRST + PITCH × k + u` on side R and at `b = -(FIRST + PITCH × k + 11) + u` on side L.
 - **Height:** row `v` (0 to 11) is at height `v`.
-- **Niche:** columns 5 and 6, heights 0 to 2, at outward `a0` and `a0 + 1`, are air. The same columns and heights at `a0 + 2` are black concrete.
+- **Niche:** columns 5 and 6, heights 0 to 2, at outward `a0` and `a0 + 1`, are air. The same six cells at `a0 + 2` use the blocks from the picture before the cut. For a transparent cell, use the nearest coloured cell in its row, choosing the left one in a tie. If that row is empty, look in each higher row in turn. Use black concrete if none has colour.
 - **Trigger zone:** exactly the niche: 2 x 3 x 2 blocks.
 - **Exit point:** outward: the middle of block `a0 - 6`. Sideways: the edge between columns 5 and 6. Height 0. He looks outward (the yaw in the table), pitch -10. Measured from the middle of `H`, that is outward `a0 - 6` and sideways `9.5 + 14 × k` on side R, minus that on side L.
 - **Sign:** a text display on the same centre line, over the front layer, its lower edge at height 12.5. Scale 4, line width 120, turns around the upright axis only, full brightness, seen from 160 blocks.
 - **Light:** `light` blocks at level 15 at outward `a0 - 1`, columns 2 and 9, height 6.
-- **Doormat:** the floor blocks under columns 5 and 6 from outward `a0 - 2` to `a0 + 1`, in the group's concrete.
+- **Doormat:** the floor blocks under columns 5 and 6 from outward `a0 - 2` to `a0 + 1`. Each column repeats the block in row 0 of its own back column. Wool uses concrete of the same dye in the floor because wool burns.
 
 **His entrance** covers all four 12 × 12 layers from outward `a0 - 1` through `a0 + 2` and the eight doormat cells. The approach, mat surround, grass under the picture and landscaping beside or behind it stay outside that boundary. Original mat ground is kept separately for removal. A move keeps the depth, column and height of each edit relative to the corner, then rotates its state by the same quarter turn as the logo. This also carries removed blocks, including the missing mat. The old mat returns to its recorded ground. The rest of the surrounding floor stays as found. If recorded grass under a gate has decayed to dirt, a gate arriving at that site inherits the grass record so the exchange can be reversed.
 
@@ -388,6 +390,7 @@ One more to check the rows: `W1R1` fills x -36 to -34, z -29 to -18; its exit is
 - **A new app** takes its saved place if it has one and the place is free and can be built on. Otherwise it takes the first place of its group, in that order, that is free and can be built on. The place is then saved.
 - **The first build** (and any time several apps have no place yet) handles pinned apps first, then the others in the order of the apps file. Front uses this order without saved places. A standing entrance for an absent app still reserves its place. Front checks the incoming name and short name's full sign space at a vacant place, skips obstructions and names the block in chat. Move also passes places occupied by other standing entrances, including those for absent apps.
 - **A place can be built on** when three spaces are air and the floor under them is the untouched grass block or a block the mod placed: the logo's whole 12 x 12 x 3 box; the layer right in front of it (12 wide, 12 high, 1 deep); and the way in (columns 4 to 7, 3 high, from there out to the exit block). Anything else is his, and the place is skipped.
+- The mat is laid when its floor and one-block ring are grass or dirt. Its colours come from the incoming picture. A redraw uses the original ground record to tell whether a mat was laid.
 
 ### 3.4 Keeping the world in step
 
@@ -439,7 +442,7 @@ Moving today's file over: an app that is pinned today, or is a starter, starts w
 |---|---|
 | look and numbers | which rules built this town (`flat-1`) and the table of 3.1, so a change is noticed |
 | home block | the origin of all coordinates |
-| standing logos | app, place, the icon's hash, the converter's version, every block placed, original mat ground, edited positions, the sign's ID and the zone's ID, in `town.dat` |
+| standing logos | app, place, the built picture's hash, the converter's version, every block placed, original mat ground, edited positions, the sign's ID and the zone's ID, in `town.dat` |
 | fixed things | every block placed for the pad and avenues (position and block), the group names' IDs |
 
 The trigger zones and exits stay in `data/aresos/zones.dat` as today, marked as the hub's so `/aresos zone` commands do not mix them up with his own. The home spot stays in today's home data, now with the Overworld as its dimension.
@@ -466,7 +469,7 @@ The built-in Terminal uses black concrete with a light prompt for its gate and a
    - **What this gives up:** a thin line is a whole cell wide however thin it is; a small detail whose colour lies between two larger colours is taken for a smoothed edge; a gradient becomes bands; a strong red is red wool, darker than the icon's red.
 5. **Tidy:** drop a solid cell that touches no other solid cell, not even at a corner. (None of the 24 test icons had one; this is a safeguard.)
 6. **Door:** clear columns 5 and 6, rows 0 to 2. Where columns 4 and 7 (rows 0 to 2) or columns 4 to 7 (row 3) are empty, make them black concrete.
-7. **Build** every solid cell as 3 blocks of its kind, front to back; then the niche's black back blocks.
+7. **Build** every solid cell as 3 blocks of its kind, front to back. Use the original picture to colour the back and mat as in 3.2.
 
 ### 3.7 What the system must tell the game
 

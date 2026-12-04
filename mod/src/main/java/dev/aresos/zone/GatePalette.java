@@ -12,7 +12,7 @@ import java.util.stream.IntStream;
  * own, slightly different numbers in {@link LogoPixels#PALETTE}, so walls and floors come out as before.
  */
 public final class GatePalette {
-    /** The niche's back, the door posts and the bar over the door. */
+    /** The fallback for an empty picture and for gaps in the door posts and bar. */
     public static final String BLACK = "black_concrete";
     private static final double LIGHTNESS_WEIGHT = 0.5;
     public static final List<LogoPixels.Color> BLOCKS;
@@ -74,6 +74,11 @@ public final class GatePalette {
     }
 
     private GatePalette() { }
+
+    /** Wool is the flammable part of the gate palette. Use concrete of the same dye in the floor. */
+    static String forMat(String block) {
+        return block.endsWith("_wool") ? block.substring(0, block.length() - "_wool".length()) + "_concrete" : block;
+    }
 
     /**
      * The block for a colour: the nearest of the 60, or the plain block that stands in for it. Distance is Oklab

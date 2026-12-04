@@ -125,6 +125,6 @@ public record Place(AppGroup group, int row, Side side, int k) {
     public GatePlan plan(GatePicture picture, ResourceKey<Level> dimension, BlockPos home, String name, String shortName) {
         if (picture.size() != HubLayout.SIZE)
             throw new IllegalArgumentException("Places are laid out for logos of " + HubLayout.SIZE + ", not " + picture.size());
-        return GatePlan.of(picture, dimension, origin(home), facing(), name, shortName, GatePalette.name(group.concrete()));
+        return GatePlan.of(picture, dimension, origin(home), facing(), name, shortName);
     }
 }

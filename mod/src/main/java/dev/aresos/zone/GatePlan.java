@@ -14,6 +14,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.SequencedMap;
+import java.util.SequencedSet;
 
 /**
  * Everything one gate consists of, worked out from a picture, a place and a facing (HUB.md 3.2). Plain data: no
@@ -22,12 +24,12 @@ import java.util.Optional;
  * @param origin       the block of column 0, row 0 in the front layer: the gate's lower left front corner as he
  *                     looks at it. Its height is "height 0"; the floor is the layer below.
  * @param outward      the horizontal direction from him into the gate. Columns count along its clockwise side.
- * @param blocks       every solid block: the logo, the door posts and the niche's black back, by block name
- * @param doormat      the floor blocks under the niche and in front of it, laid in {@code doormatBlock}
+ * @param blocks       every solid block: the logo, the door posts and the niche's back, by block name
+ * @param doormatBlocks the floor blocks under the niche and in front of it, in depth and column order
  * @param nicheMin     the trigger zone is exactly the niche, {@code nicheMin} to {@code nicheMax}
  */
 public record GatePlan(ResourceKey<Level> dimension, BlockPos origin, Direction outward, int size,
-                       Map<BlockPos, String> blocks, List<BlockPos> lights, List<BlockPos> doormat, String doormatBlock,
+                       Map<BlockPos, String> blocks, List<BlockPos> lights, SequencedMap<BlockPos, String> doormatBlocks,
                        BlockPos nicheMin, BlockPos nicheMax, NetherHome.Home exit, Sign sign) {
     /** The text display above the gate: its lower middle point, the app's name and, once apps have one, its short name. */
     public record Sign(Vec3 position, String name, String shortName) {
@@ -45,7 +47,7 @@ public record GatePlan(ResourceKey<Level> dimension, BlockPos origin, Direction 
     }
 
     public static GatePlan of(GatePicture picture, ResourceKey<Level> dimension, BlockPos origin, Direction outward,
-                              String name, String shortName, String doormatBlock) {
+                              String name, String shortName) {
         if (outward.getAxis().isVertical()) throw new IllegalArgumentException("A gate faces sideways: " + outward);
         if (picture.isEmpty()) throw new IllegalArgumentException("An empty picture has no gate");
         int size = picture.size(), door = GateNumbers.doorLeft(size);
@@ -54,11 +56,12 @@ public record GatePlan(ResourceKey<Level> dimension, BlockPos origin, Direction 
             String block = picture.at(u, v);
             boolean opening = v < GateNumbers.DOOR_HEIGHT && u >= door && u < door + GateNumbers.DOOR_WIDTH;
             for (int along = opening ? GateNumbers.NICHE_DEPTH : 0; along < GateNumbers.DEPTH; along++)
-                if (opening || block != null) blocks.put(at(origin, outward, along, u, v), opening ? GatePalette.BLACK : block);
+                if (opening || block != null) blocks.put(at(origin, outward, along, u, v), opening ? picture.backBlock(u - door, v) : block);
         }
-        var doormat = new ArrayList<BlockPos>();
+        var doormat = new LinkedHashMap<BlockPos, String>();
         for (int along = -GateNumbers.DOORMAT_FRONT; along < GateNumbers.NICHE_DEPTH; along++)
-            for (int u = door; u < door + GateNumbers.DOOR_WIDTH; u++) doormat.add(at(origin, outward, along, u, -1));
+            for (int u = door; u < door + GateNumbers.DOOR_WIDTH; u++)
+                doormat.put(at(origin, outward, along, u, -1), picture.matBlock(u - door));
         var lights = List.of(at(origin, outward, -1, GateNumbers.LIGHT_INSET, size / 2),
                 at(origin, outward, -1, size - 1 - GateNumbers.LIGHT_INSET, size / 2));
         // The doorway's centre line is the edge between the two door columns.
@@ -71,8 +74,10 @@ public record GatePlan(ResourceKey<Level> dimension, BlockPos origin, Direction 
         BlockPos near = at(origin, outward, 0, door, 0),
                 far = at(origin, outward, GateNumbers.NICHE_DEPTH - 1, door + GateNumbers.DOOR_WIDTH - 1, GateNumbers.DOOR_HEIGHT - 1);
         return new GatePlan(dimension, origin, outward, size, java.util.Collections.unmodifiableMap(blocks), lights,
-                List.copyOf(doormat), doormatBlock, BlockPos.min(near, far), BlockPos.max(near, far), exit, sign);
+                java.util.Collections.unmodifiableSequencedMap(doormat), BlockPos.min(near, far), BlockPos.max(near, far), exit, sign);
     }
+
+    public SequencedSet<BlockPos> doormat() { return doormatBlocks.sequencedKeySet(); }
 
     /**
      * The origin of a gate built for someone standing at {@code feet} and looking along {@code facing}: on his

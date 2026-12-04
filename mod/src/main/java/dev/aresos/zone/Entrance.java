@@ -33,6 +33,7 @@ public final class Entrance {
         requireLoaded(level, cells);
         var recorded = new HashMap<BlockPos, String>();
         logo.gate().placed().forEach(block -> recorded.put(block.pos(), block.block()));
+        // Geometry finds missing fixed cells. A recorded cell is judged against what its own converter laid.
         var fixed = new HashSet<>(plan.lights());
         logo.gate().ground().forEach(block -> fixed.add(block.pos()));
         int left = GateNumbers.doorLeft(plan.size());
