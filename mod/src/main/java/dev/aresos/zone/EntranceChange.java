@@ -116,7 +116,7 @@ public final class EntranceChange {
 
     /** Compose an ordinary prepared gate with his rotated edits. The ground record belongs to the new site. */
     public static Target target(GateBuilder.Prepared build, GateBuilder.Gone gone, Source carried,
-                                String place, GatePicture picture) {
+                                String place, GatePicture picture, Set<BlockPos> formerGrass) {
         var plan = build.plan();
         var blocks = new LinkedHashMap<>(build.placed());
         var edits = new LinkedHashMap<BlockPos, BlockState>();
@@ -156,7 +156,10 @@ public final class EntranceChange {
             if (!edits.containsKey(pos)) placed.add(new AppZone.Placed(pos, Placing.id(entry.getValue())));
             if (plan.doormat().contains(pos)) ground.add(new AppZone.Placed(pos, Placing.id(gone.state(build.level(), pos))));
         }
-        var grass = plan.floor().stream().filter(pos -> gone.state(build.level(), pos).is(Blocks.GRASS_BLOCK)).toList();
+        var grass = plan.floor().stream().filter(pos -> {
+            var state = gone.state(build.level(), pos);
+            return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT) && formerGrass.contains(pos);
+        }).toList();
         var gate = new AppZone.Gate(placed, ground, Optional.of(build.sign().getUUID()), grass);
         var logo = new HubData.Logo(build.zone().app(), place, picture.hash(), GatePicture.CONVERTER, plan.sign().name(),
                 Optional.ofNullable(plan.sign().shortName()), build.zone().id(), gate, Optional.of(List.copyOf(saved)));
@@ -218,6 +221,11 @@ public final class EntranceChange {
         var foreign = ZoneData.get(level.getServer()).logoBlocks(level.dimension(), gone.zones());
         var hub = HubData.get(level.getServer());
         hub.fixed().blocks().forEach(block -> foreign.add(block.pos()));
+        // A carried cell can match its destination exactly and still take ownership of someone else's block.
+        for (var target : targets) {
+            for (var pos : target.blocks().keySet()) if (foreign.contains(pos))
+                throw new IOException("Another build owns the block at " + pos.toShortString() + ".");
+        }
         for (var pos : next.keySet()) {
             if (!level.isInWorldBounds(pos) || !level.getWorldBorder().isWithinBounds(pos))
                 throw new IOException("The entrance would cross the build limits at " + pos.toShortString() + ".");

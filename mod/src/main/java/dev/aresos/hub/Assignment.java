@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /**
@@ -62,10 +63,14 @@ public record Assignment(Map<String, Place> standing, Map<String, Place> saved, 
 
     /** An edited entrance, including an absent app's, reserves its actual place before catalogue order is applied. */
     static Assignment of(List<App> apps, Predicate<Place> blocked, Map<String, Place> retained) {
+        var known = new HashMap<Place, Boolean>();
+        return of(apps, (app, place) -> known.computeIfAbsent(place, blocked::test), retained);
+    }
+
+    /** Front also checks the space required by each app's sign. */
+    static Assignment of(List<App> apps, BiPredicate<App, Place> blocked, Map<String, Place> retained) {
         var ids = new HashSet<String>();
         for (var app : apps) if (!ids.add(app.id())) throw new IllegalArgumentException("App listed twice: " + app.id());
-        var known = new HashMap<Place, Boolean>();
-        Predicate<Place> isBlocked = place -> known.computeIfAbsent(place, blocked::test);
 
         // First every wanted app that can keep its saved place, so a newcomer never takes it away.
         var taken = new HashSet<>(retained.values());
@@ -78,7 +83,7 @@ public record Assignment(Map<String, Place> standing, Map<String, Place> saved, 
             }
             var place = app.saved();
             if (!app.wanted() || place == null || place.group() != app.group() || taken.contains(place)) continue;
-            if (isBlocked.test(place)) skipped.put(app.id(), new ArrayList<>(List.of(place)));
+            if (blocked.test(app, place)) skipped.put(app.id(), new ArrayList<>(List.of(place)));
             else { taken.add(place); placeOf.put(app.id(), place); }
         }
         // Then the others, in order, each to the nearest place of its group that is still free.
@@ -87,7 +92,7 @@ public record Assignment(Map<String, Place> standing, Map<String, Place> saved, 
             if (!app.wanted() || placeOf.containsKey(app.id())) continue;
             var passed = skipped.computeIfAbsent(app.id(), id -> new ArrayList<>());
             var place = Place.inOrder(app.group()).filter(candidate -> !taken.contains(candidate)).filter(candidate -> {
-                if (!isBlocked.test(candidate)) return true;
+                if (!blocked.test(app, candidate)) return true;
                 if (!passed.contains(candidate)) passed.add(candidate);
                 return false;
             }).findFirst();

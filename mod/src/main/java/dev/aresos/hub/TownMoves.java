@@ -115,7 +115,7 @@ public final class TownMoves {
         var targets = new LinkedHashMap<String, Destination>();
         targets.put(first, moved(a, right));
         targets.put(second, moved(b, left));
-        return execute(server, keeper, game, snapshot, List.of(from.get(), to.get()), targets, true, verb,
+        return execute(server, keeper, game, snapshot, List.of(from.get(), to.get()), targets, Map.of(), verb,
                 a.name() + " now stands at " + right.words() + ", and " + b.name() + " at " + left.words() + ".", List.of());
     }
 
@@ -134,16 +134,15 @@ public final class TownMoves {
 
         var placeless = app.withSpot(null, handSet(app, group));
         var apps = snapshot.programs().apps().stream().map(entry -> entry.id().equals(id) ? placeless : entry).toList();
+        var retained = new LinkedHashMap<String, Place>();
+        for (var standing : hub.logos()) if (!standing.app().equals(id)) retained.put(standing.app(), place(standing));
         var passed = new HashSet<Place>();
         for (int tries = 1; ; tries++) {
-            var to = keeper.plan(server, hub, apps, passed).standing().get(id);
+            var to = keeper.plan(server, hub, apps, passed, retained).standing().get(id);
             if (to == null) return Said.no("Nothing was moved: every place of " + group.title() + " is blocked by something of yours.");
-            var other = hub.logos().stream().filter(standing -> place(standing).equals(to)).findFirst();
-            if (other.isPresent())
-                return Said.no("Nothing was moved: " + down(other.get()) + " Another app still has this entrance.");
             try {
                 var ready = prepare(server, game, hub, List.of(logo.get()), Map.of(id, moved(app, to)));
-                return change(server, keeper, game, snapshot, ready, true, verb, app.name() + " now stands at " + to.words() + ".", List.of());
+                return change(server, keeper, game, snapshot, ready, Map.of(), verb, app.name() + " now stands at " + to.words() + ".", List.of());
             } catch (Refused error) {
                 if (!to.equals(error.tryAnother) || tries == TRIES) return Said.no("Nothing was " + verb + ": " + error.getMessage());
                 passed.add(to);
@@ -168,17 +167,24 @@ public final class TownMoves {
                 .map(app -> new Assignment.App(app.id(), AppGroup.of(app), null, true)).toList();
         var skipped = new LinkedHashMap<Place, String>();
         var level = server.getLevel(hub.home().dimension());
-        var assignment = Assignment.of(order, candidate -> {
+        var assignment = Assignment.of(order, (app, candidate) -> {
             if (occupied.containsKey(candidate)) return false;
-            var blocker = Town.frontObstruction(level, hub, candidate);
+            var blocker = Town.frontObstruction(level, hub, apps.get(app.id()), candidate);
             if (blocker == null) return false;
-            skipped.put(candidate, candidate.name() + " is blocked by " + blocker + ".");
+            skipped.putIfAbsent(candidate, candidate.name() + " is blocked by " + blocker + ".");
             return true;
         }, retained);
         if (!assignment.unplaced().isEmpty())
             return Said.no("Nothing was moved: no free place for " + apps.get(assignment.unplaced().getFirst()).name() + ".");
         var targets = new LinkedHashMap<String, Destination>();
         var sources = new ArrayList<HubData.Logo>();
+        var stationary = new LinkedHashMap<String, AppsConfig.Spot>();
+        for (var app : snapshot.programs().apps()) {
+            var at = retained.getOrDefault(app.id(), assignment.standing().get(app.id()));
+            var standing = occupied.get(at);
+            if (standing != null && standing.app().equals(app.id()) && !at.name().equals(app.place()))
+                stationary.put(app.id(), new AppsConfig.Spot(at.name(), app.group()));
+        }
         assignment.standing().forEach((id, to) -> {
             var old = hub.logo(id);
             if (old.filter(logo -> place(logo).equals(to)).isPresent()) return;
@@ -187,8 +193,16 @@ public final class TownMoves {
             targets.put(id, new Destination(app.withSpot(to.name(), app.group()), to, true));
         });
         var lines = List.copyOf(skipped.values());
-        if (targets.isEmpty()) return new Said(true, "Your logos already stand in their first available places.", new TownKeeper.Pass(lines, false, Set.of()));
-        return execute(server, keeper, game, snapshot, sources, targets, true, verb,
+        if (targets.isEmpty()) {
+            try {
+                if (!stationary.isEmpty() && !game.commit().save(snapshot.token(), stationary))
+                    return Said.no("Your apps changed just now. Nothing was moved; try again.");
+            } catch (IOException | RuntimeException error) {
+                return Said.no("Nothing was moved: " + error.getMessage());
+            }
+            return new Said(true, "Your logos already stand in their first available places.", new TownKeeper.Pass(lines, false, Set.of()));
+        }
+        return execute(server, keeper, game, snapshot, sources, targets, stationary, verb,
                 "The town is arranged from the front. " + targets.size() + (targets.size() == 1 ? " logo placed." : " logos placed."), lines);
     }
 
@@ -208,7 +222,7 @@ public final class TownMoves {
         var source = matches.getFirst();
         var app = apps.get(source.app());
         var targets = app == null ? Map.<String, Destination>of() : Map.of(app.id(), new Destination(moved(app, place(source)).app(), place(source), false));
-        return execute(server, keeper, game, snapshot, matches, targets, app != null, verb,
+        return execute(server, keeper, game, snapshot, matches, targets, Map.of(), verb,
                 app == null ? source.name() + "'s entrance was cleared." : source.name() + " now has a fresh entrance.", List.of());
     }
 
@@ -295,7 +309,7 @@ public final class TownMoves {
             } catch (IOException blocked) {
                 throw new Refused(cannotStand(dest, blocked.getMessage()), at);
             }
-            var target = EntranceChange.target(build, gone, dest.carry() ? sources.get(app.id()) : null, at.name(), picture);
+            var target = EntranceChange.target(build, gone, dest.carry() ? sources.get(app.id()) : null, at.name(), picture, formerGrass);
             String conflict = zones.conflict(target.zone(), leaving, arrivals);
             if (conflict != null) throw new Refused(cannotStand(dest, conflict));
             arrivals.add(target.zone());
@@ -323,29 +337,28 @@ public final class TownMoves {
 
     private static Said execute(MinecraftServer server, TownKeeper keeper, Game game, Snapshot snapshot,
                                 Collection<HubData.Logo> sources, Map<String, Destination> destinations,
-                                boolean savePlaces, String verb, String done, List<String> lines) {
+                                Map<String, AppsConfig.Spot> stationary, String verb, String done, List<String> lines) {
         try {
             var ready = prepare(server, game, HubData.get(server), sources, destinations);
-            return change(server, keeper, game, snapshot, ready, savePlaces, verb, done, lines);
+            return change(server, keeper, game, snapshot, ready, stationary, verb, done, lines);
         } catch (Refused error) {
             return Said.no("Nothing was " + verb + ": " + error.getMessage());
         }
     }
 
     private static Said change(MinecraftServer server, TownKeeper keeper, Game game, Snapshot snapshot, Ready ready,
-                               boolean savePlaces, String verb, String done, List<String> lines) {
+                               Map<String, AppsConfig.Spot> stationary, String verb, String done, List<String> lines) {
         var from = new LinkedHashMap<String, Place>();
         ready.sources().forEach((id, source) -> from.put(id, place(source.logo())));
         var to = new LinkedHashMap<String, Place>();
-        var spots = new LinkedHashMap<String, AppsConfig.Spot>();
+        var spots = new LinkedHashMap<>(stationary);
         ready.destinations().forEach((id, dest) -> {
             to.put(id, dest.place());
-            if (savePlaces) spots.put(id, new AppsConfig.Spot(dest.place().name(), dest.app().group()));
+            spots.put(id, new AppsConfig.Spot(dest.place().name(), dest.app().group()));
         });
         Path backup;
         try {
             backup = EntranceSnapshots.write(ready.level(), ready.sources().values(), to, ready.hub());
-            EntranceSnapshots.prune(backup);
         } catch (IOException | RuntimeException error) {
             AresOs.LOGGER.error("Could not save an entrance snapshot", error);
             return Said.no("Nothing was " + verb + ": the entrance snapshot could not be saved.");
@@ -368,8 +381,16 @@ public final class TownMoves {
             zones.add(new AppZone(zone.id(), zone.app(), zone.dimension(), zone.min(), zone.max(), zone.exit(), List.of()));
         }
         ready.gone().discarded().stream().map(ready.level()::getEntity).filter(Objects::nonNull).forEach(Entity::discard);
-        var pass = keeper.arranged(server, ready.hub(), from, to, lines, savePlaces);
-        if (!Town.flush(server)) done += " The world save did not finish. The entrance snapshot is " + backup.getFileName() + ".";
+        var pass = keeper.arranged(server, ready.hub(), from, to, lines, !to.isEmpty());
+        if (!Town.flush(server)) {
+            done += " The world save did not finish. The entrance snapshot is " + backup.getFileName() + ".";
+        } else {
+            try {
+                EntranceSnapshots.prune(backup);
+            } catch (IOException | RuntimeException error) {
+                AresOs.LOGGER.warn("Could not prune old entrance snapshots", error);
+            }
+        }
         return new Said(true, done, pass);
     }
 

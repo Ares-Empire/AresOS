@@ -164,8 +164,8 @@ public final class Town {
     }
 
     /** For front, a vacant place with a foreign block can be passed by. An unloaded place is checked later. */
-    static String frontObstruction(ServerLevel level, HubData hub, Place at) {
-        var plan = hub.plan(at, "?", null);
+    static String frontObstruction(ServerLevel level, HubData hub, AppDefinition app, Place at) {
+        var plan = hub.plan(at, app.name(), NameRules.mainName(app));
         var cells = new java.util.ArrayList<>(plan.space());
         cells.addAll(plan.signSpace());
         cells.addAll(plan.doormat());

@@ -598,11 +598,7 @@ public final class TownKeeper {
      *
      * @param also places taken as blocked on top of the ones the pass finds (a place where one app's logo cannot stand)
      */
-    Assignment plan(MinecraftServer server, HubData hub, Collection<AppDefinition> apps, Set<Place> also) {
-        return plan(server, hub, apps, also, Map.of());
-    }
-
-    private Assignment plan(MinecraftServer server, HubData hub, Collection<AppDefinition> apps, Set<Place> also, Map<String, Place> retained) {
+    Assignment plan(MinecraftServer server, HubData hub, Collection<AppDefinition> apps, Set<Place> also, Map<String, Place> retained) {
         var occupied = new HashSet<Place>();
         for (var logo : hub.logos()) Place.parse(logo.place()).ifPresent(occupied::add);
         var unique = new LinkedHashMap<String, AppDefinition>();
