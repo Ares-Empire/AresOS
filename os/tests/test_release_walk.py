@@ -616,6 +616,26 @@ class VerdictTest(unittest.TestCase):
             with self.subTest(close=close), self.assertRaisesRegex(AssertionError, 'guardian did not save and close'):
                 walk.verify_finalizer(dict(facts, guard=stops[close]), True)
 
+    def test_guardian_fixture_stops_only_after_the_guardian_has_saved(self):
+        # systemd stops Before= units later. Without it the home's mount took the fixture down during the save (run 47270392161).
+        captured, started = [], []
+        guest = SimpleNamespace(command=lambda *args: None)
+        walk.arm_guardian(SimpleNamespace(guest=guest, capture=lambda stage, source: captured.append(source)))
+        source, = captured
+        guard = 'aresos-guardian.service'
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = dict(run=lambda *args: dict(returncode=0), WORLDS=tmp, AS_ARES=[], INSTANCE='/instance', GUARD=guard,
+                           detached=lambda *args, **kw: started.append(kw['properties']),
+                           wait_status=lambda *args: dict(lifecycle=True, state='STARTING'),
+                           show=lambda unit, *args: dict(ActiveState='active' if unit == guard else 'missing'))
+            with mock.patch('runpy.run_path', return_value=fixture), contextlib.redirect_stdout(io.StringIO()), \
+                    mock.patch.object(pathlib.Path, 'read_text', return_value='{"java": {"path": "/java"}}'):
+                exec(compile(source, '<guardian fixture>', 'exec'), {})
+        properties, = started
+        self.assertIn('--property=Before=' + guard, properties)
+        unit = (pathlib.Path('os/config/usr/lib/systemd/system') / guard).read_text()
+        self.assertIn('After=greetd.service user@1001.service', unit)
+
     def test_read_only_probe_rejects_a_public_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = pathlib.Path(tmp)

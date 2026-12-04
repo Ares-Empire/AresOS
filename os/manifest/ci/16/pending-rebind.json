@@ -87,7 +87,8 @@
     "375: the second cut takes main through c8f30c0a (Chrome 158)",
     "375 step 3: verify the qualifying guardian, desktop denial and boot-complete recovery",
     "375 step 3: the refused start is asked from his user manager, with a control question",
-    "375 steps 5 to 7: release 30's record, payload and guides"
+    "375 steps 5 to 7: release 30's record, payload and guides",
+    "375 walk fix 5: the guardian's fixture stops after the save"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [

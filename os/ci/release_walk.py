@@ -798,9 +798,11 @@ assert not world.exists(), 'the synthetic VM already has a guardian home'
 seeded=run(*fixture['AS_ARES'], '/usr/bin/python3', @SEED@, 'seed')
 assert seeded['returncode']==0, seeded
 java=json.loads(pathlib.Path('/usr/share/aresos/minecraft/desktop.lock.json').read_text())['java']['path']
+# The working directory makes systemd require the home's own mount, so the shutdown stops this unit too. The real game
+# lives under the user manager, which stops only after the guardian's save. Before= gives the fixture the same order.
 fixture['detached']('aresos-walk-game','aresos-walk-game','/usr/libexec/aresos-desktop-java',java,@JAVA@,'save','5000',
     user='ares',properties=['--setenv=INST_ID=AresDesktop','--setenv=INST_DIR='+fixture['INSTANCE'],
-                           '--working-directory='+fixture['INSTANCE']+'/minecraft'])
+                           '--working-directory='+fixture['INSTANCE']+'/minecraft','--property=Before='+fixture['GUARD']])
 state=fixture['wait_status'](lambda s: s.get('jvm_pid') and s.get('lifecycle') is True,120,'fixture lifecycle hello')
 assert fixture['show'](fixture['GUARD'],'ActiveState')['ActiveState']=='active'
 print(json.dumps(dict(lifecycle=state['lifecycle'],state=state['state'])))
