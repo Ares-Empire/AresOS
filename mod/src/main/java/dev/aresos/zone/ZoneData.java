@@ -3,16 +3,22 @@ package dev.aresos.zone;
 import com.mojang.serialization.Codec;
 import dev.aresos.AresOs;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.phys.AABB;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public final class ZoneData extends SavedData {
@@ -42,6 +48,22 @@ public final class ZoneData extends SavedData {
         var foreign = logoBlocks(dimension, leaving);
         for (var pos : writes) if (foreign.contains(pos))
             throw new IOException("Another logo owns the block at " + pos.toShortString() + ". No blocks changed.");
+    }
+
+    /** Protect standing doorways against the actual block changes of a redraw or an entrance command. */
+    void checkDoorwayWrites(ServerLevel level, Map<BlockPos, BlockState> writes, Set<String> exempt) throws IOException {
+        var filled = writes.entrySet().stream().filter(entry -> !entry.getValue().isAir()).map(Map.Entry::getKey).toList();
+        for (var other : zones) {
+            if (!other.dimension().equals(level.dimension()) || exempt.contains(other.id())) continue;
+            var trigger = other.box();
+            if (filled.stream().anyMatch(pos -> new AABB(pos).intersects(trigger)))
+                throw new IOException("The entrance change would obstruct the doorway of " + other.app() + ".");
+            var floor = BlockPos.containing(other.exit().position()).below();
+            var next = writes.get(floor);
+            if (next != null && level.getBlockState(floor).isFaceSturdy(level, floor, Direction.UP)
+                    && (!next.isFaceSturdy(level, floor, Direction.UP) || next.is(Blocks.MAGMA_BLOCK)))
+                throw new IOException("The entrance change would remove the floor under the return point of " + other.app() + ".");
+        }
     }
 
     /** Ownership is a saved coordinate and block ID, never membership of the colour palette. */

@@ -8,7 +8,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -142,17 +141,7 @@ public final class Entrance {
         var exempt = zones.zones().stream().anyMatch(existing -> hub.made(logo, existing)) ? Set.of(logo.zone()) : Set.<String>of();
         String conflict = zones.conflict(zone, exempt);
         if (conflict != null) throw new IOException(conflict);
-        for (var other : zones.zones()) {
-            if (!other.dimension().equals(level.dimension()) || exempt.contains(other.id())) continue;
-            var trigger = other.box();
-            if (filled.stream().anyMatch(pos -> new AABB(pos).intersects(trigger)))
-                throw new IOException("The new picture would obstruct the doorway of " + other.app() + ".");
-            var floor = BlockPos.containing(other.exit().position()).below();
-            var next = writes.get(floor);
-            if (next != null && level.getBlockState(floor).isFaceSturdy(level, floor, Direction.UP)
-                    && (!next.isFaceSturdy(level, floor, Direction.UP) || next.is(Blocks.MAGMA_BLOCK)))
-                throw new IOException("The new picture would remove the floor under the return point of " + other.app() + ".");
-        }
+        zones.checkDoorwayWrites(level, writes, exempt);
         if (Neighbors.occupant(level, filled, Set.of()) != null)
             throw new IOException("An entity occupies a cell the new picture needs.");
         for (var entry : writes.entrySet()) {

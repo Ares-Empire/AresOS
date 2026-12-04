@@ -218,7 +218,8 @@ public final class EntranceChange {
         for (var target : targets) finalStates.putAll(target.blocks());
         var next = difference(level, finalStates);
         var before = new LinkedHashMap<BlockPos, BlockState>();
-        var foreign = ZoneData.get(level.getServer()).logoBlocks(level.dimension(), gone.zones());
+        var zones = ZoneData.get(level.getServer());
+        var foreign = zones.logoBlocks(level.dimension(), gone.zones());
         var hub = HubData.get(level.getServer());
         hub.fixed().blocks().forEach(block -> foreign.add(block.pos()));
         // A carried cell can match its destination exactly and still take ownership of someone else's block.
@@ -235,6 +236,7 @@ public final class EntranceChange {
                 throw new IOException("There is a block entity " + blockAt(state, pos) + ". Move it away first.");
             before.put(pos, state);
         }
+        zones.checkDoorwayWrites(level, next, gone.zones());
         checkNeighbors(level, finalStates.keySet(), next.keySet(), lightChanges(level, next.keySet(), next), gone);
         return new Writes(level, before, next, targets.stream().map(Target::sign).toList());
     }
