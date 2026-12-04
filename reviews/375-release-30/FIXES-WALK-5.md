@@ -28,3 +28,5 @@ Codex gpt-6.2-astra followed the rest of the route step by step at `feb85a5d` an
 4. **Stage 8 accepted half of the reader's answer.** Both starts now need both messages.
 
 **Left as a known limit:** the observer that reads the result while the check after the start runs could in theory come too late, if the whole check ended within about a second. The check waits for the desktop and runs every owner check first. Trigger: an unusually fast check. Harm: the rehearsal stops and has to run again; it can't pass wrongly.
+
+Codex Astra's fix check said **SAFE** for `2377d4ea` on 2026-12-04. [Rehearsal run 47296533828](https://github.com/Ares-Empire/AresOS/actions/runs/47296533828) then passed all eight stages.

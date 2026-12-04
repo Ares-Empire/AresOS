@@ -931,7 +931,14 @@ class OwnerPathTest(unittest.TestCase):
         self.assertEqual(current, r30)
         self.assertEqual(re.findall(r'`(ghcr\.io/[^`]+)`', summary), [current])
         self.assertIn('**R30 (published privately):**', summary)
-        self.assertIn('The qualifying rehearsal and the laptop update are pending.', summary)
+        r30_bindings = json.loads((ROOT/'os/manifest/ci/375/source-bindings.json').read_text())
+        r30_run = r30_bindings['run']
+        r30_link = f'[rehearsal run {r30_run.rsplit("/", 1)[-1]}]({r30_run})'
+        one_password, = [line for line in text.splitlines() if line.startswith('| One password per update ')]
+        for line in (summary, one_password):
+            self.assertIn(f'on 2026-12-04 in {r30_link}', line)
+        self.assertIn('Announced for the laptop, which still runs R29.', summary)
+        self.assertIn('The laptop still runs R29 with tools version 7.', one_password)
         self.assertTrue(on_laptop.endswith('The laptop runs it since 2026-12-02 after the step 8 update, '
                                            'with R28 as rollback and stock still pinned.'))
         bindings = json.loads((ROOT/'os/manifest/ci/331/source-bindings.json').read_text())
@@ -1799,7 +1806,9 @@ class OwnerPathTest(unittest.TestCase):
         positions = [box.index(value) for value in order]
         self.assertEqual(positions, sorted(positions))
         status = next(line for line in texts['INSTALL-STATUS.md'].splitlines() if line.startswith('| One password per update'))
-        self.assertIn(f'**R{release} PUBLISHED PRIVATELY. WAIT for the rehearsal and announcement.**', status)
+        self.assertIn(f'**R{release} PUBLISHED PRIVATELY; VM REHEARSAL PASSED; ANNOUNCED FOR THE LAPTOP. '
+                      f'RELEASED for AresOS 29 to {release}.**', status)
+        self.assertIn(f'This update takes you from AresOS 29 to AresOS {release}.', box)
 
     def test_one_password_restart_steps_keep_the_wait_and_boot_choice(self):
         texts = documents()

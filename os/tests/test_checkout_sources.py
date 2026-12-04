@@ -23,13 +23,14 @@ PENDING = ROOT / 'os/manifest/ci/16/pending-rebind.json'
 STATUS = ROOT / 'docs/INSTALL-STATUS.md'
 SUMS = ROOT / 'os/owner-tools/payload/SHA256SUMS'
 # A status row that rests on a VM rehearsal the laptop has not run yet.
-REHEARSED = 'VM REHEARSAL PASSED; NOT ON THE LAPTOP'
+REHEARSED = 'VM REHEARSAL PASSED'
+REHEARSED_AHEAD_OF_LAPTOP = (REHEARSED + '; NOT ON THE LAPTOP', REHEARSED + '; ANNOUNCED FOR THE LAPTOP')
 # While such a row stands, nothing under these may wait (package 22c's review 8, finding 3): they are what the
 # laptop gets (the tools, the release scripts, the guides he follows). A waiting harness or test file changes how a
 # rehearsal runs, not what the laptop gets, and waits for the next rehearsal as before (package 27b).
 MUST_NOT_WAIT = ('os/owner-tools/', 'os/release/', 'docs/')
 # The field of each rehearsal's result (its run's *-rehearsal-result.json) that names the tools it rehearsed.
-REHEARSED_TOOLS = {'22c': 'tools_version_3', '22d': 'tools', '331': 'tools'}
+REHEARSED_TOOLS = {'22c': 'tools_version_3', '22d': 'tools', '331': 'tools', '375': 'tools'}
 
 
 def pending_rebind():
@@ -81,7 +82,7 @@ def rehearsed_rows(status):
     rows = {}
     for line in status.splitlines():
         cells = line.split('|')
-        if len(cells) < 5 or REHEARSED not in cells[2]:
+        if len(cells) < 5 or not any(marker in cells[2] for marker in REHEARSED_AHEAD_OF_LAPTOP):
             continue
         package = re.findall(r'\(package ([0-9]+[a-z]*)\)', cells[1])
         assert len(package) == 1, f'A status row says {REHEARSED} but names no single package: {cells[1].strip()}'
@@ -100,10 +101,15 @@ def active_record(root):
 
 def rehearsal_result(root, run):
     """The committed result or qualification receipt of rehearsal run <run>."""
-    found = sorted(path for suffix in ('rehearsal-result', 'qualification')
-                   for path in (root / 'reviews').glob(f'*/runs/*-{run}/*-{suffix}.json'))
+    reviews = root / 'reviews'
+    found = [json.loads(path.read_text()) for suffix in ('rehearsal-result', 'qualification')
+             for path in reviews.glob(f'*/runs/*-{run}/*-{suffix}.json')]
+    for path in reviews.glob('*/release-*-qualification.json'):
+        result = json.loads(path.read_text())
+        if str(result['run_id']) == run:
+            found.append(result)
     assert len(found) == 1, f'Rehearsal run {run} has {len(found)} committed results, not one'
-    return json.loads(found[0].read_text())
+    return found[0]
 
 
 def check_rehearsed_rows(status, waiting, active, result_of, payload):
@@ -120,8 +126,8 @@ def check_rehearsed_rows(status, waiting, active, result_of, payload):
     rows = rehearsed_rows(status)
     if not rows:
         return
-    move_on = (f'Rehearse again (a VM run of the route, then its record step), or move the row on: it may say '
-               f'"{REHEARSED}" only while the laptop would get exactly what that rehearsal ran')
+    move_on = ('Rehearse again (a VM run of the route, then its record step), or move the row on. '
+               'Until the laptop runs it, the gate requires exactly what that rehearsal ran')
     says = f"docs/INSTALL-STATUS.md's row for package {{}} says {REHEARSED}"
     unrehearsed = [path for path in waiting if path.startswith(MUST_NOT_WAIT)]
     assert not unrehearsed, (
@@ -170,7 +176,7 @@ class CheckoutSourcesTest(unittest.TestCase):
         self.assertEqual(walk['sources'],record['tables'][0]['sources'])
         self.assertIn('os/tests/test_owner_staged_release.py',{row['path'] for row in walk['sources']})
         if package!='16':
-            earlier = {'27': '16', '22c': '27', '22d': '22c', '42': '22d', '331': '42'}[package]
+            earlier = {'27': '16', '22c': '27', '22d': '22c', '42': '22d', '331': '42', '375': '331'}[package]
             old=json.loads((ROOT/'os/manifest/ci'/earlier/'source-bindings.json').read_text())
             self.assertEqual([t['name'].replace('package'+earlier,'package'+package) for t in old['tables'][1:]],
                              [t['name'] for t in record['tables'][1:]])
@@ -220,7 +226,7 @@ class CheckoutSourcesTest(unittest.TestCase):
             self.assertEqual(rebind.changed(root), checkout.records(root, ['guide.md']))
 
     def test_rejects_a_binding_record_from_another_package(self):
-        for package, wrong in (('42', '27'), ('331', '42')):
+        for package, wrong in (('42', '27'), ('331', '42'), ('375', '331')):
             with self.subTest(package=package), tempfile.TemporaryDirectory() as temporary:
                 root = pathlib.Path(temporary)
                 record = root / 'os/manifest/ci' / package / 'source-bindings.json'
@@ -255,7 +261,7 @@ class CheckoutSourcesTest(unittest.TestCase):
 
     def test_a_rehearsed_row_refuses_waiting_tools_or_guides_and_other_tools(self):
         payload, older = 'd' * 64, 'a' * 64
-        def row(package, run, fingerprint, status=REHEARSED):
+        def row(package, run, fingerprint, status=REHEARSED_AHEAD_OF_LAPTOP[0]):
             return (f'| Route (package {package}) | **BUILT AND REVIEWED; {status}** | **x** | Tools fingerprint '
                     f'`{fingerprint}` ... passed in [rehearsal run {run}](https://github.com/x/actions/runs/{run}) |')
         status = '\n'.join(['| What | Status | Scope | Notes |', '| --- | --- | --- | --- |',
@@ -290,7 +296,7 @@ class CheckoutSourcesTest(unittest.TestCase):
             with self.subTest(label), self.assertRaisesRegex(AssertionError, message):
                 check_rehearsed_rows(text, paths, active, found.get, sums)
         # Once the rows move on (the laptop runs it), later tool and guide changes may wait again.
-        moved = status.replace(REHEARSED, 'VM REHEARSAL PASSED; ON THE LAPTOP 2026-11-20')
+        moved = status.replace(REHEARSED_AHEAD_OF_LAPTOP[0], 'VM REHEARSAL PASSED; ON THE LAPTOP 2026-11-20')
         self.assertEqual(rehearsed_rows(moved), {})
         check_rehearsed_rows(moved, waiting + ['os/owner-tools/owner.py', 'docs/INSTALL.md'], active, results.get, 'e' * 64)
 

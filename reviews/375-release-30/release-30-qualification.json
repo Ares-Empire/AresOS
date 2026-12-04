@@ -1,0 +1,250 @@
+{
+  "status": "passed",
+  "commit": "2377d4ea484fdfe9128cebd1dc48b1637badaad9",
+  "run_id": "47296533828",
+  "attempt": "1",
+  "checks_run_id": 47290326171,
+  "acceptance": {
+    "status": "passed",
+    "package": 375,
+    "commit": "2377d4ea484fdfe9128cebd1dc48b1637badaad9",
+    "qualification": {
+      "run": 47296533828,
+      "attempt": 1,
+      "job": "Release qualifying rehearsal",
+      "step": "Walk the pinned releases on disposable file disks",
+      "status": "passed"
+    },
+    "checks": {
+      "status": "passed",
+      "scope": "full",
+      "sha": "2377d4ea484fdfe9128cebd1dc48b1637badaad9",
+      "run": 47290326171,
+      "attempt": 1,
+      "regressions": {
+        "job": "Regression checks only (no image build or VM)",
+        "step": "Run regression and syntax checks",
+        "status": "passed"
+      },
+      "model": {
+        "job": "Full ways-back model when its sources changed (no image build or VM)",
+        "step": "Run the full ways-back model",
+        "status": "passed"
+      }
+    }
+  },
+  "stages": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "times": [
+    {
+      "stage": "history-through-r28-staging",
+      "started": "2026-12-04T08:29:37Z",
+      "status": "passed",
+      "seconds": 4441.781,
+      "finished": "2026-12-04T09:43:39Z"
+    },
+    {
+      "stage": "history-stock-r13-r27",
+      "started": "2026-12-04T08:29:37Z",
+      "status": "passed",
+      "seconds": 3805.654,
+      "finished": "2026-12-04T09:33:03Z"
+    },
+    {
+      "stage": "history-tools-v4",
+      "started": "2026-12-04T09:38:26Z",
+      "status": "passed",
+      "seconds": 18.406,
+      "finished": "2026-12-04T09:38:45Z"
+    },
+    {
+      "stage": "history-tools-v5",
+      "started": "2026-12-04T09:38:45Z",
+      "status": "passed",
+      "seconds": 32.775,
+      "finished": "2026-12-04T09:39:18Z"
+    },
+    {
+      "stage": "history-r28-staging",
+      "started": "2026-12-04T09:39:18Z",
+      "status": "passed",
+      "seconds": 231.933,
+      "finished": "2026-12-04T09:43:10Z"
+    },
+    {
+      "stage": "history-r28-v7",
+      "started": "2026-12-04T09:43:39Z",
+      "status": "passed",
+      "seconds": 530.922,
+      "finished": "2026-12-04T09:52:30Z"
+    },
+    {
+      "stage": "history-r29-staging",
+      "started": "2026-12-04T09:47:35Z",
+      "status": "passed",
+      "seconds": 266.178,
+      "finished": "2026-12-04T09:52:01Z"
+    },
+    {
+      "stage": "history-r29-confirmed",
+      "started": "2026-12-04T09:52:30Z",
+      "status": "passed",
+      "seconds": 205.731,
+      "finished": "2026-12-04T09:55:56Z"
+    },
+    {
+      "stage": "stage-1-refusals",
+      "started": "2026-12-04T09:55:56Z",
+      "status": "passed",
+      "seconds": 230.955,
+      "finished": "2026-12-04T09:59:47Z"
+    },
+    {
+      "stage": "stage-1-cancel",
+      "started": "2026-12-04T09:57:13Z",
+      "status": "passed",
+      "seconds": 24.985,
+      "finished": "2026-12-04T09:57:38Z"
+    },
+    {
+      "stage": "stage-1-unanswered",
+      "started": "2026-12-04T09:57:38Z",
+      "status": "passed",
+      "seconds": 50.3,
+      "finished": "2026-12-04T09:58:28Z"
+    },
+    {
+      "stage": "stage-1-wrong",
+      "started": "2026-12-04T09:58:28Z",
+      "status": "passed",
+      "seconds": 46.597,
+      "finished": "2026-12-04T09:59:15Z"
+    },
+    {
+      "stage": "stage-2-cuts",
+      "started": "2026-12-04T09:59:47Z",
+      "status": "passed",
+      "seconds": 717.42,
+      "finished": "2026-12-04T10:11:44Z"
+    },
+    {
+      "stage": "stage-2-before-staging",
+      "started": "2026-12-04T09:59:47Z",
+      "status": "passed",
+      "seconds": 190.221,
+      "finished": "2026-12-04T10:02:57Z"
+    },
+    {
+      "stage": "stage-2-after-staging",
+      "started": "2026-12-04T10:02:57Z",
+      "status": "passed",
+      "seconds": 310.06,
+      "finished": "2026-12-04T10:08:07Z"
+    },
+    {
+      "stage": "stage-2-sudo-term",
+      "started": "2026-12-04T10:08:07Z",
+      "status": "passed",
+      "seconds": 216.875,
+      "finished": "2026-12-04T10:11:44Z"
+    },
+    {
+      "stage": "stage-3-stage-update",
+      "started": "2026-12-04T10:12:16Z",
+      "status": "passed",
+      "seconds": 199.803,
+      "finished": "2026-12-04T10:15:36Z"
+    },
+    {
+      "stage": "stage-4-session-restart",
+      "started": "2026-12-04T10:15:36Z",
+      "status": "passed",
+      "seconds": 77.943,
+      "finished": "2026-12-04T10:16:54Z"
+    },
+    {
+      "stage": "stage-4-finalizer-evidence",
+      "started": "2026-12-04T10:17:51Z",
+      "status": "passed",
+      "seconds": 0.327,
+      "finished": "2026-12-04T10:17:52Z"
+    },
+    {
+      "stage": "stage-5-after-start",
+      "started": "2026-12-04T10:17:52Z",
+      "status": "passed",
+      "seconds": 14.919,
+      "finished": "2026-12-04T10:18:07Z"
+    },
+    {
+      "stage": "stage-6-next-start",
+      "started": "2026-12-04T10:19:01Z",
+      "status": "passed",
+      "seconds": 6.082,
+      "finished": "2026-12-04T10:19:08Z"
+    },
+    {
+      "stage": "stage-7-queue-previous",
+      "started": "2026-12-04T10:19:08Z",
+      "status": "passed",
+      "seconds": 162.768,
+      "finished": "2026-12-04T10:21:50Z"
+    },
+    {
+      "stage": "stage-7-return",
+      "started": "2026-12-04T10:22:52Z",
+      "status": "passed",
+      "seconds": 36.869,
+      "finished": "2026-12-04T10:23:28Z"
+    },
+    {
+      "stage": "stage-8-queue-forward",
+      "started": "2026-12-04T10:23:28Z",
+      "status": "passed",
+      "seconds": 163.389,
+      "finished": "2026-12-04T10:26:12Z"
+    },
+    {
+      "stage": "stage-8-finish-error",
+      "started": "2026-12-04T10:26:41Z",
+      "status": "passed",
+      "seconds": 130.49,
+      "finished": "2026-12-04T10:28:52Z"
+    },
+    {
+      "stage": "stage-8-first-start",
+      "started": "2026-12-04T10:26:41Z",
+      "status": "passed",
+      "seconds": 65.474,
+      "finished": "2026-12-04T10:27:47Z"
+    },
+    {
+      "stage": "stage-8-second-start",
+      "started": "2026-12-04T10:27:47Z",
+      "status": "passed",
+      "seconds": 65.015,
+      "finished": "2026-12-04T10:28:52Z"
+    },
+    {
+      "stage": "final-windows-audits",
+      "started": "2026-12-04T10:28:52Z",
+      "status": "passed",
+      "seconds": 82.122,
+      "finished": "2026-12-04T10:30:14Z"
+    }
+  ],
+  "digests": {
+    "28": "sha256:aa97b2d506a4b48e24869902d78adb7700482a068d9bb5dc371e886a76e5f15d",
+    "29": "sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb",
+    "30": "sha256:c0a7b4fbc2eceb3654880f70877f79b58e65f93f582e3404c92f23b6ca14cd22"
+  },
+  "tools": "0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9"
+}

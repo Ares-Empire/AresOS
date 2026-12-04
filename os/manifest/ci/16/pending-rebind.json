@@ -1,357 +1,23 @@
 {
-  "status": "rebound by package 331's rehearsal",
-  "walk": "os/manifest/ci/331/source-bindings.json",
+  "status": "rebound by package 375's rehearsal",
+  "walk": "os/manifest/ci/375/source-bindings.json",
   "decision": "Integrator, 2026-11-13 (briefs/27b-pending-rebind.md): bound files may change again after package 27's rehearsal; each records its new checkout bytes here until the next VM rehearsal rebinds it. Since package 22d's steps 1 and 2 (integrator, 2026-11-15) tool, guide and workflow files wait here too, besides test files: 22d's own VM rehearsal (brief 22d, step 6) rebinds them; no image file waits. Package 22c's review 8, finding 3 (22d's step 7b): while a row of docs/INSTALL-STATUS.md says VM REHEARSAL PASSED; NOT ON THE LAPTOP, nothing under os/owner-tools/, os/release/ or docs/ may wait: what the laptop gets (the tools, the release scripts, the guides). A harness, workflow or test file changes how a rehearsal runs, not what the laptop gets, and may wait for the next rehearsal (integrator, 2026-11-15, after step 7b: commit 7ef03022). test_checkout_sources refuses a waiting file under those three folders, and refuses tools other than the newest rehearsal's.",
   "changes": [
-    "331 step 11 activates the qualified source tables and adds binding and status checks after the rehearsal.",
-    "B321 records the merged OS image workflow, Deskflow owner VM inventory and sharing polkit review",
-    "361 (the helper for the session) changes aresos-desktop; its new checkout bytes wait here for the next rehearsal (R30).",
-    "365 (the native home with a black picture) changes aresos-desktop again on top of 361; its checkout bytes wait here for the next rehearsal (R30).",
-    "367: the signed tool cache",
-    "367: review 1 fixes",
-    "B321 merges main after 367 (the signed tool cache): both sides' check_build options kept (resolve-deskflow-stable, deskflow, toolchain-cache); os-image.yml's waiting bytes recomputed from the merged checkout.",
-    "366 step 1: Super's route and the recovery key's kill",
-    "366 step 2b: the beat's end and notices",
-    "366 step 5: the VM's Super check and the recovery key's wait",
-    "B321 merges main after 366 (search outside): the recovery key keeps 366's scope kill first, then 321's portal release and recovery terminal, then the cover; both sides' notes kept.",
-    "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30.",
-    "T713: record R29 booted on the laptop, R28 retained as rollback and owner tools version 7; update the status expectations in test_owner_path and test_owner_equality.",
-    "T713 review 1: test_owner_path pins R29's laptop label, sentence and status row",
-    "373: title-bar drags: doubleClickTime and the outer snapping range in rc.xml, and their image checks; the checkout bytes wait here for the next rehearsal (R30).",
-    "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
-    "368b fix round 1: use the private release package and give store fills their own queue",
-    "368b step 2 pulls the pinned Fedora store before building the image",
-    "368d adds the source qualification job and the prebuilt release mod path",
-    "370 step 1: the check after an update and its probe in the check build's VM pass",
-    "373b updates the labwc mouse configuration comment for the new compositor behavior",
-    "368d adds the source qualification job and the prebuilt release mod path",
-    "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks",
-    "371: a stop, logout or shutdown while the start waits for the internet ends that start, and a retry replaces it (aresos-desktop end_wait)",
-    "371: that end leaves a launch alone that a game already took, and a full disk does not stop the stop",
-    "371 merges main through 8c229b54 (the takeover tests and R29's record); both sides' notes kept.",
-    "371 merges main through c1ba3134 (the pinned package store and the title bars); both sides' notes kept.",
-    "371 merges main through be9f721e (the check after an update, Java's November update); both sides' notes kept.",
-    "368d merges main through 88328465 (the home starts without Prism's offline question); both sides' notes kept.",
-    "372b: his closed world stays closed whatever process dies in between: the login on every record, his choice, one rest() for every ending, and evidence before a shutdown's block is inherited (aresos-desktop)",
-    "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies.",
-    "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save.",
-    "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save.",
-    "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
-    "370 steps 2 to 4: the record of a change, the two guards, check after-start (tools version 8)",
-    "370 step 5: the one-password lines and the reader",
-    "370 step 5 fixes: the reader and the line's last words",
-    "370 step 6: the guides for one password per update",
-    "370 step 6 fixes: the guides after their review",
-    "375: the release branch starts from main through cbc0279d and owner tools version 8; both sides' notes kept.",
-    "comparison: bind release 30 to release 29 and verify the image delta",
-    "comparison: verify release 30 linker mappings, image metadata and installed RPM states",
-    "walk: bind the one-password release trial and qualification driver",
-    "walk: the one-password update in the VM, the trial from 28 to 29 and the baseline's own receipt",
-    "comparison: bind release 30 to release 29 and verify the image delta",
-    "375: the walk and the comparison together; both sides' notes kept.",
-    "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
-    "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
-    "375b: starts from 368d with the 90 minutes of 375a; both sides' notes kept.",
-    "jobs: consolidate current release authorization, builds and rehearsal dispatch",
-    "375: the walk and the release jobs together; both sides' notes kept.",
-    "375: the comparison's fixes with the walk and the jobs; both sides' notes kept.",
-    "375 walk: the offline installer takes the host's signature proof of the same run",
-    "375 comparison: the mod jar's build inputs are part of the source list, and a release needs the checked jar",
-    "walk: split signal cases, park the saved fixture before login, and verify both rehearsal routes",
-    "jobs: tighten publish credentials, ref checks and release proof",
-    "373b merges 368d and main through cbc0279d (the prebuilt mod jar, a closed world stays closed); both sides' notes kept.",
-    "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
-    "373b merges 375a (the 90-minute limit, PR215); both sides' notes kept, and os-image.yml's hash is of the file with 368d's and 375a's changes.",
-    "375a merges main through 063c39f2 (the prebuilt mod jar); both sides' notes kept.",
-    "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read.",
-    "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close.",
-    "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths.",
-    "372c merges main through cbc0279d (his closed world stays closed).",
-    "372c on main with PR208: the pins are read behind the doors.",
-    "372c with the 90-minute limit of 375a (PR215).",
-    "373b merges 372c (PR214, with main through 063c39f2 and the 90-minute limit); both sides' notes kept.",
-    "375b merges main through 6683c41d (the window drag and the home without the pin file); both sides' notes kept.",
-    "375: main through 6683c41d, the jobs' fixes and the walk's fixes; both sides' notes kept.",
-    "comparison: preserve release 30 findings and cover the five missing refusal cases",
-    "comparison: five more bad images, and every finding of one run in the result",
-    "375b: one test line in a form the shell assertion rule accepts",
-    "375: the jobs' last test line; both sides' notes kept.",
-    "walk: verify the surviving update log and make boot fixtures safe across release returns",
-    "walk: nothing asks for the deployments while release 30 checks itself, and the guide says the same to Claude",
-    "walk: the reviewed disk audit stays as it is, and the readers beside it follow the overlay",
-    "375: the cut takes main through a7aa50e4; both sides' notes kept.",
-    "chrome: pin stable 158.0.8127.107 and verify the release 30 RPM replacement",
-    "375d: Chrome 158 and its place in release 30's comparison",
-    "375d: release 28's replay keeps release 28's Chrome",
-    "375d: Chrome 158.0.8127.107 instead of 157.0.8103.50",
-    "375: the second cut takes main through c8f30c0a (Chrome 158)",
-    "375 step 3: verify the qualifying guardian, desktop denial and boot-complete recovery",
-    "375 step 3: the refused start is asked from his user manager, with a control question",
-    "375 steps 5 to 7: release 30's record, payload and guides",
-    "375 walk fix 5: the guardian's fixture stops after the save",
-    "375 walk fix 5: the guardian's fixture, and what the audit of the rest found"
+    "375 pin: record the passed release 30 walk and update the status and binding tests"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
     {
-      "sha256": "eace281549282bfd55d1964b59adfcb2e17498451c7961615ed4af2b3444da71",
-      "path": ".github/workflows/os-image.yml"
-    },
-    {
-      "sha256": "096c694a24f9c9260f729311f72554f48bd8d53ab3cc4043c055989c475bda69",
-      "path": "docs/EMERGENCY.md"
-    },
-    {
-      "sha256": "dc9a6eebd8b3f9cc9559a178ec4c003a8296b13b6b142503a1fcead5959d7acc",
-      "path": "docs/INSTALL-PROCEDURES.md"
-    },
-    {
-      "sha256": "53cfefab4e5da8fd23149f50203330d5916b293e575a956ed9ab4668c300e3f2",
-      "path": "docs/INSTALL-REFERENCE.md"
-    },
-    {
-      "sha256": "ae80eb01e9bc3837ebf8d97e1df618e78b6f63d969071985e55ca90a7c5b94aa",
-      "path": "docs/INSTALL.md"
-    },
-    {
-      "sha256": "aea075aed89449fa6192fdf162d0df0fe4ebcef503b262e9a5eeb9ab0d16ef53",
+      "sha256": "d73bfeb709b5da57909e556192a5e1278619d2a505cc360a1da4959bc93810f9",
       "path": "os/ci/checkout_sources.py"
     },
     {
-      "sha256": "52b473aa1bbd80231fcc2687e712bd54ac1556b7bde636a9b339ab5b56edfc8f",
-      "path": "os/ci/install-tools.sh"
-    },
-    {
-      "sha256": "56a7c32002acf8d6176c5b93e576725abbcaa59fbd4909f0ca4b9d32ea5caa31",
-      "path": "os/ci/installer_webui.py"
-    },
-    {
-      "sha256": "36b2304c3989082691d5560351324cae05ede2cc0b2ad8167434458a1a449fdc",
-      "path": "os/ci/owner_capabilities.py"
-    },
-    {
-      "sha256": "4227033a6f2b4cfa7fda934474ff1ee832b60a451ca692823e487cc1e98f2266",
-      "path": "os/ci/owner_counter_kernel.py"
-    },
-    {
-      "sha256": "6bc1c97a9ad245c4379af7bb73cebcbf5e4f3637904cbb3bebe3f65e4bc8a9f1",
-      "path": "os/ci/owner_devices.py"
-    },
-    {
-      "sha256": "5307449f2a212cc66d758437329a018986ee2aeb941db614bc573561ece46932",
-      "path": "os/ci/owner_media.py"
-    },
-    {
-      "sha256": "0d8d2883c2f82f0a65ec6b466c93c4fe56cb435e600c9702222665c31a8c324a",
-      "path": "os/ci/owner_vm.py"
-    },
-    {
-      "sha256": "e70a25146dd9d38bd646afca15ed34c663bdb181451a3c20dff195eea0d3707d",
-      "path": "os/ci/polkit-review.json"
-    },
-    {
-      "sha256": "db719e1ffdaefc5e6fa0d3796865f6930f7d4545af3d6aaecf70d768247ed312",
-      "path": "os/ci/registry_auth.py"
-    },
-    {
-      "sha256": "2b5400631c0801f63fbf4c035d1a7ccfd5cea8b7b4495104124c1a9d470c734f",
-      "path": "os/ci/rehearsal-packages.json"
-    },
-    {
-      "sha256": "a6944d410d0b64de4628567fccad5feaf8e5e2a37f3d63f72fd4c0e9f9a4f550",
-      "path": "os/ci/rehearsal_guard.py"
-    },
-    {
-      "sha256": "32beb7c2ad70db9fa773dceedbdb774070610ffbc232a4b33791a8f9c5477894",
-      "path": "os/ci/release28_walk.py"
-    },
-    {
-      "sha256": "a9b7eb517bf5f1631df34f5d2c39c4f4bb37262ac2f53f31c914b944fe90028c",
-      "path": "os/ci/release29_chrome_probe.py"
-    },
-    {
-      "sha256": "00fb8acf8e26a438b3a2acf50e164812be29e8ced8ff0b55fd17517260c131d0",
-      "path": "os/ci/release29_probes.py"
-    },
-    {
-      "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
-      "path": "os/ci/toolchain-fill.sh"
-    },
-    {
-      "sha256": "2ed8d11bf7dfa2fd9bf1c043525b8f32c43c6be7f44c3084da8868c778e27080",
-      "path": "os/ci/toolchain.json"
-    },
-    {
-      "sha256": "cd93e547055e480e854d5d8e819fa0b35341dc041473e3a42052557971240e38",
-      "path": "os/ci/toolchain_mirror.py"
-    },
-    {
-      "sha256": "267e49ec4a9c7feb749852d043371b961a727fd5cd91f433550a0715d185124e",
-      "path": "os/ci/tools_local.py"
-    },
-    {
-      "sha256": "9619bc164280d5b642bd1071c65c6b32391e66484cf6c76bc9445aba4cd0d70e",
-      "path": "os/ci/two_disk_vm.py"
-    },
-    {
-      "sha256": "8bf3a212adb612c1a6be2a5d1590ced37bf254323aecfe91140d6e9092750626",
-      "path": "os/ci/verify_release.py"
-    },
-    {
-      "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
-      "path": "os/ci/vm.py"
-    },
-    {
-      "sha256": "5ba470e97d5a33a0d6f45bf58b5f00d4111f2ee3194c73bf228c12900a2c9a7b",
-      "path": "os/config/usr/libexec/aresos-desktop"
-    },
-    {
-      "sha256": "b8bf7507e9c824f3ff4e959c5e230cdb7ac4b34ac43a357292b8ea1e1759a24c",
-      "path": "os/config/usr/libexec/aresos-shell"
-    },
-    {
-      "sha256": "367cbc1f2312bc4bf94e0bcd07d888431b4971b8bafa0ec3b4288e5d86021cef",
-      "path": "os/config/usr/share/aresos/labwc/rc.xml"
-    },
-    {
-      "sha256": "9cfca4ddc642537a34edffcffdba0f667f8de61b61957fd35bf48d91093d2e47",
-      "path": "os/manifest/release.json"
-    },
-    {
-      "sha256": "0b9f63421fbb059dfd561780381264e8f324f4234a0ebbe2e4663dbc5c1d838c",
-      "path": "os/owner-tools/at"
-    },
-    {
-      "sha256": "b7afa2453a607fcdd3e7575543e1bcfa5cb2fcd88513bc30fb73cd322bde694c",
-      "path": "os/owner-tools/bootstrap.py"
-    },
-    {
-      "sha256": "72a3dfa07f50de895080bc5fae688bbdf401091402cbc66fa87ab4fe2617cca1",
-      "path": "os/owner-tools/commands.json"
-    },
-    {
-      "sha256": "4c8353faaa68e1e79c59ef94c742a47bc24c3046045212200d86844316bb1183",
-      "path": "os/owner-tools/history.json"
-    },
-    {
-      "sha256": "198a7293dd3ed6f536e1a7ce60a2280ad45459a21daafe87908ece7a4ce78356",
-      "path": "os/owner-tools/media.py"
-    },
-    {
-      "sha256": "e2db830be99e0d896d862d0af613a2323d3a4b60ce791e6041f4c6b00eaabb5e",
-      "path": "os/owner-tools/owner.py"
-    },
-    {
-      "sha256": "5f7ada17cc2548a4968464493337888013a23c25030763679dd1694731e1a376",
-      "path": "os/owner-tools/payload/SHA256.json"
-    },
-    {
-      "sha256": "0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9",
-      "path": "os/owner-tools/payload/SHA256SUMS"
-    },
-    {
-      "sha256": "0b9f63421fbb059dfd561780381264e8f324f4234a0ebbe2e4663dbc5c1d838c",
-      "path": "os/owner-tools/payload/at"
-    },
-    {
-      "sha256": "4c8353faaa68e1e79c59ef94c742a47bc24c3046045212200d86844316bb1183",
-      "path": "os/owner-tools/payload/history.json"
-    },
-    {
-      "sha256": "198a7293dd3ed6f536e1a7ce60a2280ad45459a21daafe87908ece7a4ce78356",
-      "path": "os/owner-tools/payload/media.py"
-    },
-    {
-      "sha256": "e2db830be99e0d896d862d0af613a2323d3a4b60ce791e6041f4c6b00eaabb5e",
-      "path": "os/owner-tools/payload/owner.py"
-    },
-    {
-      "sha256": "9cfca4ddc642537a34edffcffdba0f667f8de61b61957fd35bf48d91093d2e47",
-      "path": "os/owner-tools/payload/release.json"
-    },
-    {
-      "sha256": "60e2a025fc89b57f49dd8873f79738aa9de21001946b4e82976e642b20dab8db",
+      "sha256": "18823ddd51f84036570b0dd43f1d8e63d3673f8c543bb53ab535e69ed8695af1",
       "path": "os/tests/test_checkout_sources.py"
     },
     {
-      "sha256": "f2474a96f070ba8e8a1a57a670b3392fdac7f75418af2e66d580e051ab1dbcd6",
-      "path": "os/tests/test_ci_api_permissions.py"
-    },
-    {
-      "sha256": "ed0708b96c8afc0eaf0ee5e3e275b2a55cbde73094022794ee2c04c8ddf8e102",
-      "path": "os/tests/test_ci_step_environment.py"
-    },
-    {
-      "sha256": "b9a691bd50d62e60dfbda79fc3de3c58c554ba107874c45035b188853bae08d7",
-      "path": "os/tests/test_owner_bootstrap.py"
-    },
-    {
-      "sha256": "ffa6bde001d739706ddeda89200331e774dbcffbc7189d03df0be02506373b6e",
-      "path": "os/tests/test_owner_capabilities.py"
-    },
-    {
-      "sha256": "3fd0b42ee0ce5adb9ee2bca107642b2299ae5d1bfc6f00924e7c680ca2e7f78b",
-      "path": "os/tests/test_owner_counter_flush.py"
-    },
-    {
-      "sha256": "95ba059df72851815862d24ade32be0cf2b103e1c904fa8ef46db26331e6fd34",
-      "path": "os/tests/test_owner_devices_native.py"
-    },
-    {
-      "sha256": "2e626c734d1116accb2a1c53d52c13c23eb6a3fa331e2b87e2bf29ebdcb85145",
-      "path": "os/tests/test_owner_entry.py"
-    },
-    {
-      "sha256": "c8548ee1435c87de91a9492174c681b5d6619fe18adec06f50e7d65c638147e7",
-      "path": "os/tests/test_owner_equality.py"
-    },
-    {
-      "sha256": "576784e12bee04ba754e153e4c4172d00923bbd157067df28e2bdb512cb06485",
-      "path": "os/tests/test_owner_guard.py"
-    },
-    {
-      "sha256": "d368121f4b609a407741f0eaa82644c8a54f1893e26c461fc610fe1ef5995176",
+      "sha256": "f42a273f96b8ccb9dbe4445dac438e0430c7173772486666a3514b1abbded00d",
       "path": "os/tests/test_owner_path.py"
-    },
-    {
-      "sha256": "9f6ba37f6c827d1af74931ed4f56e80fd2482c139ca76cb0182e51d675f74935",
-      "path": "os/tests/test_owner_staged_release.py"
-    },
-    {
-      "sha256": "6de4613fc63629f24dd136994e03b5a5a5dab34d94fb434593ad506d12321d4f",
-      "path": "os/tests/test_owner_update.py"
-    },
-    {
-      "sha256": "72d5bc139f5f3c12c7c852d3233b211894ef2f245bdd26331afd5afa72813f2f",
-      "path": "os/tests/test_owner_walk.py"
-    },
-    {
-      "sha256": "f999ac0f5bac00ca8b71d814a1b141f79d8be273b8c6cda3b4c387361c1d3f68",
-      "path": "os/tests/test_rehearsal_budget.py"
-    },
-    {
-      "sha256": "428702e97b76d1c0d3d923d38521eaec995ccda6e339be0f75c0293896d6f33f",
-      "path": "os/tests/test_release28_rehearsal.py"
-    },
-    {
-      "sha256": "330e129cda00c75695e1b1313f9494d5bdc953aeebf886ae7ba034d42d30c06e",
-      "path": "os/tests/test_release29_rehearsal.py"
-    },
-    {
-      "sha256": "02f48221b9716154c83148c2b3fdfb3b10d4559514760dc188c9b8b5efe0b25d",
-      "path": "os/tests/test_release_squash_binding.py"
-    },
-    {
-      "sha256": "a1a9a088b316d2051c747d559ab57a199e8817fb4d9a3c2cb5bf58c1aa24f0e6",
-      "path": "os/tests/test_tools_local_wiring.py"
-    },
-    {
-      "sha256": "c493d785f3219b34232f51613886f87ddde7d976b31d08bbabc6900e2f7858f5",
-      "path": "os/tests/test_ways_back.py"
-    },
-    {
-      "sha256": "fee9782dce0e86102bb590026e1e6a9a9b89be7a543a23b5bdd766e0103e8864",
-      "path": "os/tests/test_ways_back_probe.py"
     }
   ],
   "unwalked_commands": [
@@ -743,6 +409,169 @@
       ],
       "removed": [],
       "rebound_by": "https://github.com/Ares-Empire/AresOS/actions/runs/46826867735"
+    },
+    {
+      "status": "rebound by package 375's rehearsal",
+      "waited_for": "os/manifest/ci/331/source-bindings.json",
+      "walk": "os/manifest/ci/375/source-bindings.json",
+      "changes": [
+        "331 step 11 activates the qualified source tables and adds binding and status checks after the rehearsal.",
+        "B321 records the merged OS image workflow, Deskflow owner VM inventory and sharing polkit review",
+        "361 (the helper for the session) changes aresos-desktop; its new checkout bytes wait here for the next rehearsal (R30).",
+        "365 (the native home with a black picture) changes aresos-desktop again on top of 361; its checkout bytes wait here for the next rehearsal (R30).",
+        "367: the signed tool cache",
+        "367: review 1 fixes",
+        "B321 merges main after 367 (the signed tool cache): both sides' check_build options kept (resolve-deskflow-stable, deskflow, toolchain-cache); os-image.yml's waiting bytes recomputed from the merged checkout.",
+        "366 step 1: Super's route and the recovery key's kill",
+        "366 step 2b: the beat's end and notices",
+        "366 step 5: the VM's Super check and the recovery key's wait",
+        "B321 merges main after 366 (search outside): the recovery key keeps 366's scope kill first, then 321's portal release and recovery terminal, then the cover; both sides' notes kept.",
+        "331 step 12 merges main through 2b55e544 and records post-cut bound inputs for R30.",
+        "T713: record R29 booted on the laptop, R28 retained as rollback and owner tools version 7; update the status expectations in test_owner_path and test_owner_equality.",
+        "T713 review 1: test_owner_path pins R29's laptop label, sentence and status row",
+        "373: title-bar drags: doubleClickTime and the outer snapping range in rc.xml, and their image checks; the checkout bytes wait here for the next rehearsal (R30).",
+        "368b step 1: the store job (check_build=package-store) and its writer, API and input pins in the tests.",
+        "368b fix round 1: use the private release package and give store fills their own queue",
+        "368b step 2 pulls the pinned Fedora store before building the image",
+        "368d adds the source qualification job and the prebuilt release mod path",
+        "370 step 1: the check after an update and its probe in the check build's VM pass",
+        "373b updates the labwc mouse configuration comment for the new compositor behavior",
+        "368d adds the source qualification job and the prebuilt release mod path",
+        "371: the home's start waits up to 10 s for the internet and then starts Prism offline with the saved name instead of asking (aresos-prism-start); the VM rig ends that script as it ends Prism; image checks",
+        "371: a stop, logout or shutdown while the start waits for the internet ends that start, and a retry replaces it (aresos-desktop end_wait)",
+        "371: that end leaves a launch alone that a game already took, and a full disk does not stop the stop",
+        "371 merges main through 8c229b54 (the takeover tests and R29's record); both sides' notes kept.",
+        "371 merges main through c1ba3134 (the pinned package store and the title bars); both sides' notes kept.",
+        "371 merges main through be9f721e (the check after an update, Java's November update); both sides' notes kept.",
+        "368d merges main through 88328465 (the home starts without Prism's offline question); both sides' notes kept.",
+        "372b: his closed world stays closed whatever process dies in between: the login on every record, his choice, one rest() for every ending, and evidence before a shutdown's block is inherited (aresos-desktop)",
+        "372b first fix round settles ended launches before requests, preserves shutdown evidence and save records, and bounds guard replies.",
+        "372b: a Java its wrapper ended in the hand-off, and that was never seen, had nothing to save.",
+        "372b second fix round keeps pending stops closed, settles reported exits, and rechecks a refused shutdown save.",
+        "372 merges main through 88328465 (the faster start, the check after an update, the package store); both sides' notes kept.",
+        "370 steps 2 to 4: the record of a change, the two guards, check after-start (tools version 8)",
+        "370 step 5: the one-password lines and the reader",
+        "370 step 5 fixes: the reader and the line's last words",
+        "370 step 6: the guides for one password per update",
+        "370 step 6 fixes: the guides after their review",
+        "375: the release branch starts from main through cbc0279d and owner tools version 8; both sides' notes kept.",
+        "comparison: bind release 30 to release 29 and verify the image delta",
+        "comparison: verify release 30 linker mappings, image metadata and installed RPM states",
+        "walk: bind the one-password release trial and qualification driver",
+        "walk: the one-password update in the VM, the trial from 28 to 29 and the baseline's own receipt",
+        "comparison: bind release 30 to release 29 and verify the image delta",
+        "375: the walk and the comparison together; both sides' notes kept.",
+        "368d merges main through cbc0279d (a closed world stays closed); both sides' notes kept.",
+        "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
+        "375b: starts from 368d with the 90 minutes of 375a; both sides' notes kept.",
+        "jobs: consolidate current release authorization, builds and rehearsal dispatch",
+        "375: the walk and the release jobs together; both sides' notes kept.",
+        "375: the comparison's fixes with the walk and the jobs; both sides' notes kept.",
+        "375 walk: the offline installer takes the host's signature proof of the same run",
+        "375 comparison: the mod jar's build inputs are part of the source list, and a release needs the checked jar",
+        "walk: split signal cases, park the saved fixture before login, and verify both rehearsal routes",
+        "jobs: tighten publish credentials, ref checks and release proof",
+        "373b merges 368d and main through cbc0279d (the prebuilt mod jar, a closed world stays closed); both sides' notes kept.",
+        "375a: the checks-only job's limit is 90 minutes, with the reservations of packages 42 and 331 that name it; no tool, guide or image file changed",
+        "373b merges 375a (the 90-minute limit, PR215); both sides' notes kept, and os-image.yml's hash is of the file with 368d's and 375a's changes.",
+        "375a merges main through 063c39f2 (the prebuilt mod jar); both sides' notes kept.",
+        "372c starts the desktop supervisor with cold Minecraft pins, loads them behind the two start doors, and preserves adopted games when the pins cannot be read.",
+        "372c restores pins for kept recovery windows and folder commands, restores stand-alone instance reset, and asks a still-ready JVM to save again after an interrupted close.",
+        "372c records SIGTERM delivery in memory, explains retry after pin repair or rollback, rejects invalid decoded pins, and restores adopted-game recovery paths.",
+        "372c merges main through cbc0279d (his closed world stays closed).",
+        "372c on main with PR208: the pins are read behind the doors.",
+        "372c with the 90-minute limit of 375a (PR215).",
+        "373b merges 372c (PR214, with main through 063c39f2 and the 90-minute limit); both sides' notes kept.",
+        "375b merges main through 6683c41d (the window drag and the home without the pin file); both sides' notes kept.",
+        "375: main through 6683c41d, the jobs' fixes and the walk's fixes; both sides' notes kept.",
+        "comparison: preserve release 30 findings and cover the five missing refusal cases",
+        "comparison: five more bad images, and every finding of one run in the result",
+        "375b: one test line in a form the shell assertion rule accepts",
+        "375: the jobs' last test line; both sides' notes kept.",
+        "walk: verify the surviving update log and make boot fixtures safe across release returns",
+        "walk: nothing asks for the deployments while release 30 checks itself, and the guide says the same to Claude",
+        "walk: the reviewed disk audit stays as it is, and the readers beside it follow the overlay",
+        "375: the cut takes main through a7aa50e4; both sides' notes kept.",
+        "chrome: pin stable 158.0.8127.107 and verify the release 30 RPM replacement",
+        "375d: Chrome 158 and its place in release 30's comparison",
+        "375d: release 28's replay keeps release 28's Chrome",
+        "375d: Chrome 158.0.8127.107 instead of 157.0.8103.50",
+        "375: the second cut takes main through c8f30c0a (Chrome 158)",
+        "375 step 3: verify the qualifying guardian, desktop denial and boot-complete recovery",
+        "375 step 3: the refused start is asked from his user manager, with a control question",
+        "375 steps 5 to 7: release 30's record, payload and guides",
+        "375 walk fix 5: the guardian's fixture stops after the save",
+        "375 walk fix 5: the guardian's fixture, and what the audit of the rest found"
+      ],
+      "files": [
+        ".github/workflows/os-image.yml",
+        "docs/EMERGENCY.md",
+        "docs/INSTALL-PROCEDURES.md",
+        "docs/INSTALL-REFERENCE.md",
+        "docs/INSTALL.md",
+        "os/ci/checkout_sources.py",
+        "os/ci/install-tools.sh",
+        "os/ci/installer_webui.py",
+        "os/ci/owner_capabilities.py",
+        "os/ci/owner_counter_kernel.py",
+        "os/ci/owner_devices.py",
+        "os/ci/owner_media.py",
+        "os/ci/owner_vm.py",
+        "os/ci/polkit-review.json",
+        "os/ci/registry_auth.py",
+        "os/ci/rehearsal-packages.json",
+        "os/ci/rehearsal_guard.py",
+        "os/ci/release28_walk.py",
+        "os/ci/release29_chrome_probe.py",
+        "os/ci/release29_probes.py",
+        "os/ci/toolchain-fill.sh",
+        "os/ci/toolchain.json",
+        "os/ci/toolchain_mirror.py",
+        "os/ci/tools_local.py",
+        "os/ci/two_disk_vm.py",
+        "os/ci/verify_release.py",
+        "os/ci/vm.py",
+        "os/config/usr/libexec/aresos-desktop",
+        "os/config/usr/libexec/aresos-shell",
+        "os/config/usr/share/aresos/labwc/rc.xml",
+        "os/manifest/release.json",
+        "os/owner-tools/at",
+        "os/owner-tools/bootstrap.py",
+        "os/owner-tools/commands.json",
+        "os/owner-tools/history.json",
+        "os/owner-tools/media.py",
+        "os/owner-tools/owner.py",
+        "os/owner-tools/payload/SHA256.json",
+        "os/owner-tools/payload/SHA256SUMS",
+        "os/owner-tools/payload/at",
+        "os/owner-tools/payload/history.json",
+        "os/owner-tools/payload/media.py",
+        "os/owner-tools/payload/owner.py",
+        "os/owner-tools/payload/release.json",
+        "os/tests/test_checkout_sources.py",
+        "os/tests/test_ci_api_permissions.py",
+        "os/tests/test_ci_step_environment.py",
+        "os/tests/test_owner_bootstrap.py",
+        "os/tests/test_owner_capabilities.py",
+        "os/tests/test_owner_counter_flush.py",
+        "os/tests/test_owner_devices_native.py",
+        "os/tests/test_owner_entry.py",
+        "os/tests/test_owner_equality.py",
+        "os/tests/test_owner_guard.py",
+        "os/tests/test_owner_path.py",
+        "os/tests/test_owner_staged_release.py",
+        "os/tests/test_owner_update.py",
+        "os/tests/test_owner_walk.py",
+        "os/tests/test_rehearsal_budget.py",
+        "os/tests/test_release28_rehearsal.py",
+        "os/tests/test_release29_rehearsal.py",
+        "os/tests/test_release_squash_binding.py",
+        "os/tests/test_tools_local_wiring.py",
+        "os/tests/test_ways_back.py",
+        "os/tests/test_ways_back_probe.py"
+      ],
+      "removed": [],
+      "rebound_by": "https://github.com/Ares-Empire/AresOS/actions/runs/47296533828"
     }
   ],
   "removed": []

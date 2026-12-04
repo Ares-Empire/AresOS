@@ -126,7 +126,7 @@
       "path": "docs/install-tools/OwnerTools.psm1"
     },
     {
-      "sha256": "aea075aed89449fa6192fdf162d0df0fe4ebcef503b262e9a5eeb9ab0d16ef53",
+      "sha256": "d73bfeb709b5da57909e556192a5e1278619d2a505cc360a1da4959bc93810f9",
       "path": "os/ci/checkout_sources.py"
     },
     {
@@ -1062,7 +1062,7 @@
       "path": "os/tests/serial_pty.py"
     },
     {
-      "sha256": "60e2a025fc89b57f49dd8873f79738aa9de21001946b4e82976e642b20dab8db",
+      "sha256": "18823ddd51f84036570b0dd43f1d8e63d3673f8c543bb53ab535e69ed8695af1",
       "path": "os/tests/test_checkout_sources.py"
     },
     {
@@ -1202,7 +1202,7 @@
       "path": "os/tests/test_owner_media.py"
     },
     {
-      "sha256": "d368121f4b609a407741f0eaa82644c8a54f1893e26c461fc610fe1ef5995176",
+      "sha256": "f42a273f96b8ccb9dbe4445dac438e0430c7173772486666a3514b1abbded00d",
       "path": "os/tests/test_owner_path.py"
     },
     {

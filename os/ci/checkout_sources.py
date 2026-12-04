@@ -107,7 +107,7 @@ def active_tables(root):
     """Current qualification, probe and preflight records; history stays intact."""
     root = pathlib.Path(root)
     # New bindings take over only when the passing rehearsal is recorded.
-    for package in ('331', '42', '22d', '22c', '27', '16'):
+    for package in ('375', '331', '42', '22d', '22c', '27', '16'):
         staged = root / 'os/manifest/ci' / package / 'source-bindings.json'
         if staged.exists():
             record = json.loads(staged.read_text())
