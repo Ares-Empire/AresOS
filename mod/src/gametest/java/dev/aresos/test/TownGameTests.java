@@ -202,6 +202,8 @@ public final class TownGameTests {
                 check(level.getBlockState(home.below()).is(Blocks.GRASS_BLOCK) && level.getBlockState(home).isAir(), "Fixture: no grass surface at " + home);
                 DesktopWorld.setEnabled(server, true);
                 body.run(level, home);
+            } catch (AssertionError error) {
+                helper.assertTrue(false, error.getMessage());
             } catch (IOException error) {
                 throw new AssertionError(error.getMessage(), error);
             } finally {
@@ -1574,13 +1576,13 @@ public final class TownGameTests {
 
                 fake.pass(server);
                 var redrawn = hub.logo(app.id()).orElseThrow();
-                check(redrawn.converter() == 4 && redrawn.zone().equals(legacy.zone()) && redrawn.place().equals(legacy.place()),
-                        "The edited release 29 entrance did not redraw in place with converter 4");
                 check(level.getBlockState(back).equals(edits.get(back)) && level.getBlockState(left).equals(edits.get(left)),
                         "Redraw lost an edited fixed cell");
                 check(level.getBlockState(right).equals(block("cyan_concrete"))
                         && level.getBlockState(plan.at(2, 5, 1)).equals(block("orange_wool")),
                         "Redraw kept the old block in an untouched fixed cell");
+                check(redrawn.converter() == 4 && redrawn.zone().equals(legacy.zone()) && redrawn.place().equals(legacy.place()),
+                        "The edited release 29 entrance did not redraw in place with converter 4");
                 check(Set.copyOf(redrawn.his().orElseThrow()).equals(Set.of(back, left))
                         && hub.holds(level, matching) && !hub.holds(level, back) && !hub.holds(level, left),
                         "Wrong ownership after redrawing fixed cells");
@@ -1622,16 +1624,16 @@ public final class TownGameTests {
                 }
                 fake.pass(server);
                 check(snapshot(level, from, to).equals(fresh), "An untouched release 29 town differs from a fresh build");
-                for (var logo : hub.logos()) {
-                    check(logo.converter() == 4 && logo.picture().equals(picture.hash()) && logo.his().orElseThrow().isEmpty()
-                            && Set.copyOf(logo.gate().placed()).equals(recorded.get(logo.app())), "An untouched gate acquired different ownership");
-                }
                 for (var plan : plans) {
                     checkMat(level, plan, "orange_concrete", "cyan_concrete");
                     for (int v = 0; v < 3; v++) {
                         check(level.getBlockState(plan.at(2, 5, v)).equals(block("orange_wool")), "Wrong left back");
                         check(level.getBlockState(plan.at(2, 6, v)).equals(block("cyan_concrete")), "Wrong right back");
                     }
+                }
+                for (var logo : hub.logos()) {
+                    check(logo.converter() == 4 && logo.picture().equals(picture.hash()) && logo.his().orElseThrow().isEmpty()
+                            && Set.copyOf(logo.gate().placed()).equals(recorded.get(logo.app())), "An untouched gate acquired different ownership");
                 }
                 check(paved(level, hub, AppGroup.INTERNET, 20), "The road lost its group colour");
             } finally {
@@ -1672,14 +1674,12 @@ public final class TownGameTests {
             // Release 29 could not record a mined picture hole. Fixed holes still have a known location.
             var last = fake.apps.getLast();
             var legacy = Town.plan(hub, last, Place.parse(last.place()).orElseThrow(), fake.ring);
-            level.setBlockAndUpdate(legacy.at(0, 0, 6), Blocks.AIR.defaultBlockState());
             edits.put(legacy.at(2, 5, 2), Blocks.AIR.defaultBlockState());
             edits.put(legacy.lights().getFirst(), Blocks.AIR.defaultBlockState());
             var approach = legacy.at(-4, 5, 1);
             var grass = legacy.at(0, 0, -1);
             level.setBlockAndUpdate(approach, Blocks.GLASS.defaultBlockState());
             level.setBlockAndUpdate(grass, Blocks.DIRT.defaultBlockState());
-            edits.forEach(level::setBlockAndUpdate);
             var starts = Map.copyOf(fake.apps.stream().collect(java.util.stream.Collectors.toMap(AppDefinition::id, AppDefinition::place)));
             for (var app : fake.apps) {
                 var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);

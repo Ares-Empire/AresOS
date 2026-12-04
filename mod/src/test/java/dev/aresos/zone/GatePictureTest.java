@@ -248,6 +248,11 @@ class GatePictureTest {
         var same = GatePicture.of(bigger, 12);
         boolean sameCells = true;
         for (int v = 0; v < 12; v++) for (int u = 0; u < 12; u++) sameCells &= java.util.Objects.equals(ring.at(u, v), same.at(u, v));
+        for (int column = 0; column < GateNumbers.DOOR_WIDTH; column++) {
+            for (int row = 0; row < GateNumbers.DOOR_HEIGHT; row++)
+                sameCells &= ring.backBlock(column, row).equals(same.backBlock(column, row));
+            sameCells &= ring.matBlock(column).equals(same.matBlock(column));
+        }
         assertEquals(sameCells, ring.hash().equals(same.hash()));
         var hashes = new java.util.HashSet<String>();
         for (int size : SIZES) hashes.add(GatePicture.plain("yellow_concrete", size).hash());
