@@ -548,9 +548,11 @@ public final class TownKeeper {
                     entranceNotices.remove(app.id());
                     renew.remove(app.id());
                     lines.add(TownLines.Kind.RENEWED, "The logo of " + app.name() + " was renewed.");
+                } catch (GateBuilder.NotLoaded unloaded) {
+                    pending = true;
+                    if (renew.contains(app.id())) waiting++;
                 } catch (IOException refusal) {
                     pending = true;
-                    if (refusal instanceof GateBuilder.NotLoaded && renew.contains(app.id())) waiting++;
                     entranceNotice(lines, app.id(), "The logo of " + app.name() + " stays as it was: " + refusal.getMessage() + " The town tries again later.");
                 }
                 continue;
