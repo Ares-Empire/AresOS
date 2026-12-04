@@ -58,10 +58,11 @@ LATEST = HISTORY[-1]['reference']
 OLDER = HISTORY[0]['reference']
 RELEASE_28 = json.loads((ROOT / 'os/manifest/releases/28.json').read_text())
 RELEASE_29 = json.loads((ROOT / 'os/manifest/releases/29.json').read_text())
-TARGET = RELEASE_29['reference']
+RELEASE_30 = json.loads((ROOT / 'os/manifest/releases/30.json').read_text())
+TARGET = RELEASE_30['reference']
 ANNOUNCED_HISTORY = HISTORY + [
     dict(reference=row['reference'], identity=row['signature']['identity'], daily_wheel=True)
-    for row in (RELEASE_28, RELEASE_29)
+    for row in (RELEASE_28, RELEASE_29, RELEASE_30)
 ]
 
 
@@ -297,7 +298,7 @@ class CompatibilityTest(unittest.TestCase):
                 harness.updated(home, fingerprint, previous)
                 self.assertEqual(host.state, before)
                 self.assertFalse(any(t.get('mutation') for t in host.trace))
-        print(f'B8: 11 historical resting/prepared shapes and two R29 stages accept tools {base.VERSION}. '
+        print(f'B8: 11 historical resting/prepared shapes and two R30 stages accept tools {base.VERSION}. '
               'Tools 5 and the candidate both refuse two R27 stages with unchanged state.')
 
     def test_tools_update_on_both_named_stuck_states_with_each_old_previous_form(self):

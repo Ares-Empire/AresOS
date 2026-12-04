@@ -42,7 +42,7 @@ LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(([^\s)]+)\)')
 # means the clause ends the line.
 STEP8_RECORD = (
     ('This is the **single current gate/status table**', 'table**, ',
-     "as of **2026-12-02**, based on the retained reports, the owner decision in brief 16, the maintainer's checks "
+     "as of **2026-12-04**, based on the retained reports, the owner decision in brief 16, the maintainer's checks "
      "of Stage A's and Stage B's records, the step 4 result supplied in brief 15g, the step 5–7 records the "
      "maintainer checked on 2026-11-08/09 and the step 8 update records the maintainer checked on 2026-11-13 "
      "(brief 27b), plus the laptop tools session supplied by the lead on 2026-11-17 and the laptop's update to "
@@ -920,20 +920,26 @@ class OwnerPathTest(unittest.TestCase):
         self.assertIn('**R06 (historical):** `' + historical + '`', text)
         earlier = json.loads((ROOT/'os/manifest/releases/13.json').read_text())['reference']
         r27 = json.loads((ROOT/'os/manifest/releases/27.json').read_text())['reference']
+        r29 = json.loads((ROOT/'os/manifest/releases/29.json').read_text())['reference']
+        r30 = json.loads((ROOT/'os/manifest/releases/30.json').read_text())['reference']
         self.assertIn('**R27 (earlier):** `' + r27 + '`', text)
         self.assertIn('**R28 (previous):** `' + previous + '`', text)
-        self.assertIn('**R29 (on the laptop):** `' + current + '`', text)
+        on_laptop, = [line for line in text.splitlines() if line.startswith('- **R29 (on the laptop):**')]
+        self.assertIn('`' + r29 + '`', on_laptop)
         current_link = '[current manifest](../os/manifest/release.json)'
         summary, = [line for line in text.splitlines() if current_link in line]
+        self.assertEqual(current, r30)
         self.assertEqual(re.findall(r'`(ghcr\.io/[^`]+)`', summary), [current])
-        self.assertTrue(summary.endswith('The laptop runs it since 2026-12-02 after the step 8 update, '
-                                         'with R28 as rollback and stock still pinned.'))
+        self.assertIn('**R30 (published privately):**', summary)
+        self.assertIn('The qualifying rehearsal and the laptop update are pending.', summary)
+        self.assertTrue(on_laptop.endswith('The laptop runs it since 2026-12-02 after the step 8 update, '
+                                           'with R28 as rollback and stock still pinned.'))
         bindings = json.loads((ROOT/'os/manifest/ci/331/source-bindings.json').read_text())
         run = bindings['run']
         run_link = f'[rehearsal run {run.rsplit("/", 1)[-1]}]({run})'
         signed_update, = [line for line in text.splitlines()
                           if line.startswith('| Signed update on an existing AresOS install (package 331) |')]
-        self.assertIn(run_link, summary)
+        self.assertIn(run_link, on_laptop)
         self.assertIn(run_link, signed_update)
         self.assertIn('VM REHEARSAL PASSED; ON THE LAPTOP SINCE 2026-12-02**', signed_update)
         self.assertNotIn('The laptop still runs R28', text)
@@ -1185,6 +1191,10 @@ class OwnerPathTest(unittest.TestCase):
         returned = section(texts['INSTALL.md'], 'return-to-the-older-aresos')
         self.assertIn(commands['previous'], returned)
         self.assertIn(pass_line('previous'), returned)
+        self.assertIn('After updating to AresOS 30, the older AresOS is release 29.', returned)
+        for text in (returned, card):
+            self.assertIn('leave Chrome closed until Claude puts back the copy from before the update or AresOS 30 runs again.', text)
+            self.assertIn('Your profile is safe if you leave its files in place.', text)
         source = (ROOT/'os/owner-tools/owner.py').read_text()
         for value in ("' was not applied: the deployments are as before it, and nothing is waiting'",
                       "' is in place and has not started yet'", "' confirmed after the restart'", "'update to '",
@@ -1248,6 +1258,7 @@ class OwnerPathTest(unittest.TestCase):
             self.assertNotIn(value, usual)
         terminal = section(texts['INSTALL-REFERENCE.md'], 'terminal-for-at-check')
         for value in ('release 28 or 29 with tools version 7 or earlier', 'tools version 8 and newer check the desktop itself',
+                      'AresOS 30 checks itself on its first start', 'AresOS 29 needs a manual check after a return',
                       '**Super+Ctrl+Esc (Ctrl = Strg)**', 'Keep it open until the PASS lines appear'):
             self.assertIn(value, terminal)
         self.assertIn('With older tools on release 28 or 29, [open Terminal for the check]',
@@ -1785,7 +1796,7 @@ class OwnerPathTest(unittest.TestCase):
         positions = [box.index(value) for value in order]
         self.assertEqual(positions, sorted(positions))
         status = next(line for line in texts['INSTALL-STATUS.md'].splitlines() if line.startswith('| One password per update'))
-        self.assertIn('**WAIT for the release announcement and rehearsal**', status)
+        self.assertIn(f'**R{release} PUBLISHED PRIVATELY. WAIT for the rehearsal and announcement.**', status)
 
     def test_one_password_restart_steps_keep_the_wait_and_boot_choice(self):
         texts = documents()

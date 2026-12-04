@@ -31,7 +31,7 @@ For the usual one-password update, stay in the desktop. Use the console for a ne
 
 ## Terminal for at check
 
-On release 28 or later, tools version 8 and newer check the desktop itself. You can leave Terminal closed.
+On release 28 or later, tools version 8 and newer check the desktop itself. You can leave Terminal closed. AresOS 30 checks itself on its first start. AresOS 29 needs a manual check after a return.
 
 On release 28 or 29 with tools version 7 or earlier, open **Terminal** before the check. If Terminal cannot open, press **Super+Ctrl+Esc (Ctrl = Strg)**. Super is the Windows-logo key. If an AresOS terminal is already on screen, leave it open. Keep it open until the PASS lines appear. For a console check, enter [tty3](#console) with Terminal still open. Return to the check you were following. If you cannot get a terminal, get [Help](#help).
 

@@ -253,7 +253,7 @@
     "branch": "pkg/375-release-30",
     "start": "first-dispatch",
     "reservations": {
-      "checks": 130,
+      "checks": 155,
       "release-baseline": 345,
       "release-trial": 345,
       "dry-run": 180,
@@ -266,7 +266,7 @@
     "job_bounds": {
       "checks-authorize": 5,
       "Regression checks only (no image build or VM)": 90,
-      "Full ways-back model when its sources changed (no image build or VM)": 35,
+      "Full ways-back model when its sources changed (no image build or VM)": 60,
       "Throwaway image build and checks (never pushed, signed or published)": {
         "resolve": 120,
         "build": 120,

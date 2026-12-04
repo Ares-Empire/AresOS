@@ -1174,8 +1174,8 @@ class ScopeTest(unittest.TestCase):
                                       '-p test_ways_back_model.py -k test_reachable_state_space -v')
         # The checks-only job runs the suite without the full model; its 25 minutes became 40 in
         # 22d step 2, when main's suite needed about 23 and run 43669481694 was cut at 25.
-        # The model job has room over the slowest hosted model seen (1275 s, run 43547375701).
-        self.assertEqual((checks['timeout-minutes'], model['timeout-minutes']), ('90', '35'))
+        # A slow runner timed out at 35 minutes in run 47202236722.
+        self.assertEqual((checks['timeout-minutes'], model['timeout-minutes']), ('90', '60'))
         ledger = json.loads((ROOT / 'os/ci/rehearsal-packages.json').read_text())['22c']
         self.assertEqual(ledger['job_bounds']['checks'], 40)  # an unaccountable checks job costs the larger bound
 

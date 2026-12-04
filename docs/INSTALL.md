@@ -87,7 +87,7 @@ Import-Module ./docs/install-tools/OwnerTools.psm1 -Force
 Copy-AresOwnerTools -Source ./os/owner-tools/payload -DriveLetter T
 ```
 
-Require `PASS tools manifest SHA256 186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82` and `PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.` The Windows helper checks both SHA256.json and SHA256SUMS. Safely eject/unplug. Do not use WINDOWS RECOVERY. Run record B **after-bazzite**, both sticks absent; **Return to step 4** here with PASS.
+Require `PASS tools manifest SHA256 0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9` and `PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.` The Windows helper checks both SHA256.json and SHA256SUMS. Safely eject/unplug. Do not use WINDOWS RECOVERY. Run record B **after-bazzite**, both sticks absent; **Return to step 4** here with PASS.
 - [ ] **F12** (or **Fn+F12**) → **Bazzite** (the installer's recorded Linux entry; [step 8 explains Fedora](#8-everyday-boot-and-recovery)) → **ares-recovery** sign-in. [Enter tty3 and become administrator](INSTALL-REFERENCE.md#console); **Return to step 4** here, keeping that session open. Only now insert ARESTOOLS. If text covers the prompt, press Enter. Type this entire 13-line block exactly; the continuation prompt is expected until the final quote:
 
 ```bash
@@ -98,7 +98,7 @@ p=$(mktemp -d /run/ares-bootstrap.XXXXXX); mkdir "$p/m"
 mount -o ro,nodev,nosuid,noexec LABEL=ARESTOOLS "$p/m"; trap "umount $p/m" EXIT
 cd "$p"; cp -R --no-preserve=mode,ownership m/ares-tools .; test ! -L ares-tools; cd ares-tools
 test -z "$(find . ! -type d ! -type f -print -quit)"
-echo "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82  SHA256SUMS" | sha256sum -c --strict
+echo "0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9  SHA256SUMS" | sha256sum -c --strict
 cmp -s \
   <(find . -type f -printf "%P\n" | sort) \
   <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
@@ -237,16 +237,16 @@ If you were already in tty3, use **Ctrl+Alt+F1** (or **Ctrl+Alt+Fn+F1**, Ctrl = 
 
 An update keeps Windows first. It keeps the AresOS you are using as the way back and keeps plain Bazzite. If a second AresOS is installed, that other release is removed when the update finishes at shutdown. To choose a system you already have, use **forward** for the newest AresOS, **previous** for the older one, and **rollback** or **keep-stock** for plain Bazzite. These choices keep all installed systems. Use the saved title for the boot menu. With older tools, **Expected exact stock/AresOS pair** after an update means **install the current tools first**. Run one owner command at a time. If you see **Another owner command is running**, let the first finish. [Boot menu and plain Bazzite](INSTALL-PROCEDURES.md#recovery-menu) · [What each system looks like](INSTALL-PROCEDURES.md#what-you-notice-on-each-system)
 
-- [ ] **One password (the usual way)**. Use this from release 29 or later, with Claude in your AresOS desktop session at the laptop, when the maintainer announces a release for this route. Follow the [current gate](INSTALL-STATUS.md#current-gates). The examples below use release 29. Claude uses the release in the announcement.
+- [ ] **One password (the usual way)**. Use this from release 29 or later, with Claude in your AresOS desktop session at the laptop, when the maintainer announces a release for this route. Follow the [current gate](INSTALL-STATUS.md#current-gates). This update takes you from AresOS 29 to AresOS 30. AresOS 29 stays as your way back. AresOS 28 is removed when the update finishes.
 
   1. Before you say go, Claude tells you what the new release brings, which AresOS will go and which will stay. Once the release is prepared, an ordinary shutdown tries to finish it. Plug in the laptop and leave the lid open. The screen can stay black for up to 10 minutes. Tell Claude when your registry token expires. Keep the token itself private.
   2. Say go. Before the password window opens, one item appears on your phone.
 
-     > AresOS 29 is not confirmed yet. Windows opened? Restart normally. Press F12, choose Bazzite. Old AresOS? Open Claude and say 'check the update'. Black or broken screen? Wait 5 minutes. Restart normally once. F12 (or Fn+F12), Bazzite. Leave GRUB alone. Still bad? Restart normally. F12, Windows Boot Manager. Get Help from your phone.
+     > AresOS 30 is not confirmed yet. Windows opened? Restart normally. Press F12, choose Bazzite. Old AresOS? Open Claude and say 'check the update'. Black or broken screen? Wait 5 minutes. Restart normally once. F12 (or Fn+F12), Bazzite. Leave GRUB alone. Still bad? Restart normally. F12, Windows Boot Manager. Get Help from your phone.
 
-  3. On the laptop, the window title is **Enter SSH Credentials**. Inside it says **AresOS owner tools 186cfbd7: update to AresOS 29**, with **Password:**, **OK** and **Cancel**. Type your password only if you just told Claude to go, the label says **AresOS owner tools** and names the update you agreed to, and its 8 characters match line 1 of your phone bookmark, `github.com/Ares-Empire/AresOS/blob/main/docs/OWNER-TOOLS.md`. Check that the page says `main`. Open it from your own bookmark. If anything differs, press **Cancel**. An unanswered window closes after 10 minutes. The update never started. Your password gives the program administrator access. The label cannot verify the command. Use the stick route if you prefer to type the checked lines yourself.
+  3. On the laptop, the window title is **Enter SSH Credentials**. Inside it says **AresOS owner tools 0d02eb40: update to AresOS 30**, with **Password:**, **OK** and **Cancel**. Type your password only if you just told Claude to go, the label says **AresOS owner tools** and names the update you agreed to, and its 8 characters match line 1 of your phone bookmark, `github.com/Ares-Empire/AresOS/blob/main/docs/OWNER-TOOLS.md`. Check that the page says `main`. Open it from your own bookmark. If anything differs, press **Cancel**. An unanswered window closes after 10 minutes. The update never started. Your password gives the program administrator access. The label cannot verify the command. Use the stick route if you prefer to type the checked lines yourself.
   4. Keep using the laptop. Claude tells you as the tools are installed, the system is checked, and the release is verified and prepared. If a step stops, Claude shows you the exact STOP. Leave the laptop on while Claude looks at the cause.
-  5. When the update is ready, Claude asks “AresOS 29 is ready. Restart now?” That question is your record that the update was ready. Save any open documents. Say yes to restart, or say **later** and restart from the menu when ready. On release 29 and later, AresOS handles saving and closing the Minecraft home during a normal restart. There is no password window for the restart. If the restart hangs, use the [10-minute rule](INSTALL-REFERENCE.md#hung-shutdown-or-restart).
+  5. When the update is ready, Claude asks “AresOS 30 is ready. Restart now?” That question is your record that the update was ready. Save any open documents. Say yes to restart, or say **later** and restart from the menu when ready. On release 29 and later, AresOS handles saving and closing the Minecraft home during a normal restart. There is no password window for the restart. If the restart hangs, use the [10-minute rule](INSTALL-REFERENCE.md#hung-shutdown-or-restart).
   6. At power-on press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. If Windows opens, use a normal restart and pick **Bazzite**.
   7. The new release checks itself on its first start. Give it a few minutes. Open Claude and say “check the update”. Claude reads the result and tells you what happened. It can do that without a password. For anything unusual, use [Failed or bad update](EMERGENCY.md#failed-or-bad-update).
 
@@ -257,18 +257,18 @@ An update keeps Windows first. It keeps the AresOS you are using as the way back
 - **Before the go.** Read the installed releases and name the one that will be removed, if any. Review the [current gate](INSTALL-STATUS.md#current-gates), the announcement, the saved installation proof, and the registry token's expiry date. If a new token is needed, the owner uses the console login in the stage box below. Read any earlier attempt's result before a new go, when no owner command is running. If the first-start check (`aresos-after-update.service`) is queued or running, wait for it to finish before starting a new go. Keep other Claude sessions from running owner commands during the update.
 - **Source and phone item.** Bring the checkout to the announced commit by fast-forward only. Keep other sessions' work. Take **tools-folder**, **update-routine** and **export-routine** from that commit's `os/owner-tools/commands.json` using `git show <commit>:os/owner-tools/commands.json`. Use the full announced hash for the folder line. It checks the commit against origin/main, the checkout and this guide's fingerprint. On the owner's go, post the single phone item with `board ask` under `aresos` before the window opens. Keep the restart question in chat. Leave a note for the next Claude session with the announcement, digest, log and open item.
 - **Use `board done` to close the phone item only on reader exit 0, after the owner has seen a failure, or after the owner has pressed Cancel in the update window.** Ignore the board's reminder to close this item after answering.
-- **Log the whole run.** Create `~/.local/state/aresos` first. Use `~/.local/state/aresos/update-29.log` with the announced number. Keep the log private. Save any earlier attempt's log before starting a new one. From the start, redirect stdout and stderr to the file in the calling shell, without a pipe to Claude. Run the folder line as the desktop user. Require `SHA256SUMS: OK` before the window line. A `STOP tools folder` opens no window and needs no export.
+- **Log the whole run.** Create `~/.local/state/aresos` first. Use `~/.local/state/aresos/update-30.log` with the announced number. Keep the log private. Save any earlier attempt's log before starting a new one. From the start, redirect stdout and stderr to the file in the calling shell, without a pipe to Claude. Run the folder line as the desktop user. Require `SHA256SUMS: OK` before the window line. A `STOP tools folder` opens no window and needs no export.
 - **Read the password result.** Cancel and an unanswered window both give `sudo: no password was provided` and exit 1. Ask the owner whether they pressed Cancel if you need to tell the two cases apart. After 10 minutes with no answer, stop only the password helper you opened, with the matching label. If the owner already answered or you cannot identify that one helper, leave the processes alone and wait for the result. A wrong password prints `Sorry, try again.` and the same window comes back if attempts remain. If all attempts fail, sudo exits without running the script. Ask for a new go before opening another update window.
 - **Decide readiness from this attempt's log.** Report `PASS install`, `PASS check` and the update result as they arrive. Once the line ends, read the whole result. Use readiness from this boot only. For a new staging, the last PASS marker must be `PASS update` (or `PASS update again` for Help's repeat), with the announced release staged and its saved title. Check for `Signed exact release staged …` or `Interrupted update recorded: …`. The output can have title and diagnostics lines after the PASS. If it says `… already starts next; nothing changed` and `It runs now`, report that it already runs. There is no restart to ask for.
 - **If the log ends early.** First look for the whole line still running. Check for a `sudo` process with **AresOS owner tools** in its label, its password window, or an `owner.py` process. Wait while any of them runs, then read the log again. A finished caller's log with neither a final update PASS nor a STOP, after ruling out a password refusal, means the line was cut. Then, on the owner's go, use **check-routine** to learn what is staged. If the installed commit has no such line, get Help for the console check. If the check shows the announced release staged, save its title. On a new go, run the update line again.
 - **If the log shows a STOP.** For any STOP, copy every STOP line exactly. After a rerun, a STOP that says `waits for the restart: restart first` means ready only in this boot, when it names this update and the saved title shows the announced release staged. Read the cause before asking. A recovery check explains what happened. It cannot replace either readiness signal. For any other STOP, do not ask for a restart. Use only **export-routine** on a separate go while Help looks at the cause.
 - **Ask to restart once staging is ready.** Repeat the removal and the saved title's lines about what runs, what starts next and the expected boot menu. Save the lines in chat and with `board leave aresos`. Keep private records out of the notes. Split the lines across notes if needed to fit 400 characters per note. Ask “AresOS … is ready. Restart now?” with the announced number.
 - **Make the normal restart after yes.** Check again as the desktop user that the update line and any owner command have finished, no other Claude session is in the middle of work, and `lsblk -o LABEL` shows no ARESTOOLS. Then run `/usr/bin/systemctl --no-ask-password reboot` as the desktop user. If it refuses, tell the owner what blocked it. The owner can restart from the menu after it is resolved. At power-on, choose **F12** (or **Fn+F12**) → **Bazzite** and leave GRUB alone.
-- **Read the result only when no owner command is running.** After the restart, run no `rpm-ostree`, `bootc` or `ostree` command until the new release's own check has finished: that check stops when it meets one. The reader is safe at any time. Run `python3 os/owner-tools/result.py <announced-digest>` as the desktop user, from the checked checkout with `os/config/usr/libexec/aresos-after-update` present. Pass the full announced `sha256:…` digest. Use the answer and its reason together. Exit 0 means `confirmed`. Exit 10 means `runs, but the finish reported an error`. Exit 11 means `under way, or waiting for the restart`. Exit 12 means `did not finish`. Exit 13 means `stopped before any change`. Exit 14 means `not confirmed yet`. If preparation stopped before writing a new outcome, the reader can still report an earlier attempt. Use the current log for that STOP. In particular, exit 11 can describe a change still under way. Report confirmation only on exit 0, when the running release and matching outcome and health pass agree. If Windows is running, follow the phone item to get back to Linux before reading.
+- **Read the result only when no owner command is running.** After the restart, run no `rpm-ostree`, `bootc` or `ostree` command until the new release's own check has finished: that check stops when it meets one. The reader is safe at any time. Run `python3 os/owner-tools/result.py <announced-digest>` as the desktop user, from the checked checkout with `os/config/usr/libexec/aresos-after-update` present. For AresOS 30, pass `sha256:c0a7b4fbc2eceb3654880f70877f79b58e65f93f582e3404c92f23b6ca14cd22`. Use the answer and its reason together. Exit 0 means `confirmed`. Exit 10 means `runs, but the finish reported an error`. Exit 11 means `under way, or waiting for the restart`. Exit 12 means `did not finish`. Exit 13 means `stopped before any change`. Exit 14 means `not confirmed yet`. If preparation stopped before writing a new outcome, the reader can still report an earlier attempt. Use the current log for that STOP. In particular, exit 11 can describe a change still under way. Report confirmation only on exit 0, when the running release and matching outcome and health pass agree. If Windows is running, follow the phone item to get back to Linux before reading.
 - **If the earlier release started.** When the current update's result says `not confirmed yet` with the reason `the announced release is installed but the earlier release is running`, tell the owner the new release is already installed. Ask for a normal restart and wait for yes. This restart needs no readiness signal. Follow the normal restart rule above, then read the result after the new start. For other answers, use the result to explain what happened. Only the update log can establish readiness to finish staging.
 - **Find the reason and get Help.** If the reader says `health.json reports stop`, tell the owner the check stopped. Its STOP text is in `lines` in `/var/lib/aresos-change/health.json` for this change. A shutdown finish error is in `finish` in `/var/lib/aresos-change/outcome.json`. Read it even if the answer is `not confirmed yet` or `did not finish`. If the new release is running and health is missing, give the automatic check up to 15 minutes after start. If it is done or has timed out, Help can ask for **check-routine** on the owner's go. Its PASS cannot stand in for the reader's confirmation. Release 29 has no automatic check after a failed update or a return. Read the result there without a password. Ask before a full check.
 - **Get approval for a repeat.** Update [Help](INSTALL-REFERENCE.md#help) is the AresOS maintainer session (`linux-aresos`). Give it the current log and `/var/lib/aresos-change/outcome.json`. Say if the outcome file is missing. A failed attempt after a restart needs Help's approval for each repeat. The session that ran the update cannot approve its own repeat. If that session is `linux-aresos`, tell the owner the cause in plain words and ask the owner to approve the repeat. The owner's yes is the approval.
-- **Use the installed tools for recovery.** Take **check-routine** and **update-again-routine** from the commit whose tools are actually installed, from that commit's `os/owner-tools/commands.json`. Use the full `manifest SHA256` from the last successful tools install in the log to match the installed bundle to its commit, or use the session note that records the installed commit and fingerprint. Record that pair in the session note after a successful install. If neither source identifies the installed commit, ask Help. The installed tools directory needs administrator access. The installed bundle must target the same announced release. Use the repeat line on a new go, with the same phone item if it is still open, or post the phone item again before the repeat window. Its window says **AresOS owner tools 186cfbd7: repeat the update to AresOS 29** in this example. The check window says **AresOS owner tools 186cfbd7: check the system**. The same password rule applies. A clean stop before a change can be tried on a new go once its cause is resolved. An interrupted update in the same start can need Help at the console.
+- **Use the installed tools for recovery.** Take **check-routine** and **update-again-routine** from the commit whose tools are actually installed, from that commit's `os/owner-tools/commands.json`. Use the full `manifest SHA256` from the last successful tools install in the log to match the installed bundle to its commit, or use the session note that records the installed commit and fingerprint. Record that pair in the session note after a successful install. If neither source identifies the installed commit, ask Help. The installed tools directory needs administrator access. The installed bundle must target the same announced release. Use the repeat line on a new go, with the same phone item if it is still open, or post the phone item again before the repeat window. Its window says **AresOS owner tools 0d02eb40: repeat the update to AresOS 30** in this example. The check window says **AresOS owner tools 0d02eb40: check the system**. The same password rule applies. A clean stop before a change can be tried on a new go once its cause is resolved. An interrupted update in the same start can need Help at the console.
 
 **Folder line (before the window)**
 
@@ -281,28 +281,28 @@ cd /var/home/ares/AresOS
 git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
 git merge-base --is-ancestor "$c" refs/remotes/origin/main || { echo "STOP tools folder: $c is not on origin/main"; exit 1; }
 git diff --quiet "$c" -- os/owner-tools || { echo "STOP tools folder: this checkout differs from $c in os/owner-tools"; exit 1; }
-[[ $(git show "$c":os/owner-tools/payload/SHA256SUMS | sha256sum) == "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82  -" ]] || { echo "STOP tools folder: $c holds other tools than 186cfbd7"; exit 1; }
+[[ $(git show "$c":os/owner-tools/payload/SHA256SUMS | sha256sum) == "0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9  -" ]] || { echo "STOP tools folder: $c holds other tools than 0d02eb40"; exit 1; }
 rm -rf /var/home/ares/ares-tools; mkdir /var/home/ares/ares-tools
 git archive "$c":os/owner-tools/payload | tar -x -C /var/home/ares/ares-tools
-cd /var/home/ares/ares-tools; echo "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82  SHA256SUMS" | sha256sum -c --strict' tools-folder
+cd /var/home/ares/ares-tools; echo "0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9  SHA256SUMS" | sha256sum -c --strict' tools-folder
 ```
 
 **Update line**
 
 ```bash
-SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 186cfbd7: update to AresOS 29' /usr/bin/bash -c 'set -euo pipefail
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 0d02eb40: update to AresOS 30' /usr/bin/bash -c 'set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin; umask 077
 trap "echo STOP bootstrap: verification or install refused" ERR
 p=$(mktemp -d /run/ares-bootstrap.XXXXXX)
 cd "$p"; cp -R --no-preserve=mode,ownership /var/home/ares/ares-tools .; test ! -L ares-tools; cd ares-tools
 test -z "$(find . ! -type d ! -type f -print -quit)"
-echo "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82  SHA256SUMS" | sha256sum -c --strict
+echo "0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9  SHA256SUMS" | sha256sum -c --strict
 cmp -s \
   <(find . -type f -printf "%P\n" | sort) \
   <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
 sha256sum -c --strict SHA256SUMS
 bash ./at install
-t=/var/lib/ares/tools-186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82/at
+t=/var/lib/ares/tools-0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9/at
 trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP after install: check refused, no update was begun" ERR
 "$t" check
 trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in update: read the line above" ERR
@@ -312,8 +312,8 @@ trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; ech
 **Help's repeat line**
 
 ```bash
-SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 186cfbd7: repeat the update to AresOS 29' /usr/bin/bash -c 'set -euo pipefail
-t=/var/lib/ares/tools-186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82/at
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 0d02eb40: repeat the update to AresOS 30' /usr/bin/bash -c 'set -euo pipefail
+t=/var/lib/ares/tools-0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9/at
 trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP after install: check refused, no update was begun" ERR
 "$t" check
 trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in update: read the line above" ERR
@@ -323,30 +323,30 @@ trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; ech
 **Check line**
 
 ```bash
-SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 186cfbd7: check the system' /usr/bin/bash -c 'set -euo pipefail
-t=/var/lib/ares/tools-186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82/at
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 0d02eb40: check the system' /usr/bin/bash -c 'set -euo pipefail
+t=/var/lib/ares/tools-0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9/at
 trap "test -x \"\$t\" || echo STOP: These tools are not the installed entry; echo STOP in check: read the STOP above" ERR
 "$t" check'
 ```
 
 **Export line**
 
-The window says **AresOS owner tools 186cfbd7: export the records**. Use the [routine STOP card](EMERGENCY.md#a-routine-tools-command-stopped) for what to keep and when to unplug.
+The window says **AresOS owner tools 0d02eb40: export the records**. Use the [routine STOP card](EMERGENCY.md#a-routine-tools-command-stopped) for what to keep and when to unplug.
 
 ```bash
-SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 186cfbd7: export the records' /usr/bin/bash -c '/var/lib/ares/at export'
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 0d02eb40: export the records' /usr/bin/bash -c '/var/lib/ares/at export'
 ```
 
-**New tools from Claude's terminal**. For a tools-only announcement on release 27 or later, use the same verified folder line. On earlier releases, use the stick route. Get the owner's go for **tools-routine** from the announced commit. The window says **AresOS owner tools 186cfbd7: install these tools, then check and title**. Use the same password rule. Require `PASS install`, `PASS check` and `PASS title`. Save the new title. Earlier titles are INVALID. Put the title's boot choices on the board without private records. [Return to step 8](#8-everyday-boot-and-recovery).
+**New tools from Claude's terminal**. For a tools-only announcement on release 27 or later, use the same verified folder line. On earlier releases, use the stick route. Get the owner's go for **tools-routine** from the announced commit. The window says **AresOS owner tools 0d02eb40: install these tools, then check and title**. Use the same password rule. Require `PASS install`, `PASS check` and `PASS title`. Save the new title. Earlier titles are INVALID. Put the title's boot choices on the board without private records. [Return to step 8](#8-everyday-boot-and-recovery).
 
 ```bash
-SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 186cfbd7: install these tools, then check and title' /usr/bin/bash -c 'set -euo pipefail
+SUDO_ASKPASS=/usr/bin/ksshaskpass SSH_ASKPASS_PROMPT= /usr/bin/sudo -k -A -p 'AresOS owner tools 0d02eb40: install these tools, then check and title' /usr/bin/bash -c 'set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin; umask 077
 trap "echo STOP bootstrap: verification or install refused" ERR
 p=$(mktemp -d /run/ares-bootstrap.XXXXXX)
 cd "$p"; cp -R --no-preserve=mode,ownership /var/home/ares/ares-tools .; test ! -L ares-tools; cd ares-tools
 test -z "$(find . ! -type d ! -type f -print -quit)"
-echo "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82  SHA256SUMS" | sha256sum -c --strict
+echo "0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9  SHA256SUMS" | sha256sum -c --strict
 cmp -s \
   <(find . -type f -printf "%P\n" | sort) \
   <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
@@ -369,7 +369,7 @@ Import-Module ./docs/install-tools/OwnerTools.psm1 -Force
 Copy-AresOwnerTools -Source ./os/owner-tools/payload -DriveLetter T
 ```
 
-Require `PASS tools manifest SHA256 186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82` and `PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.` Safely eject and unplug. Another fingerprint or any STOP → **STOP → [Help](INSTALL-REFERENCE.md#help)**; Return to this update route after resolution.
+Require `PASS tools manifest SHA256 0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9` and `PASS ARESTOOLS ready; safely eject and unplug before shutdown/restart or record B.` Safely eject and unplug. Another fingerprint or any STOP → **STOP → [Help](INSTALL-REFERENCE.md#help)**; Return to this update route after resolution.
 
 - [ ] **AresOS, tools first:** all sticks absent, **F12** (or **Fn+F12**) → **Bazzite** → AresOS desktop. [Enter tty3 and become administrator](INSTALL-REFERENCE.md#console), then Return to this update route, keeping that session open. Only now insert ARESTOOLS. Type this entire 13-line block exactly, as in step 4; compare **line 8** with this guide before Enter:
 
@@ -381,7 +381,7 @@ p=$(mktemp -d /run/ares-bootstrap.XXXXXX); mkdir "$p/m"
 mount -o ro,nodev,nosuid,noexec LABEL=ARESTOOLS "$p/m"; trap "umount $p/m" EXIT
 cd "$p"; cp -R --no-preserve=mode,ownership m/ares-tools .; test ! -L ares-tools; cd ares-tools
 test -z "$(find . ! -type d ! -type f -print -quit)"
-echo "186cfbd7ffc4a61b88b5f7b15a518c29a51ab9f0878469b865984b690a59cd82  SHA256SUMS" | sha256sum -c --strict
+echo "0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9  SHA256SUMS" | sha256sum -c --strict
 cmp -s \
   <(find . -type f -printf "%P\n" | sort) \
   <({ cut -c67- SHA256SUMS; echo SHA256SUMS; } | sort)
@@ -492,7 +492,9 @@ Require `PASS previous` and `PASS title`. Save the title. Older titles are INVAL
 
 If restarting, unplug ARESTOOLS after export if attached. On release 28, [save and close the Minecraft home](#save-the-minecraft-home-before-restarting). Run `sudo /var/lib/ares/at reboot`. Expect `PASS reboot` and `Reboot requested; Windows stays default; F12 then Linux for one Linux start`. Press **F12** (or **Fn+F12**) → **Bazzite**, then leave GRUB alone.
 
-The older AresOS opens the Minecraft desktop with your home files. [Run the boot check](#run-at-check). For the exact German keymap STOP on release 27, [recover this boot](INSTALL-REFERENCE.md#release-27-console-keys), then continue here. Require `PASS check` before acting on any result.
+After updating to AresOS 30, the older AresOS is release 29. The older AresOS opens the Minecraft desktop with your home files. After going back to AresOS 29, leave Chrome closed until Claude puts back the copy from before the update or AresOS 30 runs again. Your profile is safe if you leave its files in place.
+
+[Run the boot check](#run-at-check). For the exact German keymap STOP on release 27, [recover this boot](INSTALL-REFERENCE.md#release-27-console-keys), then continue here. Require `PASS check` before acting on any result.
 
 - After a queued return and a restart, require **Return to … confirmed after the restart** and **older AresOS … runs and starts next**.
 - After a selection that made the running older AresOS first, require **older AresOS … runs and now starts next; no restart is waiting**.

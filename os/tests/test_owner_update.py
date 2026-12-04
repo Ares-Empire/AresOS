@@ -38,6 +38,7 @@ VALUES = {r['kind']: r['value'] for r in json.loads((ROOT / 'os/tests/fixtures/o
 RELEASE = json.loads((ROOT / 'os/manifest/releases/13.json').read_text())
 R27_RECORD = ROOT / 'os/manifest/releases/27.json'
 R28_RECORD = ROOT / 'os/manifest/releases/28.json'
+R29_RECORD = ROOT / 'os/manifest/releases/29.json'
 PINNED = json.loads((ROOT / 'os/manifest/release.json').read_text())
 R13 = RELEASE['reference']
 R21 = 'ghcr.io/ares-empire/aresos@sha256:' + '21' * 32
@@ -486,9 +487,12 @@ class HistoryTest(unittest.TestCase):
         release_28 = json.loads(R28_RECORD.read_text())
         self.assertEqual(value['releases'][2], dict(reference=release_28['reference'],
                                                     identity=release_28['signature']['identity'], daily_wheel=True))
+        release_29 = json.loads(R29_RECORD.read_text())
+        self.assertEqual(value['releases'][3], dict(reference=release_29['reference'],
+                                                    identity=release_29['signature']['identity'], daily_wheel=True))
         self.assertEqual(value['releases'][-1], dict(reference=PINNED['reference'], identity=PINNED['signature']['identity'],
-                                                     daily_wheel=True))
-        self.assertEqual(len(value['releases']), 4)
+                                                     daily_wheel=PINNED['daily_wheel']))
+        self.assertEqual(len(value['releases']), 5)
         self.assertIs(value['releases'][0]['daily_wheel'], False)
         self.assertEqual((ROOT / 'os/owner-tools/history.json').read_bytes(), (PAYLOAD / 'history.json').read_bytes())
 
@@ -1199,7 +1203,9 @@ class ToolsUpdateTest(unittest.TestCase):
                              (old, fingerprint, owner.lineage(PAYLOAD)['releases']))
             release_27 = json.loads(R27_RECORD.read_text())['reference']
             release_28 = json.loads(R28_RECORD.read_text())['reference']
-            self.assertEqual([r['reference'] for r in receipt['releases']], [R13, release_27, release_28, PINNED['reference']])
+            release_29 = json.loads(R29_RECORD.read_text())['reference']
+            self.assertEqual([r['reference'] for r in receipt['releases']],
+                             [R13, release_27, release_28, release_29, PINNED['reference']])
             self.private.assert_any_call(home / 'tools')
             self.assertFalse(any(row.get('mutation') for row in host.trace))
             again = self.snapshot(home)

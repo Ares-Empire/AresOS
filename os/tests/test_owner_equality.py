@@ -162,8 +162,8 @@ class EqualityTest(unittest.TestCase):
                 value = json.loads(raw)
                 if path == release_payload:
                     # The signed release's image-diff evidence has its own schema.
-                    self.assertEqual(raw, (ROOT / 'os/manifest/releases/29.json').read_bytes(),
-                                     'The payload must carry the exact R29 release record')
+                    self.assertEqual(raw, (ROOT / 'os/manifest/releases/30.json').read_bytes(),
+                                     'The payload must carry the exact R30 release record')
                     del value['image_diff']
                 check(value)
 

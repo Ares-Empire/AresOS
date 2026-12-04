@@ -756,8 +756,11 @@ class CurrentSelectorsTest(unittest.TestCase):
             self.assertEqual(workflow_text(build['steps'][1]['env'][STEP_ENV], context), mode)
             self.assertEqual(CAPS['job_bounds'][build['name']][mode], bound)
             self.assertEqual(CAPS['reservations'][mode], bound)
-        self.assertEqual(CAPS['reservations']['checks'], 130)
-        self.assertEqual([int(JOBS[name]['timeout-minutes']) for name in ('checks-authorize', 'regressions', 'model')], [5, 90, 35])
+        bounds = [int(JOBS[name]['timeout-minutes']) for name in ('checks-authorize', 'regressions', 'model')]
+        self.assertEqual(bounds, [5, 90, 60])
+        self.assertEqual(CAPS['job_bounds'][JOBS['model']['name']], 60)
+        self.assertEqual(CAPS['reservations']['checks'], sum(bounds))
+        self.assertIn('python3 os/ci/rehearsal_guard.py ci 155', [step.get('run') for step in JOBS['checks-authorize']['steps']])
         for name in ('regressions', 'model'):
             self.assertEqual(JOBS[name]['needs'], 'checks-authorize')
         allowed = world(**{'inputs.checks_only': True, 'needs.checks-authorize.result': 'success'})

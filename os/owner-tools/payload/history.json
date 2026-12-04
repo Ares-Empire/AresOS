@@ -20,6 +20,11 @@
       "reference": "ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb",
       "identity": "https://github.com/Ares-Empire/AresOS/.github/workflows/os-image.yml@refs/heads/pkg/331-release-29",
       "daily_wheel": true
+    },
+    {
+      "reference": "ghcr.io/ares-empire/aresos@sha256:c0a7b4fbc2eceb3654880f70877f79b58e65f93f582e3404c92f23b6ca14cd22",
+      "identity": "https://github.com/Ares-Empire/AresOS/.github/workflows/os-image.yml@refs/heads/pkg/375-release-30",
+      "daily_wheel": true
     }
   ]
 }
