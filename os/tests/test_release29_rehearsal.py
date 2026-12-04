@@ -3,6 +3,7 @@ import contextlib
 import configparser
 import copy
 import errno
+import hashlib
 import json
 import os
 import pathlib
@@ -1352,6 +1353,9 @@ class CandidateRouteTest(unittest.TestCase):
             prepared = SimpleNamespace(records=self.records, commands={5: json.loads(vm.git_blob(walk.TOOLS_V5_COMMIT, 'os/owner-tools/commands.json'))},
                                        inputs=walk.baseline_inputs())
             model = RouteModel(prepared, self.qualified, session, fault)
+            # The model's guest has this checkout's helper.
+            helper = hashlib.sha256((ROOT / probes.SHELL_HELPER_SOURCE).read_bytes()).hexdigest()
+            stack.enter_context(patch.object(probes, 'SHELL_HELPER_RECEIPT_SHA256', helper))
             stack.enter_context(patch.object(vm.time, 'sleep'))
             stack.enter_context(patch.object(vm.td, 'save', side_effect=model.save))
             stack.enter_context(patch.object(vm, 'type_text', side_effect=model.type_text))

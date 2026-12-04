@@ -18,8 +18,9 @@ public final class GatePicture {
      * is noticed and drawn again (HUB.md 2.5). Raise it with every change that can draw a different picture.
      * 2: a logo is built from its icon's main colours, one block each, plain blocks first (package 39).
      * 3: dark neutral colours give more weight to matching chroma (package 327).
+     * 4: the doorway back and mat follow the picture (package 385c).
      */
-    public static final int CONVERTER = 3;
+    public static final int CONVERTER = 4;
     /** A pixel counts as visible from 12% opacity. */
     private static final double VISIBLE = 0.12;
     /**
@@ -70,12 +71,29 @@ public final class GatePicture {
 
     private final int size;
     private final String[] cells;
+    private final String[] back;
     private final boolean enlarged;
 
-    private GatePicture(int size, String[] cells, boolean enlarged) {
+    private GatePicture(int size, String[] cells, boolean enlarged, boolean cutDoor) {
         this.size = size;
         this.cells = cells;
         this.enlarged = enlarged;
+        back = new String[GateNumbers.DOOR_WIDTH * GateNumbers.DOOR_HEIGHT];
+        int left = GateNumbers.doorLeft(size);
+        for (int v = 0; v < GateNumbers.DOOR_HEIGHT; v++) for (int column = 0; column < GateNumbers.DOOR_WIDTH; column++)
+            back[v * GateNumbers.DOOR_WIDTH + column] = nearestAbove(left + column, v);
+        if (cutDoor) door(cells, size);
+    }
+
+    /** Look at the uncut picture. Each row has priority over all rows above it. */
+    private String nearestAbove(int u, int v) {
+        for (int row = v; row < size; row++) for (int distance = 0; distance < size; distance++) {
+            var left = at(u - distance, row);
+            if (left != null) return left;
+            var right = at(u + distance, row);
+            if (right != null) return right;
+        }
+        return GatePalette.BLACK;
     }
 
     /**
@@ -85,13 +103,12 @@ public final class GatePicture {
     public static GatePicture of(BufferedImage icon, int size) {
         GateNumbers.checkSize(size);
         var cut = cut(icon);
-        if (cut == null) return new GatePicture(size, new String[size * size], false);
+        if (cut == null) return new GatePicture(size, new String[size * size], false, false);
         var plate = plate(cut);
         var cells = blocks(cut, plate, size);
         tidy(cells, size);
-        if (Arrays.stream(cells).allMatch(java.util.Objects::isNull)) return new GatePicture(size, cells, false);
-        door(cells, size);
-        return new GatePicture(size, cells, plate != null);
+        boolean visible = Arrays.stream(cells).anyMatch(java.util.Objects::nonNull);
+        return new GatePicture(size, cells, visible && plate != null, visible);
     }
 
     /** A front of one block with the doorway: the gate of an app without a readable icon. */
@@ -99,8 +116,7 @@ public final class GatePicture {
         GateNumbers.checkSize(size);
         var cells = new String[size * size];
         Arrays.fill(cells, block);
-        door(cells, size);
-        return new GatePicture(size, cells, false);
+        return new GatePicture(size, cells, false, true);
     }
 
     /**
@@ -111,9 +127,7 @@ public final class GatePicture {
     public static GatePicture ofBlocks(String[] blocks, int size) {
         GateNumbers.checkSize(size);
         if (blocks.length != size * size) throw new IllegalArgumentException(blocks.length + " cells for a picture of " + size);
-        var cells = blocks.clone();
-        door(cells, size);
-        return new GatePicture(size, cells, false);
+        return new GatePicture(size, blocks.clone(), false, true);
     }
 
     public int size() { return size; }
@@ -122,12 +136,13 @@ public final class GatePicture {
     public boolean isEmpty() { return Arrays.stream(cells).allMatch(java.util.Objects::isNull); }
 
     /**
-     * A fingerprint of the picture as it is built: its size and every cell's block. Two pictures with the same hash
-     * build the same blocks, so a standing logo records it and is rebuilt only when the picture really changed.
+     * A fingerprint of the picture as it is built: its size, face, back and mat colours.
      */
     public String hash() {
         var text = new StringBuilder().append(size);
         for (String cell : cells) text.append(',').append(cell == null ? "" : cell);
+        for (String cell : back) text.append(',').append(cell);
+        for (int column = 0; column < GateNumbers.DOOR_WIDTH; column++) text.append(',').append(matBlock(column));
         try {
             var digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             return java.util.HexFormat.of().formatHex(digest);
@@ -140,6 +155,11 @@ public final class GatePicture {
     public String at(int u, int v) {
         return u < 0 || v < 0 || u >= size || v >= size ? null : cells[v * size + u];
     }
+
+    /** Back of the opening, with columns counted from the left edge of the doorway. */
+    String backBlock(int column, int row) { return back[row * GateNumbers.DOOR_WIDTH + column]; }
+
+    String matBlock(int column) { return GatePalette.forMat(backBlock(column, 0)); }
 
     /** Step 1: the icon cut to the box of its visible pixels, or null when nothing is visible. */
     static BufferedImage cut(BufferedImage icon) {

@@ -56,9 +56,23 @@ public final class HomePointer {
                 if (sequence == launchSequence) appClick = false;
             });
         } else {
+            worldPicked(client);
             enterWorld(client, true);
         }
         return true;
+    }
+
+    /** A press on an app's slot is about that app, whatever the button. */
+    static boolean canPickWorld(Minecraft client) {
+        return HomeScreen.active(client) && client.gui.screen() == null && client.gui.overlay() == null
+                && !ModeSwitchClient.pending() && !WalkInClient.stopped() && hoveredSlot(client) < 0;
+    }
+
+    public static void worldPicked(Minecraft client) {
+        if (canPickWorld(client)) {
+            var shell = AresOs.shell();
+            if (shell != null) shell.worldPicked();
+        }
     }
 
     /** Give the pending mouse-down a poll before handling an activation that could be a taskbar click. */

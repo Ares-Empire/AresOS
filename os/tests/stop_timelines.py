@@ -3,6 +3,7 @@
 import heapq
 import itertools
 import math
+import os
 from pathlib import Path
 import random
 from unittest import mock
@@ -45,6 +46,8 @@ class Timeline:
         self.in_batch = False
         self.batch_order = random.Random(5)
         self.wrappers = []
+        self.picture_at = None
+        self.picture_adopted = False
 
     @property
     def now(self):
@@ -73,6 +76,8 @@ class Timeline:
         self.runner = self.fixture.runner = TimelineRunner(self)
         supervisor = self.fixture.supervisor(environ={
             'HOME': self.paths.home, 'XDG_RUNTIME_DIR': self.paths.runtime, 'LABWC_PID': str(self.labwc_pid)})
+        if self.picture_at is not None:
+            supervisor.lock = None
         self.supervisor = supervisor
         self.observe('supervisor starts')
         supervisor.start()
@@ -83,8 +88,14 @@ class Timeline:
         if supervisor.labwc_gone:
             supervisor.end_session('labwc ended before start', lambda _: self.session_over())
         if self.java and self.java['alive'] and supervisor.launch and supervisor.launch.jvm_pid == self.java['pid']:
+            if self.picture_at is not None:
+                self.picture_adopted |= supervisor.launch.adopted
             self.schedule(self.now + .5, self.connect, self.java)
         self.turn()
+
+    def set_picture(self):
+        sweep.write_picture(self.paths)
+        self.picture_at = self.now
 
     def adopt_home(self):
         if self.supervisor and getattr(self.supervisor, 'home_child', None) is not None:
@@ -327,7 +338,12 @@ class Timeline:
                 entry.update(reply=reply, done=self.now)
                 self.observe('answer', op, index, reply)
             try:
-                self.supervisor.request_stop(op, done)
+                if op == 'world on':
+                    self.supervisor.request_world('on', None, done)
+                elif op == 'world off':
+                    self.supervisor.request_world('off', 'picture', done)
+                else:
+                    self.supervisor.request_stop(op, done)
             except StateDiskFull:
                 done(dict(ok=False, error='internal', message='the request failed; see desktop.log'))
         self.turn()
@@ -483,7 +499,7 @@ class TimelineRunner(sweep.Runner):
         return super().watch_jvm(pid, ticks)
 
     def memory_pressure(self):
-        return 0.0
+        return self.timeline.options.get('pressure', 0.0)
 
     def system_stopping(self, timeout=desktop.SYSTEM_STATE_WAIT):
         word = self.timeline.options.get('system')
@@ -501,7 +517,7 @@ class TimelineRunner(sweep.Runner):
 
 
 SYSTEM_ANSWERS = {'system stopping': True, 'system running': False, 'system silent': None}
-CLOSE_REQUESTS = ('stop', 'restart', 'logout', 'shutdown')
+CLOSE_REQUESTS = ('stop', 'restart', 'logout', 'shutdown', 'world off')
 EXIT_STATUSES = {'quit': 0, 'crash': 1, 'kill': -9, 'external SIGTERM': 143}
 
 
@@ -530,14 +546,32 @@ def play(fixture, options, ending, events):
     def validate(supervisor, inputs=True):
         return None, 'setup' if options.get('setup') and not supervisor.persisted.hub_seen else 'hub'
 
+    replace = os.replace
+
+    def observe_rename(source, target):
+        if options.get('world_switch') and Path(target).name == 'settings.json':
+            if timeline.lock is not None or any(game['alive'] for game in timeline.wrappers):
+                timeline.failures.append('Picture was published before Java exited and the lock was released')
+            timeline.picture_at = timeline.now
+        return replace(source, target)
+
     atomic, durable = desktop.write_atomic, desktop.write_durable
     with (mock.patch.object(desktop, 'write_atomic', lambda *args, **kw: timeline.state_write(atomic, *args, **kw)),
           mock.patch.object(desktop, 'write_durable', lambda *args, **kw: timeline.state_write(durable, *args, **kw)),
           mock.patch.object(desktop.Supervisor, 'validate', validate),
           mock.patch.object(desktop.Supervisor, 'preflight', validate),
+          mock.patch.object(os, 'replace', observe_rename),
           mock.patch.object(desktop.os, 'fsync', lambda fd: None)):
+        if options.get('picture') == 'boot':
+            timeline.set_picture()
         timeline.dispatch(timeline.start_supervisor)
-        if not options.get('no_initial_game'):
+        if options.get('picture') == 'adopted':
+            initial_game()
+            timeline.run_until(START_TIME + 2)
+            timeline.set_picture()
+            timeline.disconnect_supervisor()
+            timeline.dispatch(timeline.start_supervisor)
+        elif options.get('picture') != 'boot' and not options.get('no_initial_game'):
             timeline.schedule(START_TIME + 1, initial_game)
         if ending in EXIT_STATUSES:
             timeline.schedule(END_TIME, initial_exit, outside=True)
@@ -630,6 +664,8 @@ class StartExpectations:
 
     def stop_answer(self, operation, index, reply, failures):
         self.pending.pop(index, None)
+        if operation == 'world off' and not reply.get('close'):
+            return
         if reply.get('error') or reply.get('close') == 'called_off':
             return
         if operation == 'restart':
@@ -661,6 +697,10 @@ def judge_answers(timeline, failures):
             failures.append(f"{operation} answered {request['answers']} times")
         if request['done'] - request['at'] > 60.001:
             failures.append(f'{operation} answered after 60 seconds')
+        if operation == 'world off' and ('Picture is now your home.' in reply['message']
+                                         or 'Your home changes when Minecraft has closed.' in reply['message']):
+            if timeline.picture_at is None and timeline.lock is None and not timeline.session_ended:
+                failures.append('the promised Picture was lost after the lock was released')
         games = [game for game in timeline.wrappers
                  if game['spawned'] <= request['at'] < game.get('ended', float('inf'))]
         if reply.get('save') == 'saved' and not any(game.get('saved') for game in timeline.wrappers):
@@ -691,6 +731,8 @@ def judge(timeline):
     failures = list(dict.fromkeys(timeline.failures))
     if failures:
         return failures
+    if timeline.picture_at is not None:
+        return judge_picture(timeline)
     starts = StartExpectations()
     starts.observe(timeline, failures)
     judge_answers(timeline, failures)
@@ -741,4 +783,34 @@ def judge(timeline):
         timeline.request('retry')
         if len(timeline.prisms) != before + 1:
             failures.append(f"retry at rest did not start Prism: {timeline.requests[-1]['reply']!r}")
+    return failures
+
+
+def judge_picture(timeline):
+    failures = []
+    judge_answers(timeline, failures)
+    if any(at >= timeline.picture_at for at in timeline.prisms):
+        failures.append('Prism started under Picture')
+    if any(event[0] + START_TIME >= timeline.picture_at and event[1] == 'CLICK' and event[2]
+           for event in timeline.log):
+        failures.append('a wrapper was accepted under Picture')
+    if timeline.options.get('picture') == 'adopted' and not timeline.picture_adopted:
+        failures.append('the live game was not adopted under Picture')
+    if timeline.session_ended:
+        return failures
+    supervisor = timeline.supervisor
+    if supervisor is None:
+        return failures + ['the replacement never started']
+    if supervisor.stop is not None or supervisor.retry_at is not None or supervisor.lock_at is not None:
+        failures.append('a stop or start timer stayed armed under Picture')
+    if not supervisor.live() and not supervisor.ending():
+        status = supervisor.status()
+        if (status['state'], status['reason'], status['ready'], supervisor.view, supervisor.helper_state()[2]) \
+                != ('OFF', 'off', False, None, 'view'):
+            failures.append('Picture did not return to OFF with the native view')
+        before = len(timeline.prisms)
+        timeline.request('retry')
+        reply = timeline.requests[-1]['reply']
+        if len(timeline.prisms) != before or reply['ok'] or 'Picture' not in reply['message']:
+            failures.append('retry did not give the Picture refusal')
     return failures

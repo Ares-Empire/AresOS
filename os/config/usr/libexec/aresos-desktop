@@ -60,8 +60,8 @@ when the supervisor stops. It is best effort: a cover that does not start,
 crashes or is missing changes nothing else.
 
 States (B2): SETUP (first start: Prism's own sign-in, then the hub is created
-with the mod's AresOS button), STARTING, IN_WORLD, AUTH_REQUIRED, RECOVERY and
-STOPPING (package 25: a planned stop runs, below; no message window meanwhile).
+with the mod's AresOS button), STARTING, IN_WORLD, AUTH_REQUIRED, RECOVERY,
+STOPPING (a planned stop or session end) and OFF (Picture with the image switch).
 SETUP, AUTH_REQUIRED and RECOVERY show a foot terminal with what happened and
 what to do. Restart policy: an unexpected game exit is retried after a short
 backoff; three failures within five minutes or three in a row latch RECOVERY.
@@ -171,6 +171,9 @@ restart's startup cover has taken over, when labwc ends, or by its own limit;
 at a shutdown it stays until the session is torn down. For the length of every
 stop a `systemd-inhibit` child holds a logind block on the lid switch and on
 sleep; it is started and never waited for.
+On a switched image, a shutdown, restart or logout that begins in OFF and
+proves the game lock free keeps the home or its message window and skips the
+black cover and lid block.
 
 World folders (package 25, brief section 4). Nothing here ever deletes a world
 folder, and one is moved in exactly one place, Supervisor.move_home: only while
@@ -187,8 +190,10 @@ and moves nothing by itself. A world reported ready is checked before it is
 declared ready, the home and any other alike.
 """
 import argparse
+import contextlib
 import dataclasses
 import errno
+import fcntl
 import gzip
 import hashlib
 import hmac
@@ -198,6 +203,7 @@ import logging.handlers
 import math
 import os
 import re
+import runpy
 import secrets
 import select
 import selectors
@@ -230,6 +236,8 @@ SYSTEMCTL = '/usr/bin/systemctl'
 HELPER = '/usr/libexec/aresos-shell'
 WRAPPER = '/usr/libexec/aresos-desktop-java'
 SELF = '/usr/libexec/aresos-desktop'
+SETTINGS = '/usr/libexec/aresos-settings'
+WORLD_SWITCH = '/usr/share/aresos/desktop-world-switch'  # the settings program has the same name
 FOOT = '/usr/bin/foot'
 BASH = '/usr/bin/bash'
 VIEW_RC = '/usr/share/aresos/desktop-view.bashrc'
@@ -285,6 +293,8 @@ HELPER_BUDGET = (5, 60.0)
 HELPER_SLOW_RESTART = 30.0
 HELPER_HEALTHY = 60.0
 HELPER_FIRST_ACK = 30.0
+HOME_PING_WAIT = 2.0
+OFF_HOME_RECHECK = 5.0
 HELPER_BEAT = 1.0
 HELPER_SILENT = 10.0
 HELPER_KILL_WAIT = 1.0
@@ -352,14 +362,22 @@ STOP_BUDGET = 60.0
 STOP_SAVE_WAIT = 30.0
 STOP_ASK_AGAIN = 1.0
 STOP_LOCK_CHECK = 0.2
+WORLD_WRITE_RETRY = 60.0
 LOGOUT_WINDOWS_WAIT = 2.0  # a fresh report from the helper, within the stop's existing deadline
 # The first three kinds can be called off until SIGTERM is sent; a shutdown cannot (2.2). A shutdown or a logout ends
 # the session: from its start no launch is admitted any more (the lead's fix 2).
 CALLED_OFF_KINDS = ('stop', 'restart', 'logout')
 SESSION_ENDING_KINDS = ('shutdown', 'logout')
 # His choice in one login (docs/design/GATE-2-OFF.md, section 4): `closed`, his world stays closed until he starts it
-# or that login ends. Anything else on the disk is no choice.
+# or that login ends. On the marked image, waits holds his start until admission.
 CLOSED = 'closed'
+WAITS = 'waits'
+MEMORY_WAIT = 'Memory is nearly full. The world starts when there is room.'
+PRESSURE_UNREADABLE = (f'AresOS cannot read the memory pressure ({PRESSURE_FILE}), so it cannot tell '
+                       'that memory is free.')
+WAIT_PRESSURE_UNKNOWN = PRESSURE_UNREADABLE + ' Use world on --anyway to start now.'
+WAIT_RETRY = 'AresOS tries again every minute. Repeat world on to try now.'
+WAIT_WRITE_FAILED = 'The start could not be confirmed on disk.'
 # An admission block's kind for a shutdown that a previous supervisor began and nobody can confirm (GATE-2-OFF 5): it
 # holds nothing back, but the world stays closed, and the next start he asks for asks systemd again.
 UNCONFIRMED = 'unconfirmed'
@@ -369,6 +387,7 @@ SAVE_PASSING = ('no_world', 'server_stopping')
 # of them). Anything else, an error or no answer within SYSTEM_STATE_WAIT is no clear answer.
 SYSTEM_NOT_STOPPING = ('initializing', 'starting', 'running', 'degraded', 'maintenance')
 SYSTEM_STATE_WAIT = 2.0
+OFF_SHUTDOWN_RECHECK = 2.0
 # The shutdown guard (package 25, 3.1; OS-BASE B3): the system unit whose stop runs `stop --reason shutdown` before
 # the session, the user manager or the home's mount begin to stop. No game is authorized unless it is active.
 GUARD_UNIT = 'aresos-guardian.service'
@@ -429,7 +448,26 @@ LEFTOVER_FILES = 20000  # and how many files in each
 RENAME_NOREPLACE = 1  # renameat2(2): EEXIST instead of replacing the target
 
 SETUP, STARTING, IN_WORLD, AUTH_REQUIRED, RECOVERY = 'SETUP', 'STARTING', 'IN_WORLD', 'AUTH_REQUIRED', 'RECOVERY'
-STOPPING = 'STOPPING'  # a stop runs, or the session is ending: no message window, and nothing starts (section 2)
+STOPPING = 'STOPPING'  # a stop runs, or the session is ending: nothing starts Minecraft (section 2)
+OFF = 'OFF'
+PICTURE_HOME = 'Picture is your home.'
+WORLD_UNAVAILABLE = 'Home styles are not part of this AresOS version yet.'
+PICK_UNCERTAIN = 'A power cut may lose this choice. Read home in aresos-settings get for the current setting.'
+WORLD_PENDING = 'A home change is still being finished.'
+HOME_LOCK_WAIT = 'Your home changes as soon as Minecraft has let go of its files.'
+WORLD_WRITE_AGAIN = 'AresOS tries again every minute.'
+HOME_WRITE_PENDING = 'Your home change could not be saved yet.'
+PICTURE_LATER = 'Your home changes when Minecraft has closed.'
+PICTURE_CHANGED = 'Picture is now your home.'
+START_FROM_HOME = 'Start the Minecraft world from home.'
+PICK_MINECRAFT = PICTURE_HOME + ' Pick the Minecraft world to start it.'
+WORLD_CLOSED_NOTICE = 'Minecraft is closed and will stay closed until you start it again.'
+WORLD_QUIT_NOTICE = 'Minecraft is closed and will stay closed for this sign-in unless you start it again.'
+HOME_SEARCH_UNCONFIRMED = 'Could not confirm the home search is ready. Try Picture again.'
+HOME_RECOVERY_VIEW = ('The home search is unavailable.\n\n'
+                      'Type  retry  and press Enter to try opening the home again.\n'
+                      'Type  world on  and press Enter to start the Minecraft world.\n\n'
+                      'This window closes when the home search is ready.\n')
 SIGKILL = 9  # signal.SIGKILL, spelled out so the tests also load this file on Windows
 SIGKILL_STATUSES = (-SIGKILL, 128 + SIGKILL)
 
@@ -478,6 +516,14 @@ class Paths:
     @property
     def state_file(self):
         return os.path.join(self.state_dir, 'desktop.json')
+
+    @property
+    def keeper_pick(self):
+        return os.path.join(self.state_dir, 'desktop-keeper-pick.json')
+
+    @property
+    def keeper_note(self):
+        return os.path.join(self.run_dir, 'keeper-gave-up.json')
 
     @property
     def log_file(self):
@@ -544,6 +590,10 @@ def write_durable(path, data, mode=0o644):
     """write_atomic, and the folder's entry on the disk too, as the wrapper writes its exit record (package 25,
     2.3): what a stop recorded must still be there after the power went off."""
     write_atomic(path, data, mode)
+    sync_parent(path)
+
+
+def sync_parent(path):
     folder = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(folder)
@@ -1503,6 +1553,40 @@ def save_reply(result):
 # ---------------------------------------------------------------- stops (package 25, brief section 2)
 
 
+@dataclasses.dataclass(frozen=True)
+class SavedClose:
+    """The proven end which still owes Picture, even after the last caller's deadline."""
+    save: str
+    why: str
+    status: int | None
+    close: str
+    failed_start: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class HomeQuestion:
+    ping: int
+    deadline: float
+    done: object
+    target: tuple | None
+
+
+@dataclasses.dataclass(frozen=True)
+class OffHomeProbe:
+    ping: int
+    deadline: float
+    target: tuple
+    restart: str | None = None
+
+
+@dataclasses.dataclass
+class OffShutdown:
+    reason: str
+    detail: str
+    waiting: bool
+    reply: dict | None = None
+
+
 @dataclasses.dataclass
 class Stop:
     """One stop while it runs. What must outlive this supervisor is the stop record in desktop.json."""
@@ -1527,6 +1611,11 @@ class Stop:
     lock_at: float = None
     recorded: bool = True
     exiting: bool = False  # the supervisor exits when this stop ends: its deadline leaves STOP_EXIT_RESERVE
+    style: str = None
+    style_message: str = ''
+    style_pick: str = None
+    cancelled_wait: bool = False
+    empty_off: bool = False
     before: dict = None   # the choice this stop's `closed` replaced, put back when the stop is called off
     restart: str = None   # a restart after its stop: started, starting (one was on its way), failed, refused or dropped
     logout: str = None    # a logout after its stop: asked, exited, ending, or why not (stayed, apps_open, …)
@@ -1557,7 +1646,8 @@ def stop_text(stop, confirmed, asked):
         text = f'Not a confirmed stop: {stop.why}'
     elif stop.close == 'called_off':
         lead = {'restart': 'Not restarted', 'logout': 'Not logged out'}.get(asked, 'Not stopped')
-        text = f'{lead}: Minecraft keeps running. {stop.why}'
+        running = '' if stop.cancelled_wait and stop.launch is None else 'Minecraft keeps running. '
+        text = f'{lead}: {running}{stop.why}'
     else:
         saved = {'saved': 'the home was saved first', 'nothing': 'there was nothing to save'}.get(
             stop.save, 'the home could not be confirmed as saved first')
@@ -1565,12 +1655,30 @@ def stop_text(stop, confirmed, asked):
                   'failed': 'Minecraft ended, but not by closing in its own orderly way',
                   'overrun': f'Minecraft did not close within {int(STOP_BUDGET)} seconds, so AresOS stopped waiting '
                              '(it never ends Minecraft by force)'}[stop.close]
+        if stop.style and stop.ended and stop.close == 'overrun':
+            closed = 'Minecraft closed'
+            if confirmed and stop.style_pick not in ('saved', 'unchanged'):
+                closed += ', but the home change is still pending'
         lead = 'Not a confirmed stop' if not (confirmed and stop.close == 'exited') else (
             'Logged out' if logged_out else 'Stopped')
         text = f'{lead}: {saved}; {closed}.' + ('' if confirmed or not stop.why else ' ' + stop.why)
+    if stop.cancelled_wait:
+        cancelled = ('The waiting start was cancelled.' if stop.recorded
+                     else 'Cancellation of the waiting start could not be confirmed.')
+        if stop.close == 'none' and not logged_out:
+            text = cancelled
+        else:
+            text += ' ' + cancelled
     if not stop.recorded and 'could not be recorded' not in text:
         text += (' That it stays closed could not be recorded on the disk.' if stop.close == 'none' else
                  ' The stop could not be recorded on the disk.')
+    if stop.style:
+        if stop.style_message:
+            text += ' ' + stop.style_message
+        elif stop.close == 'overrun' and confirmed:
+            text += ' ' + (HOME_LOCK_WAIT if stop.ended else PICTURE_LATER)
+        else:
+            text += ' Your home style was not changed.'
     if stop.close == 'called_off':
         return text
     if asked == 'restart' or stop.restart is not None or stop.kind == 'restart':
@@ -1579,7 +1687,10 @@ def stop_text(stop, confirmed, asked):
                      stop.restart, ' Minecraft is not started again.')
         text += f' {stop.note}' if stop.note and stop.kind == 'restart' else ''
     if 'logout' in (asked, stop.kind) and not logged_out:
-        text += ' Not logged out' + (f': {stop.note}.' if stop.note and stop.kind == 'logout' else '.')
+        if stop.style and stop.note and stop.kind == 'stop':
+            text += ' ' + stop.note
+        else:
+            text += ' Not logged out' + (f': {stop.note}.' if stop.note and stop.kind == 'logout' else '.')
     return text
 
 
@@ -1617,6 +1728,8 @@ def found_homes_text(homes):
 
 
 def message(state, reason, detail, lock, persisted, homes=None):
+    if state == OFF:
+        return (detail or {WAITS: MEMORY_WAIT, 'off': PICTURE_HOME}.get(reason, START_FROM_HOME)) + '\n'
     world = f'~/.local/share/aresos/worlds/{lock["world"]}' if lock is not None else 'the home folder'
     if state == STOPPING:
         return 'AresOS is stopping Minecraft.\n'  # no window shows it; `status` and `explain` do
@@ -1662,8 +1775,12 @@ def message(state, reason, detail, lock, persisted, homes=None):
 
     texts = {
         'quit': 'Minecraft was closed. Nothing is wrong.\n\n' + RETRY.replace('try again', 'open the hub again'),
-        'slow_start': (f'The hub did not open within {int(START_TIMEOUT)} seconds. Minecraft is still running and\n'
-                       'may still get there; this window closes by itself if it does.\n\nLogs:\n'
+        'slow_start': (f'The hub did not open within {int(START_TIMEOUT)} seconds. Minecraft is still running'
+                       + (' and\nmay still get there; this window closes by itself if it does.'
+                          if lock is not None else
+                          '.\nAresOS could not read the Minecraft pins to confirm the hub.\n'
+                          'Type  retry  and press Enter to close this window.')
+                       + '\n\nLogs:\n'
                        + instance_logs(lock)),
         'prism_failed': f'Prism Launcher could not start the desktop ({detail}).\n\nLogs:\n' + instance_logs(lock)
                         + f'\n\n{RETRY}',
@@ -1737,6 +1854,18 @@ class Supervisor:
         # told. Taken once (watch_session) and compared whole: the runtime folder, and the instance with it, can
         # outlive a login. Every record that belongs to one login names it (GATE-2-OFF 4).
         self.login = None
+        self.home_style = 'minecraft'
+        self.world_switch = False
+        self.wait_at = None
+        self.wait_error = ''
+        self.wait_repick = False
+        self.wait_style_synced = False
+        self.wait_from_auth = False
+        self.style_explicit = False
+        self.style_end = None  # proven exit, held until settings and accounting are both durable
+        self.style_check_at = None
+        self.style_error = ''
+        self.world_retry_at = None
         # What the last supervisor left is settled once nothing of its game is there any more (settle_left), and while
         # that goes on nothing is decided (GATE-2-OFF 5).
         self.left_open, self.settling = False, False
@@ -1750,10 +1879,12 @@ class Supervisor:
         self.healthy_since = None
         self.last_heartbeat = None
         self.view_token = None
+        self.home_question = None
+        self.home_ping_number = 0
         self.helper_snapshot = None
         self.helper_seq = self.nonce_seq = self.helper_acked = 0
         # The highest home_silent the current helper has acked (package 366); start_helper resets it.
-        self.helper_silent = 0
+        self.helper_silent = self.helper_search_missed = 0
         self.helper_sent = set()
         self.helper_started = self.helper_first_ack = self.helper_waiting = self.helper_beat_at = None
         self.helper_failures = []
@@ -1763,11 +1894,21 @@ class Supervisor:
         # A retry, a scope command, or a watched home (our child or an adopted pidfd).
         self.home_due = self.home_step_by = None
         self.home_step = self.home_child = self.home_started = None
+        self.home_adopted_pid = None
         self.home_ends = 0
         self.home_pidfd = self.home_kill_at = None
         self.home_rotating = False
         self.home_kill_reason = None
+        self.home_ping_target = None
+        self.home_retry_now = False
+        self.off_home_probe = self.off_home_check_at = None
+        self.off_home_alive = None   # None until checked, True only for the current watch and helper
+        self.off_home_recovery = self.off_closed_notice = False
         self.view = None
+        self.off_view_dismissed = False
+        self.view_running = False
+        self.view_retry_at = None
+        self.view_failures = 0
         # The startup cover (package 23b): whether one is up, and when stopped covers get SIGKILL.
         self.cover = False
         self.cover_kill_at = None
@@ -1792,6 +1933,8 @@ class Supervisor:
         # the logout does not go on, a shutdown's on systemd's clear no, and UNCONFIRMED holds nothing back.
         self.stop = None
         self.block_kind = None
+        self.off_shutdown = None
+        self.shutdown_check_at = self.shutdown_check_by = None
         # The app windows the helper last reported (3.4's `windows` event): a list of names, or None while it is
         # not known (no report from the helper that runs now). Unknown counts as open (the lead's fix 4).
         self.windows = None
@@ -1807,14 +1950,16 @@ class Supervisor:
     def save(self):
         self.persisted.save(self.paths.state_file)
 
-    def keep(self, durable=False):
+    def keep(self, durable=False, *, state=None):
         """save() where a full disk must not stop what he asked for: it is logged, what runs goes on, and whoever asked
         hears what could not be kept. True: it is kept."""
+        state = self.persisted if state is None else state
         try:
-            self.persisted.save(self.paths.state_file, durable=durable)
+            state.save(self.paths.state_file, durable=durable)
         except OSError as error:
             LOG.error('%s could not be written: %s', self.paths.state_file, error)
             return False
+        self.persisted = state
         return True
 
     def save_runtime(self):
@@ -1833,9 +1978,14 @@ class Supervisor:
     # -- state and views
 
     def enter(self, state, reason=None, detail=''):
+        previous = self.state
         if (state, reason, detail) != (self.state, self.reason, self.detail):
             LOG.info('state %s%s%s', state, f' ({reason})' if reason else '', f': {detail}' if detail else '')
         self.state, self.reason, self.detail = state, reason, detail
+        if (state, reason) != (OFF, WAITS):
+            self.wait_at = None
+        elif self.wait_at is None:
+            self.wait_at = self.clock() + PRESSURE_SAMPLE
         if state != STARTING:
             # The cover only hides a start: the hub (IN_WORLD) and every message window (SETUP, AUTH_REQUIRED,
             # RECOVERY, the slow-start view among them) must be seen, so it ends before a view opens (package 23b).
@@ -1843,18 +1993,71 @@ class Supervisor:
         if state not in (STOPPING, STARTING):
             # A message window and the home must be seen, never the black screen over them (package 25, 3.4).
             self.hide_black('something must be seen')
-        if state in (SETUP, AUTH_REQUIRED, RECOVERY):
-            text = self.message()
-            if self.view != text:
-                self.runner.show_view(text)
-                self.view = text
-        elif self.view is not None:
+        if self.world_switch:
+            if state == OFF:
+                if previous != OFF and self.home_ends >= 3:
+                    self.off_home_recovery = True
+                self.refresh_off_home()
+                return
+            if state == STOPPING and self.off_shutdown is not None:
+                # The last OFF display stays and can still recover if one of its programs exits.
+                return
+            self.off_home_probe = self.off_home_check_at = self.off_home_alive = None
+            self.off_closed_notice = False
+            if state == STOPPING and previous in (OFF, STOPPING):
+                return  # the session owns the last visible window until it ends
+            self.off_home_recovery = False
+        self.show_message(self.message() if state in (SETUP, AUTH_REQUIRED, RECOVERY) else None)
+
+    def show_message(self, text):
+        if self.view == text:
+            return
+        self.view = text
+        self.off_view_dismissed = False
+        self.view_failures = 0
+        self.view_retry_at = None
+        if text is None:
+            self.view_running = False
             self.runner.close_view()
-            self.view = None
+        else:
+            self.open_message()
+
+    def open_message(self):
+        self.view_retry_at = None
+        self.view_running = self.runner.show_view(self.view) is not False
+        if not self.view_running:
+            self.on_view_exit(1)
+
+    def on_view_exit(self, code):
+        self.view_running = False
+        if code == 0:
+            self.off_view_dismissed = True
+        elif self.world_switch:
+            delay = HOME_RESTART[min(self.view_failures, len(HOME_RESTART) - 1)]
+            self.view_failures += 1
+            self.view_retry_at = self.clock() + delay
+
+    def retrying_message(self):
+        return (self.view_retry_at is not None and not self.live()
+                and (self.off_shutdown_pending()
+                     or not self.ending() and self.state in (OFF, SETUP, AUTH_REQUIRED, RECOVERY)))
+
+    def notice(self, text):
+        # A transition has one audience. A later connection must not replay it over a different state.
+        text = ' '.join(text.split())
+        text = ''.join(c for c in text if c.isprintable())
+        if len(text) > 200:
+            text = text[:199].rstrip() + '…'
+        if text:
+            self.runner.send_helper(json.dumps(dict(op='notice', text=text, live_only=True)).encode())
 
     def message(self):
         homes = self.found_homes() if self.reason == 'world_missing' else None
-        return message(self.state, self.reason, self.detail, self.lock, self.persisted, homes)
+        pending = (self.pending_style_message() if self.style_end is not None else
+                   self.wait_failure() if self.state == OFF and self.chosen() == WAITS else '')
+        detail = pending if self.state == OFF and pending else self.detail
+        text = message(self.state, self.reason, detail, self.lock, self.persisted, homes)
+        return text + ('\n' + pending + '\n' if pending and self.state != OFF else '')
 
     def show_cover(self, again):
         """The startup cover over this start (package 23b). Best effort: if it does not start, the start goes on
@@ -1993,8 +2196,10 @@ class Supervisor:
         """What he asked for in this login, or None. Another login's choice, and one this version does not know, is no
         choice."""
         choice = self.persisted.choice
-        if isinstance(choice, dict) and choice.get('login') == self.login and choice.get('what') == CLOSED:
-            return CLOSED
+        if isinstance(choice, dict) and choice.get('login') == self.login:
+            what = choice.get('what')
+            if what == CLOSED or (self.world_switch and what == WAITS):
+                return what
         return None
 
     def choose(self, what):
@@ -2005,13 +2210,59 @@ class Supervisor:
         """No start comes by itself any more, neither B2's restart nor one that waits for the desktop lock."""
         self.retry_at = self.lock_at = None
 
+    def read_home_style(self, *, report=True):
+        """His home from the settings program's own reader. Whatever is wrong with it or its file, the login comes up."""
+        try:
+            settings = runpy.run_path(SETTINGS)
+            style = settings['load'](settings['path'](self.environ), report=report)['home']
+            if style not in ('minecraft', 'picture'):
+                raise ValueError(f'unknown home style {style!r}')
+            return style
+        except (Exception, SystemExit) as error:
+            if report:
+                LOG.warning('cannot read the home style; using Minecraft (%r)', error)
+            return 'minecraft'
+
+    def clear_picture_records(self):
+        """Only this login's window, deadline and choice expire. The latch, stop and late facts are independent."""
+        self.disarm()
+        changed = False
+        for key in ('choice', 'disposition'):
+            record = getattr(self.persisted, key)
+            if isinstance(record, dict) and record.get('login') == self.login:
+                setattr(self.persisted, key, None)
+                changed = True
+        if changed:
+            self.keep(durable=True)
+
+    def forget_prism_launch(self):
+        """Retire an unaccepted launch without closing Prism or disturbing unresolved ends."""
+        self.launch = None
+        try:
+            self.save_runtime()
+        except OSError as error:
+            LOG.error('the unaccepted launch could not be taken out of the runtime file: %s', error)
+
     def accept_start(self):
         """A start he asked for, or a game that came with its wrapper, is accepted: his choice, and the window and the
         deadline the start replaces, end in one write, before anything is launched or answered. From here a
-        replacement owes the start. False: the disk did not take it, and the start goes on."""
+        replacement owes the start. A waiting start requires a confirmed write."""
+        waiting = self.chosen() == WAITS
+        choice, disposition = self.persisted.choice, self.persisted.disposition
+        if waiting and not self.confirm_wait_style():
+            return False
         self.disarm()
         self.persisted.choice = self.persisted.disposition = None
-        return self.keep()
+        if self.keep(durable=waiting):
+            if waiting:
+                self.wait_error = ''
+                self.world_retry_at = None
+            return True
+        if waiting:
+            self.persisted.choice, self.persisted.disposition = choice, disposition
+            self.wait_error = WAIT_WRITE_FAILED
+            self.defer_world_write()
+        return False
 
     def remember(self, state, reason, detail='', delay=None):
         """What an end leaves for this login, across supervisors (finding 4): a window that waits for him, or, with a
@@ -2059,7 +2310,11 @@ class Supervisor:
         if self.settling or self.stop is not None or self.live():
             return
         self.settle_left()
-        self.disarm()
+        if self.home_style == 'picture' and not self.styled_stop():
+            if not (self.wait_repick and self.chosen() == WAITS):
+                self.clear_picture_records()
+        else:
+            self.disarm()
         kept = self.persisted.disposition
         if not isinstance(kept, dict) or kept.get('login') != self.login:
             kept = {}  # a window or a deadline of another login
@@ -2068,7 +2323,12 @@ class Supervisor:
         if self.ending():
             # A latch, his choice and a deadline stay on the disk; only the latch counts in the next login.
             self.enter(STOPPING, 'session')
-        # Row 2, a normal style, comes here with the home styles.
+        elif self.styled_stop() and not self.persisted.latched:
+            self.enter(OFF, 'quit')
+        elif self.home_style == 'picture' and not self.styled_stop():
+            if self.launch is not None and not self.launch.accepted:
+                self.forget_prism_launch()
+            self.enter(OFF, 'off')
         elif self.persisted.latched:
             if self.pins_error is None or self.persisted.reason != 'inputs':
                 self.load_pins()  # a failed read at a door already supplied the inputs error
@@ -2077,8 +2337,12 @@ class Supervisor:
               and isinstance(kept.get('reason'), str)):
             self.load_pins()
             self.enter(kept['state'], kept['reason'], detail)
-        elif self.chosen() == CLOSED or self.block_kind == UNCONFIRMED:
-            self.enter(RECOVERY, 'quit')
+        elif self.chosen() is not None or self.block_kind == UNCONFIRMED:
+            if self.world_switch and self.launch is not None and not self.launch.accepted:
+                self.forget_prism_launch()
+            reason = WAITS if self.chosen() == WAITS and self.block_kind != UNCONFIRMED else 'quit'
+            detail = self.detail if reason == WAITS and (self.state, self.reason) == (OFF, WAITS) else ''
+            self.enter(OFF if self.world_switch else RECOVERY, reason, detail)
         elif deadline:
             delay = min(max(due - self.wall(), 0.0), MAX_BACKOFF)
             LOG.info('the restart after the last crash is due in %d s (%d of %d)', delay, self.persisted.consecutive,
@@ -2096,6 +2360,12 @@ class Supervisor:
         self.left_open, self.settling = False, True
         try:
             self.close_stale_stop()  # a stop record still open whose launch is gone (2.9)
+            if self.style_end is not None:
+                if self.style_check_at is not None and self.runner.jvm_lock_state() == 'free':
+                    self.commit_style_end()
+                if self.style_end is not None:
+                    self.left_open = True
+                    return
             self.apply_guard_fallback()  # the shutdown guard's own record, left when no supervisor answered it (3.1)
             self.restore_unresolved()
         finally:
@@ -2119,13 +2389,27 @@ class Supervisor:
             # Keep the adoption record intact even if this supervisor dies before it watches the game.
             runtime.update(instance=self.instance, view_token=self.view_token)
             self.write_runtime(runtime)
+        self.world_switch = os.path.isfile(WORLD_SWITCH)
+        if self.world_switch:
+            self.watch_session()  # identify the login before reading its style
+            self.home_style = self.read_home_style()
+            if (self.persisted.stop or {}).get('open') is False:
+                retire_keeper_pick(self.paths)
+        elif (self.persisted.choice or {}).get('what') == WAITS:
+            # Returning to the published image can leave the test image's old wait on disk.
+            # Ignore it now and omit it on the next ordinary state write.
+            self.persisted.choice = None
         adopted = self.adopt(runtime)
         self.start_helper()
         if adopted:
             self.save_runtime()
-        if self.lock is not None:
+        elif (self.home_style == 'picture' and runtime.get('launch') and runtime.get('accepted') is not True
+              and runtime.get('jvm_pid') is None):
+            self.forget_prism_launch()
+        if self.lock is not None and (adopted or self.home_style != 'picture'):
             self.log_leftovers()
-        self.watch_session()  # from here on the login has its name
+        if not self.world_switch:
+            self.watch_session()
         self.home_due = self.clock()
         self.home_attempt()
         if not first:  # the runtime file's first supervisor replaces nobody
@@ -2138,6 +2422,8 @@ class Supervisor:
             else:
                 self.show_start()  # readiness is checked again within START_TIMEOUT: the mod reconnects to the helper
             self.resume_stop()  # a stop the previous supervisor began on this game is called off or goes on (2.8)
+            if self.home_style == 'picture' and not self.styled_stop():
+                self.clear_picture_records()
             return
         if runtime.get('accepted') is True:
             self.lock_by = self.clock() + LOST_HANDOFF_WAIT  # its wrapper may still be letting go of the lock
@@ -2254,8 +2540,7 @@ class Supervisor:
             self.pins_error = f'could not read {LOCK_NAME}: {error}'
             LOG.error('cannot read the Minecraft pins: %s', error)
             if for_start:
-                # Older images show the saved detail after a rollback.
-                self.refuse_start('inputs', self.pins_error + '\n\n' + PINS_REPAIR)
+                self.refuse_start('inputs', self.pins_error)
             return self.pins_error
         self.pins_error = None
         self.log_leftovers()
@@ -2299,7 +2584,8 @@ class Supervisor:
             if self.stop is None:
                 self.enter(STOPPING, 'session')
             return
-        if self.persisted.latched or self.block_kind == UNCONFIRMED:
+        if (self.home_style == 'picture' or self.persisted.latched or self.block_kind == UNCONFIRMED
+                or self.styled_stop() or self.world_switch and self.chosen() is not None):
             self.rest()
             return
         lock = self.runner.jvm_lock_state()
@@ -2380,13 +2666,19 @@ class Supervisor:
             self.helper_failed(f'could not start ({type(error).__name__})')
             return
         self.helper_started = started
-        self.helper_acked = self.helper_silent = 0
+        self.helper_acked = self.helper_silent = self.helper_search_missed = 0
         self.helper_sent.clear()
         self.sync_helper(first=True)
+        self.refresh_off_home()
 
-    def sync_helper(self, first=False):
-        snapshot = self.helper_state()
+    def sync_helper(self, first=False, beat=False):
+        style = self.home_style if self.world_switch else None
+        waits = (self.world_switch and (self.state, self.reason) == (OFF, WAITS)
+                 and self.chosen() == WAITS and self.stop is None and not self.wait_error)
+        snapshot = (*self.helper_state(), style, waits)
         if not first and snapshot == self.helper_snapshot:
+            if beat:
+                self.send_helper_state()
             return
         launch = snapshot[0]
         old_launch = self.helper_snapshot[0] if self.helper_snapshot is not None else None
@@ -2402,9 +2694,12 @@ class Supervisor:
         self.helper_beat_at = now + HELPER_BEAT
         if self.helper_waiting is None:
             self.helper_waiting = now
-        launch, world, search = self.helper_snapshot
+        launch, world, search, style, waits = self.helper_snapshot
         seq = self.helper_seq
-        packet = json.dumps(dict(op='state', seq=seq, launch=launch, world=world, search=search)).encode('utf-8')
+        state = dict(op='state', seq=seq, launch=launch, world=world, search=search)
+        if style is not None:
+            state.update(style=style, waits=waits)
+        packet = json.dumps(state).encode('utf-8')
         # In the unit rig the recipient answers inline. In the loop ack handling is a separate socket event.
         already_sent = seq in self.helper_sent
         self.helper_sent.add(seq)
@@ -2414,10 +2709,8 @@ class Supervisor:
     def beat_helper(self):
         if not self.runner.helper_running():
             self.helper_beat_at = None
-        elif self.helper_state() == self.helper_snapshot:
-            self.send_helper_state()
         else:
-            self.sync_helper()
+            self.sync_helper(beat=True)
 
     def helper_has_nonce(self):
         return self.runner.helper_running() and self.nonce_seq > 0 and self.helper_acked >= self.nonce_seq
@@ -2454,22 +2747,33 @@ class Supervisor:
         if value <= self.helper_silent:
             return
         self.helper_silent = value
+        if self.off_shutdown is not None or (self.stop is not None and self.stop.empty_off and self.stop.kind == 'logout'):
+            return  # the session is ending, so its home stays on the screen
+        if self.showing_off_home():
+            self.check_off_home(restart='watchdog')
+            return
         self.end_silent_home()
 
     def end_silent_home(self):
-        """End the home this supervisor watches, through what it already holds: never a second kill path. The end
-        then lands where every end lands (on_home_child, on_home_pidfd) and in home_ended. No systemctl, no wait."""
+        if self.end_watched_home('the native search went silent'):
+            if not (self.showing_off_home() and self.off_home_recovery):
+                self.runner.send_helper(json.dumps(dict(op='notice', text=HOME_SILENT_NOTICE)).encode('utf-8'))
+
+    def end_watched_home(self, reason):
+        """The keyboard watchdog and an explicit home retry use the same watched process and exit path."""
         if self.home_step in ('query', 'kill'):
             busy = f'a scope {self.home_step} runs'
         elif self.home_rotating:
             busy = 'a rotation runs'
+        elif self.home_retry_now:
+            busy = 'a home retry is already waiting for its exit'
         elif self.home_child is None and self.home_pidfd is None:
             busy = 'no home is watched'
         else:
             busy = None
         if busy is not None:
-            LOG.warning('the native search went silent; the home is not ended (%s)', busy)
-            return
+            LOG.warning(f'{reason}; the home is not ended (%s)', busy)
+            return False
         done = 'sent the native home SIGKILL'
         try:
             if self.home_child is not None:
@@ -2480,10 +2784,11 @@ class Supervisor:
         except ProcessLookupError:
             done = 'the native home had ended already'  # Its end lands as every end does.
         except HOME_ERRORS as error:
-            LOG.warning('the native search went silent; SIGKILL to the home failed (%s)', type(error).__name__)
-            return
-        LOG.warning('the native search went silent; %s', done)
-        self.runner.send_helper(json.dumps(dict(op='notice', text=HOME_SILENT_NOTICE)).encode('utf-8'))
+            LOG.warning(f'{reason}; SIGKILL to the home failed (%s)', type(error).__name__)
+            return False
+        self.set_home_ping_target(None)
+        LOG.warning(f'{reason}; %s', done)
+        return True
 
     def helper_deadline(self):
         if self.helper_started is None:
@@ -2517,9 +2822,12 @@ class Supervisor:
         self.helper_failed(f'exited ({code})')
 
     def helper_failed(self, reason):
+        self.finish_home_question()
         now = self.clock()
         self.helper_started = self.helper_first_ack = self.helper_waiting = self.helper_beat_at = None
         self.windows = None
+        self.off_home_probe = self.off_home_check_at = self.off_home_alive = None
+        self.refresh_off_home()
         self.hide_black('the app helper ended, so nobody can tell whether an app is open')
         count, window = HELPER_BUDGET
         self.helper_failures = [at for at in self.helper_failures if now - at < window] + [now]
@@ -2542,8 +2850,21 @@ class Supervisor:
         if event == 'windows':
             self.on_windows(status)  # read whether or not a game runs: a logout with none needs it too
             return
+        if event == 'view_alive':
+            # Loop reads only the current helper's socket. helper_failed cancels that helper's question.
+            question = self.home_question
+            ping = status.get('ping')
+            if question is not None and type(ping) is int and ping == question.ping:
+                self.finish_home_question(alive=status.get('alive') is True)
+            elif self.off_home_probe is not None and type(ping) is int and ping == self.off_home_probe.ping:
+                alive = status.get('alive')
+                if type(alive) is bool:
+                    self.finish_off_home_probe(alive=alive)
+            return
         if event == 'ack':
             self.helper_ack(status.get('seq'))
+            if self.world_switch:
+                self.helper_missed_search(status.get('seq'), status.get('home_search_missed'))
             if 'home_silent' in status:
                 self.helper_home_silent(status['home_silent'])
             return
@@ -2708,16 +3029,34 @@ class Supervisor:
             return f'Only the managed instance in {root} runs through this wrapper.'
         return None
 
+    def world_refusal(self):
+        if self.styled_stop():
+            return self.pending_style_message()
+        if self.chosen() == WAITS and self.wait_error:
+            return self.wait_failure()
+        if self.home_style == 'picture' or (self.state == OFF and self.reason == 'off'):
+            return PICK_MINECRAFT
+        if self.state == OFF and self.reason == WAITS:
+            return 'The world is waiting for memory. Start it from home.'
+        if self.state == OFF:
+            return START_FROM_HOME
+        return None
+
     def wrapper_admission_refusal(self, *, default_start=False):
         refusal = self.start_refusal(default_start=default_start)
         if refusal is not None:
             return 'AresOS is stopping, so Minecraft is not started now.' if self.ending() else refusal
+        # Settling the previous JVM, or lifting a shutdown block, may just have exposed OFF.
+        if refusal := self.world_refusal():
+            return refusal
         if self.persisted.latched:
             return 'The AresOS desktop is in recovery. Type retry in its window first.'
         return None
 
     def on_jvm_start(self, request):
         """The wrapper asks for its launch: (ok, reply fields). Every JVM passes the same gate."""
+        if refusal := self.world_refusal():
+            return False, {'message': refusal}
         if self.stop is not None:
             return False, {'message': 'AresOS is stopping, so Minecraft is not started now.'}
         launch = self.launch
@@ -2945,8 +3284,6 @@ class Supervisor:
         launch.watch_at = None
         self.healthy_since = None
         self.lock_by = self.clock() + LOST_HANDOFF_WAIT  # its wrapper lets go of the lock only after its report
-        self.persisted.accounted = launch.id
-        self.persisted.unresolved = None
         status, reason = (end.status, end.reason) if end is not None else (None, None)
         if end is None:
             kind = 'unexplained'
@@ -2967,6 +3304,8 @@ class Supervisor:
             # 2.7: decided from the supervisor's own record, never from the status or from who sent a signal. Only a
             # Java that its wrapper ended in the hand-off is a failed start as well, as without a stop.
             return self.conclude_stopped(end, detail if kind == 'crash' and reason else None)
+        self.persisted.accounted = launch.id
+        self.persisted.unresolved = None
         # An end decides what comes next only in its own login, and only while he has asked for nothing newer there.
         # Otherwise it is accounted for, and can leave a latch (GATE-2-OFF 5; JUDGMENT-CALL 12).
         earlier = launch.login != self.login
@@ -3005,6 +3344,8 @@ class Supervisor:
         if self.keep():
             self.save_runtime()
         self.rest()
+        if kind == 'quit' and decides and self.chosen() == CLOSED:
+            self.notice_closed_world()
         return kind
 
     def called_off_unheard(self, launch):
@@ -3018,12 +3359,134 @@ class Supervisor:
     # -- the native home
 
     def home_wanted(self):
-        return not self.labwc_gone and self.session_over is None and self.state != STOPPING
+        return (not self.labwc_gone and self.session_over is None
+                and (self.state != STOPPING or self.off_shutdown is not None))
 
     def home_environment(self):
         env = session_environment(self.environ)
         env.pop('LD_PRELOAD', None)
         return env
+
+    def set_home_ping_target(self, target):
+        # A fresh tuple for each watch also distinguishes adoptions that reuse a pidfd number.
+        self.home_ping_target = target
+        self.finish_home_question()
+        self.off_home_probe = self.off_home_check_at = self.off_home_alive = None
+        self.refresh_off_home()
+
+    def showing_off_home(self):
+        return self.in_off_without_game() and not self.ending()
+
+    def off_shutdown_pending(self):
+        return self.off_shutdown is not None and self.session_over is None and not self.labwc_gone
+
+    def presenting_off_home(self):
+        return self.showing_off_home() or self.off_shutdown_pending()
+
+    def in_off_without_game(self):
+        return self.world_switch and self.state == OFF and self.stop is None and not self.live()
+
+    def refresh_off_home(self):
+        if not self.presenting_off_home():
+            return
+        helper = self.runner.helper_running()
+        watched = helper and self.home_can_answer(self.home_ping_target)
+        if not helper:
+            self.off_home_recovery = True
+        if not watched:
+            self.off_home_probe = self.off_home_check_at = None
+            if self.off_home_recovery or self.home_step not in ('query', 'kill'):
+                self.off_home_alive = False
+        if not watched or self.off_home_alive is False:
+            self.off_closed_notice = False
+        reason = self.off_shutdown.reason if self.off_shutdown is not None else self.reason
+        needs_check = reason == 'quit' or self.off_home_recovery or self.off_closed_notice
+        if (watched and needs_check and self.off_home_alive is not True and self.off_home_probe is None
+                and self.off_home_check_at is None):
+            self.off_home_check_at = self.clock()
+        quit_view = message(RECOVERY, 'quit', '', self.lock, self.persisted) if reason == 'quit' else None
+        if self.off_home_alive is True:
+            if self.off_closed_notice:
+                self.notice(WORLD_QUIT_NOTICE if reason == 'quit' else WORLD_CLOSED_NOTICE)
+            self.off_closed_notice = False
+            self.show_message(None)
+        elif self.off_home_recovery and (self.off_home_alive is False or self.view == HOME_RECOVERY_VIEW):
+            self.show_message(HOME_RECOVERY_VIEW)
+        elif quit_view is not None and (self.off_home_alive is False or self.view == quit_view):
+            self.show_message(quit_view)
+        else:
+            self.show_message(None)
+
+    def check_off_home(self, *, restart=None):
+        self.off_home_check_at = None
+        if self.home_question is not None:
+            self.off_home_check_at = self.home_question.deadline
+            return
+        active = self.off_home_probe
+        if active is not None and active.restart is not None and (restart != 'retry' or active.restart == 'retry'):
+            return
+        target = self.home_ping_target
+        if not self.runner.helper_running() or not self.home_can_answer(target):
+            self.refresh_off_home()
+            return
+        self.home_ping_number += 1
+        self.off_home_probe = OffHomeProbe(self.home_ping_number, self.clock() + HOME_PING_WAIT, target, restart)
+        if not self.runner.send_helper(json.dumps(dict(op='view_ping', ping=self.home_ping_number)).encode()):
+            self.finish_off_home_probe()
+
+    def finish_off_home_probe(self, alive=None):
+        probe, self.off_home_probe = self.off_home_probe, None
+        if not self.presenting_off_home():
+            return
+        fresh = (self.clock() < probe.deadline and self.runner.helper_running()
+                 and self.home_can_answer(probe.target))
+        self.off_home_alive = alive is True and fresh
+        if self.off_home_alive:
+            self.off_home_recovery = False
+        else:
+            if probe.restart == 'watchdog':
+                self.off_home_recovery = True
+            # Only the helper can say that the home itself missed the question.
+            if probe.restart and alive is False and fresh and self.showing_off_home():
+                if probe.restart == 'retry':
+                    if self.end_watched_home('the owner retried the home'):
+                        self.home_retry_now = True  # restart after the watched process has exited
+                else:
+                    self.end_silent_home()
+            if self.reason == 'quit' or self.off_shutdown is not None or self.off_home_recovery:
+                self.off_home_check_at = self.clock() + OFF_HOME_RECHECK
+        self.refresh_off_home()
+
+    def helper_missed_search(self, seq, count):
+        if (type(seq) is not int or seq != self.helper_seq or seq not in self.helper_sent
+                or not self.runner.helper_running() or type(count) is not int or count <= self.helper_search_missed):
+            return
+        self.helper_search_missed = count
+        if self.showing_off_home():
+            if self.off_view_dismissed:
+                self.view = None  # a new press can reopen a window the owner closed
+            self.off_home_recovery = True
+            self.off_home_alive = None
+            self.off_home_check_at = None
+            if self.off_home_probe is None or self.off_home_probe.restart is None:
+                self.off_home_probe = None  # seek a new answer after the missed search
+            self.refresh_off_home()
+
+    def notice_closed_world(self):
+        if self.showing_off_home() and self.reason != WAITS:
+            self.off_closed_notice = True
+            self.refresh_off_home()
+
+    def home_can_answer(self, target):
+        if target is None or target is not self.home_ping_target:
+            return False
+        child, fd = target
+        try:
+            if child is not None:
+                return child is self.home_child and child.poll() is None
+            return fd == self.home_pidfd and self.runner.home_pidfd_alive(fd)
+        except HOME_ERRORS:
+            return False
 
     def start_home_step(self, step, command, env, timeout):
         child = self.runner.start_home_step(step, command, env)
@@ -3084,6 +3547,7 @@ class Supervisor:
             self.home_ended(f'could not start ({type(error).__name__})')
             return
         self.home_started = self.clock()
+        self.set_home_ping_target((self.home_child, None))
         LOG.info('started the native home scope')
 
     def clear_home_step(self):
@@ -3096,6 +3560,9 @@ class Supervisor:
         self.home_started = self.home_child = None
         self.clear_home_step()
         delay = HOME_RESTART[min(self.home_ends, len(HOME_RESTART) - 1)]
+        if self.home_retry_now:
+            delay = 0.0
+            self.home_retry_now = False
         self.home_ends += 1
         self.home_due = now + delay
         if self.home_wanted():
@@ -3103,6 +3570,9 @@ class Supervisor:
         else:
             # pending() holds the retry until the gate opens again (review 1, NIT 1).
             LOG.info('the native home %s; no retry while the session stops or ends', reason)
+        if self.presenting_off_home() and self.home_ends >= 3:
+            self.off_home_recovery = True
+        self.set_home_ping_target(None)
 
     def on_home_child(self, child, code):
         if child is not self.home_child:
@@ -3154,6 +3624,7 @@ class Supervisor:
             error_at_bound = type(error).__name__
         if error_at_bound is not None:
             reason += f' ({error_at_bound})'
+        self.set_home_ping_target(None)
         self.home_ended(self.kill_home_step(child, reason))
 
     def kill_home_step(self, child, reason):
@@ -3211,8 +3682,10 @@ class Supervisor:
                 return
             self.runner.watch_home(fd)
             self.home_pidfd, fd = fd, None
+            self.home_adopted_pid = pid
             self.home_started = self.clock() - HOME_HEALTHY
             if token is not None and hmac.compare_digest(token, self.view_token.encode('ascii')):
+                self.set_home_ping_target((None, self.home_pidfd))
                 LOG.info('adopted the native home scope')
             else:
                 self.rotate_home(token_error)
@@ -3228,6 +3701,7 @@ class Supervisor:
                     LOG.warning('could not close the native home pidfd (%s)', type(error).__name__)
 
     def rotate_home(self, token_error):
+        self.set_home_ping_target(None)
         try:
             self.runner.signal_home(self.home_pidfd, signal.SIGTERM)
         except ProcessLookupError:
@@ -3258,6 +3732,7 @@ class Supervisor:
         if fd != self.home_pidfd:
             return
         self.home_pidfd = self.home_kill_at = None
+        self.home_adopted_pid = None
         try:
             self.runner.unwatch_home(fd)
         except HOME_ERRORS as error:
@@ -3279,6 +3754,20 @@ class Supervisor:
         """(due time, action) for everything timed; each action ends its own condition, so nothing fires twice."""
         launch = self.launch
         items = []
+        if self.home_question is not None:
+            items.append((self.home_question.deadline, self.finish_home_question))
+        if self.presenting_off_home():
+            if self.off_home_probe is not None:
+                items.append((self.off_home_probe.deadline, self.finish_off_home_probe))
+            if self.off_home_check_at is not None:
+                items.append((self.off_home_check_at, self.check_off_home))
+        if self.retrying_message():
+            items.append((self.view_retry_at, self.open_message))
+        if self.off_shutdown_pending():
+            if self.shutdown_check_at is not None:
+                items.append((self.shutdown_check_at, self.check_off_shutdown))
+            if self.shutdown_check_by is not None:
+                items.append((self.shutdown_check_by, self.off_shutdown_timeout))
         if self.helper_kill_at is not None:
             items.append((self.helper_kill_at, self.kill_helper))
         if self.helper_restart_at is not None:
@@ -3309,9 +3798,12 @@ class Supervisor:
                           self.finish_jvm))
         if launch is not None and launch.watch_at is not None and launch.jvm_ended is None:
             items.append((launch.watch_at, self.watch_again))
-        if self.retry_at is not None:
+        if (self.wait_at is not None and not self.wait_repick and self.stop is None
+                and self.world_retry_at is None):
+            items.append((self.wait_at, self.sample_wait))
+        if self.stop is None and self.retry_at is not None:
             items.append((self.retry_at, self.restart_launch))
-        if self.lock_at is not None:
+        if self.stop is None and self.lock_at is not None:
             items.append((self.lock_at, self.begin_owed))
         if (self.stop is None and launch is not None and not launch.accepted and launch.prism_ended is not None
                 and self.state in (SETUP, STARTING) and self.reason in (None, 'setup')):
@@ -3338,6 +3830,12 @@ class Supervisor:
             items.append(((self.last_heartbeat or self.clock()) + HEARTBEAT_GAP, self.heartbeats_stopped))
         if self.healthy_since is not None and (self.persisted.consecutive or self.persisted.failures):
             items.append((self.healthy_since + HEALTHY_RESET, self.healthy_reset))
+        if self.stop is None and self.style_check_at is not None:
+            items.append((self.style_check_at, self.finish_pending_style))
+        retry_wait = (self.state, self.reason) == (OFF, WAITS) and not self.wait_repick
+        if (self.stop is None and self.world_retry_at is not None
+                and (self.style_end is not None or retry_wait)):
+            items.append((self.world_retry_at, self.retry_world_write))
         if self.stop is not None:
             items.append((self.stop_due(), self.step_stop))
         for request in (self.save_flight, self.save_waiting):
@@ -3372,6 +3870,40 @@ class Supervisor:
             self.settle(SETUP, 'setup_cancelled')
         else:
             self.settle(AUTH_REQUIRED, 'auth')
+
+    def sample_wait(self):
+        ok, message = self.admit()
+        if not ok and not self.wait_error:
+            LOG.warning('waiting start: %s', message)
+
+    def admit(self, anyway=False):
+        """Only this request, or the timer for its still-current wait, can admit it."""
+        if (self.state, self.reason) != (OFF, WAITS) or self.chosen() != WAITS:
+            return False, self.message().strip()
+        if not self.confirm_wait_style():
+            self.rest()
+            return False, self.wait_failure()
+        if self.wait_error:
+            self.wait_error = ''
+            self.world_retry_at = None
+        if not anyway:
+            sampled = self.clock()
+            value = self.runner.memory_pressure()
+            now = self.clock()
+            self.wait_at = now + PRESSURE_SAMPLE
+            if value is None or not 0 <= value <= 100 or now - sampled > PRESSURE_GAP:
+                self.detail = WAIT_PRESSURE_UNKNOWN
+                return True, self.detail
+            if value > PRESSURE_CLEAR:
+                self.detail = MEMORY_WAIT
+                return True, self.detail
+        if not self.accept_start():
+            self.rest()
+            return False, self.wait_failure()
+        self.begin_requested(from_wait=True)
+        if self.state not in (SETUP, STARTING) or self.state == SETUP and self.reason != 'setup':
+            return False, self.message().strip()
+        return True, 'Minecraft is starting.'
 
     def sample_pressure(self):
         """One memory-pressure sample after a kill; any pressure or unreadable value starts the clear minute again."""
@@ -3408,13 +3940,44 @@ class Supervisor:
 
     # -- the owner
 
+    def retry_home(self):
+        if self.view == HOME_RECOVERY_VIEW and self.off_shutdown_pending():
+            refusal = self.start_refusal()
+            if refusal is not None:
+                return False, refusal
+        if not self.showing_off_home() or self.view != HOME_RECOVERY_VIEW:
+            return False, 'The home does not need a retry from this window now.'
+        if self.home_due is not None:
+            self.home_due = self.clock()
+            self.home_attempt()
+        elif self.runner.helper_running() and self.home_can_answer(self.home_ping_target):
+            self.check_off_home(restart='retry')
+            return True, 'AresOS is checking the home search.'
+        else:
+            return True, 'AresOS is already trying to open the home.'
+        return True, 'AresOS is trying to open the home again.'
+
     def retry(self):
         """The owner's Retry: (ok, message). After a memory kill it waits for cleared pressure (B5)."""
         if self.stop is not None:
+            if self.style_end is not None:
+                return False, self.pending_style_message()
             return False, 'AresOS is stopping Minecraft right now. Type retry again when that is done.'
         launch = self.launch
         running = (launch is not None and launch.jvm_pid is not None
                    and self.runner.alive(launch.jvm_pid, launch.jvm_ticks))
+        if self.styled_stop() and not running:
+            return False, self.pending_style_message()
+        if self.off_shutdown is not None:
+            refusal = self.start_refusal()
+            if refusal is not None:
+                return False, refusal
+        if self.world_switch and self.view == HOME_RECOVERY_VIEW:
+            return self.retry_home()
+        if self.chosen() == WAITS and self.wait_repick and not running:
+            return False, self.wait_error
+        if self.home_style == 'picture' and not running:
+            return False, PICK_MINECRAFT
         refusal = self.start_refusal()
         if refusal is not None and not (running and self.block_kind == UNCONFIRMED):  # over a game, only a window goes
             return False, refusal
@@ -3438,14 +4001,15 @@ class Supervisor:
             clear = 0.0 if self.pressure_clear_since is None else self.clock() - self.pressure_clear_since
             if clear < PRESSURE_CLEAR_FOR:
                 if value is None:
-                    why = (f'AresOS cannot read the memory pressure ({PRESSURE_FILE}), so it cannot tell '
-                           'that memory is free.')
+                    why = PRESSURE_UNREADABLE
                 elif value > PRESSURE_CLEAR:
                     why = f'Memory is still under pressure ({value:.0f}% of the last 10 seconds).'
                 else:
                     why = (f'Memory has been free for {clear:.0f} of the {PRESSURE_CLEAR_FOR:.0f} seconds AresOS waits '
                            'for after a memory kill.')
                 return False, why + ' Close apps you do not need, then type retry again in a minute.'
+        # If consuming a waiting retry fails, its latch must survive in memory as well as on disk.
+        previous = dataclasses.replace(self.persisted) if self.chosen() == WAITS else None
         self.persisted.reset()
         self.pins_error = None
         if running:
@@ -3455,10 +4019,12 @@ class Supervisor:
             return True, 'Minecraft is still running; the recovery state is cleared.'
         LOG.info('retry requested by the owner')
         kept = self.accept_start()
+        if not kept and previous is not None:
+            self.persisted = previous
+            self.rest()
+            return False, self.wait_failure()
         self.end_wait()  # never two starts side by side
-        # AUTH_REQUIRED's retry is the moment Prism shows its sign-in ("Prism opens again"): it must be seen, so
-        # that start is never covered (package 23b, review 1, finding 2). Every other retry says "Starting again…".
-        self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
+        self.begin_requested(from_wait=previous is not None, check_apps=previous is not None)
         return True, (moved + f'State: {self.state}'
                       + ('' if kept else '. That you started it could not be recorded on the disk.'))
 
@@ -3468,6 +4034,8 @@ class Supervisor:
                    'setup' if launch.mode == 'setup' else None)
 
     def forget_hub(self):
+        if self.home_style == 'picture':
+            return False, PICK_MINECRAFT
         error = self.load_pins()
         if error is not None:
             return False, error
@@ -3480,9 +4048,25 @@ class Supervisor:
         self.save()
         return True, 'The next start makes a fresh flat home by itself. Type retry.'
 
+    def home_healthy(self):
+        # Package 366 recycles a silent native search while it holds the keyboard.
+        # Process age also screens out repeated launch failures when search is closed.
+        if self.home_started is None or self.home_rotating or self.home_step is not None:
+            return False
+        try:
+            if self.home_pidfd is not None:
+                # Adoption counts as a healthy run for backoff. For status, check the actual age.
+                started = self.runner.home_ticks(self.home_adopted_pid) / os.sysconf('SC_CLK_TCK')
+                return (time.clock_gettime(time.CLOCK_BOOTTIME) - started >= HOME_HEALTHY
+                        and self.runner.home_pidfd_alive(self.home_pidfd))
+            return (self.home_child is not None and self.clock() - self.home_started >= HOME_HEALTHY
+                    and self.home_child.poll() is None)
+        except HOME_ERRORS:
+            return False
+
     def status(self):
         launch = self.launch
-        return dict(state=self.state, reason=self.reason, latched=self.persisted.latched,
+        reply = dict(state=self.state, reason=self.reason, latched=self.persisted.latched,
                     consecutive=self.persisted.consecutive, failures=len(self.persisted.failures),
                     hub_seen=self.persisted.hub_seen, instance=self.instance,
                     launch=launch.id if launch else None, jvm_pid=launch.jvm_pid if launch else None,
@@ -3498,8 +4082,11 @@ class Supervisor:
                     # and why the session is ending under this supervisor (3.2, 3.3).
                     windows=self.app_windows(), labwc=self.labwc_watched, session_over=self.session_over,
                     # New homes that never became the home (4.5): listed, never deleted.
-                    leftovers=self.leftovers()[:MAX_WINDOWS],
+                    leftovers=[] if self.state == OFF else self.leftovers()[:MAX_WINDOWS],
                     message=self.message() if self.state else '')
+        if self.world_switch:
+            reply['home_healthy'] = self.home_healthy()
+        return reply
 
     # -- world folders: package 48's leftovers (package 25, brief section 4)
 
@@ -3557,6 +4144,9 @@ class Supervisor:
             self.disarm()
             self.enter(SETUP, 'setup_unfinished', detail)
         else:
+            if problem == 'inputs':
+                # Older images show the saved detail after a rollback.
+                detail += '\n\n' + PINS_REPAIR
             self.latch(problem, detail)
 
     # -- the shutdown guard (package 25, brief 3.1)
@@ -3700,9 +4290,13 @@ class Supervisor:
     def use_home(self, name):
         """`aresos-desktop use-home <folder>` (4.2): a dated folder that passes the home checks becomes the home,
         only while no home exists. (ok, message)."""
-        error = self.load_pins()
-        if error is not None:
-            return False, f'Not moved: the home folder could not be checked ({error}).'
+        if self.home_style == 'picture':
+            if self.lock is None:
+                return False, f'Not moved: the home folder could not be checked. {PICTURE_HOME}'
+        else:
+            error = self.load_pins()
+            if error is not None:
+                return False, f'Not moved: the home folder could not be checked ({error}).'
         world = self.lock['world']
         if dated_home(name, world) is None:
             return False, ('Not moved: use-home takes the name of a dated home in ~/.local/share/aresos/worlds: '
@@ -3980,18 +4574,208 @@ class Supervisor:
         record = self.persisted.stop
         return record if isinstance(record, dict) and record.get('open') is True else None
 
+    def styled_stop(self):
+        return self.world_switch and styled_stop_launch(self.open_stop()) is not None
+
+    @contextlib.contextmanager
+    def home_writer(self):
+        with contextlib.ExitStack() as locks:
+            try:
+                settings = runpy.run_path(SETTINGS)
+                file = settings['path'](self.environ)
+                locks.enter_context(settings['settings_lock'](file, 0))
+            except (Exception, SystemExit) as error:
+                raise PickRefused(str(error)) from error
+
+            def write(style, *, explicit, confirmed_home=None):
+                applied = settings['merge_value']('home', style, file, replay=not explicit, confirmed_home=confirmed_home)
+                self.home_style = style if applied else 'minecraft'
+                return applied
+
+            yield write
+
+    def wait_failure(self):
+        if (self.wait_error and self.world_retry_at is not None and self.stop is None
+                and (self.state, self.reason) == (OFF, WAITS)):
+            return self.wait_error + ' ' + WAIT_RETRY
+        return self.wait_error
+
+    def confirm_wait_style(self):
+        """A replacement may see the settings rename before its directory sync. Finish that sync
+        without rewriting another writer's settings. Missing settings already default to Minecraft."""
+        if self.wait_style_synced:
+            return True
+        if self.wait_repick:
+            return False
+        try:
+            file = runpy.run_path(SETTINGS)['path'](self.environ)
+            with contextlib.suppress(FileNotFoundError):  # the wait may predate the settings directory
+                sync_parent(file)
+        except (Exception, SystemExit) as error:
+            LOG.error('could not sync the home setting: %s', error)
+            self.wait_error = self.style_write_error('Minecraft')
+            self.defer_world_write()
+            return False
+        self.wait_style_synced = True
+        return True
+
+    def world_on(self, anyway, *, resumed=False):
+        waiting = self.chosen() == WAITS and not self.wait_repick
+        launch = self.launch
+        running = launch is not None and launch.jvm_pid is not None
+        if running and (launch.jvm_ended is not None or not self.runner.alive(launch.jvm_pid, launch.jvm_ticks)):
+            return False, 'unchanged', 'Minecraft is closing. Try again when it has closed.'
+        starting = self.in_handoff() or (launch is not None and not launch.failed and launch.prism is not None
+                                         and self.state in (STARTING, SETUP) and self.reason in (None, 'setup'))
+        try:
+            with self.home_writer() as write:
+                recheck = self.block_kind == UNCONFIRMED and not (starting or running)
+                if recheck:
+                    refusal = self.start_refusal()
+                    if refusal:
+                        return False, 'unchanged', ('Shutdown could not be confirmed. Repeat world on to ask again.'
+                                                    if self.block_kind == UNCONFIRMED else refusal)
+                    self.rest(default_start=False)
+                retire_keeper_pick(self.paths, required=True)
+                if starting or running:
+                    # An earlier refused stop can still have renamed its open record before a failed sync.
+                    if not self.keep(durable=True):
+                        return False, None, 'Could not confirm the previous home change was finished. Repeat world on.'
+                    write('minecraft', explicit=True)
+                    return True, 'saved', 'Minecraft is already running.' if running else 'Minecraft is already starting.'
+                sample = self.stage_world_on(write, recheck or resumed)
+        except PickRefused as error:
+            return False, 'unchanged', f'{error} Nothing changed. Repeat world on.'
+        except (Exception, SystemExit) as error:
+            return False, None, f'{error} Repeat world on.'
+        if self.persisted.latched:
+            return False, 'saved', self.message().strip()
+        if not sample and not anyway:
+            return True, 'saved', self.message().strip()
+        ok, message = self.admit(anyway)
+        if ok and not waiting and (self.state, self.reason) == (OFF, WAITS):
+            self.notice(message)
+        return ok, 'saved', message
+
+    def stage_world_on(self, write, rechecked):
+        waiting = (self.state, self.reason) == (OFF, WAITS) and not self.wait_repick
+        sample = not waiting or self.wait_error or rechecked
+        if not waiting:
+            from_auth = self.state == AUTH_REQUIRED or (self.chosen() == WAITS and self.wait_from_auth)
+            staged = dataclasses.replace(self.persisted, choice=dict(login=self.login, what=WAITS), disposition=None)
+            if not self.keep(durable=True, state=staged):
+                raise OSError('The waiting start could not be confirmed on disk.')
+            self.wait_from_auth = from_auth
+        self.world_retry_at = None
+        confirmed = 'minecraft' if waiting and self.wait_style_synced else None
+        self.wait_style_synced = False
+        try:
+            write('minecraft', explicit=True, confirmed_home=confirmed)
+        except (Exception, SystemExit) as error:
+            LOG.error('could not commit the Minecraft home setting: %s', error)
+            self.home_style = self.read_home_style(report=False)
+            self.wait_repick = True
+            detail = self.style_write_error('Minecraft', self.home_style, error)
+            self.wait_error = detail + ' Repeat world on.'
+            self.rest()
+            raise OSError(detail) from error
+        self.wait_style_synced, self.wait_error = True, ''
+        self.wait_repick = False
+        if not waiting:
+            self.rest()
+        return sample
+
+    def ask_home(self, done):
+        if self.off_home_probe is not None:
+            self.off_home_probe = None
+            self.off_home_check_at = self.clock()
+        self.home_ping_number += 1
+        self.home_question = HomeQuestion(self.home_ping_number, self.clock() + HOME_PING_WAIT, done,
+                                          self.home_ping_target)
+        packet = json.dumps(dict(op='view_ping', ping=self.home_ping_number)).encode()
+        if self.home_ping_target is None or not self.runner.send_helper(packet):
+            self.finish_home_question()
+
+    def finish_home_question(self, alive=False):
+        question, self.home_question = self.home_question, None
+        if question is None:
+            return
+        if (alive and self.clock() < question.deadline and self.runner.helper_running()
+                and not self.ending() and self.stop is None and self.open_stop() is None
+                and self.home_can_answer(question.target)):
+            self.request_stop('stop', question.done, style='picture')
+        else:
+            call_back(question.done, dict(ok=False, pick='unchanged', message=HOME_SEARCH_UNCONFIRMED))
+
+    def request_world(self, action, style, done, *, anyway=False):
+        if self.world_switch and ((action == 'off' and style == 'picture') or (action == 'on' and style is None)):
+            reply_to = done
+
+            def done(reply):
+                if reply.get('pick') == 'pending':
+                    reply['message'] += ' ' + PICK_UNCERTAIN
+                elif (reply.get('pick') != 'saved' and not self.ending()
+                      and not (reply.get('close') == 'called_off' and self.view_running
+                               and self.state == RECOVERY and self.reason == SAVE_FAILED['stop'])):
+                    why = reply['message']
+                    if reply.get('pick') == 'unchanged':
+                        if reply.get('close') == 'called_off':
+                            why = "Minecraft couldn't confirm the save."
+                        elif why == HOME_SEARCH_UNCONFIRMED:
+                            why = 'The home search could not be checked.'
+                        why = 'Your home stayed the same. ' + why
+                    self.notice(why)
+                reply_to(reply)
+
+        recheck_shutdown = self.off_shutdown_pending() and action == 'on'
+        if recheck_shutdown:
+            self.start_refusal()
+        refusal = None
+        if not self.world_switch:
+            refusal = WORLD_UNAVAILABLE
+        elif self.home_question is not None:
+            refusal = 'The home search is being checked. Try again in a moment.'
+        elif not isinstance(anyway, bool) or (anyway and action != 'on'):
+            refusal = '--anyway belongs to world on.'
+        elif self.ending():
+            refusal = 'The session is ending, so the home cannot be changed.'
+            if self.style_end is not None:
+                refusal += ' ' + self.pending_style_message()
+        elif self.stop is not None:
+            refusal = (self.pending_style_message() if self.style_end is not None else
+                       'Minecraft is stopping. Wait for the stop to finish.')
+        elif self.open_stop() is not None:
+            if action == 'off' and style == 'picture' and self.style_end is not None:
+                pick, message = self.finish_pending_style(requested=style)
+                call_back(done, dict(ok=pick == 'saved', pick=pick, message=message))
+                return
+            refusal = self.pending_style_message() if self.styled_stop() else 'Minecraft is still stopping.'
+        elif action == 'on':
+            if style is None:
+                ok, pick, message = self.world_on(anyway, resumed=recheck_shutdown)
+                call_back(done, dict(ok=ok, pick=pick, message=' '.join(message.split())))
+                return
+            refusal = '--style belongs to world off.'
+        elif action != 'off':
+            refusal = 'Use world off or world on.'
+        elif style != 'picture':
+            refusal = 'The available home style is picture.'
+        if refusal:
+            reply = dict(ok=False, message=refusal)
+            if self.world_switch:
+                reply['pick'] = 'unchanged'
+            call_back(done, reply)
+        else:
+            self.ask_home(done)
+
     def record_stop(self, **changes):
         """Keep the stop record true (2.3): in desktop.json, file and folder fsynced, before the stop goes on.
         False: it could not be written."""
         self.persisted.stop = dict(self.persisted.stop or {}, **changes)
-        try:
-            self.persisted.save(self.paths.state_file, durable=True)
-        except OSError as error:
-            if self.stop is not None:
-                self.stop.recorded = False
-            LOG.error('the stop record could not be written: %s', error)
-            return False
-        return True
+        recorded = self.keep(durable=True)
+        if not recorded and self.stop is not None:
+            self.stop.recorded = False
+        return recorded
 
     def log_phase(self, stop, text):
         """Every stop logs its phases with their times (2.1): desktop.log, and the journal through stderr."""
@@ -4038,11 +4822,44 @@ class Supervisor:
         if word is True:
             self.block_admission('shutdown')
         elif word is False and self.block_kind is not None:
-            LOG.info('systemd says the system is not stopping: the shutdown does not go on')
-            self.lift_block()
-            self.release_lid()  # what its stop held until the teardown (3.4)
-            self.black_after_stop()
+            self.shutdown_called_off()
         return word
+
+    def remember_off_shutdown(self):
+        self.off_shutdown = OffShutdown(self.reason, self.detail, self.chosen() == WAITS)
+        if self.off_shutdown_pending():
+            self.shutdown_check_at = self.clock() + OFF_SHUTDOWN_RECHECK
+
+    def check_off_shutdown(self):
+        self.shutdown_check_at = None
+        self.shutdown_check_by = self.clock() + SYSTEM_STATE_WAIT
+        if not self.runner.start_shutdown_check():
+            self.on_off_shutdown_checked(None)
+
+    def off_shutdown_timeout(self):
+        self.runner.cancel_shutdown_check()
+        self.on_off_shutdown_checked(None)
+
+    def on_off_shutdown_checked(self, word):
+        self.shutdown_check_by = None
+        if not self.off_shutdown_pending():
+            return
+        if word is False:
+            self.shutdown_called_off()
+        else:
+            self.shutdown_check_at = self.clock() + OFF_SHUTDOWN_RECHECK
+
+    def shutdown_called_off(self):
+        LOG.info('systemd says the system is not stopping: the shutdown does not go on')
+        previous = self.off_shutdown
+        self.lift_block()
+        self.release_lid()  # what its stop held until the teardown (3.4)
+        self.black_after_stop()
+        if previous is not None and not self.ending() and self.stop is None and not self.live():
+            if previous.waiting:
+                self.choose(WAITS)
+                self.keep(durable=True)
+            self.enter(OFF, previous.reason, previous.detail)
 
     def blocked(self):
         """Whether a shutdown or logout is ending this session: no launch, retry or hand-off is admitted."""
@@ -4050,7 +4867,7 @@ class Supervisor:
 
     def start_refusal(self, *, default_start=False):
         """Why a start he asks for is not accepted because of the session's end, or None. This is where a shutdown
-        that nobody could confirm is looked at again; no timer asks."""
+        that nobody could confirm is looked at again on request."""
         if self.block_kind in (UNCONFIRMED, 'shutdown'):
             lifted = self.weigh_shutdown() is False
             if lifted and self.state == STOPPING and not self.ending():
@@ -4093,6 +4910,7 @@ class Supervisor:
             self.lift_block()
 
     def lift_block(self):
+        self.forget_off_shutdown()
         self.block_kind = None
         try:
             os.unlink(self.paths.stop_block)
@@ -4100,6 +4918,13 @@ class Supervisor:
             pass
         except OSError as error:
             LOG.error('the admission block could not be removed: %s', error)
+
+    def forget_off_shutdown(self):
+        self.off_shutdown = None
+        self.shutdown_check_at = None
+        if self.shutdown_check_by is not None:
+            self.shutdown_check_by = None
+            self.runner.cancel_shutdown_check()
 
     # Requests.
 
@@ -4111,7 +4936,7 @@ class Supervisor:
         else:
             self.request_save(reason, done)
 
-    def request_stop(self, kind, done):
+    def request_stop(self, kind, done, *, style=None):
         """End the game on purpose (section 2): the record, the save and its answer, SIGTERM to Java, its real exit
         and the desktop lock, all inside one deadline. `done(reply)` is called once, when the stop has ended.
 
@@ -4120,15 +4945,31 @@ class Supervisor:
         no second stop, no second save, the deadline stays, and a `shutdown` makes it one that cannot be called
         off. His choice `closed` goes with the act that closes the world (the table in GATE-2-OFF 5): in the write that
         opens the record, or alone when nothing runs, and before a block is published or anyone is answered."""
+        if kind == 'restart' and self.home_style == 'picture' and not self.styled_stop():
+            refusal = self.wait_error if self.chosen() == WAITS and self.wait_repick else PICK_MINECRAFT
+            call_back(done, dict(ok=False, message=refusal))
+            return
         now = self.clock()
+        if kind == 'shutdown' and self.off_shutdown is not None:
+            if not self.live() and self.runner.jvm_lock_state() == 'free':
+                call_back(done, dict(self.off_shutdown.reply))
+                return
+            self.forget_off_shutdown()  # the previous answer no longer applies
+        empty_off = kind in BLACK_KINDS and (
+            self.stop.empty_off if self.stop is not None else
+            self.in_off_without_game() and self.runner.jvm_lock_state() == 'free')
         # A guard that lost its connection asks afresh, even when the replacement resumed a plain stop.
-        if kind == 'shutdown' and self.session_over is None and not self.labwc_gone:
+        if kind == 'shutdown' and not empty_off and self.session_over is None and not self.labwc_gone:
             wait = SYSTEM_STATE_WAIT if self.stop is None else min(SYSTEM_STATE_WAIT, self.stop.deadline - now)
             if wait > 0 and self.runner.system_stopping(wait) is False:
                 LOG.info('systemd says the system is not stopping: a plain stop')
                 kind = 'stop'
-        if self.launch is not None and self.launch.jvm_status is not None:
-            self.on_jvm_gone()  # the wrapper's report proves exit even before the pidfd event
+        if self.launch is not None and self.launch.jvm_pid is not None:
+            if style or self.styled_stop():
+                if not self.runner.alive(self.launch.jvm_pid, self.launch.jvm_ticks):
+                    self.on_jvm_gone()
+            elif self.launch.jvm_status is not None:
+                self.on_jvm_gone()
         waiting = self.launch is not None and (self.launch.jvm_ended is not None
                                                or self.in_handoff() and self.launch.wrapper_gone is not None)
         record = self.open_stop()
@@ -4136,80 +4977,179 @@ class Supervisor:
             self.resume_stop(ended=True)
             self.stop.deadline = min(self.stop.deadline, now + STOP_BUDGET)
         if self.stop is not None:
+            self.finish_home_question()
             self.join_stop(kind, done)
             return
+        if self.style_end is not None:
+            end = self.style_end
+            result = Stop(kind, now, now, now, save=end.save, why=end.why, close='overrun', ended=True, style='picture')
+            if kind == 'shutdown':
+                self.finish_home_question()
+                self.note_request(result, kind='shutdown')
+                self.block_admission('shutdown')
+                self.enter(STOPPING, 'session')
+            elif kind == 'stop' and self.chosen() != CLOSED:
+                self.finish_home_question()
+                self.note_request(result)
+            if self.style_error or kind == 'logout':
+                result.style_message = self.pending_style_message()
+                if kind == 'logout':
+                    result.style_message += ' Try again when it is saved.'
+            call_back(done, dict(ok=False, kind=kind, result='confirmed', save=end.save, close=result.close,
+                                 recorded=result.recorded, message=stop_text(result, True, kind)))
+            return
         if self.overran():
+            self.finish_home_question()
             self.repeat_stop(kind, done)
             return
+        asked = 'world' if style else kind
+        if self.styled_stop():
+            # A ready game after replacement may have been played since the old save.
+            # The next ordinary stop takes over the pick and must earn a new confirmation.
+            style = 'picture'
+            if kind != 'shutdown':
+                kind = 'stop'
         if kind == 'logout':
             refusal = self.logout_refusal()
             if refusal is not None:
                 LOG.info('logout refused, nothing is stopped: %s', refusal['message'])
                 call_back(done, refusal)
                 return
-        stop = self.stop = Stop(kind, now, now + STOP_BUDGET, now + STOP_SAVE_WAIT, callers=[(kind, done)])
-        # First what he would notice (3.4): a lid closed right now must not suspend, and the screens go black.
-        self.hold_lid()
-        self.go_black(stop)
-        self.disarm()  # nothing starts by itself (2.8); a stop that is called off has its game
-        if waiting:
-            stop.phase = 'prior'
-            self.close_early(kind)
-            return  # the exit or hand-off timer will settle it; rest() cannot start over this request
-        self.begin_stop()
+        if self.off_shutdown is not None and kind in ('stop', 'logout'):
+            # A separate, accepted close owns the choice even if the shutdown is called off.
+            self.off_shutdown.reason = 'off' if self.home_style == 'picture' else 'quit'
+            self.off_shutdown.detail = ''
+            self.off_shutdown.waiting = False
+        self.finish_home_question()  # a stop that proceeds takes precedence over the pending pick
+        stop = self.stop = Stop(kind, now, now + STOP_BUDGET, now + STOP_SAVE_WAIT, callers=[(asked, done)], style=style)
+        stop.empty_off = empty_off
+        if asked == 'logout' and kind == 'stop':
+            stop.note = 'Not logged out: Minecraft had to close first. Log out again.'
+        stop.cancelled_wait = kind != 'restart' and self.chosen() == WAITS
+        if asked != 'world':
+            if not empty_off:
+                self.hold_lid()
+                self.go_black(stop)
+            self.disarm()
+        self.begin_stop(wait_for_exit=waiting)
 
-    def begin_stop(self):
+    def begin_stop(self, *, wait_for_exit=False):
         stop = self.stop
         kind = stop.kind
         running = self.live()
         lock = self.runner.jvm_lock_state() if not running else None
+        if stop.empty_off and lock != 'free':
+            stop.empty_off = False
+            self.hold_lid()
+            self.go_black(stop)
         now = self.clock()
-        if lock == 'held' and now < min(self.lock_by, stop.deadline):
+        fresh_pick = stop.callers and stop.callers[0][0] == 'world'
+        if wait_for_exit or lock == 'held' and now < min(self.lock_by, stop.deadline):
             stop.phase = 'prior'
-            self.close_early(kind)
-            stop.lock_at = min(now + STOP_LOCK_CHECK, self.lock_by)
+            if not fresh_pick:
+                self.close_early(kind)
+            if lock == 'held':
+                stop.lock_at = min(now + STOP_LOCK_CHECK, self.lock_by)
             return
+        if fresh_pick:
+            # Until the prior exit is accounted for, only a joining plain stop can choose closed.
+            try:
+                if not running and lock != 'free':
+                    raise PickRefused('Minecraft still holds its files or its lock could not be checked.')
+                with (contextlib.nullcontext() if running else self.home_writer()) as write:
+                    retire_keeper_pick(self.paths, required=True)
+                    if len(stop.callers) == 1:  # a joining plain stop already holds it
+                        self.hold_lid()
+                    if running:
+                        self.disarm()
+                        self.style_explicit = True
+                    else:
+                        self.close_without_game(stop, write)
+            except PickRefused as error:
+                _, done = stop.callers.pop(0)
+                call_back(done, dict(ok=False, pick='unchanged', message=f'{error} Nothing changed. Repeat the Picture pick.'))
+                stop.style = None
+                if not stop.callers:
+                    self.stop = None
+                    # Accounting calls rest() while the prior stop still excludes it.
+                    if stop.phase == 'prior' and self.retry_at is None and self.lock_at is None:
+                        self.rest()
+                    return
+            else:
+                if not running:
+                    self.after_close()
+                    return
         stop.phase, stop.before = 'save', self.persisted.choice
         if lock == 'free':
-            # Positive evidence that nothing is running: no Java, none in hand-off, and the desktop lock is free.
-            # Such a stop writes no record (2.9).
-            if kind != 'restart':  # the start that is on its way is what a restart wants (start_again)
-                self.lock_by = float('-inf')  # the previous wrapper has let go
-                self.end_wait()
-                self.choose(CLOSED)
-                stop.recorded = self.keep(durable=True)
-            if kind in SESSION_ENDING_KINDS:
-                self.block_admission(kind)
-            stop.save, stop.close = 'nothing', 'none'
-            self.log_phase(stop, 'nothing is running')
+            self.close_without_game(stop, None)
             self.after_close()
             return
+        if not running:
+            if lock == 'held':
+                save, why = 'unseen', 'Not saved: a Minecraft that AresOS cannot see holds the desktop lock.'
+            else:
+                save, why = 'lock_unknown', f'AresOS could not check the desktop lock ({lock}).'
+            if stop.cancelled_wait and kind in CALLED_OFF_KINDS:
+                # The lock prevents a confirmed stop, but there is no managed launch to give its choice back to.
+                if self.chosen() != CLOSED or not stop.recorded:
+                    self.choose(CLOSED)
+                    stop.recorded = self.keep(durable=True)
+                stop.save, stop.why, stop.close = save, why, 'called_off'
+                self.finish_stop()
+                return
         stop.launch = self.launch.id if running else None
         self.log_phase(stop, f'begins for launch {stop.launch}')
-        previous = self.persisted.stop
-        self.persisted.stop = None
-        self.choose(CLOSED)
         started = self.wall() - (self.clock() - stop.started)
-        recorded = self.record_stop(open=True, launch=stop.launch, instance=self.instance, login=self.login, kind=kind,
-                                    started=started, phase='save', save=None, why='', sigterm=False, close=None)
+        record = dict(open=True, launch=stop.launch, instance=self.instance, login=self.login, kind=kind,
+                      started=started, phase='save', save=None, why='', sigterm=False, close=None)
+        if stop.style:
+            record['style'] = stop.style
+        opened = dataclasses.replace(self.persisted, stop=record, choice=dict(login=self.login, what=CLOSED))
+        recorded = self.keep(durable=True, state=opened)
+        stop.recorded &= recorded
         if not recorded and kind in CALLED_OFF_KINDS:
-            self.persisted.stop, self.persisted.choice = previous, stop.before
-            self.call_off('The stop could not be recorded on the disk.')
+            if not self.styled_stop():
+                self.call_off('The stop could not be recorded on the disk.')
+                return
+            # The previous open record still owns its launch and pick.
+            stop.why, stop.close = 'The stop could not be recorded on the disk.', 'called_off'
+            stop.style_message = 'Your earlier home change is still pending.'
+            self.finish_stop()
             return
+        self.persisted = opened  # a final shutdown must go on even if its disk write failed
         if kind in SESSION_ENDING_KINDS:
             self.block_admission(kind)
         self.enter(STOPPING, kind)
         if not running:
-            if lock == 'held':
-                self.stop_unconfirmed('unseen', 'Not saved: a Minecraft that AresOS cannot see holds the desktop lock.')
-            else:
-                self.stop_unconfirmed('lock_unknown', f'AresOS could not check the desktop lock ({lock}).')
+            self.stop_unconfirmed(save, why)
             if self.stop is stop:
                 stop.close = 'failed'
                 self.record_stop(save=stop.save, why=stop.why, close='failed')
                 self.finish_stop()
             return
         self.step_stop()
+
+    def close_without_game(self, stop, write_home):
+        stop.save, stop.close = 'nothing', 'none'
+        self.log_phase(stop, 'nothing is running')
+        if stop.empty_off and stop.kind == 'shutdown':
+            self.remember_off_shutdown()
+        if stop.kind != 'restart':  # the start that is on its way is what a restart wants (start_again)
+            self.disarm()
+            self.lock_by = float('-inf')  # the previous wrapper has let go
+            self.end_wait()
+            self.choose(CLOSED)
+            stop.recorded = self.keep(durable=True)
+        if stop.kind in SESSION_ENDING_KINDS:
+            self.block_admission(stop.kind)
+        if stop.style and stop.recorded:
+            try:
+                write_home('picture', explicit=True)
+                stop.style_pick = 'saved'
+                stop.style_message = PICTURE_CHANGED
+            except (Exception, SystemExit) as error:
+                LOG.error('could not commit Picture: %s', error)
+                stop.style_message = self.style_write_error(error=error) + ' Repeat the Picture pick.'
 
     def close_early(self, kind):
         """A replacement must see his choice while this request waits for the previous launch."""
@@ -4222,7 +5162,12 @@ class Supervisor:
         """A request while a stop runs (2.8; GATE-2-OFF 6)."""
         stop = self.stop
         stop.callers.append((kind, done))
+        if kind != 'restart' and self.chosen() == WAITS:
+            stop.cancelled_wait = True
         if stop.phase == 'prior':
+            if len(stop.callers) == 2 and stop.callers[0][0] == 'world':
+                self.hold_lid()
+                self.disarm()
             # Nothing belonging to the old launch can be changed until its end is settled.
             if stop.kind == 'restart' and kind != 'restart':
                 stop.kind, stop.restart = 'stop', 'dropped'
@@ -4256,7 +5201,8 @@ class Supervisor:
         record, now = self.open_stop(), self.clock()
         stop = self.stop = Stop(kind, now, now, now, launch=self.launch.id, callers=[(kind, done)], phase='close',
                                 save=record.get('save'), why=str(record.get('why') or ''), sigterm=True,
-                                close='overrun', restart='dropped' if record.get('kind') == 'restart' else None)
+                                style='picture' if self.styled_stop() else None, close='overrun',
+                                restart='dropped' if record.get('kind') == 'restart' else None)
         if kind != 'restart':
             self.note_request(stop, **({'kind': kind} if kind == 'shutdown' else {}))
         if kind == 'shutdown':
@@ -4275,10 +5221,13 @@ class Supervisor:
         if stop.kind == 'restart':
             stop.restart = 'dropped'
         stop.kind = 'shutdown'
-        self.go_black(stop)  # the shutdown begins here for him (3.4)
+        if not stop.empty_off:
+            self.go_black(stop)  # the shutdown begins here for him (3.4)
         if self.open_stop() is not None or self.chosen() != CLOSED:
             self.note_request(stop, kind='shutdown')
         self.block_admission('shutdown')
+        if stop.empty_off:
+            self.remember_off_shutdown()
         self.enter(STOPPING, 'shutdown')
         if stop.phase == 'logout':
             # A logout that waits for labwc: the session is ending, which is what it asked for.
@@ -4394,6 +5343,7 @@ class Supervisor:
                 and self.weigh_shutdown() is False):
             stop.kind = 'stop'
         if stop.kind in CALLED_OFF_KINDS:
+            stop.style_pick = 'unchanged'
             self.call_off(why)
         else:
             stop.phase = 'close'
@@ -4416,6 +5366,8 @@ class Supervisor:
         if self.runner.jvm_lock_state() != 'free':
             stop.lock_at = now + STOP_LOCK_CHECK  # wait for positive evidence the lock was released
             return
+        if self.style_end is not None:
+            stop.style_pick, stop.style_message = self.commit_style_end()
         self.after_close()
 
     # What follows the close: a logout ends the session, a restart starts the game again (3.3).
@@ -4485,6 +5437,10 @@ class Supervisor:
         instance stays. Returns `started`, `starting` (a start was already on its way: no second one) or `failed`
         (a window says why) or `refused` (the session may be ending; the reply says why). Only here is the new start
         accepted: until then `closed` stands, and a replacement never revives it."""
+        if self.home_style == 'picture':
+            self.rest()
+            stop.note = PICK_MINECRAFT
+            return 'refused'
         launch = self.launch
         refusal = self.start_refusal()
         if refusal is not None:
@@ -4493,16 +5449,26 @@ class Supervisor:
         if (stop.close == 'none' and launch is not None and not launch.failed and launch.prism is not None
                 and launch.prism_exit is None and self.state in (SETUP, STARTING)):
             return 'starting'
+        waiting = self.chosen() == WAITS
         if not self.accept_start():
+            if waiting:
+                self.rest()
+                stop.note = self.wait_failure()
+                return 'refused'
             stop.note = 'That it starts again could not be recorded on the disk.'
-        if self.app_windows() == []:
-            # As retry() does: AUTH_REQUIRED's start shows Prism's sign-in, so it is never covered.
-            self.begin(cover=None if self.state == AUTH_REQUIRED else COVER_AGAIN)
-        else:
-            self.begin(automatic=True)
+        self.begin_requested(from_wait=waiting)
         if self.lock_at is not None:
             return 'starting'
         return 'started' if self.launch is not launch and self.state in (SETUP, STARTING) else 'failed'
+
+    def begin_requested(self, *, from_wait=False, check_apps=True):
+        # A start from the sign-in window must leave Prism visible, including after a memory wait.
+        from_auth = self.state == AUTH_REQUIRED or (from_wait and self.wait_from_auth)
+        self.wait_from_auth = False
+        if not check_apps or self.app_windows() == []:
+            self.begin(cover=None if from_auth else COVER_AGAIN)
+        else:
+            self.begin(automatic=True)
 
     # The session ends under the supervisor (3.2).
 
@@ -4556,6 +5522,8 @@ class Supervisor:
         if self.stop is None and self.overran():
             # 2.7: Java had its SIGTERM and a whole deadline. The supervisor exits; the system's teardown ends it.
             LOG.info('a stop already ran out of its deadline on this Minecraft: nothing more is waited for')
+            if self.styled_stop():
+                self.record_stop(kind='shutdown')
             self.block_admission('shutdown')
             self.enter(STOPPING, 'overrun')
             self.exit_by = self.exit_by or now + STOP_EXIT_RESERVE
@@ -4619,13 +5587,15 @@ class Supervisor:
                 # Still a logout at its end (a session that really ends made it final): the session stays.
                 self.unblock_admission()
                 self.exit_by = None
-            if (self.block_kind == 'shutdown' and self.session_over is None and not self.labwc_gone
+            if (self.block_kind == 'shutdown' and not stop.empty_off
+                    and self.session_over is None and not self.labwc_gone
                     and self.clock() + SYSTEM_STATE_WAIT <= stop.deadline):
                 self.weigh_shutdown()
             if stop.close in ('called_off', 'overrun') and self.ending():
                 # Java is still there: the system's teardown ends it (2.7), and the supervisor exits with the session.
                 self.enter(STOPPING, 'overrun' if stop.close == 'overrun' else 'session')
-            elif stop.close == 'called_off':
+            elif (stop.close == 'called_off' and not (stop.cancelled_wait and stop.launch is None)
+                  and (self.live() or self.home_style != 'picture')):
                 self.enter(RECOVERY, SAVE_FAILED[stop.kind], stop.why)
             elif stop.close == 'overrun' and self.live():
                 self.enter(RECOVERY, 'stuck')
@@ -4649,15 +5619,29 @@ class Supervisor:
             # own limit.
             self.release_lid()
             self.black_after_stop()
-        reply = dict(ok=confirmed and stop.close in ('exited', 'none') and stop.recorded, result=result, kind=stop.kind,
+        completed = confirmed and stop.close in ('exited', 'none') and stop.recorded
+        if stop.style:
+            completed = completed and stop.style_pick == 'saved'
+        if stop.launch is not None and completed:
+            self.notice_closed_world()
+        reply = dict(ok=completed, result=result, kind=stop.kind,
                      save=stop.save, close=stop.close, recorded=stop.recorded, seconds=round(took, 2))
         if stop.restart is not None:
             reply['restart'] = stop.restart
         if stop.logout is not None:
             reply['logout'] = stop.logout
+        if stop.empty_off and stop.kind == 'shutdown' and self.off_shutdown is not None:
+            self.off_shutdown.reply = dict(reply, message=stop_text(stop, confirmed, 'shutdown'))
+        if (stop.style and stop.style_pick is None and confirmed and stop.close == 'overrun'
+                and (stop.sigterm or self.style_end is not None)):
+            stop.style_pick = 'pending'
         for asked, done in stop.callers:
-            call_back(done, dict(reply, ok=reply['ok'] and self.happened(stop, asked),
-                                 message=stop_text(stop, confirmed, asked)))
+            answer = dict(reply, ok=reply['ok'] and self.happened(stop, asked),
+                          message=stop_text(stop, confirmed, asked))
+            if asked == 'world':
+                answer['pick'] = stop.style_pick
+                answer['message'] = ' '.join(answer['message'].split())
+            call_back(done, answer)
         for done in stop.save_callers:
             call_back(done, stop.result if stop.result is not None else self.save_result('no_channel'))
 
@@ -4670,12 +5654,13 @@ class Supervisor:
 
     # The launch's end, and the record across supervisors.
 
-    def close_record(self, end, save, why, known=False):
+    def close_record(self, end, save, why, known=False, failed_start=None):
         """The launch the open stop record names is gone: the record closes with what the stop came to, in the
         same write as the accounting. Returns (save, close, why, recorded). `known`: this supervisor had the launch, not only
         its record."""
         status = end.status if end is not None else None
-        if save in (None, 'no_channel') and end is not None and end.reason is not None:
+        if (save in (None, 'no_channel') and end is not None and end.reason is not None
+                and (known or not self.styled_stop())):
             # Positive evidence (2.4): the wrapper's own word for a start that did not become a game. Java never ran, or
             # the wrapper ended it within seconds and it never reached this supervisor, so no home was open.
             if status is None and not (known and self.launch.reported):
@@ -4686,12 +5671,27 @@ class Supervisor:
                 save, why = 'nothing', 'The worlds folder holds no folder at all.'
         overran = self.persisted.stop.get('close') == 'overrun'
         close = 'overrun' if overran else 'exited' if status == JAVA_SIGTERM_EXIT else 'failed'
+        styled = self.styled_stop()
+        if styled and save in ('saved', 'nothing'):
+            # Keep the runtime PID/ticks on disk until the style and accounting commit.
+            self.style_end = SavedClose(save, why, status, close, failed_start)
+            self.style_check_at = self.clock()
+            return save, close, why, False
+        launch_id = self.persisted.stop.get('launch')
+        if isinstance(launch_id, str):
+            self.persisted.accounted = launch_id
+        if known:
+            self.persisted.unresolved = None
+        if failed_start and self.persisted.record_failure(self.wall())[0]:
+            self.set_latch('crashes', failed_start)
         if save not in ('saved', 'nothing'):
             why = why or 'Minecraft ended before your home was confirmed as saved.'
             # The latch `unsaved` (2.9), persisted here; whether a window shows it is the caller's.
             self.set_latch('unsaved', why)
         recorded = self.record_stop(open=False, phase='ended', save=save, why=why, close=close, status=status,
                                     ended=self.wall())
+        if recorded and styled:
+            retire_keeper_pick(self.paths)
         return save, close, why, recorded
 
     def conclude_stopped(self, end, failed_start=None):
@@ -4711,9 +5711,7 @@ class Supervisor:
             elif stop.result is not None and stop.save is None:
                 stop.save, stop.why = stop.result.reason or stop.result.result, save_text(stop.result)
             save, why = stop.save, stop.why
-        if failed_start is not None and self.persisted.record_failure(self.wall())[0]:
-            self.set_latch('crashes', failed_start)
-        save, close, why, recorded = self.close_record(end, save, why, known=True)
+        save, close, why, recorded = self.close_record(end, save, why, known=True, failed_start=failed_start)
         LOG.info('launch %s ended: stopped (%s%s); save %s, close %s', launch.id,
                  describe_status(end.status if end is not None else None),
                  f'; {end.reason}' if end is not None and end.reason else '', save, close)
@@ -4728,18 +5726,101 @@ class Supervisor:
             self.rest()  # no stop runs here any more: it overran, or another supervisor began it
         return 'stopped'
 
+    def style_write_error(self, style='Picture', visible=None, error=None):
+        if isinstance(error, PickRefused):
+            return str(error)
+        # Rename may already have succeeded. Reading it back reports visibility, never durability.
+        visible = visible or self.read_home_style(report=False)
+        return f'The home setting reads {visible}. The change to {style} could not be confirmed on disk.'
+
+    def pending_style_message(self):
+        return self.style_error or (WORLD_PENDING if self.style_end is None else HOME_LOCK_WAIT)
+
+    def retry_world_write(self):
+        self.world_retry_at = None
+        if self.style_end is not None:
+            self.finish_pending_style()
+        else:
+            self.sample_wait()
+
+    def defer_world_write(self):
+        self.world_retry_at = self.clock() + WORLD_WRITE_RETRY
+
+    def defer_style_end(self, detail):
+        self.style_error = detail + ' ' + WORLD_WRITE_AGAIN
+        self.defer_world_write()
+        return 'pending', self.style_error
+
+    def commit_style_end(self, requested=None):
+        end = self.style_end
+        record = self.open_stop()
+        launch_id = styled_stop_launch(record)
+        override = keeper_style(self.paths, launch_id)
+        style = override or record['style']
+        if requested is not None:
+            if requested != style:
+                return 'unchanged', 'The open stop is finishing an earlier choice. ' + self.pending_style_message()
+            try:
+                retire_keeper_pick(self.paths, required=True)
+            except PickRefused as error:
+                return 'unchanged', str(error)
+        self.style_check_at = self.world_retry_at = None
+        explicit = self.style_explicit or requested is not None or override is not None
+        self.style_explicit = False
+        if record.get('save') != end.save:
+            confirmation = dict(record, save=end.save, why=end.why)
+            if not self.keep(durable=True, state=dataclasses.replace(self.persisted, stop=confirmation)):
+                return self.defer_style_end('The save confirmation could not be recorded.')
+        try:
+            with self.home_writer() as write:
+                applied = write(style, explicit=explicit)
+        except (Exception, SystemExit) as error:
+            LOG.error('Minecraft closed after a confirmed save, but %s could not be committed: %s', style, error)
+            return self.defer_style_end(self.style_write_error(style.capitalize(), error=error) + ' ' + HOME_WRITE_PENDING)
+        close = 'overrun' if record.get('close') == 'overrun' else end.close
+        closed = dict(record, open=False, phase='ended', save=end.save, why=end.why, close=close,
+                      status=end.status, ended=self.wall())
+        accounted = dataclasses.replace(self.persisted, accounted=launch_id, stop=closed)
+        if (accounted.unresolved or {}).get('launch') == launch_id:
+            accounted.unresolved = None
+        if end.failed_start and accounted.record_failure(self.wall())[0]:
+            accounted.latched, accounted.reason, accounted.detail = True, 'crashes', end.failed_start
+            accounted.disposition = None
+        outcome = PICTURE_CHANGED if style == 'picture' else 'The Minecraft world is now your home.'
+        if not applied:
+            outcome = 'The settings could not be read. The file was left alone.'
+        if not self.keep(durable=True, state=accounted):
+            return self.defer_style_end(outcome + ' The close could not be recorded on disk.')
+        retire_keeper_pick(self.paths)
+        self.style_end = None
+        self.style_error = ''
+        try:
+            self.save_runtime()
+        except OSError as error:
+            LOG.error('could not retire the accounted runtime launch: %s', error)
+        return ('saved' if applied else 'unchanged'), outcome
+
+    def finish_pending_style(self, requested=None):
+        if self.runner.jvm_lock_state() != 'free':
+            if requested is not None:
+                return 'unchanged', self.pending_style_message()
+            self.style_check_at = self.clock() + STOP_LOCK_CHECK
+            return 'pending', self.pending_style_message()
+        pick, message = self.commit_style_end(requested)
+        if self.style_end is None:
+            self.rest()
+        return pick, 'Minecraft closed after its save was confirmed. ' + message
+
     def close_stale_stop(self):
         """2.9, at a start: a record still open whose launch is gone is closed. The launch is `stopped`, and
         `unsaved` is latched if its save was not confirmed."""
         record = self.open_stop()
-        if record is None:
+        if record is None or self.style_end is not None:
             return
         launch_id = record.get('launch')
         if self.launch is not None and self.launch.id == launch_id and not self.launch.failed:
             return  # its start is still waited for (account_for_start); conclude() closes the record
         LOG.info('a stop (%s) of launch %s was still open; its launch is gone', record.get('kind'), launch_id)
-        if isinstance(launch_id, str):
-            self.persisted.accounted = launch_id
         self.close_record(self.record_facts(launch_id) if isinstance(launch_id, str) else None,
                           record.get('save'), record.get('why'))
 
@@ -4764,6 +5845,7 @@ class Supervisor:
         gone = self.wall() - started if type(started) in (int, float) else STOP_BUDGET
         begun = self.clock() - min(max(gone, 0.0), STOP_BUDGET)
         stop = Stop(kind, begun, begun + STOP_BUDGET, begun + STOP_SAVE_WAIT, launch=self.launch.id)
+        stop.style = 'picture' if self.styled_stop() else None
         stop.save, stop.why = record.get('save'), str(record.get('why') or '')
         if record.get('sigterm') is True:
             stop.phase, stop.sigterm = 'close', True
@@ -4843,6 +5925,7 @@ class Runner:
         self.helper_pipe = None
         self.helper_ending = None
         self.view_process = None
+        self.shutdown_check = None
         self.jvm_fd = None
         self.cover = None
         # (process, when it gets SIGKILL): covers, black screens and lid blocks sent SIGTERM that have not ended yet
@@ -5139,10 +6222,37 @@ class Runner:
                                   timeout=timeout)
         except (OSError, subprocess.SubprocessError):
             return None
-        state = done.stdout.strip()
+        return self.shutdown_word(done.stdout)
+
+    @staticmethod
+    def shutdown_word(output):
+        state = output.strip()
         if state == 'stopping':
             return True
         return False if state in SYSTEM_NOT_STOPPING else None
+
+    def start_shutdown_check(self):
+        """Ask outside the guard reply and watch for the answer in the main loop."""
+        try:
+            child = subprocess.Popen([SYSTEMCTL, 'is-system-running'], stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, env=session_environment(os.environ),
+                                     stdin=subprocess.DEVNULL, preexec_fn=die_with_parent(os.getpid()))
+        except (OSError, subprocess.SubprocessError):
+            return False
+        try:
+            self.loop.watch_child('shutdown-check', child)
+        except (OSError, ValueError):
+            child.stdout.close()
+            child.kill()
+            return False
+        self.shutdown_check = child
+        return True
+
+    def cancel_shutdown_check(self):
+        child, self.shutdown_check = self.shutdown_check, None
+        if child is not None:
+            child.stdout.close()
+            child.kill()  # the loop still reaps it, but it no longer has an answer
 
     def guard_active(self):
         """(whether the shutdown guard is active, systemd's word for its state), inside GUARD_STATE_WAIT (3.1).
@@ -5274,6 +6384,11 @@ class Runner:
             self.helper_ending = None
             self.loop.forget(ending)
             children.append((ending, 'the app helper that was ending'))
+        if self.shutdown_check is not None:
+            child, self.shutdown_check = self.shutdown_check, None
+            child.stdout.close()
+            self.loop.forget(child)
+            children.append((child, 'the shutdown check'))
         view, self.view_process = self.view_process, None
         if view is not None:
             children.append((view, 'the message window'))
@@ -5306,14 +6421,21 @@ class Runner:
         env = session_environment(self.loop.environ)
         env['ARESOS_TERMINAL'] = 'recovery'
         env['ARESOS_DESKTOP_VIEW'] = self.paths.view_text
+        if text == HOME_RECOVERY_VIEW:
+            env['ARESOS_DESKTOP_HOME_RECOVERY'] = '1'
+        else:
+            env.pop('ARESOS_DESKTOP_HOME_RECOVERY', None)
         try:
             write_atomic(self.paths.view_text, text, 0o600)
             self.view_process = subprocess.Popen(
                 VIEW_COMMAND, env=env, cwd=self.paths.home, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, preexec_fn=lambda: set_parent_death_signal(signal.SIGTERM))
             self.loop.watch_view(self.view_process)
-        except OSError as error:
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            self.close_view()
             LOG.error('could not open the message window: %s', error)
+            return False
+        return True
 
     def close_view(self, wait=False):
         """Close the message window. The loop reaps it; on shutdown (wait) this waits for it itself."""
@@ -5366,14 +6488,10 @@ class Loop:
     def listen(self):
         path = self.paths.socket
         if os.path.lexists(path):
-            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            try:
-                probe.connect(path)
+            if supervisor_listening(path):
                 raise SystemExit('another aresos-desktop supervisor is already running')
-            except (ConnectionRefusedError, FileNotFoundError):
-                os.unlink(path)
-            finally:
-                probe.close()
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)  # the previous supervisor can finish exiting during the probe
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
         old = os.umask(0o177)
         try:
@@ -5578,10 +6696,16 @@ class Loop:
             return self.save_op(peer, request)
         if op in ('stop', 'restart', 'logout'):
             return self.stop_op(peer, request)
+        if op == 'world':
+            action = request.get('action')
+            style = request.get('style', 'picture' if action == 'off' else None)
+            supervisor.request_world(action, style, lambda reply: self.reply(peer, reply),
+                                     anyway=request.get('anyway', False))
+            return None
         if op == 'status':
             return dict(ok=True, **supervisor.status())
-        if op == 'retry':
-            ok, text = supervisor.retry()
+        if op in ('retry', 'retry_home'):
+            ok, text = supervisor.retry_home() if op == 'retry_home' else supervisor.retry()
             return {'ok': ok, 'message': text}
         if op == 'forget_hub':
             ok, text = supervisor.forget_hub()
@@ -5646,6 +6770,20 @@ class Loop:
             self.supervisor.on_helper_exit(code)
         elif self.runner.helper_ending is not None and process is self.runner.helper_ending[0]:
             self.runner.helper_ending = None
+
+    def on_shutdown_check(self, key, process):
+        self.reap(key, process)
+        if process is self.runner.shutdown_check:
+            self.runner.shutdown_check = None
+            with process.stdout as stdout:
+                # The command has exited. Use a bounded read even if another process inherited the pipe.
+                try:
+                    os.set_blocking(stdout.fileno(), False)
+                    output = os.read(stdout.fileno(), 64).decode('ascii', errors='replace')
+                except OSError:
+                    output = ''
+                word = self.runner.shutdown_word(output)
+            self.supervisor.on_off_shutdown_checked(word)
 
     def on_home_child(self, key, process):
         code = process.poll()
@@ -5721,7 +6859,10 @@ class Loop:
         self.read_prism(process)
 
     def on_view(self, key, process):
-        self.reap(key, process)
+        code = self.reap(key, process)
+        if process is self.runner.view_process:
+            self.runner.view_process = None
+            self.supervisor.on_view_exit(code)
 
     def on_cover(self, key, process):
         code = self.reap(key, process)
@@ -5755,22 +6896,29 @@ class Loop:
         # only this process's ends of its pipes close.
         for key in list(self.selector.get_map().values()):
             kind, data = key.data
-            if kind in ('helper', 'home-child', 'home-pidfd'):
+            if kind in ('helper', 'home-child', 'home-pidfd', 'shutdown-check'):
                 self.forget_fd(key.fd)
-                if kind == 'home-child' and data.stdout is not None:
+                if kind in ('home-child', 'shutdown-check') and data.stdout is not None:
                     data.stdout.close()
             elif kind == 'peer':
                 data.sock.close()
             elif kind == 'prism-output':
                 data.stdout.close()
-        self.listener.close()
+        # Once the listener closes, a new supervisor may already own the path.
         try:
             os.unlink(self.paths.socket)
         except FileNotFoundError:
             pass
+        finally:
+            self.listener.close()
+
 
 
 # ---------------------------------------------------------------- command line
+
+
+class NoSupervisor(ConnectionError):
+    """Only raised when connect itself found no listener."""
 
 
 def request(paths, message, timeout=REQUEST_WAIT):
@@ -5787,7 +6935,10 @@ def request(paths, message, timeout=REQUEST_WAIT):
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         sock.settimeout(left())
-        sock.connect(paths.socket)
+        try:
+            sock.connect(paths.socket)
+        except (ConnectionRefusedError, FileNotFoundError) as error:
+            raise NoSupervisor(str(error)) from error
         sock.settimeout(left())
         sock.sendall((json.dumps(message) + '\n').encode('utf-8'))
         data = b''
@@ -5797,7 +6948,9 @@ def request(paths, message, timeout=REQUEST_WAIT):
             if not chunk:
                 break
             data += chunk
-        return json.loads(data.decode('utf-8'))
+        reply = json.loads(data.decode('utf-8'))
+        left()
+        return reply
     finally:
         sock.close()
 
@@ -5812,12 +6965,157 @@ def setup_logging(paths, foreground):
 
 
 def supervise(paths):
-    setup_logging(paths, foreground=True)
-    loop = Loop(paths)
+    os.makedirs(paths.run_dir, mode=0o700, exist_ok=True)
+    with keeper_lock(paths, wait=True):
+        setup_logging(paths, foreground=True)
+        loop = Loop(paths)
     # 3.2: each of these ends the session under the supervisor. The stop routine runs before it exits.
     loop.watch_signals((signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
     loop.run()
     return 0
+
+
+def read_object(path, *, limit=None):
+    # A damaged recovery file (including a pipe) must not hang the supervisor.
+    with open(path, 'rb', opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError('expected a regular file')
+        raw = stream.read() if limit is None else stream.read(limit + 1)
+        if limit is not None and len(raw) > limit:
+            raise ValueError('oversized recovery record')
+        data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError('expected a JSON object')
+    return data
+
+
+def styled_stop_launch(stop):
+    """Only an open styled stop tied to a launch can replay a home choice."""
+    if isinstance(stop, dict) and stop.get('open') is True and stop.get('style') == 'picture':
+        launch = stop.get('launch')
+        if isinstance(launch, str) and launch:
+            return launch
+    return None
+
+
+def save_keeper_home(paths, style, write_settings):
+    """Under the recovery locks, bind the new pick to any open styled stop before writing settings."""
+    try:
+        # A visible close must survive power loss before it can support a saved reply.
+        sync_parent(paths.state_file)
+        state = read_object(paths.state_file)
+    except (FileNotFoundError, ValueError, RecursionError):
+        state = {}  # no replayable state, as at supervisor startup
+    launch = styled_stop_launch(state.get('stop')) if state.get('schema') == 1 else None
+    if launch is None:
+        retire_keeper_pick(paths)
+        write_settings()
+        return 'saved', f'Your home choice ({style}) was saved.'
+
+    write_atomic(paths.keeper_pick, json.dumps(dict(launch=launch, home=style)), 0o600)
+    try:
+        sync_parent(paths.keeper_pick)
+        write_settings()
+    except OSError:
+        detail = 'The settings write could not be confirmed.'
+    else:
+        detail = 'The settings were saved.'
+    return 'pending', f'{detail} The supervisor still has to replay the open stop. {PICK_UNCERTAIN}'
+
+
+def keeper_style(paths, launch):
+    if not isinstance(launch, str) or not launch:
+        return None
+    try:
+        pick = read_object(paths.keeper_pick, limit=4096)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if pick.get('launch') == launch and pick.get('home') in ('minecraft', 'picture'):
+        return pick['home']
+    return None
+
+
+class PickRefused(OSError):
+    """The supervisor refused the pick before changing the owner's choice."""
+
+
+def retire_keeper_pick(paths, *, required=False):
+    try:
+        os.unlink(paths.keeper_pick)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        if required:
+            raise PickRefused('The earlier home choice could not be removed.') from error
+        LOG.warning('could not retire the keeper pick: %s', error)
+        return
+    try:
+        sync_parent(paths.keeper_pick)
+    except OSError as error:
+        LOG.warning('the keeper pick was removed but its directory sync failed: %s', error)
+
+
+def labwc_identity(paths):
+    try:
+        pid = int(os.environ.get('LABWC_PID', ''))
+        ticks = process_ticks(pid)
+        if pid > 0 and labwc_problem(pid, paths.runtime) is None and ticks == process_ticks(pid):
+            return dict(pid=pid, ticks=ticks)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+@contextlib.contextmanager
+def keeper_lock(paths, *, wait):
+    fd = os.open(paths.run_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        if wait:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(max(0, min(deadline - time.monotonic(), 0.05)))
+            else:
+                raise TimeoutError('Timed out waiting to start the desktop supervisor.')
+        else:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def supervisor_listening(path):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.setblocking(False)
+        try:
+            probe.connect(path)
+        except (FileNotFoundError, ConnectionRefusedError):
+            return False
+        except BlockingIOError:
+            pass  # A full listen queue is occupied.
+        return True
+
+
+@contextlib.contextmanager
+def keeper_recovery(paths, settings_lock):
+    # Exclude supervisor startup until both writes finish.
+    with keeper_lock(paths, wait=False):
+        note = read_object(paths.keeper_note, limit=4096)
+        with settings_lock:
+            if note != labwc_identity(paths) or any(type(note.get(k)) is not int for k in ('pid', 'ticks')):
+                raise ValueError('The recovery terminal belongs to another login.')
+            if supervisor_listening(paths.socket):
+                raise ValueError('The desktop supervisor is running.')
+            fd = take_desktop_lock(paths)
+            if fd is None:
+                raise ValueError('Minecraft still holds its files.')
+            try:
+                yield
+            finally:
+                os.close(fd)
 
 
 def show_failure(paths, text):
@@ -5833,6 +7131,8 @@ def show_failure(paths, text):
 def session(paths):
     """Keep the supervisor running for the session; give up into a terminal if it keeps failing."""
     setup_logging(paths, foreground=False)
+    switched = os.path.isfile(WORLD_SWITCH)
+    login = labwc_identity(paths) if switched else None
     starts = []
     child = None
     stopping = False
@@ -5858,9 +7158,18 @@ def session(paths):
             return 0
         LOG.error('the supervisor exited with %s', code)
         if len(starts) >= KEEPER_BUDGET[0]:
+            recovery = ''
+            if switched:
+                if login is not None and login == labwc_identity(paths):
+                    try:
+                        write_atomic(paths.keeper_note, json.dumps(login), 0o600)
+                    except OSError as error:
+                        LOG.error('could not record the recovery login: %s', error)
+                recovery = ('\nChoose your home with either command.\n'
+                            f'  {SETTINGS} set home picture\n  {SETTINGS} set home minecraft')
             show_failure(paths, f'The desktop supervisor failed {len(starts)} times within '
                                 f'{int(KEEPER_BUDGET[1] // 60)} minutes, so it was not started again.\n'
-                                'Log out and in again (or restart) to try once more.')
+                                'Log out and in again (or restart) to try once more.' + recovery)
             return 1
         time.sleep(2)
     return 0
@@ -5878,17 +7187,18 @@ def save_command(paths, reason):
     return 0 if saved else 1
 
 
-def stop_command(paths, word, reason=None):
+def stop_command(paths, word, reason=None, **fields):
     """`aresos-desktop stop [--reason shutdown]`, `restart` and `logout` (package 25, 3.3): exit 0 only for a
     confirmed stop whose close exited (and, for the other two, the new start or the session's end), or when
     nothing is running."""
-    message = {'op': word}
+    message = {'op': word, **fields}
     if word == 'stop' and reason == 'shutdown':
         message['reason'] = 'shutdown'
     try:
         reply = request(paths, message, timeout=COMMAND_WAIT)
     except (OSError, ValueError) as error:
-        lead = {'restart': 'Not restarted', 'logout': 'Not logged out'}.get(word, 'Not stopped')
+        lead = {'world': 'Home change unconfirmed', 'restart': 'Not restarted',
+                'logout': 'Not logged out'}.get(word, 'Not stopped')
         print(f'{lead}: the AresOS desktop supervisor did not answer ({error}).', file=sys.stderr)
         return 1
     done = reply.get('ok') is True
@@ -6030,14 +7340,37 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='aresos-desktop', description='AresOS desktop supervisor (package 23)')
     parser.add_argument('command', choices=['session', 'supervise', 'status', 'retry', 'forget-hub',
                                             'reset-instance', 'explain', 'hide-cover', 'search', 'save', 'stop',
-                                            'restart', 'logout', 'use-home'])
-    parser.add_argument('folder', nargs='?',
-                        help='use-home: the dated folder in ~/.local/share/aresos/worlds that becomes the home, '
-                             'while no home exists (AresHub-<date> or AresHub-new-<date>)')
+                                            'restart', 'logout', 'use-home', 'world'])
+    parser.add_argument('folder', nargs='?', metavar='argument',
+                        help='world takes off or on. use-home takes the dated world folder that becomes the home '
+                             '(AresHub-<date> or AresHub-new-<date>) while no home exists.')
     parser.add_argument('--reason', choices=SAVE_REASONS, default='manual',
                         help='save: why the world is saved (it is only logged). stop: `shutdown` for a stop that '
                              'cannot be called off; anything else is a plain stop')
+    parser.add_argument('--style', help='world off: the home style (picture)')
+    parser.add_argument('--anyway', action='store_true', help='world on: start without waiting for memory')
+    parser.add_argument('--home', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.home and args.command != 'retry':
+        parser.error('--home belongs to retry')
+    if args.command == 'world':
+        if not os.path.isfile(WORLD_SWITCH):
+            print(WORLD_UNAVAILABLE, file=sys.stderr)
+            return 2
+        if args.folder not in ('off', 'on'):
+            parser.error('world takes off or on')
+        if args.folder == 'on':
+            if args.style is not None:
+                parser.error('--style belongs to world off')
+            return stop_command(Paths.from_environ(), 'world', action='on', anyway=args.anyway)
+        if args.anyway:
+            parser.error('--anyway belongs to world on')
+        return stop_command(Paths.from_environ(), 'world', action=args.folder,
+                            style='picture' if args.style is None else args.style)
+    if args.anyway:
+        parser.error('--anyway belongs to world on')
+    if args.style is not None:
+        parser.error('--style belongs to world off')
     if (args.command == 'use-home') != (args.folder is not None):
         parser.error('use-home takes one folder name, and no other command takes one')
     if args.command == 'search':
@@ -6061,7 +7394,7 @@ def main(argv=None):
         return guard_command(paths)
     if args.command in ('stop', 'restart', 'logout'):
         return stop_command(paths, args.command, args.reason)
-    op = {'status': 'status', 'explain': 'status', 'retry': 'retry', 'forget-hub': 'forget_hub',
+    op = {'status': 'status', 'explain': 'status', 'retry': 'retry_home' if args.home else 'retry', 'forget-hub': 'forget_hub',
           'hide-cover': 'hide_cover'}[args.command]
     try:
         reply = request(paths, {'op': op})

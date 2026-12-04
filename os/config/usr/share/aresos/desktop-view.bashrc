@@ -11,3 +11,12 @@ fi
 unset ARESOS_DESKTOP_VIEW
 retry() { /usr/libexec/aresos-desktop retry; }
 restart() { /usr/libexec/aresos-desktop restart; }
+if [ "${ARESOS_DESKTOP_HOME_RECOVERY:-}" = 1 ]; then
+    retry() { /usr/libexec/aresos-desktop retry --home; }
+    world() { /usr/libexec/aresos-desktop world "$@"; }
+fi
+unset ARESOS_DESKTOP_HOME_RECOVERY
+
+# Foot sends HUP on a window close and otherwise forwards the shell's status.
+# A deliberate close still succeeds after a command such as retry was refused.
+trap 'exit 0' HUP EXIT

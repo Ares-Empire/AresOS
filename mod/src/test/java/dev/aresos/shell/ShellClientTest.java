@@ -116,6 +116,69 @@ class ShellClientTest {
         FakeHelper.await(() -> client.appWindows().isEmpty(), "disconnect to clear the marks");
     }
 
+    @Test void worldPickedRequiresNegotiationAndAVisibleApp() throws Exception {
+        helper.minor = 3;
+        var caps = new ArrayList<>(helper.capabilities);
+        caps.addAll(List.of("apps_state", "world_picked"));
+        helper.capabilities = caps;
+        helper.launchState = "focused";
+        helper.override = request -> {
+            if (!"world_picked".equals(FakeHelper.string(request, "op"))) return null;
+            var reply = example("1.3", "world-picked-reply");
+            reply.add("id", request.get("id"));
+            return reply;
+        };
+        connect();
+        client.world("AresOS");
+        FakeHelper.await(() -> !helper.received("world_ready").isEmpty(), "world_ready");
+        client.worldPicked();
+        join(client.open("terminal"));
+        assertTrue(helper.received("world_picked").isEmpty());
+
+        helper.event("apps_state", Map.of("apps", List.of(
+                Map.of("id", "notepad", "windows", 1, "active", false, "hidden", true))));
+        FakeHelper.await(() -> client.appWindows().containsKey("notepad"), "minimized app");
+        client.worldPicked();
+        join(client.open("terminal"));
+        assertTrue(helper.received("world_picked").isEmpty());
+
+        helper.raw(example("1.3", "apps-state-event").toString());
+        FakeHelper.await(() -> client.appWindows().size() == 3, "visible app");
+        helper.launchState = "starting";
+        var opening = client.open("terminal");
+        FakeHelper.await(() -> helper.received("open_app").size() == 3, "starting app request");
+        assertFalse(opening.isDone());
+        client.worldPicked();
+        helper.launchState = "focused";
+        join(client.open("notepad")); // Drain the writer through the suppressed click.
+        assertTrue(helper.received("world_picked").isEmpty(), "A click during a pending launch reached the helper");
+        var request = helper.received("open_app").get(2);
+        helper.event("app_state", Map.of("request_id", request.get("id").getAsString(), "state", "focused"));
+        join(opening);
+        client.worldPicked();
+        join(client.open("terminal"));
+        var actual = helper.received("world_picked").getFirst();
+        var expected = example("1.3", "world-picked-request");
+        expected.add("id", actual.get("id"));
+        assertEquals(expected, actual);
+        assertEquals(1, helper.received("world_picked").size());
+    }
+
+    @Test void aHelperWithoutTheWorldPickGrantReceivesNoClickRequest() throws Exception {
+        helper.minor = 3;
+        var caps = new ArrayList<>(helper.capabilities);
+        caps.add("apps_state");
+        helper.capabilities = caps;
+        helper.launchState = "focused";
+        connect();
+        client.world("AresOS");
+        helper.raw(example("1.3", "apps-state-event").toString());
+        FakeHelper.await(() -> client.appWindows().size() == 3, "visible app");
+        client.worldPicked();
+        join(client.open("terminal"));
+        assertTrue(helper.received("world_picked").isEmpty());
+    }
+
     @Test void anOlderHelperReceivesOpenAndKeepsTheWorldScreenHint() throws Exception {
         helper.minor = 2;
         helper.launchState = "focused";

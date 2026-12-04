@@ -28,6 +28,7 @@ import textwrap
 import threading
 import time
 import unittest
+from unittest import mock
 
 import test_aresos_desktop as base
 
@@ -39,8 +40,9 @@ SESSION_VARIABLES = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS')
 # Run the real CLI against the fixture's pin file, including commands that never open the socket.
 COMMAND = textwrap.dedent('''\
     import runpy, sys
-    program, share, *words = sys.argv[1:]
+    program, share, switch, *words = sys.argv[1:]
     desktop = runpy.run_path(program)
+    desktop['main'].__globals__['WORLD_SWITCH'] = switch
     paths = desktop['Paths']
     from_environ = paths.from_environ
     paths.from_environ = lambda: from_environ(share=share)
@@ -69,6 +71,14 @@ HARNESS = textwrap.dedent('''\
         config['prism-start'] + [config['prism'], '--launch', lock['instance']] + (['--world', world] if world else []))
     desktop.game_scope = lambda launch_id: []
     desktop.Runner.real = False
+    desktop.SETTINGS, desktop.WORLD_SWITCH = config['settings'], config['world-switch']
+    if (Path(config['control']) / 'full-memory').exists():
+        desktop.Runner.memory_pressure = lambda self: 99.0
+    if (Path(config['control']) / 'no-minecraft-inputs').exists():
+        def unexpected(*args, **kwargs):
+            raise AssertionError('Picture consulted a Minecraft input')
+        desktop.load_lock = desktop.provision = desktop.check_world = desktop.dated_homes = unexpected
+        desktop.Runner.guard_active = unexpected
     if not (Path(config['control']) / 'home-enabled').exists():
         # Package 365: where a test doesn't use the native home, its stand-in fails at once. Keep it from retrying
         # every few seconds, so the older timing-bound tests run with the process load they had before the home.
@@ -286,6 +296,11 @@ HELPER = textwrap.dedent('''\
                     send(dict(report, request=packet.decode().split()[1]))
                 continue
             state = json.loads(packet)
+            if state.get('op') == 'view_ping':
+                record(ping=state['ping'])
+                if not (control / 'hold-ping').exists():
+                    send(dict(event='view_alive', ping=state['ping'], alive=True))
+                continue
             if state.get('op') == 'notice':
                 record(notice=state['text'])
                 continue
@@ -345,7 +360,12 @@ SYSTEMCTL = textwrap.dedent('''\
     if [ "${ARESOS_VIEW_TOKEN+x}" ]; then touch "$control/token-in-systemctl"; fi
     case "$1" in
         is-active) cat "$control/guard" 2>/dev/null || echo active ;;
-        is-system-running) cat "$control/system" 2>/dev/null || echo running ;;
+        is-system-running)
+            if [ -f "$control/hold-system" ]; then
+                touch "$control/checking-system"
+                while [ -f "$control/hold-system" ]; do sleep 0.05; done
+            fi
+            cat "$control/system" 2>/dev/null || echo running ;;
         --user) exec "$(dirname "$0")/home-scope" "$@" ;;
     esac
 ''')
@@ -463,6 +483,24 @@ class GuardianLoopTest(base.Base):
         self.credentials = set()
         self.addCleanup(self.stop)
 
+    def test_a_closing_listener_cannot_unlink_its_successor(self):
+        # Exercise only listener publication and retirement, with no children or session loop.
+        old = desktop.Loop(self.paths, self.lock)
+        self.addCleanup(old.selector.close)
+        listener = old.listener
+        self.addCleanup(listener.close)
+        def replace_at_close():
+            listener.close()
+            with desktop.keeper_lock(self.paths, wait=True):
+                new = desktop.Loop(self.paths, self.lock)
+            self.addCleanup(new.selector.close)
+            self.addCleanup(new.listener.close)
+
+        old.runner = mock.Mock()
+        old.listener = mock.Mock(close=replace_at_close)
+        old.close()
+        self.assertTrue(desktop.supervisor_listening(self.paths.socket))
+
     # -- the supervisor under test
 
     def start(self, keeper=False, labwc_runtime=None, wait=True, token=None, **numbers):
@@ -477,6 +515,8 @@ class GuardianLoopTest(base.Base):
         (self.root / 'harness.json').write_text(json.dumps({
             'desktop': str(SUPERVISOR), 'share': self.paths.share, 'numbers': numbers,
             'control': str(self.control), 'cgroups': str(self.cgroups),
+            'settings': str(base.settings_program(self.root, self.root / 'world-switch')),
+            'world-switch': str(self.root / 'world-switch'),
             'missing-home-layer': str(self.root / 'missing-home-layer.so'), 'prism-start': self.prism_start,
             **{name: str(self.bin / name) for name in ('prism', 'helper', 'cover', 'view', 'self', 'inhibit',
                                                         'systemctl', 'home-scope', 'home')}}))
@@ -568,7 +608,7 @@ class GuardianLoopTest(base.Base):
         environment = self.environment if runtime is None else [
             self.environment[0], f'XDG_RUNTIME_DIR={runtime}', self.environment[2]]
         done = subprocess.run(['/usr/bin/env', '-i', *environment, sys.executable, '-B', '-c', COMMAND,
-                               str(SUPERVISOR), self.paths.share, *words],
+                               str(SUPERVISOR), self.paths.share, str(self.root / 'world-switch'), *words],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, cwd=self.root)
         if words == ('status',) and runtime is None:
             self.runtime()
@@ -1256,6 +1296,105 @@ class GuardianLoopTest(base.Base):
         self.wait(self.game_ready)
         self.assertEqual(self.games(), 1)
 
+    def test_silent_home_leaves_the_supervisor_serving_other_callers(self):
+        (self.root / 'world-switch').touch()
+        (self.control / 'hold-ping').touch()
+        (self.control / 'home-enabled').touch()
+        self.start()
+        self.wait(self.native_homes)
+        helper = self.first_helper()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as first:
+            first.settimeout(4)
+            first.connect(self.paths.socket)
+            first.sendall(b'{"op":"world","action":"off"}\n')
+            self.wait(lambda: any('ping' in row for row in self.helper_events(helper)))
+            self.assertEqual(self.status()['state'], 'IN_WORLD')
+            second = desktop.request(self.paths, dict(op='world', action='off'))
+            self.assertEqual(second['pick'], 'unchanged')
+            self.assertIn('being checked', second['message'])
+            with first.makefile('rb') as answer:
+                self.assertEqual(json.loads(answer.readline())['pick'], 'unchanged')
+        self.assertEqual(self.asked(), [])
+        self.assertEqual(self.status()['state'], 'IN_WORLD')
+
+    def test_picture_keeper_without_minecraft_inputs_runs_home_helper_and_sockets(self):
+        pathlib.Path(self.paths.share, desktop.LOCK_NAME).unlink()
+        shutil.rmtree(self.paths.prism_data)
+        shutil.rmtree(self.paths.worlds)
+        settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"version": 1, "home": "picture"}')
+        (self.root / 'world-switch').touch()
+        (self.control / 'full-memory').touch()
+        (self.control / 'no-minecraft-inputs').touch()
+        (self.control / 'home-enabled').touch()
+        self.start(keeper=True, wait=False)
+        self.wait(lambda: self.status()['state'] == 'OFF')
+        self.wait(self.native_homes)
+        helper = self.first_helper()
+        self.assertEqual(self.helper_states(helper)[0]['world'], 'off')
+        self.assertEqual(self.helper_states(helper)[0]['search'], 'view')
+        self.assertEqual(self.command('search', timeout=2), (0, '', ''))
+        self.wait(lambda: any(row.get('search') for row in self.helper_events(helper)))
+
+        before = self.status()
+        self.assertEqual((before['reason'], before['ready'], before['leftovers'], before['helper']),
+                         ('off', False, [], True))
+        self.assertEqual(self.command('explain'), (0, 'Picture is your home.\n', ''))
+        self.assertEqual(self.save()['result'], 'no_channel')
+        for op, args, words in (('retry', (), 'Pick the Minecraft world'),
+                                 ('restart', (), 'Pick the Minecraft world'),
+                                 ('forget-hub', (), 'Picture'),
+                                 ('use-home', ('AresHub-2026-11-19',), 'home folder could not be checked')):
+            with self.subTest(op=op):
+                code, out, err = self.command(op, *args)
+                self.assertEqual(code, 1)
+                self.assertIn(words, out + err)
+                self.assertEqual(self.status(), before)
+        reply = desktop.request(self.paths, {'op': 'wake'})
+        self.assertEqual((reply['ok'], reply['error']), (False, 'unknown_operation'))
+        self.assertEqual(self.command('world', 'off', '--style', 'video'),
+                         (1, '', 'The available home style is picture.\n'))
+        code, out, err = self.command('world', 'off', '--style', 'picture')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('Picture is now your home.', out)
+
+        instance = self.paths.instance('AresDesktop')
+        wrapper_run = subprocess.run([sys.executable, '-B', str(WRAPPER), str(self.bin / 'java')],
+                                     capture_output=True, text=True, timeout=5, cwd=self.root,
+                                     env=dict(dict(item.split('=', 1) for item in self.environment),
+                                              INST_ID='AresDesktop', INST_DIR=instance))
+        self.assertNotEqual(wrapper_run.returncode, 0)
+        self.assertIn('aresos-desktop-java: Picture is your home.', wrapper_run.stderr)
+        self.assertIn('Pick the Minecraft world', wrapper_run.stderr)
+        self.assertEqual(self.status(), before)
+        self.assertEqual(self.command('stop'), (0, 'Nothing to stop: Minecraft is not running.\n', ''))
+        self.assertEqual(self.status(), before)
+        self.assertFalse((self.control / 'view-starts').exists())
+        self.assertFalse((self.control / 'prism.pids').exists())
+        self.assertFalse(pathlib.Path(self.paths.prism_data).exists())
+        self.assertFalse(pathlib.Path(self.paths.worlds).exists())
+
+        self.assertEqual(self.command('world', 'on'),
+                         (0, 'Memory is nearly full. The world starts when there is room.\n', ''))
+        self.assertEqual((self.status()['state'], self.status()['reason']), ('OFF', 'waits'))
+        self.assertEqual(self.command('stop'), (0, 'The waiting start was cancelled.\n', ''))
+        self.assertEqual(self.status()['reason'], 'quit')
+
+    def test_world_on_anyway_starts_one_game_through_the_socket(self):
+        settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"version": 1, "home": "picture"}')
+        (self.root / 'world-switch').touch()
+        (self.control / 'full-memory').touch()
+        self.start(wait=False)
+        self.wait(lambda: self.status()['reason'] == 'off')
+        self.assertEqual(self.command('world', 'on', '--anyway'), (0, 'Minecraft is starting.\n', ''))
+        self.wait(self.game_ready)
+        self.assertEqual(self.games(), 1)
+        self.assertEqual(json.loads(settings.read_text())['home'], 'minecraft')
+        self.assertNotIn('choice', json.loads(pathlib.Path(self.paths.state_file).read_text()))
+
     def test_reset_instance_works_without_a_supervisor_and_preserves_the_world(self):
         self.assertFalse(pathlib.Path(self.paths.socket).exists())
         root = pathlib.Path(self.paths.instance(self.lock['instance']))
@@ -1303,6 +1442,31 @@ class GuardianLoopTest(base.Base):
         stop = self.status()['stop']
         self.assertEqual((stop['kind'], stop['save'], stop['close'], self.mine(pid)), ('shutdown', 'saved', 'exited', False))
         self.assertFalse(os.path.exists(self.paths.guard_file))
+
+    def test_empty_shutdown_replies_while_its_system_check_is_held(self):
+        settings = pathlib.Path(self.paths.home, '.config/aresos/settings.json')
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"version": 1, "home": "picture"}')
+        (self.root / 'world-switch').touch()
+        (self.control / 'home-enabled').touch()
+        hold = self.control / 'hold-system'
+        hold.touch()
+        self.addCleanup(hold.unlink, missing_ok=True)
+        self.start(wait=False, OFF_SHUTDOWN_RECHECK=0.1, SYSTEM_STATE_WAIT=5)
+        self.wait(lambda: self.status()['state'] == 'OFF')
+        self.wait(self.native_homes)
+        home_pids = self.native_homes()
+        shutdown = dict(op='stop', reason='shutdown')
+        first = desktop.request(self.paths, shutdown, timeout=2)
+        self.assertEqual((first['ok'], first['save']), (True, 'nothing'))
+        self.wait((self.control / 'checking-system').exists)
+        self.assertEqual(desktop.request(self.paths, shutdown, timeout=2), first)
+        self.assertEqual(self.status()['state'], 'STOPPING')
+        hold.unlink()
+        self.wait(lambda: self.status()['state'] == 'OFF')
+        self.assertEqual(self.native_homes(), home_pids)
+        self.assertEqual(self.noted('covers'), [])
+        self.assertEqual(self.games(), 0)
 
     def test_no_supervisor_while_the_game_runs_leaves_the_fallback_record_and_the_next_start_says_unsaved(self):
         self.start()

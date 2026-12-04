@@ -404,6 +404,7 @@ class HomeView(_HelperWorker):
         self.granted = frozenset()
         self.focus = (False, None)
         self.opening = set()
+        self._catalogue_peer = None  # GTK owns which connection populated the search model.
 
     # -- the GTK thread
 
@@ -425,6 +426,15 @@ class HomeView(_HelperWorker):
         ...}; while not connected the message is "Opening is back in a moment" (UNAVAILABLE)."""
         if not self._hop(self._open, app_id, callback):
             self.schedule(callback, dict(UNAVAILABLE))
+
+    def _catalogue_on_gtk(self, peer, pair):
+        self.apps(pair)
+        self._catalogue_peer = peer
+
+    def _ping_on_gtk(self, peer, ping):
+        # GLib removes this idle callback after one turn. Returning _hop's True would keep it dispatching ahead of redraws.
+        if self._catalogue_peer is peer:
+            self._hop(self._answer_ping, peer, ping)
 
     # -- the worker thread
 
@@ -452,6 +462,10 @@ class HomeView(_HelperWorker):
     def _beat(self):
         if self.peer is not None and 'view_alive' in self.granted:
             self.peer.send('view_alive')
+
+    def _answer_ping(self, peer, ping):
+        if self.peer is peer:
+            peer.send('view_alive', ping=ping)
 
     def _open(self, app_id, callback):
         peer, granted = self.peer, self.granted
@@ -493,7 +507,7 @@ class HomeView(_HelperWorker):
                 attempt = 0
             self.schedule(self.publish, None)
             if self.apps is not None:
-                self.schedule(self.apps, None)
+                self.schedule(self._catalogue_on_gtk, None, None)
             await asyncio.sleep(RECONNECT_DELAYS[min(attempt, len(RECONNECT_DELAYS) - 1)])
             attempt += 1
 
@@ -525,8 +539,13 @@ class HomeView(_HelperWorker):
             if _plain_text(text := message.get('text')):
                 deliver('notices', self.notice, text)
 
+        def ping_home(message):
+            ping = message.get('ping')
+            if type(ping) is int and 1 <= ping < (1 << 53):
+                deliver('search_view', self._ping_on_gtk, peer, ping)
+
         peer = HelperPeer(reader, writer, protocol=HOME_PROTOCOL, events={
-            'screens': screens, 'notice': notice,
+            'screens': screens, 'notice': notice, 'view_ping': ping_home,
             'search_requested': lambda _message: deliver('search_view', self.search_requested)})
         read = asyncio.create_task(peer.read(lambda *_: None))
         hello = asyncio.create_task(peer.request(
@@ -580,4 +599,4 @@ class HomeView(_HelperWorker):
                 await asyncio.sleep(0.05)
                 continue
             programs = _search_programs(apps[1])
-            self.schedule(self.apps, (programs, _search_houses(*home, programs)))
+            self.schedule(self._catalogue_on_gtk, peer, (programs, _search_houses(*home, programs)))

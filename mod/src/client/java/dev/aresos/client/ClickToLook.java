@@ -47,6 +47,7 @@ public final class ClickToLook {
 
     /** {@code KeyboardHandler.keyPress}, before Minecraft: a movement key may start look mode, and walks either way. */
     public static void key(Minecraft client, int action, KeyEvent event) {
+        if (WalkInClient.blocksKeyboardMovement(event)) return;
         if (!ClickLook.keyStarts(on(client) && idle(client), HomeScreen.appInFront(),
                 client.gui.screen() != null || client.gui.overlay() != null, action == GLFW.GLFW_PRESS,
                 matches(client, event))) return;
@@ -115,7 +116,7 @@ public final class ClickToLook {
         return false;
     }
 
-    private static KeyMapping[] movementKeys(Minecraft client) {
+    static KeyMapping[] movementKeys(Minecraft client) {
         var options = client.options;
         return new KeyMapping[] {options.keyUp, options.keyDown, options.keyLeft, options.keyRight, options.keyJump,
                 options.keyShift};

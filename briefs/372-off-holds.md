@@ -371,3 +371,187 @@ think that his home is gone.
 **End** as before: the six modules, a mutation for each changed line, `rebind.py pending`, `PROGRESS.md`. Commit, push, stop.
 
 **Builder:** a fresh Codex `gpt-6.2-sol`, `high`.
+
+## 372d: the style, the switch and OFF (`off`)
+
+**What.** Step 4 of the note's section 12. With `home = picture` in his settings no world starts, at power-on or later, and the supervisor needs nothing of Minecraft's: no pins, no guard, no Prism
+folder, no provisioning. The native home with its black picture is what he sees. There is no way to switch yet (`world off` is 372e, `world on` 372f), so a test sets the file. **On a published image nothing changes:** without the
+switch file `/usr/share/aresos/desktop-world-switch` the supervisor doesn't read the style, knows no OFF and behaves as after 372c.
+
+**Build,** from the note:
+- **The setting.** `aresos-settings` gets `home` with `minecraft` and `picture`; the default stays `minecraft` (section 4; package 12 changes it). The supervisor reads it through that program's own reader, loaded as a module as
+  `aresos-indicator` does, never with a second parser. No file, no key, an unknown value and an unreadable file all mean `minecraft`. It is read once at the supervisor's start, after the login's identity (section 5, rule 2);
+  nobody else's write changes a running session. `get`, `set` and the usage text of the program show the new name on every image: the setting is harmless without the switch, and release 29 drops it (section 4's table).
+- **OFF (`off`).** A state of its own, `OFF`, with the reason `off`. Row 2 of `rest()`, in the place the code already marks. It comes after the session's end and before a latch.
+  Section 5's step 5, last point: a normal style voids this login's waiting window, choice and restart deadline, and keeps the latch and the accounting.
+  An adopted game keeps running with his file naming Picture, and its end gives OFF (row 26).
+- **The doors** (section 7): door 1 refuses a normal style before the guard, the lock, the pins and provisioning. Door 2 refuses every OFF reason before the pins and the guard, and the wrapper prints which home is chosen. `retry` and `restart`
+  refuse before any reset or stop and say how the world comes back; `forget-hub` refuses before it looks at a folder or a latch; `use-home` as in the table; `save` without a game, `stop`, `logout` and the shutdown guard as today with nothing running.
+  On entering OFF an unaccepted Prism launch is forgotten, in memory and in the runtime file (section 7, "On entering OFF").
+- **A latch under Picture is dormant** (section 8): on the disk, with no window, and `status` shows it. It is never reset by a style.
+- **The pins** are read by nothing under Picture: `rest()`'s kept windows (372c) come after row 2, and folder commands refuse first.
+- **`status`:** `OFF` with its reason, the same field names and types, the dormant latch. The helper gets `world: off`, which its reader knows (`aresos-shell`). Check every reader of the state: `aresos-shell`, `aresos-home`, `aresos-session`,
+  the keeper, the VM checks and `aresos-after-update`.
+- **`aresos-after-update`:** `judged()` calls `OFF` healthy with the reasons `off`, `quit` and `waits`, in the same commit as the state, with rows in `os/tests/test_after_update.py` (the OS lead's condition). An unknown reason stays unhealthy.
+- **The switch file** is made at boot only for VM pass 3 by the CI overlay's credential-gated service. The image check for the published image fails if it exists.
+
+**Also in this step,** from REVIEW-C2 of 372c, all three small:
+- The repair hint for `inputs` goes into `refuse_start()`, so a file that doesn't match its pins carries it to release 29 too.
+- The `slow_start` window over an adopted game whose pins can't be read doesn't promise to close by itself, and names `retry`.
+- A test for a repeated `stop` whose signal fails when none was delivered before.
+
+**Leave out:** `world`, a style on a stop, OFF (`quit`) and OFF (`waits`) as states (a quit stays today's window in this step, also with the switch), `admit()`, anything a user can press.
+
+**Tests.** Section 11's rows "Doors and pins", "Latches" and "Settings and switch", as far as they exist without `world`:
+- Boot into Picture with no pin file, no Prism folder and no guard: the native home and the helper run, the sockets answer, nothing is written in the Minecraft folders. A test fails if the pins reader, the guard or the provisioning is called.
+- Every route of section 7's table under OFF (`off`), each with the state before and after and the words he gets.
+- Each latch of section 8 under Picture, then back to Minecraft by the file and a new supervisor: hidden, then shown, never lost.
+- The switch absent with a valid Picture in the file: exactly 372c's behaviour, shown by running the six modules once with that file present.
+- The sweep and the timelines get the style as one more starting condition (Picture at boot, Picture with an adopted game), with the judge's new rule: under Picture no Prism start, whatever dies. The old rows stay as they are.
+
+**End** as before: the modules of 372c and `test_after_update`, `test_aresos_settings`, `test_aresos_indicator`; at least twelve mutations; `rebind.py pending`; `PROGRESS.md`. Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Review (the lead):** one fresh Claude reviewer, with the published image's unchanged behaviour as the first question, then the OS lead's read of `os/config` and of `aresos-after-update`.
+
+### 372d, after the review
+
+`reviews/372-off-holds/REVIEW-D1.md` (a fresh Claude reviewer of `b5e7f133`): NOT SAFE for one line in the image check, no unmeant change without the switch in 36,000 histories, no start under Picture. All findings are taken. After this
+round only its own diff is confirmed.
+
+1. **F1:** `os/ci/image-checks.sh` expects `home` in `get`'s answer. Look for every other place outside `os/tests` that compares that answer, or the list of settings, word for word. Add a test that runs the program as the image check does and compares with the string
+   taken from `image-checks.sh`, so the next new setting fails here and not in a build.
+2. **F2:** the supervisor comes up with the Minecraft home whatever the settings program or its file does: one guard around loading and reading, one log line with the reason. `aresos-settings` also treats every `ValueError` of the parser as a broken file. Tests: missing,
+   empty, a syntax error, a program without `home`, the huge number, and a file that is a FIFO (the reader opens it without blocking and calls anything but a regular file unreadable; L4).
+3. **F3:** the reviewer's condition in `finish_stop()`, so a called-off stop with nothing running gives OFF under Picture. The caller still hears why.
+4. **F4: the note is right and the brief was wrong.** Without the switch `set home …` is refused with "Home styles are not part of this AresOS version yet." and exit 2, and the usage text doesn't offer it: a choice made today must not come alive
+   with a later release. `get` shows `home` on every image. A value in the file from elsewhere is kept by other `set`s, as today. The switch path is one name that `aresos-settings` and `aresos-desktop` share (the supervisor already loads that program). Say in the note's section 10 that package 7, which removes the switch,
+   has to decide what an old value means.
+5. **F5:** one assertion for each of the four lines.
+6. **Limits** for section 13: L2 (the sentence about Picture while the session ends) and L3 (a full disk). **L1 goes to package 7** in section 10: under Picture the native home is all he sees, so the state has to say when it never came up, and the check after an update has to read it.
+
+**End** as before: the nine modules, a mutation for each changed line, `rebind.py pending`, `PROGRESS.md`. Commit, push, stop.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`.
+
+## 372e: `world off`, a style on the stop, and OFF (`quit`)
+
+**What.** Step 5 of the note's section 12. On an image with the switch, `aresos-desktop world off` saves the home, closes Minecraft and makes the picture his home, now and at every login, whatever process dies in between. A quit in the
+game gives OFF (`quit`) there: his home with the search, no window. **On a published image nothing changes:** `world` answers "Home styles are not part of this AresOS version yet.", and a quit stays today's window.
+
+**Build,** from the note's section 6 ("Off" and "Off after power loss"), section 5's table (rows 13 to 15, 22, 23, 26 to 28) and section 7:
+- **The command and its one socket operation.** `aresos-desktop world off [--style picture]`. `world on` is 372f: until then it is refused on every image with a plain sentence. The supervisor validates the style.
+  It refuses a switch while the session is ending or a stop is in flight, and says why.
+- **The writer.** The supervisor writes the style through `aresos-settings`' own code, loaded as in `read_home_style()`, with this session's file. File and folder are synced; a folder the writer had to create is made durable in its parent too.
+  A file that can't be read as a whole is told apart from one ignored entry (a small change of what the reader returns, its other users unchanged). An explicit pick replaces an unreadable file; a replay never does.
+- **The style is a field on an ordinary stop,** not a kind. The five steps of section 6's table in that order: one durable write with the open record, its style and `closed`; the save; the recorded result and mark before SIGTERM; the proof of the exit, then the free lock; the style and the
+  folder sync, then `rest()`'s copy; the accounting and the close of the record; the answer. No Picture before all proofs, and no closed record before the style is durable.
+- **With nothing running** (no Java, no hand-off, a free lock): `closed` alone, then the style, then the answer, with no stop record.
+- **Joins, overruns, replacements, reboots:** every bullet of section 6. The ones a first build gets wrong: a shutdown that joins keeps the style and the deadline; the overrun keeps the pick open and finishes it later with no caller; a request after the 60 s
+  joins the same close and never opens a new record over the pick. **372c changed this last point:** a game that is still ready and never got its signal (`overran()`) gets a new save. The new record then takes over the old one's style. While a styled record is open, both doors stay shut.
+- **OFF (`quit`)** with the switch: `closed` for this login gives the state `OFF` with the reason `quit`. `retry` and `restart` are his explicit start from there. `aresos-after-update` and the helper know it already (372d).
+  Door 2 refuses it and tells him to start the world from home.
+- **The answers** are promises (the verdict's C6): write each sentence once, and test that it is still true after the last process has died.
+
+**Leave out:** `world on`, `waits`, `admit()`, the sampler, anything in the mod or the menu, the check that a home view is there (package 7), the settings folder lock (package 7).
+
+**Tests.** Section 11's rows "Style and save", "Style writes" (off only), "Keep the answer", "Replace at rest and in hand-off", and the table "Off after power loss" as one test per pair:
+- The sweep gets `world off` as an operation, with a game, without one, from a due restart, and joined by a stop, a logout, a restart and a shutdown, at every cut, with the successor cut too and a reboot at each. The judge's new rules: the style on the disk is
+  Picture only with a confirmed save, a proven exit and a free lock; once he was told that his home has changed or will change, every later state leads there; no start after that; the old style and `unsaved` after an unconfirmed close. The old rows stay as they are.
+- The timelines get `world off` among the requests.
+- Failing writes: before the rename, at the folder sync, at the record's close, each with the words he gets and what a repeated pick does.
+- The published image: the six modules once with the switch absent and a styled record on the disk from a test image. It finishes the stop as a plain one and ignores the style, as section 4 says for release 29.
+
+**End** as before: the nine modules; at least fifteen mutations, among them the order of the five steps; `rebind.py pending`; `PROGRESS.md`. Commit, push, stop. If the note leaves a case open, take the reading that keeps the home and the old style, and say so in the report.
+
+**Builder:** a fresh Codex `gpt-6.2-astra`, `high`: records through joins, overruns and deaths, where a miss stays hidden, as in 372b's fix round. **Review (the lead):** together with 372f, two fresh Claude reviewers with different focuses, since both steps are one switch for him and neither reaches a published image.
+
+## 372f: `world on`, the waiting start and `admit()`
+
+**What.** Step 6 of the note's section 12. On an image with the switch, `aresos-desktop world on` makes Minecraft his home again and starts it when the memory has room; until then his picture stays, and the start waits. `--anyway` starts at once.
+**On a published image nothing changes:** `world on` keeps the plain refusal of 372e, no `waits` is ever written, and no start is tested against the memory beyond B5's rule of today.
+
+**Build,** from the note's section 6 ("On" and "On after power loss"), section 5's rows about `waits`, and section 8:
+- **The four steps of "On" in their order.** `waits` durable first, then the style and the folder sync, then the admission, and the request consumed on the disk before door 1. A failed staging is reported before the style changes. After a failed style write `waits` stays and nothing starts on the error path.
+- **One function `admit()`** with two callers, his request and the sampler every 5 s in OFF (`waits`). Fresh means this supervisor's own readable sample, at most 10 s old, at most 10% `some avg10`. Missing, old or unreadable admits nothing. `status`, a helper's message and a second `world on` take no reading.
+- **A replacement starts without a sample** and waits for its first one. `--anyway` is never stored: death before the consumption leaves a wait, death after it owes the start once.
+- **Cancelled by** `world off`, `stop`, `logout` and a shutdown: `closed` replaces `waits`, and he hears "The waiting start was cancelled." A new login expires both. A retry that only clears a stuck game's window leaves the choice alone.
+- **A latch keeps its window** whatever he turned on. Turning on never resets one, and B5's clear minute after a memory kill stays as it is.
+- **What already runs stays:** a running world, a launch that loads Prism or waits for the wrapper is said and kept. With no home yet, first setup follows its own path.
+- **Both doors refuse in OFF (`waits`)** except through `admit()` or his explicit start. `retry` and `restart` are explicit starts and consume the request. Play in Prism is refused with a sentence that says it waits.
+
+**Leave out:** the toast, the `waits` field for the helper's `screens`, anything in the mod or the menu (all package 7); what door 2 should measure (gate 3).
+
+**Tests.** Section 11's rows "The wait", "Style writes" (the on half), "Replace at rest and in hand-off", and "On after power loss" as one test per pair:
+- The sweep gets `world on` at rest in `off`, `quit` and `waits`, with a clear, a high and no sample, with `--anyway`, and followed by each cancellation, at every cut, with the successor cut too and a reboot at each. New rules for the judge: one request gives at most one start; no start without a fresh clear sample or
+  `--anyway` of that very request; no wait is lost without an answer; no `waits` outlives its login.
+- The timelines get `world on`, `world off` after it, and a crash of the admitted launch: its restart uses its own deadline and never waits for memory again.
+- The release 29 round trip: `desktop.json` and `settings.json` written by this image, read by release 29's supervisor and back (section 4's table).
+- The health check (`aresos-after-update`) in every OFF state.
+
+**End** as before: the nine modules; at least fifteen mutations, among them the order of the four steps and the sample's age; `rebind.py pending`; `PROGRESS.md`. Commit, push, stop. If the note leaves a case open, take the reading that starts nothing, and say so in the report.
+**No repository copies in `/tmp`** (it is memory with a quota): variants go to `.work/372` in the worktree.
+
+**Builder:** a fresh Codex `gpt-6.2-astra`, `high`, after 372e. **Review (the lead):** 372e and 372f together, two fresh Claude reviewers one after the other: the first on durability (every write, every cut, every promise), the second on what he sees and on the published image.
+
+## 372e and 372f, after the review of 372e
+
+A fresh reviewer said SAFE at `5933c7f6` (`reviews/372-off-holds/REVIEW-E1.md`): no order writes the picture too early, and nothing changes without the switch. It found untrue and unhelpful answers, one wrong result and missing tests. One fix round on this branch, over 372f's code.
+**Nothing here may change a published image.** After it a fresh reviewer reads 372f and these fixes together.
+
+1. **S1, a pick whose write failed.**
+   - While an ended game's pick is still owed (`style_end`), the supervisor tries again by itself every 60 s, as a replay of his pick, until it is written or replaced by a new request. A failing disk gives one log line for each try, and nothing else changes in between.
+   - Every place that refuses or describes this state says what is true and what to do: the reply of `world off`, `retry`, the wrapper's refusal, `world on`, the message of OFF and `status`. After a failed write: "Your home change could not be saved yet. AresOS tries again every minute." While only the lock is waited for:
+     "Your home changes as soon as Minecraft has let go of its files." Write each sentence once. "Start the Minecraft world from home." is never shown while a start is refused for this reason.
+   - `logout` stays refused in this state, now with that sentence and "Try again when it is saved." Declare it as a known limit: the power button and a reboot work, and the next boot finishes the pick.
+2. **S2, a pick just after his own quit.** `if waiting and not style:` becomes `if waiting:`. The pick waits for the old end and then takes the way without a game. Test: quit with exit 0, `world off` before the wrapper's report, and the same after a crash.
+3. **S3.** The two texts of an overrun with Java gone: "still pending" only for a confirmed save; with the lock still held, the lock sentence of point 1 instead of "when Minecraft has closed".
+4. **The small ones that cost a line:** K1 (no "was not changed" while an older pick stands); K2 (a logout that became a stop says why and what to do: "Not logged out: Minecraft had to close first. Log out again."); K3 (`closed` for this login, durable, in that branch);
+   K7 (`os.W_OK | os.R_OK`).
+5. **K4, K5 and K6 become known limits** in section 13 of the design, one row each, in its style. Limits 22 and 25 name `stop` as the way out.
+6. **Tests (S4).** For every one of the fifteen mutations that survived (answer 10, the list is in the review, `mut_e.py` in `.work/372/probes/review-e1`): a test that fails for it, or the line goes because it is proven redundant. First the four the review calls important, and
+   "plain close keeps `unresolved`", which is a published image's behaviour. Say for each in `PROGRESS.md` which of the two it was.
+7. **372f after these changes:** the same two questions for its own error state (`wait_error`): is every sentence there true and useful after the process has died, and does anything he can still do from there start a game without a durable record? If the same retry every 60 s fits `waits` too, use one mechanism for both. If it doesn't, say why.
+8. One line over 120 characters in `repeat_stop()`: wrap it.
+
+**End** as before: the nine modules, the mutations of this round, `rebind.py pending`, a chapter "372e and 372f, after the review" in `PROGRESS.md`, commit, push, stop. **Builder:** a fresh Codex `gpt-6.2-sol`, `high`: small, named fixes with a reviewer's reproductions.
+
+## 372f, after its review
+
+A fresh reviewer said SAFE at `d46695f2` (`reviews/372-off-holds/REVIEW-F1.md`): no game starts before its request is consumed on the disk, one request gives one game, and nothing changes without the switch. Main with 372c and 373b was merged in after it, and the supervisor's bytes didn't change. This is the last fix round of these two steps.
+**Nothing here may change a published image.** The reviewer's probes and its trial fixes for S1 to S3 are in `.work/372/probes/review-f1`. Take the smallest form that does what is said here.
+
+1. **S1.** After a disk error a repeated `world on` tries at once and takes a fresh sample, as any `world on` does; `--anyway` stays what skips the memory. The sentence is "AresOS tries again every minute. Repeat world on to try now." In a recovery window this state adds nothing that contradicts the window: there, only the window's own way out is named.
+2. **S2.** `world on` over an unconfirmed shutdown asks systemd again, as `retry` does, and goes on when the answer is clear. Without an answer: "Shutdown could not be confirmed. Repeat world on to ask again."
+3. **S3.** A request that cancels a wait never brings it back: when it is called off and no game of ours runs, the choice is `closed`. "The waiting start was cancelled." when that was written, "could not be confirmed" only when it wasn't.
+4. **S4.** An unreadable memory pressure has its own sentence, in the words `retry` already uses after a memory kill, and it names `world on --anyway`. Write the shared words once.
+5. **K3.** `world on` from the sign-in window starts without the cover, as `retry` does. One rule in one place (`begin_requested()` already has it for `restart`).
+6. **Known limits** (section 13, one row each, in its style): K1 with the note that package 7 sets the style there too, K4, K5 and K6. Limit 4 names `stop`, then `retry`, for K2.
+7. **S5, tests.** Each of the nine survivors that matter (answer 11) gets a test that fails for it. Of the six that look redundant, take the line out where you can prove it is, with the sweep and the timelines green; otherwise write the test. Say in `PROGRESS.md` which it was.
+
+**End** as before: the nine modules, this round's mutations, `rebind.py pending`, a chapter "372f, after its review" in `PROGRESS.md`, commit, push, stop. The laptop has to be quiet from 17:00: if you aren't done by 16:30, commit what stands and stop.
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Check after it (the lead):** one fresh reviewer confirms these fixes only.
+
+## 372g: the VM pass
+
+**What.** Step 7 of the note's section 12, its "VM pass" at the end of section 11. One pass in the throwaway test image (never published, never pushed) shows on a real boot, with the real session, labwc, systemd and the keeper, what the tests show with stand-ins. Nothing under `os/config` changes.
+If the pass finds a fault there, stop and report it: the fix is its own small package with its own review.
+
+**The test image** is the one of `check_build=build`. The overlay installs the guardian's stand-in game
+(`os/ci/overlay/guardian.py`, `GuardianGame.java`) and a service that adds the switch before greetd on both boots of
+pass 3. The guardian's save and hang boots check that the switch is absent. No Microsoft account and no Mojang file is needed or allowed.
+
+**The pass,** a third kind beside the guardian's `save` and `hang`, on a fresh overlay of the same disk:
+1. Boot, the session up, the stand-in game IN_WORLD. `aresos-desktop world off` as the session's user. Check: exit 0 and its sentence; the stand-in's own log shows one save and one SIGTERM after it; its PID is gone; the wrapper's lock is free; `settings.json` says picture; `desktop.json` has no open record;
+   `status` says OFF (`off`). Count the Prism processes and their memory and write both into the report: package 7 needs the number (the note's open question). No assertion on it.
+2. Reboot. The helper and `aresos-home.scope` run, no Prism, no Java, `status` says OFF (`off`), and the search opens with the Super key. `aresos-after-update`'s own judgement of this boot is healthy.
+3. Kill the supervisor with SIGKILL. The keeper starts a new one: still OFF (`off`), nothing started.
+4. `world on`. With free memory: IN_WORLD, one start, `waits` gone from the disk. Then `world off` again, put the VM under memory pressure with the tool `memory_pressure()` already has, `world on`: OFF (`waits`), its sentence, no start while the pressure lasts, exactly one start after it has gone. The pass requires this proof. If pressure is unavailable, record why and fail after collecting the logout and journal evidence.
+5. T645: once Java exits, its close is accounted and the lock is free, stop the supervisor and confirm its process is stopped. Check that the first `logout` is still pending and labwc has yet to be signalled, then kill the stopped supervisor. The home and the search work. After closing search, capture `logout-home.png` and check for a visible frame before a second `logout` ends the session.
+6. One ordinary power-off at the end. Neither boot journal shows a failed `aresos-*` unit, `greetd.service` or the session user's systemd manager.
+
+**Rules.** Each wait has a limit and says what it waited for. Evidence goes where the guardian's does: the journal from the disk, `status`, the two files, and home screenshots after the Picture boot and the interrupted logout. Nothing secret is printed. The job's limits (`os-image.yml`) stay: measure the pass, and if it doesn't fit, make it a `check_build` kind of its own instead of raising a limit.
+`os/tests` gets the pure parts (parsing, the order of the checks) as the guardian's host side has them. A pass that fails on the runner's speed is worse than none: no assertion on seconds except the limits.
+
+**End:** the tests that bind these files, `rebind.py pending`, a chapter "372g" in `PROGRESS.md`, commit, push, stop. The lead dispatches the hosted run. Expect two or three rounds, one finding each.
+
+**Builder:** a fresh Codex `gpt-6.2-sol`, `high`. **Review:** one fresh Claude reviewer, after the first green run, with one question above all: could this pass be green although the thing it names is broken?

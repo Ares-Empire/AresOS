@@ -47,7 +47,7 @@ public final class TownLines {
         var counts = new EnumMap<Kind, Integer>(Kind.class);
         for (var line : ordinary) counts.merge(line.kind(), 1, Integer::sum);
         var said = new ArrayList<String>();
-        said.add(rebuilt ? rebuilt(counts, waiting) : firstBuild
+        said.add(rebuilt ? rebuilt(counts, waiting, changeStarted) : firstBuild
                 ? "The town is built: " + logos(ordinary.size()) + ". /apps lists " + (ordinary.size() == 1 ? "it." : "them.")
                 : "The town changed: " + parts(counts, List.of(Kind.BUILT, Kind.MOVED, Kind.RENEWED, Kind.DOWN)) + ". /apps lists where your apps stand.");
         lines.stream().filter(line -> line.kind() == Kind.WAY).map(Line::text).forEach(said::add);
@@ -113,8 +113,9 @@ public final class TownLines {
         }
     }
 
-    private static String rebuilt(Map<Kind, Integer> counts, int waiting) {
-        String done = counts.isEmpty() ? "no logo stood to build again" : parts(counts, List.of(Kind.RENEWED, Kind.BUILT, Kind.MOVED, Kind.DOWN));
+    private static String rebuilt(Map<Kind, Integer> counts, int waiting, boolean changeStarted) {
+        String done = parts(counts, List.of(Kind.RENEWED, Kind.BUILT, Kind.MOVED, Kind.DOWN));
+        if (counts.isEmpty()) done = changeStarted ? "no logo could be redrawn yet" : "no logo stood to build again";
         return "The town was rebuilt from the rules: " + done + "."
                 + (waiting == 0 ? "" : " " + waiting + (waiting == 1 ? " more is" : " more are") + " built again when you come near.");
     }

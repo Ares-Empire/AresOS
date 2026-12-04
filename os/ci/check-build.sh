@@ -141,6 +141,9 @@ case $mode in
             grep -q ARESOS_ACTIVE_SESSION_POLKIT_PASSED evidence/vm-pass-1/policy-result.json
             grep -q CONSOLE_KEYMAP_PASSED evidence/vm-pass-1/console-keymap-result.json
             sudo -E env ARESOS_VM_PASS=2 python3 os/ci/vm.py
+            if [[ $mode == build && $kind == throwaway ]]; then
+                sudo -E env ARESOS_VM_PASS=3 python3 os/ci/vm.py
+            fi
             echo CHECK_BUILD_VM_PASSED
         fi
         ;;

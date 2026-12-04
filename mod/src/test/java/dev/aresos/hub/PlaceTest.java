@@ -96,8 +96,7 @@ class PlaceTest {
         var outward = Vec3.atLowerCornerOf(place.facing().getUnitVec3i());
         assertEquals(exit.add(outward.scale(GateNumbers.EXIT)).add(0, 12.5, 0), plan.sign().position(), name + " sign");
         assertEquals("Fixture", plan.sign().name());
-        // The doormat is the group's concrete, as the gate names blocks.
-        assertEquals(place.group().concrete(), "minecraft:" + plan.doormatBlock(), name);
+        assertEquals(Set.of("stone"), Set.copyOf(plan.doormatBlocks().values()), name + " mat");
     }
 
     private static Set<Integer> range(int a, int b) {
@@ -121,8 +120,6 @@ class PlaceTest {
         assertEquals(List.of(new BlockPos(-13, 70, -19), new BlockPos(-6, 70, -19)), chrome.lights());
         assertEquals(Set.of(new BlockPos(-10, 63, -18), new BlockPos(-9, 63, -18), new BlockPos(-10, 63, -19), new BlockPos(-9, 63, -19),
                 new BlockPos(-10, 63, -20), new BlockPos(-9, 63, -20), new BlockPos(-10, 63, -21), new BlockPos(-9, 63, -21)), Set.copyOf(chrome.doormat()));
-        assertEquals("light_blue_concrete", chrome.doormatBlock());
-        assertEquals("yellow_concrete", plan(place("S0R0")).doormatBlock());
         // Another home block moves the whole town with it.
         assertEquals(new BlockPos(85, 70, -60), place("N0L0").origin(new BlockPos(100, 70, -40)));
         assertThrows(IllegalArgumentException.class, () -> place("N0L0").plan(GatePicture.plain("stone", 14), Level.OVERWORLD, HOME, "Big", null));

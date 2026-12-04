@@ -194,7 +194,7 @@
       "path": "os/ci/offline_webui.py"
     },
     {
-      "sha256": "5655b0282e32bd98779fe2a174df2523eebc8419197ae2e5804be9e9195d2863",
+      "sha256": "735fe78136fc6212d7ca445b3d86cf64a102e5e9f1f167a72839f64e8d95fd1b",
       "path": "os/ci/overlay/GuardianGame.java"
     },
     {
@@ -290,7 +290,7 @@
       "path": "os/ci/release29_chrome_probe.py"
     },
     {
-      "sha256": "00fb8acf8e26a438b3a2acf50e164812be29e8ced8ff0b55fd17517260c131d0",
+      "sha256": "6054873a04619a6c8e34f4d5d93057d0962bde4dbeb06c962652097d725d1ced",
       "path": "os/ci/release29_probes.py"
     },
     {
@@ -354,7 +354,7 @@
       "path": "os/ci/verify_release.py"
     },
     {
-      "sha256": "e9d78b5b9c4a0b419c3b5868e768112253997dfd081113f35c204dfe6cf24527",
+      "sha256": "c762207d27c55a9e275f2483d7707ff2c60cc2aa8f22b8664ac0653bc445c67c",
       "path": "os/ci/vm.py"
     },
     {
@@ -362,15 +362,15 @@
       "path": "os/ci/windows_marker.c"
     },
     {
-      "sha256": "c46d919e34b2f6045f1e2e80f6ee331b37d12ea2fbf6285d678e42574bd7dcfc",
+      "sha256": "edc1a1e1078c3f2cd6695ef1ed20d15e92db00bf9f3d62d7562340d05feb5f54",
       "path": "os/config/usr/libexec/aresos-after-update"
     },
     {
-      "sha256": "5ba470e97d5a33a0d6f45bf58b5f00d4111f2ee3194c73bf228c12900a2c9a7b",
+      "sha256": "e34824f07131042f2f8ebee34e9351139134a40ec68100324afa330f467dc5ad",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "b8bf7507e9c824f3ff4e959c5e230cdb7ac4b34ac43a357292b8ea1e1759a24c",
+      "sha256": "3bb82717c354dda728cacf738c78e7190df5323b96478fd6cfefe4849a07d9be",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {
@@ -1286,7 +1286,7 @@
       "path": "os/tests/test_release28_rehearsal.py"
     },
     {
-      "sha256": "330e129cda00c75695e1b1313f9494d5bdc953aeebf886ae7ba034d42d30c06e",
+      "sha256": "49ff505571fac8dbb40b0298ebaf927175df998e0aa423640f6521fa60afd334",
       "path": "os/tests/test_release29_rehearsal.py"
     },
     {

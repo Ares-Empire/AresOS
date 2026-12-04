@@ -63,10 +63,11 @@ class WorldSearchShellTest {
         var hello = helper.received("hello").getFirst();
         assertEquals(3, hello.get("minor").getAsInt());
         assertTrue(hello.getAsJsonArray("capabilities").contains(new com.google.gson.JsonPrimitive("shell_search")));
-        // The 1.2 fixture still describes the whole hello apart from the two optional 1.3 additions.
+        // The 1.2 fixture still describes the whole hello apart from the optional 1.3 additions.
         var offered = example("desktop-hello-request").getAsJsonArray("capabilities");
         offered.add("apps_state");
         offered.add("activate_app");
+        offered.add("world_picked");
         var advertised = hello.getAsJsonArray("capabilities");
         assertEquals(offered.size(), advertised.size());
         assertEquals(new HashSet<>(offered.asList()), new HashSet<>(advertised.asList()));

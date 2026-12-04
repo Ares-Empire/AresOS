@@ -2,6 +2,7 @@ package dev.aresos.zone;
 
 import dev.aresos.catalogue.AppGroup;
 import dev.aresos.config.AppDefinition;
+import dev.aresos.hub.HubData;
 import dev.aresos.icon.AppIcons;
 import dev.aresos.icon.TerminalAppearance;
 import dev.aresos.mixin.TextDisplayAccess;
@@ -34,6 +35,7 @@ import net.minecraft.world.level.storage.TagValueInput;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -127,13 +129,13 @@ public final class GateBuilder {
         return GatePicture.ofBlocks(blocks, size);
     }
 
-    /** The concrete of the app's group, named as the gate names blocks: its doormat and its plain front. */
+    /** The concrete of the app's group, named as the gate names blocks, for an app without an icon. */
     public static String concrete(AppDefinition app) { return GatePalette.name(AppGroup.of(app).concrete()); }
 
     /** The gate `/aresos logo <app>` builds with this picture: in front of where he stood, facing him, on the ground he stood on. */
     public static GatePlan planInFrontOf(Vec3 feet, Direction facing, ResourceKey<Level> dimension, AppDefinition app, GatePicture picture) {
         return GatePlan.of(picture, dimension, GatePlan.originInFrontOf(feet, facing, GateNumbers.SIZE), facing, app.name(),
-                dev.aresos.names.NameRules.mainName(app), concrete(app));
+                dev.aresos.names.NameRules.mainName(app));
     }
 
     /** Builds the gate and saves its zone, or throws with the reason and changes nothing. */
@@ -155,8 +157,7 @@ public final class GateBuilder {
     public record Prepared(ServerLevel level, GatePlan plan, AppZone zone, Map<BlockPos, BlockState> placed, Entity sign) { }
 
     /**
-     * Gates due to come down before a build, as the build is checked while they still stand (package 37's swap and
-     * move), each as its own take-down will leave things ({@link #checkRemoval}): {@code blocks}, the blocks that
+     * The old entrances in a command, as the destination checks see them after clearing: {@code blocks}, the blocks that
      * change and what comes back; {@code zones}, the IDs of their trigger zones, which go with them; {@code disowned},
      * every block their records hold, which is the mod's no longer (a block he changed stays and is his);
      * {@code unrecorded}, their signs' IDs, which leave the records; {@code discarded}, the signs the take-downs
@@ -175,23 +176,8 @@ public final class GateBuilder {
             discarded = java.util.Set.copyOf(discarded);
         }
 
-        /** What these take-downs leave, with the trigger zones that go with them. */
-        public static Gone of(java.util.Collection<TakeDown> takeDowns, java.util.Set<String> zones) {
-            var blocks = new HashMap<BlockPos, BlockState>();
-            var disowned = new HashSet<BlockPos>();
-            var unrecorded = new HashSet<UUID>();
-            var discarded = new HashSet<UUID>();
-            for (var down : takeDowns) {
-                blocks.putAll(down.back());
-                down.gate().placed().forEach(placed -> disowned.add(placed.pos()));
-                down.gate().sign().ifPresent(unrecorded::add);
-                down.discards().ifPresent(discarded::add);
-            }
-            return new Gone(blocks, zones, disowned, unrecorded, discarded);
-        }
-
         /** A block as it will be once these gates came down. */
-        BlockState state(ServerLevel level, BlockPos pos) {
+        public BlockState state(ServerLevel level, BlockPos pos) {
             var left = blocks.get(pos);
             return left != null ? left : level.getBlockState(pos);
         }
@@ -228,15 +214,14 @@ public final class GateBuilder {
     public static Prepared prepare(ServerLevel level, String app, GatePlan plan, Gone gone) throws IOException {
         if (!level.dimension().equals(plan.dimension())) throw new IOException("The gate is planned for another dimension.");
         var data = ZoneData.get(level.getServer());
-        var solid = new LinkedHashMap<BlockPos, BlockState>();
-        for (var block : plan.blocks().entrySet()) solid.put(block.getKey(), Neighbors.block(block.getValue()).defaultBlockState());
+        var solid = plan.blocks().keySet();
         var space = new ArrayList<>(plan.space());
         space.addAll(plan.signSpace());
         var inspection = new HashSet<>(space);
         inspection.addAll(plan.walkway());
         inspection.addAll(plan.doormatSurround());
         inspection.addAll(plan.floor());
-        inspection.addAll(Neighbors.footprint(solid.keySet(), 2));
+        inspection.addAll(Neighbors.footprint(solid, 2));
         inspection.addAll(Neighbors.footprint(plan.doormat(), 2));
         inspection.addAll(Neighbors.footprint(plan.lights(), LIGHT_MELTS));
         if (!loaded(level, inspection)) throw new NotLoaded("The place for the gate isn't loaded. Go nearer, then retry. No blocks changed.");
@@ -251,18 +236,18 @@ public final class GateBuilder {
             throw new IOException("The ground on the way to the door isn't solid at " + pos.toShortString() + ". No blocks changed.");
         if (!HomeSites.isSafe(level, plan.exit().position()))
             throw new IOException("The exit point in front of the door isn't safe solid ground. No blocks changed.");
-        var doormat = doormat(level, plan, gone);
-        var placed = new LinkedHashMap<>(solid);
-        for (var pos : plan.lights()) placed.put(pos, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, LightBlock.MAX_LEVEL));
-        doormat.ifPresent(mat -> plan.doormat().forEach(pos -> placed.put(pos, mat)));
+        var mat = takesDoormat(level, plan, gone) ? plan.doormat() : List.<BlockPos>of();
+        var placed = plannedBlocks(plan, mat);
+        HubData.checkEntranceWrites(level, placed.keySet(), gone.blocks().keySet());
+        data.checkLogoWrites(plan.dimension(), placed.keySet(), gone.zones());
         var zone = new AppZone(UUID.randomUUID().toString(), app, plan.dimension(), plan.nicheMin(), plan.nicheMax(), plan.exit(),
                 List.copyOf(placed.keySet()), Optional.empty());
         String conflict = data.conflict(zone, gone.zones());
         if (conflict != null) throw new IOException(conflict);
-        if (Neighbors.occupant(level, solid.keySet(), gone.exempt(Neighbors.signs(level.getServer()))) != null)
+        if (Neighbors.occupant(level, solid, gone.exempt(Neighbors.signs(level.getServer()))) != null)
             throw new IOException("An entity occupies the gate's place. Move it away, then retry.");
-        Neighbors.check(level, placed.keySet(), solid.keySet(), 2, gone);
-        if (doormat.isPresent()) Neighbors.check(level, placed.keySet(), plan.doormat(), 2, gone);
+        Neighbors.check(level, placed.keySet(), solid, 2, gone);
+        if (!mat.isEmpty()) Neighbors.check(level, placed.keySet(), mat, 2, gone);
         Neighbors.check(level, placed.keySet(), plan.lights(), LIGHT_MELTS, gone);
         return new Prepared(level, plan, zone, java.util.Collections.unmodifiableMap(placed), sign(level, plan.sign()));
     }
@@ -310,19 +295,29 @@ public final class GateBuilder {
      * Grass or dirt under the doormat and its whole ring. These blocks cannot establish provenance, but stone
      * and other landscaping are never paved over. The original kind of every replaced block is recorded.
      */
-    private static Optional<BlockState> doormat(ServerLevel level, GatePlan plan, Gone gone) {
+    private static boolean takesDoormat(ServerLevel level, GatePlan plan, Gone gone) {
         for (var pos : plan.doormatSurround()) {
             var state = state(level, gone, pos);
-            if (!state.is(Blocks.GRASS_BLOCK) && !state.is(Blocks.DIRT)) return Optional.empty();
+            if (!EntranceChange.naturalGround(state)) return false;
         }
-        return Optional.of(Neighbors.block(plan.doormatBlock()).defaultBlockState());
+        return true;
+    }
+
+    /** A fresh build and a redraw use the same picture, lights and mat materials. */
+    static Map<BlockPos, BlockState> plannedBlocks(GatePlan plan, Collection<BlockPos> mat) {
+        var placed = new LinkedHashMap<BlockPos, BlockState>();
+        plan.blocks().forEach((pos, id) -> placed.put(pos, Neighbors.block(id).defaultBlockState()));
+        var light = Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, LightBlock.MAX_LEVEL);
+        plan.lights().forEach(pos -> placed.put(pos, light));
+        for (var pos : mat) placed.put(pos, Neighbors.block(plan.doormatBlocks().get(pos)).defaultBlockState());
+        return placed;
     }
 
     /**
      * The sign as HUB.md 3.2 describes it. A display's setters are private, so it is made from the same data a
      * saved one has. It has no hit box and takes no damage, in any mode.
      */
-    private static Entity sign(ServerLevel level, GatePlan.Sign sign) throws IOException {
+    static Entity sign(ServerLevel level, GatePlan.Sign sign) throws IOException {
         var tag = new CompoundTag();
         tag.put("text", ComponentSerialization.CODEC.encodeStart(level.registryAccess().createSerializationContext(NbtOps.INSTANCE), text(sign)).getOrThrow());
         tag.putInt("line_width", GateNumbers.SIGN_LINE_WIDTH);
@@ -346,7 +341,7 @@ public final class GateBuilder {
     }
 
     /** What a gate's sign says: the app's name in white and, on a second line, its main short name in gold. */
-    private static Component text(GatePlan.Sign sign) {
+    static Component text(GatePlan.Sign sign) {
         var text = Component.literal(sign.name()).withStyle(ChatFormatting.WHITE);
         if (sign.shortName() != null && !sign.shortName().isBlank())
             text.append(Component.literal("\n/" + sign.shortName()).withStyle(ChatFormatting.GOLD));
@@ -359,7 +354,7 @@ public final class GateBuilder {
      * is his: an entity of his that took the recorded ID, a sign whose text he edited or that was moved, and any sign
      * of a record that does not name its place and text ({@code made} null).
      */
-    private static boolean made(ServerLevel level, Entity entity, GatePlan.Sign made) {
+    static boolean made(ServerLevel level, Entity entity, GatePlan.Sign made) {
         if (made == null || !(entity instanceof Display.TextDisplay display)) return false;
         if (entity.position().distanceToSqr(made.position()) > 1.0E-6) return false;
         var ops = level.registryAccess().createSerializationContext(NbtOps.INSTANCE);
@@ -371,9 +366,13 @@ public final class GateBuilder {
      * Whether the world around these blocks is loaded with its entities. Where it is not, entities in the way
      * and a gate's own sign cannot be seen, so nothing is built or removed there.
      */
-    private static boolean loaded(ServerLevel level, Iterable<BlockPos> cells) {
+    public static boolean loaded(ServerLevel level, Iterable<BlockPos> cells) {
         var chunks = new HashSet<Long>();
         for (var pos : cells) chunks.add(ChunkPos.pack(pos));
+        return chunksLoaded(level, chunks);
+    }
+
+    public static boolean chunksLoaded(ServerLevel level, Iterable<Long> chunks) {
         for (long chunk : chunks)
             if (!level.hasChunk(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)) || !level.areEntitiesLoaded(chunk)) return false;
         return true;

@@ -16,6 +16,8 @@
       "dev.aresos.test.MyAppsGameTests",
       "dev.aresos.test.SlashNamesGameTests",
       "dev.aresos.test.TownGameTests",
+      "dev.aresos.test.ReviewGameTests",
+      "dev.aresos.test.EntranceCommandReviewGameTests",
       "dev.aresos.test.GettingAroundGameTests",
       "dev.aresos.test.LiveFlightGameTests"
     ],
@@ -52,7 +54,9 @@
       "dev.aresos.test.WorldKeepsPointerClientGameTest",
       "dev.aresos.test.ClickToLookClientGameTest",
       "dev.aresos.test.EdgeTurnClientGameTest",
-      "dev.aresos.test.OpenAppsClientGameTest"
+      "dev.aresos.test.OpenAppsClientGameTest",
+      "dev.aresos.test.GateKeysClientGameTest",
+      "dev.aresos.test.HotbarAppMarksClientGameTest"
     ]
   },
   "mixins": [

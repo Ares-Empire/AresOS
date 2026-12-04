@@ -69,7 +69,7 @@ public final class GateGameTests {
     private static Block block(String name) { return BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(name)); }
 
     private static GatePlan plan(int size, BlockPos origin, Direction outward) {
-        return GatePlan.of(GatePicture.plain("stone", size), Level.OVERWORLD, origin, outward, "Fixture", null, "light_blue_concrete");
+        return GatePlan.of(GatePicture.plain("stone", size), Level.OVERWORLD, origin, outward, "Fixture", null);
     }
 
     /** One row of the day-one table in HUB.md 3.2. */
@@ -89,10 +89,10 @@ public final class GateGameTests {
         check(niche.stream().map(BlockPos::getX).collect(java.util.stream.Collectors.toSet()).equals(nicheX)
                 && niche.stream().map(BlockPos::getZ).collect(java.util.stream.Collectors.toSet()).equals(nicheZ)
                 && niche.stream().allMatch(pos -> pos.getY() >= 64 && pos.getY() <= 66), place + " niche: " + niche);
-        // The same columns and heights one layer further back are black concrete.
+        // The same columns and heights one layer further back take the picture's stone.
         for (int u = 5; u <= 6; u++) for (int v = 0; v < 3; v++) {
             check(niche.contains(plan.at(0, u, v)) && niche.contains(plan.at(1, u, v)), place + " niche is not columns 5 and 6, heights 0 to 2");
-            check(GatePalette.BLACK.equals(plan.blocks().get(plan.at(2, u, v))), place + " niche back at " + plan.at(2, u, v));
+            check("stone".equals(plan.blocks().get(plan.at(2, u, v))), place + " niche back at " + plan.at(2, u, v));
         }
         check(plan.exit().equals(new NetherHome.Home(Level.OVERWORLD, exit, yaw, -10)), place + " exit: " + plan.exit());
         check(plan.exit().position().distanceTo(Vec3.atBottomCenterOf(plan.at(0, 5, 0)).add(Vec3.atBottomCenterOf(plan.at(0, 6, 0))).scale(0.5)) == 6, place + " exit is not 5.5 in front of the face");
@@ -121,7 +121,7 @@ public final class GateGameTests {
         check(Set.copyOf(chrome.doormat()).equals(Set.of(new BlockPos(-10, 63, -18), new BlockPos(-9, 63, -18), new BlockPos(-10, 63, -19),
                 new BlockPos(-9, 63, -19), new BlockPos(-10, 63, -20), new BlockPos(-9, 63, -20), new BlockPos(-10, 63, -21), new BlockPos(-9, 63, -21)))
                 && chrome.doormat().size() == 8, "doormat: " + chrome.doormat());
-        check(chrome.doormatBlock().equals("light_blue_concrete"), "doormat block");
+        check(Set.copyOf(chrome.doormatBlocks().values()).equals(Set.of("stone")), "doormat blocks");
         // The spaces that must be free: the box, one layer in front, and columns 4 to 7 out to the exit block.
         var space = Set.copyOf(chrome.space());
         check(space.size() == 12 * 12 * 4 + 4 * 3 * 5, "space size " + space.size());
@@ -202,6 +202,31 @@ public final class GateGameTests {
         check(notPlain.equals(Set.of("red_mushroom_block:HugeMushroomBlock", "amethyst_block:AmethystBlock", "blue_ice:HalfTransparentBlock")),
                 "blocks with their own class: " + notPlain);
         check(neighborCallbacks.equals(Set.of("red_mushroom_block:updateShape")), "palette neighbour callbacks: " + neighborCallbacks);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void entranceMatPaletteUsesStableNonBurningFloorBlocks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var unsupported = helper.absolutePos(BlockPos.ZERO).atY(level.getMaxY() - 1);
+        check(level.getBlockState(unsupported.below()).isAir(), "The support test needs air under the block");
+        for (var colour : GatePalette.BLOCKS) {
+            var picture = GatePicture.plain(colour.block(), 12);
+            var plan = GatePlan.of(picture, Level.OVERWORLD, BlockPos.ZERO, Direction.NORTH, "Fixture", null);
+            var expected = colour.block().endsWith("_wool") ? colour.block().replace("_wool", "_concrete") : colour.block();
+            check(Set.copyOf(plan.doormatBlocks().values()).equals(Set.of(expected)), "Mat lost the colour of " + colour.block());
+            for (var name : Set.copyOf(plan.doormatBlocks().values())) {
+                var block = block(name);
+                var state = block.defaultBlockState();
+                var air = EmptyBlockGetter.INSTANCE;
+                var fire = FlammableBlockRegistry.getDefaultInstance().get(block);
+                check(fire == null || fire.getBurnOdds() == 0 && fire.getIgniteOdds() == 0, name + " burns");
+                check(!(block instanceof Fallable) && state.getLightEmission() == 0
+                        && state.isCollisionShapeFullBlock(air, BlockPos.ZERO) && state.canSurvive(level, unsupported),
+                        name + " falls, glows or needs support");
+                check(!state.isRandomlyTicking() && state.getFluidState().isEmpty(), name + " changes by itself");
+            }
+        }
         helper.succeed();
     }
 
@@ -300,7 +325,7 @@ public final class GateGameTests {
 
         /** A gate facing south: he would stand at higher z and look north at it. */
         GatePlan plan(GatePicture picture) {
-            return GatePlan.of(picture, level.dimension(), base.offset(0, 0, 10), Direction.NORTH, "Fixture", null, "light_blue_concrete");
+            return GatePlan.of(picture, level.dimension(), base.offset(0, 0, 10), Direction.NORTH, "Fixture", null);
         }
 
         Map<BlockPos, BlockState> snapshot() {
@@ -409,19 +434,19 @@ public final class GateGameTests {
             var before = site.snapshot();
             var plan = site.plan(stripes(12));
             var zone = site.build(plan);
-            // The world holds exactly the plan: logo, black niche back, light blocks, doormat, and nothing else.
+            // The world holds exactly the plan: logo, niche back, light blocks, doormat, and nothing else.
             var expected = new HashMap<>(before);
             plan.blocks().forEach((pos, name) -> expected.put(pos, block(name).defaultBlockState()));
             plan.lights().forEach(pos -> expected.put(pos, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15)));
-            plan.doormat().forEach(pos -> expected.put(pos, block("light_blue_concrete").defaultBlockState()));
+            plan.doormatBlocks().forEach((pos, name) -> expected.put(pos, block(name).defaultBlockState()));
             for (var cell : expected.entrySet()) {
                 var state = level.getBlockState(cell.getKey());
                 // A mushroom block hides the faces that touch another one; it is still that block.
                 check(state.is(cell.getValue().getBlock()) && (state.equals(cell.getValue()) || state.is(Blocks.RED_MUSHROOM_BLOCK)),
                         "Block at " + cell.getKey() + " is " + state + ", planned " + cell.getValue());
             }
-            check(plan.blocks().containsValue("red_mushroom_block") && plan.blocks().containsValue("amethyst_block") && plan.blocks().containsValue("blue_ice")
-                    && plan.blocks().containsValue("black_concrete"), "fixture picture lost a block kind");
+            check(plan.blocks().containsValue("red_mushroom_block") && plan.blocks().containsValue("amethyst_block")
+                    && plan.blocks().containsValue("blue_ice"), "fixture picture lost a block kind");
             for (var pos : BlockPos.betweenClosed(plan.nicheMin(), plan.nicheMax())) check(level.getBlockState(pos).isAir(), "niche is not open at " + pos);
             // The zone: exactly the niche, the planned exit, every placed block protected and recorded by ID.
             check(site.zones().equals(List.of(zone)) && zone.isGate(), "zone not saved as a gate");
@@ -433,7 +458,8 @@ public final class GateGameTests {
                     "record has " + recorded.size() + " blocks");
             plan.blocks().forEach((pos, name) -> check(("minecraft:" + name).equals(recorded.get(pos)), "record at " + pos + ": " + recorded.get(pos)));
             check(plan.lights().stream().allMatch(pos -> "minecraft:light".equals(recorded.get(pos)))
-                    && plan.doormat().stream().allMatch(pos -> "minecraft:light_blue_concrete".equals(recorded.get(pos))), "lights or doormat not recorded");
+                    && plan.doormatBlocks().entrySet().stream().allMatch(cell -> ("minecraft:" + cell.getValue()).equals(recorded.get(cell.getKey()))),
+                    "lights or doormat not recorded");
             check(gate.ground().size() == 8 && gate.ground().stream().allMatch(ground -> ground.block().equals("minecraft:grass_block") && plan.doormat().contains(ground.pos())),
                     "replaced ground: " + gate.ground());
             // The sign: one text display where the plan says, which nothing can hit.
@@ -722,7 +748,7 @@ public final class GateGameTests {
             check(first.gate().orElseThrow().ground().stream().allMatch(ground -> ground.block().equals("minecraft:grass_block")) && first.gate().orElseThrow().ground().size() == 8,
                     "doormat on grass: " + first.gate().orElseThrow().ground());
             // A second gate right beside the first. Only recorded positions establish ownership.
-            var beside = GatePlan.of(stripes(10), level.dimension(), site.base().offset(10, 0, 10), Direction.NORTH, "Beside", "bs", "red_concrete");
+            var beside = GatePlan.of(stripes(10), level.dimension(), site.base().offset(10, 0, 10), Direction.NORTH, "Beside", "bs");
             var loose = Map.of(beside.at(4, 7, 3), Blocks.AMETHYST_BLOCK,
                     beside.at(4, 9, 3), Blocks.BLUE_ICE);
             loose.forEach((pos, block) -> level.setBlock(pos, block.defaultBlockState(), 2));

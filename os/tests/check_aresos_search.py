@@ -39,7 +39,8 @@ WORLD, PART, HELD, PLAIN, RECOVERY = 'aresos-desktop', 'search-check-part', 'sea
 # The image's Execute commands and the stand-in that replaces each. Any other Execute becomes the `other` marker.
 STAND_INS = {'/usr/libexec/aresos-desktop search': 'super',
              '/usr/bin/systemctl --user kill --signal=SIGKILL aresos-home.scope': 'kill-home',
-             '/usr/bin/aresos-terminal --recovery': 'recovery-terminal',
+             "/usr/bin/sh -c '/usr/libexec/aresos-input-portal --release; exec /usr/bin/aresos-terminal --recovery'":
+                 'recovery-terminal',
              '/usr/libexec/aresos-desktop hide-cover': 'hide-cover'}
 EXECUTE = re.compile(r'(<action name="Execute" command=")([^"]*)(")')
 LINES = 'while read -r line; do [ "$line" = q ] && exit; printf "%s\\n" "$line" >> "$1"; done'
@@ -267,6 +268,7 @@ def hang_home():
 def inside_fixture(path, layer_env, env, spawn):
     from test_aresos_shell import shell
 
+    assert Path(env['WAYLAND_DISPLAY']).name != 'wayland-0'
     token, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
     credentials = dict(ARESOS_VIEW_TOKEN=token)
     (path / 'registry').mkdir()
@@ -395,16 +397,16 @@ def inside_fixture(path, layer_env, env, spawn):
             report('second', f'{second} (binding runs: {executed().count("super") - supers})')
             lands(WORLD, 'b1')
 
-            # 3. The world with a part-screen window above it.
+            # 3. Super over the part-screen app itself. A click on the visible world now minimizes it (384b).
             window(PART)
-            device.click(60, 1000)   # the world, beside the part-screen window
-            wait_for(lambda: active() == WORLD)
+            wait_for(lambda: active() == PART)
             super_opens(3, 1)
-            assert (active(), minimized()) == (WORLD, []), (active(), minimized())
-            escape_closes(3, WORLD, 'c1')
-            assert typed(PART) == [], typed(PART)
-            report('part', 'over the world with a part-screen window above it: nothing minimized; Escape gives the '
-                   'world, not the window above, the keyboard')
+            assert (active(), minimized()) == (PART, []), (active(), minimized())
+            escape_closes(3, PART, 'c1')
+            device.type('q')
+            device.press('Return')
+            wait_for(lambda: not mapped(PART), 5)
+            report('part', 'over a part-screen window: nothing minimized; Escape gives that app the keyboard back')
 
             # 4. A maximized foot holding the keyboard (the image's `foot` rule maximizes it).
             window(PLAIN)
@@ -535,6 +537,7 @@ def main():
     with scratch() as directory:
         path = Path(directory)
         gui = SearchCheck(path, path / 'run/aresos/shell.sock')
+        (gui.runtime / 'wayland-0.lock').mkdir()
         (gui.config / 'rc.xml').write_text(stand_ins(path))
         gui.env['SEARCH_CHECK_EVIDENCE'] = '1' if os.environ.get('SEARCH_CHECK_EVIDENCE') else ''
         with gui:

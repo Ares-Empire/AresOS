@@ -309,7 +309,7 @@ class Headless:
                 os.close(fd)
             client.roundtrip()
             codes = {**EVDEV, **(QWERTZ if layout == 'de' else {})}
-            modifiers = {'Control_L': 1 << 2, 'Super_L': 1 << 6}  # Control and Mod4 in KEYMAP
+            modifiers = {'Control_L': 1 << 2, 'Alt_L': 1 << 3, 'Super_L': 1 << 6}
             depressed = 0
 
             def send_move(x, y):
@@ -376,7 +376,7 @@ KEYMAP = """xkb_keymap {
 # Linux input codes of the keys the tests press; the letters as on a US keyboard, QWERTZ swaps y and z.
 EVDEV = {**dict(zip('1234567890', range(2, 12))), **dict(zip('qwertyuiop', range(16, 26))),
          **dict(zip('asdfghjkl', range(30, 39))), **dict(zip('zxcvbnm', range(44, 51))),
-         'Escape': 1, 'BackSpace': 14, 'Tab': 15, 'Return': 28, 'Control_L': 29, 'dead_circumflex': 41,
+         'Escape': 1, 'BackSpace': 14, 'Tab': 15, 'Return': 28, 'Control_L': 29, 'dead_circumflex': 41, 'Alt_L': 56,
          'Up': 103, 'Left': 105, 'Right': 106, 'Down': 108, 'Super_L': 125}
 QWERTZ = {'y': 44, 'z': 21}
 
