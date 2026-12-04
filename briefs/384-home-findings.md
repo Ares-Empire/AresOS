@@ -60,14 +60,17 @@ packages are built: say so there), and `reviews/27-first-update-release/rebind.p
 
 **Cost he should know:** on one screen, a video beside the world goes away when he clicks the world to walk. On the monitor it stays.
 
-### Addendum after the review (2026-12-03)
+### Revised after the second review (2026-12-04)
 
-The focus alone can't tell a click on the world from a click on a slot of its hotbar, and a click on a world that already has the focus changes no focus at all. So:
+This replaces points 1, 2 and 5 above where they speak of the focus. The first two rounds let the helper guess from focus changes whether he had gone to the world himself, and each round found another case in which the guess was wrong. The mod knows it, so nothing is guessed any more.
 
-- **The world says it.** On a press of a mouse button that goes to the world (not to a slot that opens an app, no screen or overlay open), and only while the helper's list shows an app window that isn't minimized, the mod sends one new message, `world_picked`. The helper offers it as a capability; an older mod and an older helper stay as they are.
-  The helper puts the windows on the world's screen away at once, whether the focus changed or not. This closes the case of a small window that stayed visible after another app was closed.
-- **The focus counts only for Alt+Tab.** A focus change to the world that isn't the helper's own waits 250 ms. A request from the desktop in that time to open or show an app, to search, or a new focus elsewhere calls it off. After that it counts as his choice, as now.
-- **The helper's own return** is marked by its request and that request's answer from labwc, not by what comes first. It isn't asked for when the world already has the focus, and an unanswered mark ends after a second.
+1. **Focus changes do what they do on main.** `uncover` minimizes what hides the whole world (maximized or fullscreen), however the world got the focus: Alt+Tab, a click, the helper's own return. Nothing else. `WorldFocus`, `WorldReturn`, the 250 ms, the acknowledgements and their tests go; the code of these paths is main's again, line for line where possible.
+   Alt+Tab to the world beside a small window leaves that window where it is, as today; a click on the world then puts it away.
+2. **A click on the world is said by the mod.** `world_picked`, as built: a press of a mouse button that reaches the world. Not on a slot that opens an app (whether the app is known or not), not with a screen or an overlay open, not while he is stopped at a gate or an app he asked for is still opening. Only while the helper's list shows an app window that isn't minimized.
+3. **The helper acts when the world is the active window.** If the message arrives before that is read from labwc, it waits for it for at most 500 ms and is then forgotten. If another window is or becomes active, it is forgotten at once: an app that has just opened is never put away by an older click.
+   Then every app window on the world's screen is minimized, of any size. Windows on another screen or on none stay, also the covers, the laptop home, and the message window unless it hides the world.
+4. **With an older mod or an older helper** everything is as on main, because nothing but the message changed.
+5. **The gate's return is main's** (`returnedFromApp`, `FocusReturn`). A click during a slow launch can set him down in front of the gate a moment early: known limit.
 
 ## 384c: open apps colour their slot
 
