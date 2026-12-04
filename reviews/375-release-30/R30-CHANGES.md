@@ -5,7 +5,7 @@ The [signed release 30 record](../../os/manifest/releases/30.json) names the pub
 ## Updates and startup
 
 - Say go, check the phone item and password window, and type one password. When Claude asks, say yes to restart. Press F12 and pick Bazzite. AresOS checks the update on its first start and Claude can read the answer without a password.
-- Your Minecraft home starts without Prism’s offline question. A closed world stays closed across sign-outs and restarts. To get it back, quit the world, then sign out and in again within about 10 seconds. The world starts.
+- Your Minecraft home starts without Prism’s offline question. A world you close stays closed until you open it again, sign in again or restart. After a new sign-in or a restart it starts by itself, also when you sign in again right away.
 
 ## Home, windows and sharing
 

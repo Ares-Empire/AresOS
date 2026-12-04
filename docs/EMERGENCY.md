@@ -4,7 +4,7 @@ Keep this on your phone. Pick the symptom below. **Ctrl = Strg**; Super = Window
 
 ## Failed or bad update
 
-**Can't open Claude on the laptop (black or broken screen)?** Wait 5 minutes. Restart normally once. Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. Still bad? Restart normally and choose **F12** → **Windows Boot Manager**, then get [Help](INSTALL-REFERENCE.md#help) from your phone. If you can't restart normally, get Help from your phone.
+**Can't open Claude on the laptop (black or broken screen)?** If Claude had not asked “Restart now?” yet, leave the laptop on, plugged in, and get [Help](INSTALL-REFERENCE.md#help). After the restart began, the screen can stay black for a while. Wait 10 minutes. Restart normally once. Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. Still bad? Restart normally and choose **F12** → **Windows Boot Manager**, then get [Help](INSTALL-REFERENCE.md#help) from your phone. If you can't restart normally, get Help from your phone.
 
 **Windows opened?** Restart normally once. Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. If the restart hangs, use the [10-minute rule](INSTALL-REFERENCE.md#hung-shutdown-or-restart).
 
@@ -15,7 +15,7 @@ Keep this on your phone. Pick the symptom below. **Ctrl = Strg**; Super = Window
 - **`did not finish`.** Stay on the AresOS that started. Going to the older AresOS now can take you back one release too far. Get [Help](INSTALL-REFERENCE.md#help) before trying the update again.
 - **`runs, but the finish reported an error`.** Stay on this AresOS and get [Help](INSTALL-REFERENCE.md#help). The new release can start even when shutdown reported an error.
 - **`not confirmed yet` and Claude says the new release is installed but the earlier release is running.** Say yes if you're ready for a normal restart. Press **F12** (or **Fn+F12**) → **Bazzite**. Leave GRUB alone. Ask Claude to check again.
-- **Other `not confirmed yet` results.** Keep the phone item open. If the new AresOS just started, give its check a few minutes. Ask Claude what is missing. If Claude says the check stopped, keep the STOP text and get [Help](INSTALL-REFERENCE.md#help).
+- **Other `not confirmed yet` results.** Keep the phone item open. If the new AresOS just started, give its check a few minutes. Ask Claude what is missing. If everything works and Claude finds no STOP, restart normally once, let Minecraft open by itself, and ask Claude to check again. If Claude says the check stopped, keep the STOP text and get [Help](INSTALL-REFERENCE.md#help).
 - **`confirmed`, but AresOS 30 misbehaves.** [Return to AresOS 29](INSTALL.md#return-to-the-older-aresos). After going back to AresOS 29, leave Chrome closed until Claude puts back the copy from before the update or AresOS 30 runs again. Your profile is safe if you leave its files in place.
 
 For an update, [Help](INSTALL-REFERENCE.md#help) is the AresOS maintainer session (`linux-aresos`). Claude gives it the log and `outcome.json`. If Help approves a repeat, say go again. If Help ran the update, it explains the cause and asks you to approve the repeat. The new window says **repeat the update to AresOS**. Check the release number and [the same 8 characters](INSTALL.md#update-aresos-to-a-new-release).

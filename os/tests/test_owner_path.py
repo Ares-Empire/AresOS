@@ -1172,7 +1172,8 @@ class OwnerPathTest(unittest.TestCase):
         commands = json.loads((ROOT/'os/owner-tools/commands.json').read_text())
         card = section(texts['EMERGENCY.md'], 'failed-or-bad-update')
         self.assertTrue(card.splitlines()[2].startswith("**Can't open Claude on the laptop"))
-        order = ('Wait 5 minutes.', 'Restart normally once.', '**F12** (or **Fn+F12**) → **Bazzite**',
+        order = ('If Claude had not asked “Restart now?” yet, leave the laptop on', 'Wait 10 minutes.',
+                 'Restart normally once.', '**F12** (or **Fn+F12**) → **Bazzite**',
                  'Leave GRUB alone.', '**F12** → **Windows Boot Manager**', 'from your phone',
                  'Windows opened?', '**Open Claude and say “check the update”.**',
                  'Reading the result needs no password', '`did not finish`', 'one release too far',
@@ -1772,10 +1773,12 @@ class OwnerPathTest(unittest.TestCase):
         fingerprint = hashlib.sha256((tools / 'payload/SHA256SUMS').read_bytes()).hexdigest()
         bootstrap = common.module('bootstrap')
         label = bootstrap.label(fingerprint, f'update to AresOS {release}')
-        phone = (f'AresOS {release} is not confirmed yet. Windows opened? Restart normally. Press F12, choose Bazzite. '
-                 "Old AresOS? Open Claude and say 'check the update'. Black or broken screen? Wait 5 minutes. "
-                 'Restart normally once. F12 (or Fn+F12), Bazzite. Leave GRUB alone. Still bad? Restart normally. '
-                 'F12, Windows Boot Manager. Get Help from your phone.')
+        # The item is on the phone before the password window opens, so it says first what holds until the restart.
+        phone = (f"AresOS {release} is not confirmed yet. Claude hasn't asked to restart? Leave the laptop on. "
+                 'Open Claude or get Help. After the restart: Windows opened? Restart, F12, Bazzite. '
+                 "Old AresOS? Tell Claude 'check the update'. Black for 10 minutes? Restart normally once, "
+                 'F12 (or Fn+F12), Bazzite. Leave GRUB alone. Still bad? F12, Windows Boot Manager, '
+                 'Help from your phone.')
         closing = ('Claude closes the phone item only when the reader says confirmed, you have seen a failure, '
                    'or you pressed Cancel in the update window.')
         self.assertEqual(re.findall(r'^     > (.+)$', box, re.M), [phone])

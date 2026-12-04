@@ -89,7 +89,7 @@ The record and the Chrome shipment are checked before the upload on prospective 
 
 As release 29 went (brief 331, items 6 and 7), with these changes: the payload generator is the one of the tools branch, for the stand-in and the real candidate alike. The owner sees the window's line before the rehearsal; he isn't asked. Acceptance is decision 4's, and the laptop's status stays at release 29 until its update was seen. Before the pin, the lead compares the merge with the qualified head: tools, guides, records and bound files byte-equal.
 
-**The announcement says,** besides what is new: the one-password way. "Quit the world, then sign out and in again within about 10 seconds: the world starts." What Deskflow needs from him (its own sitting with `linux-desktop`).
+**The announcement says,** besides what is new: the one-password way. "A world you close stays closed until you open it again, sign in again or restart." (Corrected on 2026-12-04: a new sign-in starts the world whenever it comes.) What Deskflow needs from him (its own sitting with `linux-desktop`).
 
 ## After the owner's update
 
