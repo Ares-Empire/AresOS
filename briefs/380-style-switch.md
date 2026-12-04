@@ -167,6 +167,11 @@ Known limits, for GATE-2-OFF.md: a power cut or a failing disk between acceptanc
   the rows by the words home, style, world, minecraft and picture. Apps that match come first.
 - *Tests:* each line of the table; Super and then Enter does nothing; an app called like the row; a refused request; the helper replaced while a change runs.
 
+**From the last review of the first half** (`reviews/380-style-switch/REVIEW-PR1.md`), to do in this step, because the search row shows these answers far more often than a command does:
+- A repeat of the value that is being finished is answered with `pending`, not `unchanged`, and the toast never says "Your home stayed the same" while a styled stop is open. The place that decides the answer also gives the toast's line, or none.
+- `begin_stop` knows a fresh pick by a named field on the stop, not by the order of its callers.
+- The off-home display keeps its question in one small record with one reset.
+
 ## 380e: in the world
 
 - **The AresOS menu** gets the row "Home style…" under "Settings…". It opens a small screen: "Minecraft world" (marked as the one he has) and "Picture", with one
