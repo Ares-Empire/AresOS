@@ -14,6 +14,8 @@ Design, 2026-11-13, by a Fable design agent. Nothing here is built yet.
 
 **385b, arranging and clearing entrances (2026-12-03).** Explicit town commands carry his edits with the logo. Before changing an entrance they save its full states to a world-local recovery file and then flush the world after the change. Sections 2.5 and 3.2–3.4 describe the commands and recovery.
 
+**385b, after the review (2026-12-04).** Explicit commands respect other logos' recorded cells and retain the site's grass record during an exchange. Front saves stationary assignments and checks the incoming sign at each vacant site. Moves reserve other standing entrances. A successful flush is required before pruning recovery history.
+
 **Corrections from building it (2026-11-13).** Where the packages found the text wrong or silent, the text follows the build:
 - **3.6, step 2 (the plate test):** a pixel counts as visible from half opacity, not from the 12% of step 1. With 12% the glow around Lunar Client's tile counts as figure and the moon is not enlarged, against 2.3; with half, the 24 test icons give exactly the four named there (package 33).
 - **Signs and group names** stand on a dark plate (three quarters black); the default plate was too pale against the noon sky. GAMES is written in a lighter red (`0xFF6257`) and WORK & MEDIA in a lighter purple (`0xC774F2`) for the same reason (packages 32 and 33).
@@ -266,7 +268,7 @@ Reasons: one notion is easier to live with than three. "What is in my inventory 
 | A program is renamed | The sign shows the new name. Its short names stay as they are. |
 | A program gets a new icon | Its logo is rebuilt in the same place. |
 | He removes an app from My apps | As a removed program, by his choice. |
-| He wants another order | `/aresos app swap <a> <b>` swaps two logos. `/aresos app move <app> <direction>` moves one to another group. `/aresos hub front` puts wanted apps in the first available places of their current groups in first-build order. His entrance changes go with each logo. |
+| He wants another order | `/aresos app swap <a> <b>` swaps two logos. `/aresos app move <app> <direction>` moves one to another group. `/aresos hub front` puts wanted apps in the first available places of their current groups in first-build order and saves those places, including for apps already standing there. His entrance changes go with each logo. |
 | He wants an entrance cleared | `/aresos hub clear <app>` clears that entrance and its edits. If the app should still stand, the command builds a fresh entrance at the same place. It also accepts the ID of an absent app whose entrance still stands. |
 | The picture converter changes or he types `/aresos hub rebuild` | Redraw each wanted standing logo in place, keeping his cells and the doorway. If the entrance is partly loaded or a change could disturb his build, keep the old logo working, say why once and retry. |
 | An app changes group | An entrance with cells of his keeps its actual place and saves it with the app. An unedited logo follows its group. |
@@ -278,6 +280,7 @@ Reasons: one notion is easier to live with than three. "What is in my inventory 
 - The mod remembers every block it placed and which block it was. It removes or replaces a block only if it is still that block. If he changes one in Build mode, that cell stays his until it matches the intended block on a redraw.
 - So he can build in the plaza, between the rows, or on the avenues. The town grows around his builds.
 - Logos and zones he makes by hand (`/aresos logo`, `/aresos zone`) keep working and are his. A hand-built logo cannot place a block in an edited town cell, including a hole.
+- An explicit entrance change refuses to write or claim a cell recorded to another logo. This includes a carried block whose state already matches the block there.
 
 **Protected in Live mode:** every block in a desktop world resists hand mining, including logos, doormats, avenues, the home pad and ordinary ground. The explosion rules still protect owned blocks and the signs cannot be hit. In Build mode he can mine blocks again.
 
@@ -356,7 +359,7 @@ For place (group, r, side, k):
 - **Light:** `light` blocks at level 15 at outward `a0 - 1`, columns 2 and 9, height 6.
 - **Doormat:** the floor blocks under columns 5 and 6 from outward `a0 - 2` to `a0 + 1`, in the group's concrete.
 
-**His entrance** covers all four 12 × 12 layers from outward `a0 - 1` through `a0 + 2` and the eight doormat cells. The approach, mat surround, grass under the picture and landscaping beside or behind it stay outside that boundary. Original mat ground is kept separately for removal. A move keeps the depth, column and height of each edit relative to the corner, then rotates its state by the same quarter turn as the logo. This also carries removed blocks, including the missing mat. The old mat returns to its recorded ground. The rest of the surrounding floor stays as found.
+**His entrance** covers all four 12 × 12 layers from outward `a0 - 1` through `a0 + 2` and the eight doormat cells. The approach, mat surround, grass under the picture and landscaping beside or behind it stay outside that boundary. Original mat ground is kept separately for removal. A move keeps the depth, column and height of each edit relative to the corner, then rotates its state by the same quarter turn as the logo. This also carries removed blocks, including the missing mat. The old mat returns to its recorded ground. The rest of the surrounding floor stays as found. If recorded grass under a gate has decayed to dirt, a gate arriving at that site inherits the grass record so the exchange can be reversed.
 
 **Fixed things:**
 - Home pad: the floor from x -2 to 2 and z -2 to 2 is polished blackstone bricks; the block under him is a gold block.
@@ -383,7 +386,7 @@ One more to check the rows: `W1R1` fills x -36 to -34, z -29 to -18; its exit is
 - **Places of a group, nearest first:** by row, then by `k`, then L before R. For north: `N0L0`, `N0R0`, `N1L0`, `N1R0`, `N1L1`, `N1R1`, `N2L0`, `N2R0`, `N2L1`, `N2R1`, `N2L2`, `N2R2`, …
 - A standing entrance with edits keeps its place ahead of every assignment, even when its app is absent from the file. A partly loaded entrance reserves its place until the town can inspect it. An unchanged entrance only waits for its own chunks. The town checks their readiness without revisiting the loaded entrances on that account.
 - **A new app** takes its saved place if it has one and the place is free and can be built on. Otherwise it takes the first place of its group, in that order, that is free and can be built on. The place is then saved.
-- **The first build** (and any time several apps have no place yet) handles pinned apps first, then the others in the order of the apps file. Front uses this order without saved places. A standing entrance for an absent app still reserves its place. Front skips a vacant place obstructed by a foreign block and names the block in chat.
+- **The first build** (and any time several apps have no place yet) handles pinned apps first, then the others in the order of the apps file. Front uses this order without saved places. A standing entrance for an absent app still reserves its place. Front checks the incoming name and short name's full sign space at a vacant place, skips obstructions and names the block in chat. Move also passes places occupied by other standing entrances, including those for absent apps.
 - **A place can be built on** when three spaces are air and the floor under them is the untouched grass block or a block the mod placed: the logo's whole 12 x 12 x 3 box; the layer right in front of it (12 wide, 12 high, 1 deep); and the way in (columns 4 to 7, 3 high, from there out to the exit block). Anything else is his, and the place is skipped.
 
 ### 3.4 Keeping the world in step
@@ -407,10 +410,12 @@ Every block change goes through one function that records the position and the b
 - A new solid pixel can cover grass he placed inside an entrance. Minecraft can turn that grass into dirt on a random tick. The occupied cell stays his.
 - If the town file is unreadable or is refused, its doorway records cannot be matched to the logos. As on main, an explicit `/aresos zone remove` matching one of those doorways can delete its trigger. The logo stays standing and the town cannot repair the trigger while it refuses the file.
 - A power cut during the complete redraw save can leave the record and chunks from different points. Cells already matching the next drawing can be reclaimed. An older or intermediate picture can leave extra cells treated as his when they differ from both the record and the next picture. His edits stay. `/aresos hub clear <app>` can clear the retained cells deliberately, using the checked command and its recovery snapshot.
+- If an earlier disk write failed after a chunk was marked clean, an entrance command's flush can leave that chunk unwritten and report success. The earlier failure appears in the log. An edit in a different entrance may then be missing after reopening the world because the command's snapshot covers the participating entrances.
+- A command-created or command-edited text display can evade the entrance checks. A display with custom data but the original text and position can be discarded without that data in the snapshot. A zero-size display placed exactly on a block edge can stay behind when the entrance moves. Item frames, paintings and armour stands have a size and are checked as occupants.
 
 **Explicit entrance changes.** Move, swap, front and clear check the trusted town, catalogue, loaded cells, signs, zones, ground, block states, entities and neighbours before writing. A chest, written sign or other block entity refuses the command. An entity in the entrance, fluid or a block that cannot be moved safely can also refuse it. For an exchange both entrances are read before either is changed. Each destination is checked with both sources out of the way.
 
-The command writes and syncs a compressed NBT snapshot under `data/aresos/entrance-snapshots/`, beside the town records. It contains the time, the source apps and places, the original records and full block states, and the original states of any destinations. After the snapshot, the command applies the checked blocks and signs, updates the town and doorway records and saves the places. It flushes a complete world save and keeps the latest 20 snapshots. A power cut during the change or save can leave the world and records apart. The lead can recover the entrances from the snapshot manually.
+The command writes and syncs a compressed NBT snapshot under `data/aresos/entrance-snapshots/`, beside the town records. It contains the time, the source apps and places, the original records and full block states, and the original states of any destinations. After the snapshot, the command applies the checked blocks and signs, updates the town and doorway records and saves the places. It flushes a complete world save and then prunes to 20 snapshots. If the command rolls back or the flush fails, it keeps the new snapshot and the previous history. A power cut during the change or save can leave the world and records apart. The lead can recover the entrances from the snapshot manually.
 
 ### 3.5 What is saved
 

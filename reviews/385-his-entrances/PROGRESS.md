@@ -77,3 +77,17 @@ A real power cut can leave the saved chunks and records from different points. T
 Build 1 showed all eight failures before the fixes. Build 2 passed all eight on the branch. Build 3 passed the existing town-renewal fixture on main. Client run 1 completed. Client attempt 2 returned 75 before Gradle.
 
 The wait expired at 02:26 Berlin time with the owner's game still running. A second complete client run and the last unfiltered server build could not start. The seven-entrance pattern and the clean-town comparison still need their final run on this branch. The client run's rewritten screenshots were restored.
+
+## 385b, after the review
+
+| Finding | Change | Check |
+|---|---|---|
+| 1. Matching block owned by another logo | Check every target cell against other builds' recorded cells, including carried cells that need no block write. The 385a gate check already protects the review's fresh-picture clear case. | Swap refuses to claim a matching carried block in a manual logo and leaves both world and records intact. |
+| 2. An older failed chunk write | Documented the known limit. The server's `/aresos home set` calls the vanilla flush. The older-write repair shown in the review lives in the client supervisor save. | Source comparison of the home command, town flush and client save. |
+| 3. Customized or edge-aligned text display | Documented the trigger and possible loss or leftover display. | Source inspection of display ownership and occupancy, as sorted by the lead. |
+| 4. Snapshot history pruned on refusal | Preserve the new snapshot and previous history through rollback or save failure. Prune after a successful flush. | A failing spots write restores the world and keeps all 21 files. A subsequent success prunes to 20. |
+| 5. Swap over decayed grass | Keep the site's recorded grass when the current state is dirt. Leave the block itself in place. | Two swaps return every entrance and floor cell to its pre-command state. |
+| 6. Front leaves stale places | Save stationary apps' actual places, in the same commit as changed placements or on their own when nothing moves. | Front corrects a stale far-row preference and the ordinary pass keeps the standing logo. The moving-front case checks both saved places. |
+| Move stops at a standing absent app | Reserve standing nonparticipants before finding a place. | Move passes the edited entrance of an absent app and leaves it intact. |
+| Front checks the placeholder sign | Check vacant places with the incoming app's actual sign. | A high obstruction is named and skipped without touching it. |
+| Snapshot test checks too little | Compare every position and full block state in the newly created file, for all sources and destinations. | The three-entrance front fixture includes air, a dimmed light and a blocked vacant mat. The comparison rejects missing, mismatched and duplicate cells. |
