@@ -67,6 +67,21 @@ class Protocol11Test(Base):
         expected = example('hello-reply')
         self.assertEqual(self.conn.sent[-1], expected)
 
+    def test_world_picked_requires_a_ready_minor_three_desktop_that_offered_it(self):
+        for minor, capabilities, tracked in ((2, ['world_picked'], True), (3, [], True),
+                                             (3, ['world_picked'], False), (3, ['world_picked'], True)):
+            with self.subTest(minor=minor, capabilities=capabilities, tracked=tracked):
+                helper = self.start(minor=minor, capabilities=capabilities, tracked=tracked)
+                granted = minor == 3 and tracked and 'world_picked' in capabilities
+                hello = next(reply for reply in self.conn.sent if 'capabilities' in reply)
+                self.assertEqual('world_picked' in hello['capabilities'], granted)
+                unready = self.request(helper, self.conn, 'world_picked')
+                self.assertEqual(unready['error'], 'invalid_state' if granted else 'unknown_operation')
+                self.request(helper, self.conn, 'world_ready', instance=INSTANCE, nonce=NONCE,
+                             world={'desktop': True, 'id': 'test'})
+                reply = self.request(helper, self.conn, 'world_picked')
+                self.assertEqual(reply['ok'], granted)
+
     def test_example_pages_and_full_entry_are_produced_from_desktop_entries(self):
         expected = example('list-apps-reply-first-page')['apps'] + example('list-apps-reply-last-page')['apps']
         expected.append(dict(id='org-deskflow-deskflow', name='Deskflow', available=True, reason=None, source='image'))

@@ -367,7 +367,7 @@ class EventTest(SearchBase):
         self.assertEqual([event['event'] for event in conn.events() if event['event'] in ('shell_focus', 'shell_search')]
                          [-2:], ['shell_focus', 'shell_search'])
 
-    def test_a_small_window_in_front_is_left_where_it_is(self):
+    def test_super_keeps_the_small_window_and_a_later_focus_switch_keeps_it(self):
         helper, conn = self.ready()
         helper.windows.state(1, False)
         helper.windows.done(1)
@@ -380,6 +380,20 @@ class EventTest(SearchBase):
         helper.windows.done(1)
         helper.windows_changed()
         self.assertEqual((self.activations, self.minimized, len(conn.events('shell_search'))), ([1], [], 1))
+        helper.windows.state(1, False)
+        helper.windows.done(1)
+        helper.windows.state(2, True)
+        helper.windows.done(2)
+        helper.windows_changed()
+        helper.windows.state(2, False)
+        helper.windows.done(2)
+        helper.windows.state(1, True)
+        helper.windows.done(1)
+        helper.windows_changed()
+        self.assertEqual(self.minimized, [])
+        self.now[0] += 0.5
+        helper.tick()
+        self.assertEqual(self.minimized, [])
 
     def test_the_world_already_active(self):
         helper, conn = self.ready()
@@ -663,6 +677,8 @@ class OnlyActiveWindowTest(SearchBase):
                 # The mark is used up: his own way back to the world uncovers it as ever.
                 self.news(helper, (1, False), (2, True))
                 self.news(helper, (2, False), (1, True))
+                self.now[0] += 0.25
+                helper.tick()
                 self.assertEqual(self.outcome(conn), ([1], [2], 0))
 
     def test_a_new_connection_during_the_handoff_minimizes_nothing(self):
@@ -714,6 +730,8 @@ class OnlyActiveWindowTest(SearchBase):
                     # The mark is used up: his own way back to the world uncovers it as ever.
                     self.news(helper, (1, False), (2, True))
                     self.news(helper, (2, False), (1, True))
+                    self.now[0] += 0.25
+                    helper.tick()
                     self.assertEqual(self.outcome(conn), ([1], [2], 0))
 
     def test_another_windows_newer_activation_ends_the_handoff_with_nothing_done(self):
@@ -730,6 +748,8 @@ class OnlyActiveWindowTest(SearchBase):
                 self.assertEqual(self.outcome(conn), ([1], [], 0))
                 # The world's activation after that is his own (Alt+Tab): it uncovers as ever, and opens no search.
                 self.news(helper, (3, False), (1, True))
+                self.now[0] += 0.25
+                helper.tick()
                 self.assertEqual(self.outcome(conn), ([1], [2, 3], 0))
 
     def test_the_same_window_activated_again_is_a_newer_activation_too(self):
@@ -740,6 +760,8 @@ class OnlyActiveWindowTest(SearchBase):
         self.news(helper, (2, True))
         self.assertIsNone(helper.search_handoff)
         self.news(helper, (2, False), (1, True))
+        self.now[0] += 0.25
+        helper.tick()
         self.assertEqual(self.outcome(conn), ([1], [2], 0))
 
     def test_another_press_while_one_waits_asks_again_and_opens_once(self):

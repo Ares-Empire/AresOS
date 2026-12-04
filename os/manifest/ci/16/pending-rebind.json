@@ -81,7 +81,11 @@
     "380c keeps the closed-world home visible, adds search recovery, and sends one-shot OFF notices",
     "380a revised home picks: settle prior exits first, retire superseded keeper picks, report outstanding retries, and preserve login recovery across bounded supervisor starts and listener replacement.",
     "380c review fixes for home recovery, empty shutdown and notices",
-    "380: the home style switch, and release 29's receipt check keeps the helper hash it was taken with"
+    "380: the home style switch, and release 29's receipt check keeps the helper hash it was taken with",
+    "384b: Direct world focus minimizes same-screen app windows and retains automatic close and search behavior.",
+    "384b review: distinguish world clicks from app shortcuts and bound the compositor acknowledgement of an automatic return.",
+    "384b revised: Explicit world clicks minimize apps on the active world output and discard a stale click. Focus and gate returns use the main behavior.",
+    "384: gates stop him first, a click on the world puts windows away, white hotbar slots"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -166,7 +170,7 @@
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "9bb23df951d907c1fdb3ab8679d9bcece0d34aaa680a779df383d1ec35504b91",
+      "sha256": "3bb82717c354dda728cacf738c78e7190df5323b96478fd6cfefe4849a07d9be",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {

@@ -404,6 +404,7 @@ A side that did not offer a capability gets none of it. The laptop home pins min
 |---|---|---|---|---|
 | `apps_state` | 2 | event `apps_state` | to the desktop and to views | `{"apps": [{"id": "chrome", "windows": 2, "active": true, "hidden": false}]}`. Every catalogue app with a window. `active`: one of its windows has the keyboard. `hidden`: all of them are minimized. Sent once after hello and on each change, coalesced as `apps_running` is. `apps_running` stays for 1.2 views. |
 | `activate_app` | 2 | request `activate_app` | desktop and views | `{"app_id": "chrome"}`. With a window: the helper brings back and activates the app's most recently active window; a layout that went down together comes back whole (COMPONENTS.md 4.3). No launch. Reply `{"state": "activated"}`. While a launch of that app is still starting, from any client: the reply is that launch's, and no second one starts. Otherwise: exactly `open_app` with this request ID. A client sends it only to a helper that offered it. To any other helper it sends `open_app`, as today. |
+| `world_picked` | 384b | request `world_picked` | from the desktop | No fields. A mouse press delivered to the world while a catalogue app has a visible window. Slot shortcuts, screens, overlays, gate stops and pending app launches suppress it. The helper grants it to a 1.3 desktop that offered it when window tracking is available, and accepts it while that desktop's world is ready. If labwc reports the world alone active, the helper puts away visible app windows on its screen. With no active window reported it waits up to 500 ms. Another active window cancels the request. The successful reply has no fields beyond the envelope. |
 | `screens` | 3a, 7 (380b) | event `screens` | to the desktop and to views | `{"world": "awake", "screens": [{"name": "HDMI-A-1", "home": true, "world": true, "covered": false, "bar": "none", "reserve": false}, {"name": "eDP-1", "home": false, "world": false, "covered": false, "bar": "shown", "reserve": true}]}`. `world` is `awake`, `starting` or `off`, and from package 9 `asleep`. `off` is every state with no game: a normal style, a world closed for this session, also a session that waits for him in the supervisor's window. On a switched image (380b), `style` gives the effective `picture` or `minecraft`. A start waiting for memory also carries `"waits":"memory"`. Both fields are absent on the published image. Per screen: `home` is the home output; `world` is true while the awake world's window is on it and not minimized; `covered` is today's rule; `bar` and `reserve` are section 8's rule. A reader takes a `world` value it does not know as "not awake". In 3a (B365) the list has one entry: the world's output, else the first `eDP`, else the first named output, with `bar` `"none"` and `reserve` false. |
 | `search_view` | 6 | event `search_requested` | to the view `home` | Super, on route 1 of section 8. The helper grants `search_view` only to the view `home`, and only together with `view_alive` (B366). The helper activates nothing and minimizes nothing. |
 | `search_view` | 6 | `"surface"` on `view_focus` | from a view | `"search"` only from the holder of `search_view`; `"icons"` is recorded only (package 3I). Icons that hold the keyboard never count as an open search. |
@@ -975,10 +976,14 @@ output is covered (section 8). And a video pauses on an output while it is cover
 - When the last window of the app in front closes, the world gets the focus only if that window was on the home
   output and the world is awake. On the other output the focus stays there. A sleeping world gets a wake request
   instead.
-- A click on the world or on the picture never hides a part-screen app. The world stays below every window, and the
-  picture is below the world. A click on the home's background ends on a surface of the native home's: it never
-  reaches labwc, and never the video. In a normal style it gives the home the keyboard (section 6), and it still
-  hides no window.
+- A click delivered to the world minimizes app windows of any size on the world's screen (package 384b).
+  Other screens keep their windows, and windows still waiting for a screen assignment stay up. The covers and
+  laptop home stay, and the supervisor's message goes away only if it covers the world. Clicking an app slot
+  opens or restores the app while leaving part-screen neighbors in place. The ordinary focus paths, automatic
+  returns and Super's in-world search still uncover only maximized or fullscreen windows. The world stays below
+  the app windows and the picture stays below the world.
+- The picture will follow the same minimization rule on its screen when its packages are built. A click on the
+  home's background ends on a native home surface. In a normal style it gives the home the keyboard (section 6).
 
 ---
 

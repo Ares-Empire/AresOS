@@ -1,6 +1,7 @@
 package dev.aresos.client.mixin;
 
 import dev.aresos.client.AppInput;
+import dev.aresos.client.WalkInClient;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.input.KeyEvent;
@@ -11,14 +12,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(KeyboardHandler.class)
 public abstract class KeyboardAppInputMixin {
-    @Inject(method = "keyPress", at = @At("HEAD"))
+    @Inject(method = "keyPress", at = @At("HEAD"), cancellable = true)
     private void aresos$useInput(long handle, int action, KeyEvent event, CallbackInfo ci) {
         var client = Minecraft.getInstance();
-        if (handle == client.getWindow().handle()) dev.aresos.client.AresOsClient.modeKeyInMenu(client, action, event);
+        if (handle != client.getWindow().handle()) return;
+        if (WalkInClient.key(client, action, event)) {
+            ci.cancel();
+            return;
+        }
+        dev.aresos.client.AresOsClient.modeKeyInMenu(client, action, event);
         // Package 328b: with look = click a movement key starts look mode; Minecraft then walks as always.
-        if (handle == client.getWindow().handle()) dev.aresos.client.ClickToLook.key(client, action, event);
-        if (handle == client.getWindow().handle() && client.options.keyUse.matches(event)) {
-            AppInput.onUseInput(client, action);
+        dev.aresos.client.ClickToLook.key(client, action, event);
+        if (client.options.keyUse.matches(event)) {
+            AppInput.onUseInput(client, action, false);
         }
     }
 }

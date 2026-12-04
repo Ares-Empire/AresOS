@@ -194,7 +194,7 @@ public final class FakeHelper implements AutoCloseable {
                 reply.addProperty("minor", agreed);
                 var offered = new JsonArray();
                 capabilities.forEach(capability -> {
-                    if (!Set.of("apps_state", "activate_app").contains(capability)
+                    if (!Set.of("apps_state", "activate_app", "world_picked").contains(capability)
                             || agreed >= 3 && message.getAsJsonArray("capabilities").contains(new JsonPrimitive(capability)))
                         offered.add(capability);
                 });
@@ -259,11 +259,11 @@ public final class FakeHelper implements AutoCloseable {
                 for (var field : known.entrySet()) reply.add(field.getKey(), field.getValue());
                 reply.addProperty("ok", !"failed".equals(string(known, "state")));
             }
-            case "activate_app" -> {
+            case "activate_app", "world_picked" -> {
                 if (negotiated.getOrDefault(channel, 0) < 3 || !capabilities.contains(op)) {
                     reply.addProperty("ok", false);
                     reply.addProperty("error", "unknown_operation");
-                } else {
+                } else if (op.equals("activate_app")) {
                     reply.addProperty("state", "activated");
                 }
             }

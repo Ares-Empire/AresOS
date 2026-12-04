@@ -49,7 +49,7 @@ public final class ShellClient implements AutoCloseable {
     // none is required, which keeps a 1.0 helper compatible.
     static final List<String> CAPABILITIES = List.of("list_apps", "open_app", "app_state", "shell_focus",
             "world_ready", "heartbeat", "windows", "app_details", "apps_changed", "list_paging", "shell_covered",
-            "home_state", "shell_search", "apps_state", "activate_app");
+            "home_state", "shell_search", "apps_state", "activate_app", "world_picked");
     static final List<String> REQUIRES = List.of("list_apps", "open_app");
     private static final Gson JSON = new Gson();
     private static final System.Logger LOG = System.getLogger("aresos");
@@ -286,6 +286,26 @@ public final class ShellClient implements AutoCloseable {
         return closed || current == null ? Map.of() : current.appWindows;
     }
 
+    public boolean canPickWorld() { return world != null && canPickWorld(connection); }
+
+    private boolean canPickWorld(Connection current) {
+        return !closed && current != null && current.worldPicked
+                && opens.values().stream().noneMatch(open -> !open.future().isDone())
+                && current.appWindows.values().stream().anyMatch(app -> !app.hidden());
+    }
+
+    /** A world click is transient. A later connection or world must never replay it. */
+    public void worldPicked() {
+        var current = connection;
+        String pickedWorld = world;
+        if (pickedWorld == null || !canPickWorld(current)) return;
+        later(() -> {
+            if (connection != current || !pickedWorld.equals(world) || !pickedWorld.equals(current.reportedWorld)) return;
+            try { current.send(request("wp", "world_picked")); }
+            catch (IOException lost) { current.close(); }
+        });
+    }
+
     private CompletableFuture<Launch> open(String appId, String screen, boolean bringBack) {
         if (screen != null && !SCREEN_WORLD.equals(screen)) throw new IllegalArgumentException("unknown screen: " + screen);
         var future = new CompletableFuture<Launch>();
@@ -481,6 +501,7 @@ public final class ShellClient implements AutoCloseable {
             current.homeState = current.minor >= 2 && offered.contains("home_state");
             current.activateApp = current.minor >= 3 && offered.contains("activate_app");
             current.appsState = current.minor >= 3 && offered.contains("apps_state");
+            current.worldPicked = current.minor >= 3 && offered.contains("world_picked");
             windows = offered.contains("windows") && offered.contains("app_state");
             var listed = firstList(current);
             var snapshot = listed == null ? null : keep(current, listed);
@@ -1092,7 +1113,7 @@ public final class ShellClient implements AutoCloseable {
         /** Our own minor until the helper's hello reply, then the one both sides speak. */
         volatile int minor = MINOR;
         boolean homeState;
-        boolean activateApp, appsState;
+        boolean activateApp, appsState, worldPicked;
         volatile Map<String, AppWindows> appWindows = Map.of();
         // Home transfers belong to the writer. A fresh connection has no lastHome or in-progress parts.
         HomeState lastHome;
