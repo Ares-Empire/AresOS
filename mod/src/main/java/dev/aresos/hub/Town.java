@@ -15,15 +15,12 @@ import dev.aresos.zone.ZoneData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * The town's logos in the world (HUB.md 3.3 and 3.4): whether a place can take an app's logo now, building it there,
@@ -42,7 +39,7 @@ public final class Town {
      * Throws unless an app's logo could be built in a place now. {@link GateBuilder.NotLoaded} says the place is not
      * loaded (neither free nor blocked: try again later); any other refusal names what is in the way, and the place
      * is blocked. On top of a gate's own refusals, the town builds only where the floor under the logo, the layer in
-     * front of it and the way in is untouched grass or a block of the hub (HUB.md 3.3).
+     * front of it and the way in is grass, dirt or a block of the hub (HUB.md 3.3).
      */
     public static void check(MinecraftServer server, AppDefinition app, Place place, GatePicture picture) throws IOException {
         var hub = hub(server);
@@ -147,18 +144,12 @@ public final class Town {
         return place.plan(picture, hub.home().dimension(), hub.home().pos(), app.name(), NameRules.mainName(app));
     }
 
-    private static GateBuilder.Prepared prepare(ServerLevel level, HubData hub, String app, GatePlan plan, GateBuilder.Gone gone) throws IOException {
-        return prepare(level, hub, app, plan, gone, Set.of());
-    }
-
     static GateBuilder.Prepared prepareEntrance(ServerLevel level, HubData hub, String app, GatePlan plan,
-                                                GateBuilder.Gone gone, Set<BlockPos> formerGrass) throws IOException {
-        var allowedDirt = new HashSet<>(formerGrass);
-        allowedDirt.addAll(plan.doormat());
-        var prepared = prepare(level, hub, app, plan, gone, allowedDirt);
+                                                GateBuilder.Gone gone) throws IOException {
+        var prepared = prepare(level, hub, app, plan, gone);
         for (var pos : plan.doormat()) {
-            var state = gone.blocks().getOrDefault(pos, level.getBlockState(pos));
-            if (!EntranceChange.matGround(state)) throw new IOException("The mat would cover " + EntranceChange.blockAt(state, pos) + ".");
+            var state = gone.state(level, pos);
+            if (!EntranceChange.naturalGround(state)) throw new IOException("The mat would cover " + EntranceChange.blockAt(state, pos) + ".");
         }
         return prepared;
     }
@@ -166,43 +157,43 @@ public final class Town {
     /** For front, a vacant place with a foreign block can be passed by. An unloaded place is checked later. */
     static String frontObstruction(ServerLevel level, HubData hub, AppDefinition app, Place at) {
         var plan = hub.plan(at, app.name(), NameRules.mainName(app));
-        var cells = new java.util.ArrayList<>(plan.space());
+        var cells = new ArrayList<>(plan.space());
         cells.addAll(plan.signSpace());
         cells.addAll(plan.doormat());
         if (!GateBuilder.loaded(level, cells)) return null;
         for (var pos : plan.doormat()) {
             var state = level.getBlockState(pos);
-            if (!EntranceChange.matGround(state)) return EntranceChange.blockAt(state, pos);
+            if (!EntranceChange.naturalGround(state)) return EntranceChange.blockAt(state, pos);
         }
         for (var pos : cells) {
             if (plan.doormat().contains(pos)) continue;
             var state = level.getBlockState(pos);
             if (!state.isAir()) return EntranceChange.blockAt(state, pos);
             if (pos.getY() != plan.origin().getY()) continue;
-            var floor = pos.below();
-            var ground = level.getBlockState(floor);
-            if (!ground.is(Blocks.GRASS_BLOCK) && !hub.holds(level, floor)
-                    && !(plan.doormat().contains(floor) && EntranceChange.matGround(ground)))
-                return EntranceChange.blockAt(ground, floor);
+            var obstruction = floorObstruction(level, hub, GateBuilder.Gone.NONE, pos.below());
+            if (obstruction != null) return obstruction;
         }
         return null;
     }
 
     private static GateBuilder.Prepared prepare(ServerLevel level, HubData hub, String app, GatePlan plan,
-                                                GateBuilder.Gone gone, Set<BlockPos> allowedDirt) throws IOException {
-        var prepared = GateBuilder.prepare(level, app, plan, gone);
-        for (var pos : plan.space()) {
-            if (pos.getY() != plan.origin().getY()) continue;
-            var floor = pos.below();
-            var left = gone.blocks().get(floor);
-            // A block of a logo that comes down first counts as what its take-down leaves.
-            var ground = left != null ? left : level.getBlockState(floor);
-            boolean grass = ground.is(Blocks.GRASS_BLOCK);
-            boolean knownDirt = ground.is(Blocks.DIRT) && allowedDirt.contains(floor);
-            if (!grass && !knownDirt && (left != null || !hub.holds(level, floor)))
-                throw new IOException("The ground at " + floor.toShortString() + " isn't untouched grass. No blocks changed.");
+                                                GateBuilder.Gone gone) throws IOException {
+        var floor = plan.space().stream().filter(pos -> pos.getY() == plan.origin().getY()).map(BlockPos::below).toList();
+        if (GateBuilder.loaded(level, floor)) {
+            for (var pos : floor) {
+                var obstruction = floorObstruction(level, hub, gone, pos);
+                if (obstruction != null)
+                    throw new IOException("The ground isn't untouched grass or dirt. Found " + obstruction + ". No blocks changed.");
+            }
         }
-        return prepared;
+        return GateBuilder.prepare(level, app, plan, gone);
+    }
+
+    private static String floorObstruction(ServerLevel level, HubData hub, GateBuilder.Gone gone, BlockPos pos) {
+        var ground = gone.state(level, pos);
+        // A block of a logo that comes down first counts as what its take-down leaves.
+        if (EntranceChange.naturalGround(ground) || !gone.blocks().containsKey(pos) && hub.holds(level, pos)) return null;
+        return EntranceChange.blockAt(ground, pos);
     }
 
     /** The record of this world's town; refuses where there is none, or where other rules than these built it. */

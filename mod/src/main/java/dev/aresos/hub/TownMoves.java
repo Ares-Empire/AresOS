@@ -303,7 +303,7 @@ public final class TownMoves {
             }
             GateBuilder.Prepared build;
             try {
-                build = Town.prepareEntrance(level, hub, app.id(), plan, gone, formerGrass);
+                build = Town.prepareEntrance(level, hub, app.id(), plan, gone);
             } catch (GateBuilder.NotLoaded notLoaded) {
                 throw new Refused(at.words() + " is not loaded. Stand at home and try again.");
             } catch (IOException blocked) {

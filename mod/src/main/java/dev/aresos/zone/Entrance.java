@@ -48,7 +48,7 @@ public final class Entrance {
             if (expected != null ? !Placing.still(state, expected) : fixed.contains(pos)) {
                 saved.add(pos);
             } else if (expected == null) {
-                if (plan.doormat().contains(pos) && EntranceChange.matGround(state)) saved.remove(pos);
+                if (plan.doormat().contains(pos) && EntranceChange.naturalGround(state)) saved.remove(pos);
                 else if (!state.isAir()) occupied.add(pos);
             }
         }

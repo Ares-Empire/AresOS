@@ -49,7 +49,7 @@ public final class EntranceChange {
         var originalMat = new LinkedHashMap<BlockPos, BlockState>();
         for (var ground : logo.gate().ground()) {
             var state = Placing.state(ground.block());
-            if (!plan.doormat().contains(ground.pos()) || !matGround(state))
+            if (!plan.doormat().contains(ground.pos()) || !naturalGround(state))
                 throw new IOException("Unknown original ground at " + ground.pos().toShortString() + ".");
             originalMat.put(ground.pos(), state);
         }
@@ -70,7 +70,7 @@ public final class EntranceChange {
             if (plan.doormat().contains(pos)) {
                 next = originalMat.get(pos);
                 if (next == null) {
-                    if (!matGround(state)) throw new IOException("No original ground is recorded under " + blockAt(state, pos) + ".");
+                    if (!naturalGround(state)) throw new IOException("No original ground is recorded under " + blockAt(state, pos) + ".");
                     next = state;
                 }
             }
@@ -88,7 +88,7 @@ public final class EntranceChange {
                 || Neighbors.inert(level, pos, state, false);
     }
 
-    public static boolean matGround(BlockState state) { return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT); }
+    public static boolean naturalGround(BlockState state) { return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT); }
 
     public static String blockAt(BlockState state, BlockPos pos) { return Placing.id(state) + " at " + pos.toShortString(); }
 

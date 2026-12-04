@@ -177,7 +177,7 @@ public final class GateBuilder {
         }
 
         /** A block as it will be once these gates came down. */
-        BlockState state(ServerLevel level, BlockPos pos) {
+        public BlockState state(ServerLevel level, BlockPos pos) {
             var left = blocks.get(pos);
             return left != null ? left : level.getBlockState(pos);
         }
@@ -298,7 +298,7 @@ public final class GateBuilder {
     private static boolean takesDoormat(ServerLevel level, GatePlan plan, Gone gone) {
         for (var pos : plan.doormatSurround()) {
             var state = state(level, gone, pos);
-            if (!state.is(Blocks.GRASS_BLOCK) && !state.is(Blocks.DIRT)) return false;
+            if (!EntranceChange.naturalGround(state)) return false;
         }
         return true;
     }
