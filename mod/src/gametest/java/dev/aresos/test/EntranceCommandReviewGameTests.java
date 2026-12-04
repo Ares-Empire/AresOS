@@ -67,7 +67,7 @@ public final class EntranceCommandReviewGameTests {
             var records = t.hub.logos();
             var zones = zoneData.zones();
             var swap = t.swap();
-            check(!swap.done() && swap.line().contains("owns the block") && records.equals(t.hub.logos())
+            t.check(!swap.done() && swap.line().contains("owns the block") && records.equals(t.hub.logos())
                     && saved.equals(t.states()) && zones.equals(zoneData.zones()), "Swap took over the wall's pixel: " + swap.line());
         });
     }
@@ -76,14 +76,14 @@ public final class EntranceCommandReviewGameTests {
     public void twoSwapsOverDecayedGroundReturnEveryCell(GameTestHelper helper) {
         inTown(helper, 46000, t -> {
             var floor = t.plan(A).at(0, 0, -1);
-            check(t.hub.logo(A).orElseThrow().gate().grass().contains(floor), "Missing initial grass record");
+            t.check(t.hub.logo(A).orElseThrow().gate().grass().contains(floor), "Missing initial grass record");
             t.level.setBlockAndUpdate(floor, Blocks.DIRT.defaultBlockState());
             t.level.setBlockAndUpdate(t.plan(A).at(-1, 4, 2), Blocks.GLASS.defaultBlockState());
             var before = t.states();
             var first = t.swap();
-            check(first.done(), "First swap refused: " + first.line());
+            t.check(first.done(), "First swap refused: " + first.line());
             var second = t.swap();
-            check(second.done() && before.equals(t.states()), "Could not undo the swap: " + second.line());
+            t.check(second.done() && before.equals(t.states()), "Could not undo the swap: " + second.line());
         });
     }
 
@@ -93,9 +93,9 @@ public final class EntranceCommandReviewGameTests {
             t.apps.replaceAll(a -> a.id().equals(A) ? a.withSpot("N63L0", a.group()) : a);
             var saved = t.states();
             var front = TownMoves.front(t.level.getServer(), t.keeper, t.game());
-            check(front.done(), front.line());
+            t.check(front.done(), front.line());
             t.pass();
-            check(t.hub.logo(A).filter(logo -> logo.place().equals("N0L0")).isPresent()
+            t.check(t.hub.logo(A).filter(logo -> logo.place().equals("N0L0")).isPresent()
                     && saved.equals(t.states()) && t.app(A).place().equals("N0L0"), "The ordinary pass undid front and removed the logo");
         });
     }
@@ -119,15 +119,15 @@ public final class EntranceCommandReviewGameTests {
             var failing = new TownMoves.Game(game.catalogue(), game.pictures(), game.read(), game.spots(),
                     (token, spots) -> { throw new IOException("Fixture apps file is read-only"); });
             var swap = TownMoves.swap(t.level.getServer(), t.keeper, failing, A, B);
-            check(!swap.done() && before.equals(t.states()) && records.equals(t.hub.logos()), "Apps failure did not roll back");
-            check(originals.stream().allMatch(Files::exists), "A refused command erased a previous recovery file");
+            t.check(!swap.done() && before.equals(t.states()) && records.equals(t.hub.logos()), "Apps failure did not roll back");
+            t.check(originals.stream().allMatch(Files::exists), "A refused command erased a previous recovery file");
             try (var files = Files.list(t.snapshots)) {
-                check(files.count() == 21, "Rollback did not keep its recovery file");
+                t.check(files.count() == 21, "Rollback did not keep its recovery file");
             }
             var committed = t.swap();
-            check(committed.done() && !committed.line().contains("save did not finish"), "Could not commit the next swap: " + committed.line());
+            t.check(committed.done() && !committed.line().contains("save did not finish"), "Could not commit the next swap: " + committed.line());
             try (var files = Files.list(t.snapshots)) {
-                check(files.count() == 20 && !Files.exists(originals.getFirst()), "A successful swap did not prune the oldest history");
+                t.check(files.count() == 20 && !Files.exists(originals.getFirst()), "A successful swap did not prune the oldest history");
             }
         });
     }
@@ -142,8 +142,8 @@ public final class EntranceCommandReviewGameTests {
             var destination = Place.parse("S0R0").orElseThrow();
             t.remember(Town.plan(t.hub, t.app(A), destination, PICTURE));
             var result = TownMoves.move(t.level.getServer(), t.keeper, t.game(), A, destination.group());
-            check(result.done() && t.hub.logo(A).orElseThrow().place().equals(destination.name()), "Move stopped at the absent app: " + result.line());
-            check(t.hub.logo(B).orElseThrow().equals(retained) && t.level.getBlockState(edit).is(Blocks.GLASS),
+            t.check(result.done() && t.hub.logo(A).orElseThrow().place().equals(destination.name()), "Move stopped at the absent app: " + result.line());
+            t.check(t.hub.logo(B).orElseThrow().equals(retained) && t.level.getBlockState(edit).is(Blocks.GLASS),
                     "Move changed the absent app's entrance");
         });
     }
@@ -163,15 +163,16 @@ public final class EntranceCommandReviewGameTests {
             t.apps.replaceAll(app -> app.id().equals(B) ? app.withSpot(app.place(), blocked.group().key())
                     : app.withSpot("N63L0", app.group()));
             var result = TownMoves.front(t.level.getServer(), t.keeper, t.game());
-            check(result.done() && t.hub.logo(B).orElseThrow().place().equals(next.name()),
+            t.check(result.done() && t.hub.logo(B).orElseThrow().place().equals(next.name()),
                     "Front stopped at an obstructed sign: " + result.line());
-            check(result.pass().lines().stream().anyMatch(line -> line.contains(blocked.name()) && line.contains("glass"))
+            t.check(result.pass().lines().stream().anyMatch(line -> line.contains(blocked.name()) && line.contains("glass"))
                     && t.level.getBlockState(obstacle).is(Blocks.GLASS), "Front did not name and leave the sign obstruction");
-            check(t.app(A).place().equals("N0L0") && t.app(B).place().equals(next.name()), "Front did not save both assignments");
+            t.check(t.app(A).place().equals("N0L0") && t.app(B).place().equals(next.name()), "Front did not save both assignments");
         });
     }
 
     private static final class TownFixture {
+        final GameTestHelper helper;
         final ServerLevel level;
         final HubData hub;
         final Path snapshots;
@@ -180,11 +181,14 @@ public final class EntranceCommandReviewGameTests {
         final List<Entity> originalSigns = new ArrayList<>();
         final Map<BlockPos, BlockState> original = new HashMap<>();
 
-        TownFixture(ServerLevel level, HubData hub, Path snapshots) {
-            this.level = level;
+        TownFixture(GameTestHelper helper, HubData hub, Path snapshots) {
+            this.helper = helper;
+            this.level = helper.getLevel();
             this.hub = hub;
             this.snapshots = snapshots;
         }
+
+        void check(boolean ok, String message) { helper.assertTrue(ok, message); }
 
         void build(String id, String site) throws IOException {
             var place = Place.parse(site).orElseThrow();
@@ -260,14 +264,14 @@ public final class EntranceCommandReviewGameTests {
                     new HubData.Fixed(List.of(), List.of()));
             var dir = TownSeal.file(server.getWorldPath(LevelResource.ROOT)).resolveSibling("entrance-snapshots");
             var aside = dir.resolveSibling("review-history-" + UUID.randomUUID());
-            var fixture = new TownFixture(level, hub, dir);
+            var fixture = new TownFixture(helper, hub, dir);
             try {
                 boolean hadHistory = Files.exists(dir);
                 if (hadHistory) Files.move(dir, aside);
                 try {
                     DesktopWorld.setEnabled(server, true);
                     HubData.store(server, hub);
-                    check(hub.refusal().isEmpty() && hub.logos().isEmpty(), "Use a fresh game-test town for this fixture");
+                    fixture.check(hub.refusal().isEmpty() && hub.logos().isEmpty(), "Use a fresh game-test town for this fixture");
                     try {
                         fixture.build(A, "N0L0");
                         fixture.build(B, "S0L0");
@@ -288,14 +292,10 @@ public final class EntranceCommandReviewGameTests {
                     server.saveEverything(true, true, true);
                 }
             } catch (IOException error) {
-                throw new AssertionError(error);
+                helper.assertTrue(false, "Could not run command fixture: " + error);
             } finally {
                 ChunkWaits.hold(level, chunks, false);
             }
         }).thenSucceed();
-    }
-
-    private static void check(boolean ok, String message) {
-        if (!ok) throw new AssertionError(message);
     }
 }
