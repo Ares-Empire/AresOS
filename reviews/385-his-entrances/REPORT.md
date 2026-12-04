@@ -57,7 +57,7 @@ The copy-world check is the remaining acceptance evidence for the actual seven b
 
 - Swap, move and front carry the full states of entrance edits, including holes. Stair facing rotates with the entrance. Front uses pinned-first catalogue order per group and names unowned blocks that block vacant places. An absent app's standing entrance keeps its reservation.
 - Clear accepts the ID of an absent app's standing entrance. A wanted app gets a fresh entrance in its current place. Block entities, entities in the entrance and unsafe states refuse the commands with their names.
-- One synced NBT snapshot records the source logos and full states of the source and destination cells before the first block write. The latest 20 stay under `data/aresos/entrance-snapshots/`. Prepared blocks and signs are applied together, the saved places and doorway records follow, and the world gets a full flushed save. Failed staged changes restore the old blocks and signs.
+- One synced NBT snapshot records the source logos and full states of the source and destination cells before the first block write. The latest 20 stay under `data/aresos/entrance-snapshots/`. Prepared blocks and signs are applied together, the saved places and doorway records follow, and the world gets a full flushed save. The catalogue lock keeps the app list stable through the saved-place write. Failed staged changes restore the old blocks and signs.
 - HUB.md documents the checked writes, assignment order and recovery. The tests use legacy records and cover seven hand-edited entrances after redraw and load, an exchange, rotated stairs, a missing mat, vacancies and refusals.
 
 ## Verified
@@ -236,7 +236,7 @@ The owner-world pattern was tested with reconstructed records and blocks. The le
 
 ### Judgment call
 
-Use concrete of the same dye wherever the lowest back cell is wool. Exact wool in the mat would introduce a flammable floor block. Substituting it throughout the picture would change the face and the back. The two materials can differ in shade. Choosing another floor material later would require a converter bump and another redraw.
+Use concrete of the same dye wherever the lowest back cell is wool. Exact wool in the mat would introduce a flammable floor block. Substituting it throughout the picture would change the face and the back. The two materials can differ in shade. Blue ice in a mat keeps its usual slipperiness. Choosing another floor material later would require a converter bump and another redraw.
 
 ### Plan gap
 
@@ -245,3 +245,39 @@ The original palette includes flammable wool. The floor check now covers every p
 ### Open questions
 
 The copied-world comparison will establish the exact surviving edits and final places in the owner's town.
+
+## After the review of the whole package
+
+| Point | Fix | Check |
+|---|---|---|
+| 1. Entrance ground | The ordinary town pass, entrance command preflight and front's vacant-place check accept grass and dirt across the full floor. Preflight names other ground by block and position, including air in a hole. Commands still leave the surrounding floor as found and preserve each mat cell's original ground. | Clear removes concrete over dirt. Swap and front carry it when another logo takes that place. An ordinary first build and front use dirt at a vacant place. A move goes straight back to the dirt it left. A hole and stone each refuse clear and are named. |
+| 2. Other doorways | The same check protects trigger boxes and return floors for redraws and explicit commands before their first write. It names the doorway when a command refuses. | One swap would fill a manual trigger in a transparent cell. Another would take away a return platform. Both refuse while blocks, zones, logos, saved places and snapshots stay as they were. The existing redraw checks also passed. |
+| 3. Loading chat | Ordinary redraw retries stay quiet while unloaded. Rebuild still reports its waiting count, move and swap report an unloaded entrance that stops the command, and a lasting refusal keeps its one notice across unload and reload. | The first-visit fixture delays three standing logos. Two load and say one renewal each. The third names its sign obstruction once when loaded. The fixture checks rebuild and swap during the wait. |
+| 4. Design and recovery | HUB.md explains both ground and doorway checks, quiet ordinary retries, why to leave the town frozen in release 30 and update forward before trusting, and how to unblock a redraw by moving the nearby block that would be disturbed. | The full build checks the release 30 codec's freeze and forward recovery and a supported torch that preserves the old doorway until removed. The release 30 trust hazard is from source inspection. |
+
+### Verified
+
+The availability check cleared on its first check at 05:08 Berlin time with the game closed and 10,183,192 KiB available. Each build used `nice -n 15 mod/dev/build.sh --console=plain`. Focused builds set `JAVA_TOOL_OPTIONS=-Dfabric-api.gametest.filter=<selection>`.
+
+| Build | Selection and result |
+|---|---|
+| 1 | Baseline `aresos-test:*entrance_review*`. The server refused to register a missing test environment. `BUILD FAILED in 12s` before any test ran. |
+| 2 | Same baseline with the environments registered. All eight required tests failed on their intended assertions. `BUILD FAILED in 1m 1s`. |
+| 3 | Baseline `aresos-test:*entrance_review_moves_straight_back_to_dirt`. The app moved one place farther on instead of returning to its vacated site. One required test failed. `BUILD FAILED in 24s`. |
+| 4 | `aresos-test:*entrance_review*` with the fixes. All nine required tests passed. `BUILD SUCCESSFUL in 2m 1s`. |
+| 5 | Full build after merge. One older arrival fixture still expected the loading notice. `BUILD FAILED in 4m 53s`. The fixture now checks silence, the original sign and zone, and the eventual renewal. |
+| 6 | Full build after the fixture update. All 140 required server tests passed. Unit results had 365 passes, six Windows-only skips and no failures or errors. `BUILD SUCCESSFUL in 6m 4s`. |
+| 7 | Final seven-entrance check, `aresos-test:*the_picture_changes_around_the_old_entrance`. All edited cells kept their states and positions relative to each logo through two redraws, saved-record reload and `hub front`. One required test passed. `BUILD SUCCESSFUL in 26s`. |
+| 8 | Final clean-town check, `aresos-test:*entrance_colours_redraw_clean_town_exactly_like_first_build`. The redrawn town matched its first-build blocks and ownership. One required test passed. `BUILD SUCCESSFUL in 22s`. |
+
+The merge into the package branch created `ac0a5937`. The pending-rebind manifest matched `origin/main`. `cd os/tests && python3 -m unittest test_checkout_sources` passed all ten tests.
+
+Client run 1 used `nice -n 15 mod/dev/client-test.sh --console=plain` after build 6 and before the two final checks. The full headless suite with 33 registered client fixtures printed `BUILD SUCCESSFUL in 14m 42s` and exited 0 on the RTX 4060. Restored 67 tracked screenshots and moved 25 generated screenshots to `.work/385-pr1-client-screenshots/`. `find .work -type f -size +500M -print` printed no paths.
+
+### Not verified
+
+This round uses a reconstruction of the seven entrances and controls chunk readiness in the loading fixture. The review records the earlier check on a copy of the owner's save. The rollback fixture uses the release 30 record format in the current game. Running the release 30 jar and measuring actual first-visit chat timing on the owner's save remain unverified in this round.
+
+### Plan gap
+
+The expected front places in the brief include `E0L0` for Lunar Client. The foreign mat the brief records there blocks the site until it is cleared. The copied-world check in the review confirms that front skips it and names the concrete.
