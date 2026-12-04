@@ -220,7 +220,7 @@ public final class TownGameTests {
             var hub = new HubData(HubLayout.LOOK, HubLayout.numbers(), GlobalPos.of(level.dimension(), home), fixed);
             HubData.store(server, hub);
             var discord = new AppDefinition("town-discord", "Discord", List.of("discord"), "minecraft:ender_pearl", false).withNames(List.of("towndc"));
-            var picture = picture();
+            var picture = twoColours();
             var place = Place.parse("N0R0").orElseThrow();
             var listed = withinTown(hub, discord, picture, "N0R0", "N0L0", "N1L0");
             var plan = Town.plan(hub, discord, place, picture);
@@ -230,12 +230,15 @@ public final class TownGameTests {
             Town.check(server, discord, place, picture);
             var logo = Town.build(server, discord, place, picture);
 
-            // The world holds the plan: the logo, its niche's black back, the two lights and the doormat in Internet's colour.
+            // The world holds the plan: the logo, its niche back, the two lights and the mat.
             var expected = new HashMap<BlockPos, BlockState>();
             plan.blocks().forEach((pos, name) -> expected.put(pos, block(name)));
             plan.lights().forEach(pos -> expected.put(pos, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15)));
-            plan.doormat().forEach(pos -> expected.put(pos, Blocks.CONCRETE.lightBlue().defaultBlockState()));
+            plan.doormatBlocks().forEach((pos, name) -> expected.put(pos, block(name)));
             expected.forEach((pos, state) -> check(level.getBlockState(pos).is(state.getBlock()), "At " + pos.subtract(home) + ": " + level.getBlockState(pos)));
+            checkMat(level, plan, "orange_concrete", "cyan_concrete");
+            check(level.getBlockState(plan.at(2, 5, 0)).equals(block("orange_wool"))
+                    && level.getBlockState(plan.at(2, 6, 0)).equals(block("cyan_concrete")), "The first build lost the picture's back colours");
             check(plan.origin().equals(home.offset(4, 0, -20)), "N0R0 does not start where HUB.md 3.2 puts it: " + plan.origin().subtract(home));
 
             // hub.dat: app, place, picture, sign and zone, and every block placed with the ground the doormat replaced.
@@ -1498,6 +1501,145 @@ public final class TownGameTests {
         hub.remove(logo.app());
     }
 
+    private static GatePicture twoColours() {
+        var cells = new String[HubLayout.SIZE * HubLayout.SIZE];
+        for (int i = 0; i < cells.length; i++)
+            cells[i] = i % HubLayout.SIZE < 6 ? "orange_wool" : "cyan_concrete";
+        return GatePicture.ofBlocks(cells, HubLayout.SIZE);
+    }
+
+    private static void checkMat(ServerLevel level, GatePlan plan, String left, String right) {
+        for (int depth = -2; depth < 2; depth++) {
+            check(level.getBlockState(plan.at(depth, 5, -1)).equals(block(left)), "Wrong left mat block at depth " + depth);
+            check(level.getBlockState(plan.at(depth, 6, -1)).equals(block(right)), "Wrong right mat block at depth " + depth);
+        }
+    }
+
+    /** Release 29 stored its own block IDs and dropped entries that the owner changed. Ground stayed recorded. */
+    private static void release29(ServerLevel level, HubData hub, AppDefinition app, GatePicture picture,
+                                  Map<BlockPos, BlockState> edits) {
+        var logo = hub.logo(app.id()).orElseThrow();
+        var place = Place.parse(logo.place()).orElseThrow();
+        var plan = Town.plan(hub, app, place, picture);
+        var legacyBlocks = new HashMap<BlockPos, String>();
+        logo.gate().placed().forEach(cell -> legacyBlocks.put(cell.pos(), cell.block()));
+        for (int u = 5; u <= 6; u++) for (int v = 0; v < 3; v++)
+            legacyBlocks.put(plan.at(2, u, v), "minecraft:black_concrete");
+        logo.gate().ground().forEach(cell -> legacyBlocks.put(cell.pos(), place.group().concrete()));
+        hub.remove(logo.app());
+        legacyBlocks.forEach((pos, id) -> {
+            if (!Placing.still(level.getBlockState(pos), id)) level.setBlockAndUpdate(pos, block(id));
+        });
+        edits.forEach((pos, state) -> {
+            level.setBlockAndUpdate(pos, state);
+            legacyBlocks.remove(pos);
+        });
+        var placed = legacyBlocks.entrySet().stream().map(cell -> new AppZone.Placed(cell.getKey(), cell.getValue())).toList();
+        var gate = new AppZone.Gate(placed, logo.gate().ground(), logo.gate().sign(), logo.gate().grass());
+        var face = new StringBuilder().append(picture.size());
+        for (int v = 0; v < picture.size(); v++) for (int u = 0; u < picture.size(); u++)
+            face.append(',').append(java.util.Objects.toString(picture.at(u, v), ""));
+        var legacy = new HubData.Logo(logo.app(), logo.place(),
+                com.google.common.hash.Hashing.sha256().hashString(face, java.nio.charset.StandardCharsets.UTF_8).toString(),
+                3, logo.name(), logo.shortName(), logo.zone(), gate);
+        // Release 30 used the same field set as release 29.
+        var saved = RELEASE_30_LOGO.encodeStart(NbtOps.INSTANCE, legacy).getOrThrow();
+        hub.add(HubData.Logo.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow());
+    }
+
+    @GameTest(environment = "aresos-test:entrance_redraw", maxTicks = MAX_TICKS)
+    public void entranceColoursRedrawAroundRelease29Edits(GameTestHelper helper) {
+        inTown(helper, 39200, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var picture = twoColours();
+            fake.pictures.put("recolour-edits-0", picture);
+            var hub = commandTown(level, home, fake, "recolour-edits-", "N0L0");
+            var app = fake.apps.getFirst();
+            var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), picture);
+            var back = plan.at(2, 5, 0);
+            var left = plan.at(-2, 5, -1);
+            var right = plan.at(-2, 6, -1);
+            var matching = plan.at(2, 6, 1);
+            var edits = Map.of(back, block("purple_concrete"), left, Blocks.DIRT.defaultBlockState(), matching, block("cyan_concrete"));
+            try {
+                release29(level, hub, app, picture, edits);
+                var legacy = hub.logo(app.id()).orElseThrow();
+                check(legacy.his().isEmpty() && legacy.gate().ground().size() == 8,
+                        "The release 29 record has the wrong ownership or ground fields");
+                check(legacy.gate().placed().stream().noneMatch(cell -> edits.containsKey(cell.pos())), "An edit is still in release 29's placed list");
+                check(legacy.gate().placed().contains(new AppZone.Placed(right, "minecraft:light_blue_concrete"))
+                        && legacy.gate().placed().contains(new AppZone.Placed(plan.at(2, 6, 0), "minecraft:black_concrete")),
+                        "An untouched fixed cell has the wrong release 29 block ID");
+
+                fake.pass(server);
+                var redrawn = hub.logo(app.id()).orElseThrow();
+                check(redrawn.converter() == 4 && redrawn.zone().equals(legacy.zone()) && redrawn.place().equals(legacy.place()),
+                        "The edited release 29 entrance did not redraw in place with converter 4");
+                check(level.getBlockState(back).equals(edits.get(back)) && level.getBlockState(left).equals(edits.get(left)),
+                        "Redraw lost an edited fixed cell");
+                check(level.getBlockState(right).equals(block("cyan_concrete"))
+                        && level.getBlockState(plan.at(2, 5, 1)).equals(block("orange_wool")),
+                        "Redraw kept the old block in an untouched fixed cell");
+                check(Set.copyOf(redrawn.his().orElseThrow()).equals(Set.of(back, left))
+                        && hub.holds(level, matching) && !hub.holds(level, back) && !hub.holds(level, left),
+                        "Wrong ownership after redrawing fixed cells");
+                var before = plan.entranceCells().stream().collect(java.util.stream.Collectors.toMap(pos -> pos, level::getBlockState));
+                var second = fake.pass(server);
+                check(second.lines().isEmpty() && hub.logo(app.id()).orElseThrow().equals(redrawn)
+                        && before.entrySet().stream().allMatch(cell -> level.getBlockState(cell.getKey()).equals(cell.getValue())),
+                        "A second pass changed the redrawn entrance");
+            } finally {
+                // Let the existing removal restore the ground even when the assertion stopped the pass.
+                finishCommandTown(level, hub);
+                level.setBlockAndUpdate(back, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(matching, Blocks.AIR.defaultBlockState());
+                level.setBlockAndUpdate(left, Blocks.GRASS_BLOCK.defaultBlockState());
+                server.saveEverything(true, true, true);
+            }
+        });
+    }
+
+    @GameTest(environment = "aresos-test:entrance_redraw", maxTicks = MAX_TICKS)
+    public void entranceColoursRedrawCleanTownExactlyLikeFirstBuild(GameTestHelper helper) {
+        inTown(helper, 39400, (level, home) -> {
+            var server = level.getServer();
+            var fake = new Fake();
+            var picture = twoColours();
+            for (int i = 0; i < 2; i++) fake.pictures.put("recolour-clean-" + i, picture);
+            var hub = commandTown(level, home, fake, "recolour-clean-", "N0L0", "N0R0");
+            try {
+                var plans = fake.apps.stream().map(app -> Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), picture)).toList();
+                var from = home.offset(-16, -1, -24);
+                var to = home.offset(16, 11, 0);
+                var fresh = snapshot(level, from, to);
+                var recorded = hub.logos().stream().collect(java.util.stream.Collectors.toMap(HubData.Logo::app,
+                        logo -> Set.copyOf(logo.gate().placed())));
+                for (var app : fake.apps) release29(level, hub, app, picture, Map.of());
+                for (var plan : plans) {
+                    checkMat(level, plan, "light_blue_concrete", "light_blue_concrete");
+                    check(level.getBlockState(plan.at(2, 5, 0)).equals(block("black_concrete")), "Release 29 back was not black");
+                }
+                fake.pass(server);
+                check(snapshot(level, from, to).equals(fresh), "An untouched release 29 town differs from a fresh build");
+                for (var logo : hub.logos()) {
+                    check(logo.converter() == 4 && logo.picture().equals(picture.hash()) && logo.his().orElseThrow().isEmpty()
+                            && Set.copyOf(logo.gate().placed()).equals(recorded.get(logo.app())), "An untouched gate acquired different ownership");
+                }
+                for (var plan : plans) {
+                    checkMat(level, plan, "orange_concrete", "cyan_concrete");
+                    for (int v = 0; v < 3; v++) {
+                        check(level.getBlockState(plan.at(2, 5, v)).equals(block("orange_wool")), "Wrong left back");
+                        check(level.getBlockState(plan.at(2, 6, v)).equals(block("cyan_concrete")), "Wrong right back");
+                    }
+                }
+                check(paved(level, hub, AppGroup.INTERNET, 20), "The road lost its group colour");
+            } finally {
+                finishCommandTown(level, hub);
+            }
+        });
+    }
+
     /** Exercise the keeper with the field set release 29 wrote, including absent placed entries. */
     @GameTest(environment = "aresos-test:entrance_redraw", maxTicks = MAX_TICKS)
     public void thePictureChangesAroundTheOldEntrance(GameTestHelper helper) {
@@ -1539,7 +1681,13 @@ public final class TownGameTests {
             level.setBlockAndUpdate(grass, Blocks.DIRT.defaultBlockState());
             edits.forEach(level::setBlockAndUpdate);
             var starts = Map.copyOf(fake.apps.stream().collect(java.util.stream.Collectors.toMap(AppDefinition::id, AppDefinition::place)));
-            for (var app : fake.apps) older(hub, app.id());
+            for (var app : fake.apps) {
+                var plan = Town.plan(hub, app, Place.parse(app.place()).orElseThrow(), fake.ring);
+                var local = new HashMap<>(edits);
+                local.keySet().retainAll(plan.entranceCells());
+                if (app.equals(last)) local.put(legacy.at(0, 0, 6), Blocks.AIR.defaultBlockState());
+                release29(level, hub, app, fake.ring, local);
+            }
             for (var color : List.of("lime_concrete", "pink_concrete")) {
                 if (color.equals("pink_concrete")) {
                     var loaded = HubData.get(server);
@@ -1560,7 +1708,7 @@ public final class TownGameTests {
                     var expected = new HashMap<BlockPos, BlockState>();
                     plan.blocks().forEach((pos, id) -> expected.put(pos, block(id)));
                     plan.lights().forEach(pos -> expected.put(pos, Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, 15)));
-                    plan.doormat().forEach(pos -> expected.put(pos, block(plan.doormatBlock())));
+                    plan.doormatBlocks().forEach((pos, name) -> expected.put(pos, block(name)));
                     var cells = new ArrayList<>(plan.doormat());
                     for (int d = -1; d <= 2; d++) for (int u = 0; u < 12; u++) for (int v = 0; v < 12; v++)
                         cells.add(plan.at(d, u, v));
@@ -1815,6 +1963,7 @@ public final class TownGameTests {
         inTown(helper, 41600, new BlockPos(-60, 0, -60), new BlockPos(60, 0, 60), false, (level, home) -> {
             var server = level.getServer();
             var fake = new Fake();
+            fake.pictures.put("carry-1", twoColours());
             var hub = commandTown(level, home, fake, "carry-", "N0L0", "E0L0");
             var a = fake.apps.getFirst();
             var b = fake.apps.getLast();
@@ -1832,6 +1981,7 @@ public final class TownGameTests {
                 check(level.getBlockState(east.at(0, 0, 6)).equals(stair.setValue(StairBlock.FACING, Direction.NORTH)),
                         "The exchanged stair did not keep its half and rotate its facing");
                 check(level.getBlockState(north.at(2, 5, 1)).isAir(), "The exchanged hole filled in");
+                checkMat(level, north, "orange_concrete", "cyan_concrete");
                 check(east.doormat().stream().allMatch(pos -> level.getBlockState(pos).is(Blocks.DIRT)), "The removed mat came back");
                 var moved = TownMoves.move(server, fake.keeper, commandGame(fake), a.id(), AppGroup.SYSTEM_TOOLS);
                 check(moved.done(), "Rule 3 refused to move a turned stair: " + moved.line());

@@ -197,7 +197,7 @@ public final class ReviewGameTests {
                 site.level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
             }
             site.check(site.logo().his().orElseThrow().contains(corner), "The mined corner was not recorded");
-            var manual = GatePlan.of(RED, site.level.dimension(), corner, site.plan.outward(), "Second", null, "red_concrete");
+            var manual = GatePlan.of(RED, site.level.dimension(), corner, site.plan.outward(), "Second", null);
             AppZone built = null;
             try {
                 built = GateBuilder.build(site.level, site.app.id() + "-other", manual);

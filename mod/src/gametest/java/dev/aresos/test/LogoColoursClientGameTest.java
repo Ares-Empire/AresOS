@@ -95,7 +95,7 @@ public final class LogoColoursClientGameTest implements FabricClientGameTest {
             var level = world.getConnection().getServerLevel();
             try {
                 GateBuilder.build(level, "colours-" + place, GatePlan.of(picture, level.dimension(),
-                        new BlockPos(SPACING * place - GateNumbers.SIZE / 2, Y, 14), Direction.NORTH, name, null, "light_gray_concrete"));
+                        new BlockPos(SPACING * place - GateNumbers.SIZE / 2, Y, 14), Direction.NORTH, name, null));
             } catch (IOException error) {
                 throw new AssertionError(name + " was not built", error);
             }

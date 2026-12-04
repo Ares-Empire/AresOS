@@ -759,12 +759,12 @@ public final class GettingAroundGameTests {
     }
 
     /** What his app's logo shows on its sign and has for a doormat, as built now. */
-    private static void looks(ServerLevel level, HubData hub, String id, String name, AppGroup group) {
+    private static void looks(ServerLevel level, HubData hub, String id, String name) {
         var logo = hub.logo(id).orElseThrow();
         check(text(level, logo.gate().sign().orElseThrow()).startsWith(name), id + "'s sign: " + text(level, logo.gate().sign().orElseThrow()));
         var plan = Town.plan(hub, AresOs.app(id), Place.parse(logo.place()).orElseThrow(), picture());
-        for (var pos : plan.doormat())
-            check(Placing.id(level.getBlockState(pos)).equals(group.concrete()), id + "'s doormat at " + pos + ": " + level.getBlockState(pos));
+        plan.doormatBlocks().forEach((pos, block) ->
+                check(Placing.id(level.getBlockState(pos)).equals("minecraft:" + block), id + "'s doormat at " + pos + ": " + level.getBlockState(pos)));
     }
 
     private static List<String> names(ServerLevel level, HubData hub) {
@@ -839,8 +839,8 @@ public final class GettingAroundGameTests {
         check(said.pass().lines().isEmpty(), "The town's own lines after a swap: " + said.pass().lines());
         stands(server, "sw-chrome", "N0R0", null);
         stands(server, "sw-discord", "N0L0", null);
-        looks(level, hub, "sw-chrome", "Chrome", AppGroup.INTERNET);
-        looks(level, hub, "sw-discord", "Discord", AppGroup.INTERNET);
+        looks(level, hub, "sw-chrome", "Chrome");
+        looks(level, hub, "sw-discord", "Discord");
 
         // Across two groups: each takes the other's group by hand, with its doormat; the counts stay two and two.
         said = TownMoves.swap(server, keeper, game, "sw-chrome", "sw-lunar");
@@ -848,8 +848,8 @@ public final class GettingAroundGameTests {
                 "Across two groups: " + said.line());
         stands(server, "sw-chrome", "E0L0", "games");
         stands(server, "sw-lunar", "N0R0", "internet");
-        looks(level, hub, "sw-chrome", "Chrome", AppGroup.GAMES);
-        looks(level, hub, "sw-lunar", "Lunar Client", AppGroup.INTERNET);
+        looks(level, hub, "sw-chrome", "Chrome");
+        looks(level, hub, "sw-lunar", "Lunar Client");
         check(names(level, hub).subList(0, 3).equals(List.of("INTERNET · 2", "GAMES · 2", "SYSTEM & TOOLS · 1")), "The counts: " + names(level, hub));
         // The group /apps names (the place in words) and the one the Apps screen shows (the app's group).
         check(Whereabouts.of(server, AresOs.app("sw-chrome"), true).place().words().equals("Games, east, front row, left")
@@ -861,8 +861,8 @@ public final class GettingAroundGameTests {
                 "The swap back: " + said.line());
         stands(server, "sw-chrome", "N0R0", null);
         stands(server, "sw-lunar", "E0L0", null);
-        looks(level, hub, "sw-chrome", "Chrome", AppGroup.INTERNET);
-        looks(level, hub, "sw-lunar", "Lunar Client", AppGroup.GAMES);
+        looks(level, hub, "sw-chrome", "Chrome");
+        looks(level, hub, "sw-lunar", "Lunar Client");
 
         // A picture the town has not read: never read here; the town is asked to read it, and nothing changes.
         unread.add("sw-steam");
@@ -1138,7 +1138,7 @@ public final class GettingAroundGameTests {
         check(said.done() && said.line().equals("Steam now stands at Work & Media, west, front row, left."), "To a free place: " + said.line());
         check(said.pass().lines().isEmpty(), "The town's own lines after a move: " + said.pass().lines());
         stands(server, "mv-steam", "W0L0", "work_media");
-        looks(level, hub, "mv-steam", "Steam", AppGroup.WORK_MEDIA);
+        looks(level, hub, "mv-steam", "Steam");
         check(hub.logos().stream().noneMatch(logo -> logo.place().equals("E0R0")), "E0R0 still holds a logo");
         check(names(level, hub).equals(List.of("INTERNET · 2", "GAMES · 1", "SYSTEM & TOOLS · 1", "WORK & MEDIA · 1")), "The counts: " + names(level, hub));
 
@@ -1159,7 +1159,7 @@ public final class GettingAroundGameTests {
         said = TownMoves.move(server, keeper, game, "mv-lunar", AppGroup.GAMES);
         check(said.done() && said.line().equals("Lunar Client now stands at Games, east, front row, left."), "Back to its group: " + said.line());
         stands(server, "mv-lunar", "E0L0", null);
-        looks(level, hub, "mv-lunar", "Lunar Client", AppGroup.GAMES);
+        looks(level, hub, "mv-lunar", "Lunar Client");
         for (int outward = 3; outward <= HubLayout.avenueEnd(1); outward++) check(paved(level, hub, AppGroup.WORK_MEDIA, outward), "West road unpaved at " + outward);
         level.setBlockAndUpdate(his, Blocks.AIR.defaultBlockState());
 

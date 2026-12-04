@@ -204,7 +204,7 @@ public final class GettingAroundClientGameTest implements FabricClientGameTest {
 
     /**
      * From above in Build mode: Chrome (Internet) and Lunar Client (Games) change places by the typed command. Each
-     * takes the other's group by hand, the doormats change colour with the group, and the counts stay.
+     * takes the other's group by hand, the doormats turn with the logos, and the counts stay.
      */
     private static void swap(ClientGameTestContext context, TestSingleplayerContext world, Path folder, List<String> messages,
                              Map<String, String> places) {
@@ -215,6 +215,8 @@ public final class GettingAroundClientGameTest implements FabricClientGameTest {
         TownPicturesClientGameTest.picture(context, folder, "37-swap-before", false);
 
         String chrome = places.get("browser");
+        var chromeMat = world.getServer().computeOnServer(server -> doormat(server, chrome));
+        var gameMat = world.getServer().computeOnServer(server -> doormat(server, "E0L0"));
         TownPicturesClientGameTest.clearChat(context, messages);
         context.runOnClient(client -> client.player.connection.sendCommand("aresos app swap chrome lunar"));
         TownClientGameTest.waitForServer(context, world, server -> {
@@ -230,8 +232,7 @@ public final class GettingAroundClientGameTest implements FabricClientGameTest {
             places.forEach((app, place) -> check(app.equals("browser") || app.equals("lunar-client") || place.equals(now.get(app)),
                     app + " moved: " + now));
             check(TownClientGameTest.names(server).equals(names), "The counts changed: " + TownClientGameTest.names(server));
-            // The doormats are in the new groups' colours: Chrome's in Games' red, Lunar Client's in Internet's light blue.
-            check(doormat(server, "E0L0").equals("minecraft:red_concrete") && doormat(server, chrome).equals("minecraft:light_blue_concrete"),
+            check(doormat(server, "E0L0").equals(chromeMat) && doormat(server, chrome).equals(gameMat),
                     "The doormats: " + doormat(server, "E0L0") + ", " + doormat(server, chrome));
         });
         check("E0L0".equals(AresOs.app("browser").place()) && "games".equals(AresOs.app("browser").group())
@@ -290,13 +291,13 @@ public final class GettingAroundClientGameTest implements FabricClientGameTest {
         });
     }
 
-    /** The concrete under the first doormat block of the logo at a place. */
-    private static String doormat(MinecraftServer server, String name) {
+    /** The mat blocks of the logo at a place, in local door order. */
+    private static List<String> doormat(MinecraftServer server, String name) {
         var hub = HubData.get(server);
         var place = Place.parse(name).orElseThrow();
-        var below = place.plan(GatePicture.plain(GatePalette.name(place.group().concrete()), HubLayout.SIZE), hub.home().dimension(),
-                hub.home().pos(), "?", null).doormat().getFirst();
-        return BuiltInRegistries.BLOCK.getKey(server.overworld().getBlockState(below).getBlock()).toString();
+        var plan = place.plan(GatePicture.plain(GatePalette.name(place.group().concrete()), HubLayout.SIZE), hub.home().dimension(),
+                hub.home().pos(), "?", null);
+        return plan.doormat().stream().map(pos -> BuiltInRegistries.BLOCK.getKey(server.overworld().getBlockState(pos).getBlock()).toString()).toList();
     }
 
     private static boolean at(Vec3 position, float yaw, float pitch, Vec3 target, float targetYaw, float targetPitch) {
