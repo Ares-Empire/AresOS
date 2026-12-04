@@ -18,6 +18,9 @@ POLKIT_REVIEW = 'os/ci/polkit-review.json'
 GH_LOCK = 'os/gh.lock.json'
 SHELL_HELPER = '/usr/libexec/aresos-shell'
 SHELL_HELPER_SOURCE = 'os/config' + SHELL_HELPER
+# The helper's bytes when the host receipt in os/manifest/ci/331 was last taken. Not what release 29 ships. Fixed,
+# because release 29's walk doesn't run again and later packages change the helper.
+SHELL_HELPER_RECEIPT_SHA256 = 'b8bf7507e9c824f3ff4e959c5e230cdb7ac4b34ac43a357292b8ea1e1759a24c'
 GUEST_HOSTNAME = 'aresos-rehearsal'
 SITES = r28.SITES
 STAGED_SITES = '/var/lib/aresos-r29-rehearsal-sites.json'
@@ -39,9 +42,7 @@ def gh_version():
 
 
 def shell_helper_expected():
-    # B333's protocol and B343's timeout ship in the same file from the cut.
-    return dict(regular=True, owner=[0, 0], mode='0755',
-                sha256=hashlib.sha256(pathlib.Path(SHELL_HELPER_SOURCE).read_bytes()).hexdigest())
+    return dict(regular=True, owner=[0, 0], mode='0755', sha256=SHELL_HELPER_RECEIPT_SHA256)
 
 
 def receipt_settings():

@@ -80,7 +80,8 @@
     "380b review: bind the Picture echo to the live home and its GTK catalogue, and keep the pick waiting when a stop is refused",
     "380c keeps the closed-world home visible, adds search recovery, and sends one-shot OFF notices",
     "380a revised home picks: settle prior exits first, retire superseded keeper picks, report outstanding retries, and preserve login recovery across bounded supervisor starts and listener replacement.",
-    "380c review fixes for home recovery, empty shutdown and notices"
+    "380c review fixes for home recovery, empty shutdown and notices",
+    "380: the home style switch, and release 29's receipt check keeps the helper hash it was taken with"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -135,6 +136,10 @@
     {
       "sha256": "a6944d410d0b64de4628567fccad5feaf8e5e2a37f3d63f72fd4c0e9f9a4f550",
       "path": "os/ci/rehearsal_guard.py"
+    },
+    {
+      "sha256": "7c05d818bdfc0f4b6c6a4ad6f324712092830726d1295b48a53efcb813fd8307",
+      "path": "os/ci/release29_probes.py"
     },
     {
       "sha256": "8d8690546325e3c46427e48d300d1011a3a7992f460769b9930b0dee9de9de52",
@@ -219,6 +224,10 @@
     {
       "sha256": "9e53306435df3dc97779aef510da3bf8f73d4b9a7afa11f0e3806f630caece60",
       "path": "os/tests/test_release28_rehearsal.py"
+    },
+    {
+      "sha256": "5751956909de898cd7cfc13ac64807f80ccb4c87de5abde8beb4c662d9d4b0bd",
+      "path": "os/tests/test_release29_rehearsal.py"
     },
     {
       "sha256": "02f48221b9716154c83148c2b3fdfb3b10d4559514760dc188c9b8b5efe0b25d",
