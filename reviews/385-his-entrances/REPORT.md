@@ -199,3 +199,49 @@ Rule 5 refers to `/sethome` for the complete save. The server command in this br
 ## Open questions
 
 The lead's comparison on a copy can establish how the owner's actual terrain and entrance contents interact with command preflight.
+
+## 385c
+
+### Done
+
+- `GatePicture` saves the six blocks behind the opening from the original picture. Transparent cells search their row by distance, left first at an equal distance, then each row above. The fallback is black concrete. The hash includes the back and the mat, and the converter is 4.
+- `GatePlan` assigns each mat cell the colour of the lowest back cell in its column. The plan carries those assignments through ordinary builds, redraws, explicit entrance changes and `/aresos logo`. The road line keeps its group colour.
+- The release 29 fixtures encode the eight-field logo record with its old hash, converter and materials. They model removed `placed` entries for the owner's edits, including a cell that the new plan can own again. The existing ownership check compares the world with the material in the saved record. Geometry and recorded ground identify missing fixed cells.
+
+### Verified
+
+All local builds used `nice -n 15 mod/dev/build.sh`. A focused server run set `JAVA_TOOL_OPTIONS=-Dfabric-api.gametest.filter=<selection>`. Builds 3, 4, 6 and 7 also selected `GateEntranceColoursTest` for JUnit with a local Gradle init script. Baseline runs kept the new tests and restored converter 3's picture hash, black back and group-coloured mat. The baseline client selected the existing gate test.
+
+| Build | Selection and result |
+|---|---|
+| 1 | Baseline `*entrance*`. Compilation found a stale reference to the old mat field. No tests ran. |
+| 2 | Baseline `*entrance*`. All five new colour unit tests failed. The server stopped on a clean-town assertion that escaped the test runner. |
+| 3 | Baseline `*entrance*`. The turned mat failed with `Wrong left mat block at depth -2`. The palette failed with `Mat lost the colour of white_concrete`. The clean town failed on its old mat. The overlapping fixture ground then hit the 120-second chunk deadline. Each added migration fixture now has its own environment, home and tickets. |
+| 4 | Baseline `*entrance_colours*`. The first-build fixture failed on the old left mat block. Its leftover town prevented the two following fixtures from building. |
+| 5 | Converter 4, `*entrance*`. Legacy fixture setup used a duplicate block namespace. The fixture now resolves its saved IDs through the existing block-state reader. |
+| 6 | Baseline `*entrance_colours_redraw*` on fresh fixture ground. Both required tests failed on the old fixed cells. All five colour unit tests failed. `BUILD FAILED in 40s`. |
+| 7 | Converter 4, `*entrance*` on fresh fixture ground. All five colour unit tests and all 17 required game tests passed. `BUILD SUCCESSFUL in 2m 2s`. |
+| 8 | Full build on fresh fixture ground. All 131 required game tests passed. The unit test `theSameIconGivesTheSameBlocksEveryTime` still asserted converter 3. It now asserts converter 4. `BUILD FAILED in 4m 47s`. |
+| 9 | Final full build on fresh fixture ground. All 131 required game tests and 365 unit tests passed, with six Windows-only unit tests skipped. The seven-entrance fixture passed, and the clean-town comparison ran last on the server. `BUILD SUCCESSFUL in 4m 51s`. |
+
+Each client run used `nice -n 15 mod/dev/client-test.sh` with headless NVIDIA rendering. Client run 1 failed as expected with `Plain gate is built from [minecraft:black_concrete, minecraft:light, minecraft:yellow_concrete]`. Client run 2 passed the full suite in 14m 34s. Client run 3 reran the gate fixture with its raised camera and passed in 49s. The [screenshot](screenshots/doorway-colours.png) shows four fixture gates. The 67 recreated tracked screenshots were restored.
+
+The single laptop wait began at 03:47 Berlin time and cleared at 03:57 with the owner's game closed and 10,167,248 KiB available.
+
+The local trial saves and logs are in `.work/`. The closing size check found no file there over 500 MB.
+
+### Not verified
+
+The owner-world pattern was tested with reconstructed records and blocks. The lead's comparison on a copy of the owner's world is still pending. The release 30 check uses its record codec and simulates its save before reopening with the current mod.
+
+### Judgment call
+
+Use concrete of the same dye wherever the lowest back cell is wool. Exact wool in the mat would introduce a flammable floor block. Substituting it throughout the picture would change the face and the back. The two materials can differ in shade. Choosing another floor material later would require a converter bump and another redraw.
+
+### Plan gap
+
+The original palette includes flammable wool. The floor check now covers every possible mat material. The brief's expected front order names E0L0, where it also describes a foreign mat. If that mat is still there, the blocked-place rule sends the logo to the next available place and leaves the foreign blocks.
+
+### Open questions
+
+The copied-world comparison will establish the exact surviving edits and final places in the owner's town.

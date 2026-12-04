@@ -93,3 +93,24 @@ The wait expired at 02:26 Berlin time with the owner's game still running. A sec
 | Snapshot test checks too little | Compare every position and full block state in the newly created file, for all sources and destinations. | The three-entrance front fixture includes air, a dimmed light and a blocked vacant mat. The comparison rejects missing, mismatched and duplicate cells. |
 
 Build 3 failed all six new command regressions on their intended assertions before the fixes. Build 4 passed all six with the fixes. Build 5 found an older getting-around assertion that still expected a move to refuse at the occupied place. It now checks the next place, the original logo and the torch. Build 6 passed that test on its own. Both headless client runs passed. Final build 7 passed all 128 required server tests, including the seven-entrance redraw, reload and front fixture, the clean-town comparison fixture, and the 385a review cases. REPORT.md records the fixture retries and the exact results.
+
+## 385c
+
+Converter 4 keeps the six doorway colours before the cut and starts each mat column from its own lowest back cell. Transparent cells look sideways in their original row, with the left cell winning a tie, then repeat the search in each higher row. Black concrete fills the back when there is no colour to use. The face, back and mat all contribute to the hash. Town builds, redraws, explicit moves and hand-built gates get their materials from the same plan. The line on the road still identifies the group.
+
+The release 29 fixtures use black backs, group-coloured mats, recorded original mat ground and no edited-cell list. They omit the placed IDs for changed blocks, as release 29 did. Redraw checks the recorded IDs before claiming a cell for the new plan. Untouched fixed cells redraw, edits that differ from the new blocks stay, and a matching edit is recorded as the mod's again. The release 30 save and return use the existing seal and trust rules.
+
+### Tests
+
+Builds 2, 3, 4 and 6 recorded the converter 3 failures for colour selection, the hash, first build, a turned mat, and release 29 fixed cells. Client run 1 found the old black back in a plain gate built by command. Build 7 passed all five colour unit tests and 17 server tests, including both release 29 fixtures, the second quiet pass, a turned swap, the seven entrances through two redraws, reload and front, and the clean-town comparison. The palette test checked every block used by the mat for falling, emitted light, flammability and survival over air.
+
+Client run 2 passed the full headless suite in 14m 34s. Client run 3 passed the gate fixture with the raised camera in 49s. Its [four made-up gates](screenshots/doorway-colours.png) show the mats and doorway backs.
+
+Final build 9 passed 365 unit tests and all 131 required server tests, with six Windows-only unit tests skipped on Linux. It reran the seven-entrance redraw, reload and front fixture. The clean-town comparison was the last server fixture. [REPORT.md](REPORT.md#385c) has the full run history.
+
+### Known limits
+
+- Wool in the bottom back row uses concrete of the same dye in the mat because wool can burn. The different material can make the floor shade differ from the back. Blue ice keeps its usual slipperiness if the picture supplies it.
+- A release 29 or 30 record can omit a mined ordinary picture cell without any evidence it was mined. A redraw can fill that hole. The fixed back, lights and recorded mat ground let the mod detect those missing cells after an older save.
+- Redraw still needs loaded chunks and a safe write set. When a change would disturb the owner's build, the old colours stay while the town retries. A release 30 save that drops edit positions breaks the seal, which freezes redraw and relocation until the town is trusted again.
+- The seven-entrance test uses a reconstruction. The copied-world comparison for the owner's actual terrain and edits remains with the lead. The brief already reports a foreign black mat at E0L0. If it is still there, front passes that place and leaves the old mat.
