@@ -11,8 +11,8 @@
     "deskflow": 4,
     "build": 4,
     "release-qualify": 5,
-    "publish": 1
+    "publish": 0
   },
-  "publish_cap": 1,
-  "reviewed_cut": "dffb8e6ee926aff21276ca6143a1c58504709df2"
+  "publish_cap": 0,
+  "reviewed_cut": null
 }
