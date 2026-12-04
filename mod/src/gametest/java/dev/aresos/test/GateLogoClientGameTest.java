@@ -187,7 +187,13 @@ public final class GateLogoClientGameTest implements FabricClientGameTest {
                 screenshot(context, world, corner, (float)Math.toDegrees(Math.atan2(-towards.x, towards.z)),
                         (float)-Math.toDegrees(Math.atan2(towards.y, Math.hypot(towards.x, towards.z))), "gate-pinwheel-from-the-corner");
                 screenshot(context, world, new Vec3(PINWHEEL, Y, 12 - 20), 0, -12, "gate-pinwheel-from-behind");
-                screenshot(context, world, new Vec3((PINWHEEL + PLAIN) / 2.0, Y, FACE_Z + 34), 180, -8, "gates-in-a-row");
+                // Lift the view so the mats are visible in front of the doorway backs.
+                world.getServer().runOnServer(server -> world.getConnection().getServerPlayer().setNoGravity(true));
+                try {
+                    screenshot(context, world, new Vec3((PINWHEEL + PLAIN) / 2.0, Y + 10, FACE_Z + 31), 180, 10, "gates-in-a-row");
+                } finally {
+                    world.getServer().runOnServer(server -> world.getConnection().getServerPlayer().setNoGravity(false));
+                }
                 world.getServer().runOnServer(server -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 18000"));
                 context.waitTicks(40);
                 screenshot(context, world, new Vec3((PINWHEEL + PLAIN) / 2.0, Y, FACE_Z + 34), 180, -8, "gates-at-night");
