@@ -422,7 +422,9 @@ class UpdateWalk:
         verify_reader(pending['reader'], self.after.digest, 14, waiting, 'stage-5-pending')
         evidence = after_start(walk, 'stage-5')
         self.confirmed_public = walk.public('stage-5')
-        verify_health(self.confirmed_public, evidence, 'update', 'confirmed', self.after.digest, 'pass')
+        confirmed = verify_health(self.confirmed_public, evidence, 'update', 'confirmed', self.after.digest, 'pass')
+        assert all(confirmed[key] == self.staged_change[key] for key in ('change', 'made_in')), \
+            'STOP: the check after the start confirmed a different change'
         self.reader(walk, 'stage-5', self.after.digest, 0, 'update outcome and health pass agree')
         refused = walk.capture('stage-5-daily-denials', DAILY_DENIALS)
         start = daily_read(walk.guest, 'stage-5-check-unit-start', self.vm,
@@ -462,7 +464,7 @@ class UpdateWalk:
             outcome = verify_health(walk.public('stage-8-failed'), evidence, 'forward', 'open', self.after.digest, 'stop')
             assert outcome['finish']['boot_complete'] == 'failed' and outcome['finish']['text'], \
                 'STOP: the change did not record the shutdown finish error'
-            self.reader(walk, 'stage-8-failed', self.after.digest, 14, 'outcome.json records a shutdown finish error')
+            self.reader(walk, 'stage-8-failed', self.after.digest, 14, FORWARD_FINISH_ERROR)
         with self.times.stage('stage-8-second-start'), self.boot('stage-8-second-start', terminal=False) as walk:
             evidence = after_start(walk, 'stage-8-closed', marker=self.finish_marker)
             # With neither triggering path present, systemd skips the installed oneshot (systemd.unit(5)).
@@ -475,7 +477,7 @@ class UpdateWalk:
                                    self.after.digest, 'pass')
             assert closed['change'] == outcome['change'] and closed['finish'] == outcome['finish'], \
                 'STOP: the second start lost the original finish error'
-            self.reader(walk, 'stage-8-closed', self.after.digest, 14, 'the latest change is forward, with no current update outcome')
+            self.reader(walk, 'stage-8-closed', self.after.digest, 14, FORWARD_FINISH_ERROR)
 
     def return_to_old(self, walk, console=None):
         stage = 'stage-7-previous'
@@ -646,6 +648,7 @@ class UpdateWalk:
         verify_stop(result, ['PASS install', 'PASS check'], 'waits for the restart: restart first')
         self.shape(walk, stage, [self.after.digest, *self.order], staged=True)
         assert walk.public(stage) == before, 'STOP: the staged rerun changed the public outcome'
+        self.staged_change = verify_outcome(before, 'update', 'open', self.after.digest)
         self.reader(walk, stage, self.before.digest, 11, 'the update is still open in this boot')
 
     def run(self):
@@ -675,7 +678,10 @@ class UpdateWalk:
                     self.first_start(walk)
                     console = self.start_candidate(walk)
                     current = r28.home(walk.guest, 'one-password-booted', self.vm, write_saves=True)
-                    current['worlds'].update(parked_home(walk))
+                    walk.guest.command('stage-5-parked-home-unit', f'systemctl --quiet is-active {PARK_UNIT} && test ! -e {LIVE_HOME}'
+                                       " || { echo 'STOP: the guardian home was not parked before login'; exit 1; }")
+                    current['worlds'].update(parked_home(walk, 'stage-5-parked-home'))
+                    walk.guest.command('stage-5-parked-home-cleanup', f'rm -- {PARK_LINK} {PARK_FILE}')
                     r28.home_unchanged(self.guard_home, current, prism_started=True)
             else:
                 with self.times.stage('trial-manual-confirmation'):
@@ -694,8 +700,11 @@ class UpdateWalk:
         with self.boot('stage-7', terminal=True) as walk:
             with self.stage(7, 'return'):
                 self.confirm_return(walk)
-                r28.home_unchanged(self.home, r28.home(walk.guest, 'stage-7-home', self.vm, write_saves=True),
-                                   prism_started=True)
+                expected, current = self.home, r28.home(walk.guest, 'stage-7-home', self.vm, write_saves=True)
+                if self.route.checks_after_start:
+                    expected = self.guard_home
+                    current['worlds'].update(parked_home(walk, 'stage-7-parked-home'))
+                r28.home_unchanged(expected, current, prism_started=True)
                 if self.route.checks_after_start:
                     walk.guest.command('stage-7-clean-test-units',
                                        'rm -- ' + ' '.join((READER_UNIT_FILES, PARK_LINK, PARK_FILE)))
@@ -745,11 +754,12 @@ else: raise SystemExit('the shutdown inhibitor did not go away')
 print(json.dumps(dict(released=True)))
 '''
 
+# The game writes from its scope under the user manager, so its lines carry the fixture's identifier and not its unit.
 FINALIZER = '''import json, subprocess
 def prior(*args):
     return subprocess.check_output(['/usr/bin/journalctl','-b','-1','--no-pager','-o','cat',*args],text=True,timeout=25)
 print(json.dumps(dict(finalizer=prior('-u','ostree-finalize-staged.service','-u','bootc-finalize-staged.service'),
-    game=prior('-u','aresos-walk-game.service'),guard=prior('-u','aresos-guardian.service'))))
+    game=prior('-t','aresos-walk-game'),guard=prior('-u','aresos-guardian.service'))))
 '''
 
 
@@ -1089,10 +1099,7 @@ ExecStart=/usr/bin/mv -T -- {LIVE_HOME} {PARKED_HOME}
         'install -d /etc/systemd/system/greetd.service.requires', f'ln -s {PARK_FILE} {PARK_LINK}']))
 
 
-def parked_home(walk):
-    stage = 'stage-5-parked-home'
-    walk.guest.command(stage + '-unit', f'systemctl --quiet is-active {PARK_UNIT} && test ! -e {LIVE_HOME}'
-                       " || { echo 'STOP: the guardian home was not parked before login'; exit 1; }")
+def parked_home(walk, stage):
     source = r28.program('''import hashlib, json, os, pathlib, stat
 ''' + r28.HOME_SNAPSHOT + '''
 home=pathlib.Path(@HOME@)
@@ -1103,7 +1110,6 @@ print(json.dumps(snapshot(home,check_access=True)))
     assert result['status'] == 0 and not result['stderr'], 'STOP: the parked home is inaccessible to the daily user'
     rows = json.loads(result['stdout'])
     assert '.' in rows, 'STOP: the parked home is missing'
-    walk.guest.command(stage + '-cleanup', f'rm -- {PARK_LINK} {PARK_FILE}')
     return {str(pathlib.PurePosixPath('AresHub', name)): row for name, row in rows.items()}
 
 
@@ -1178,6 +1184,8 @@ def verify_finish_error(evidence):
 
 
 FINISH_STAMP = 'B375 rehearsal finish marker\n'
+# result.py says both on each start while the forward's outcome keeps the finish error.
+FORWARD_FINISH_ERROR = 'the latest change is forward, with no current update outcome. outcome.json records a shutdown finish error'
 FINISH_MARKER = r'''import json,pathlib,re,subprocess,sys
 def read(*argv):
     return subprocess.check_output(argv,text=True,timeout=10).strip()

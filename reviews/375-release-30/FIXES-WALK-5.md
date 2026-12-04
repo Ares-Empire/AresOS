@@ -16,4 +16,15 @@
 
 **Fix.** The fixture's unit carries `Before=aresos-guardian.service`, the same order that `session-.scope.d/50-aresos-guardian.conf` gives the real login session. A new test runs the fixture's program and fails without it. `os/ci/overlay/guardian.py` is unchanged: its own full shutdown tests pass.
 
-**Not shown by this run:** everything after that check (stages 5 to 8 of the route from release 29 to 30).
+**Not shown by this run:** everything after that check (stages 5 to 8 of the route from release 29 to 30). It has never run.
+
+## The audit of the rest
+
+Codex gpt-6.2-astra followed the rest of the route step by step at `feb85a5d` and compared it with the releases' code and real journals, never with the unit tests' stand-ins. `Before=` was right, but the next run would have stopped at the same check. Verdict NOT SAFE. Fixed:
+
+1. **The probe read the game's lines from the wrong place.** The JVM runs in a scope of the user manager, so the journal files its lines under `user@1001.service`. The dry run's journal shows it. The probe now asks for the fixture's identifier. A new test answers with that attribution and fails on the old query.
+2. **Stage 5 didn't tie the confirmation to the staged update.** It now requires the same change and the same boot that made it.
+3. **Stage 7 didn't look at the saved world again.** It compared with a snapshot from before that world existed. It now reads the parked world and compares with the snapshot taken after the guardian's fixture was in place.
+4. **Stage 8 accepted half of the reader's answer.** Both starts now need both messages.
+
+**Left as a known limit:** the observer that reads the result while the check after the start runs could in theory come too late, if the whole check ended within about a second. The check waits for the desktop and runs every owner check first. Trigger: an unusually fast check. Harm: the rehearsal stops and has to run again; it can't pass wrongly.

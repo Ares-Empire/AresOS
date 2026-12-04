@@ -616,6 +616,24 @@ class VerdictTest(unittest.TestCase):
             with self.subTest(close=close), self.assertRaisesRegex(AssertionError, 'guardian did not save and close'):
                 walk.verify_finalizer(dict(facts, guard=stops[close]), True)
 
+    def test_finalizer_probe_reads_each_line_where_the_journal_keeps_it(self):
+        # Attribution as in the dry run's journal (run 47223861962): the JVM's scope belongs to the user manager.
+        rows = [('ostree-finalize-staged.service', 'ostree', 'Finalized deployment'),
+                ('ostree-finalize-staged.service', 'ostree', 'Cleanup complete'),
+                ('user@1001.service', 'aresos-walk-game', 'GUARDIAN_GAME save_asked id=1'),
+                ('user@1001.service', 'aresos-walk-game', 'GUARDIAN_GAME save_answered id=1'),
+                ('aresos-guardian.service', 'aresos-desktop', release29_stop_replies()['exited'])]
+
+        def journalctl(argv, **kwargs):
+            self.assertEqual(argv[:6], ['/usr/bin/journalctl', '-b', '-1', '--no-pager', '-o', 'cat'])
+            wanted = set(zip(argv[6::2], argv[7::2]))
+            return ''.join(text + '\n' for unit, name, text in rows if {('-u', unit), ('-t', name)} & wanted)
+
+        output = io.StringIO()
+        with mock.patch.object(subprocess, 'check_output', journalctl), contextlib.redirect_stdout(output):
+            exec(compile(walk.FINALIZER, '<finalizer probe>', 'exec'), {})
+        walk.verify_finalizer(json.loads(output.getvalue()), True)
+
     def test_guardian_fixture_stops_only_after_the_guardian_has_saved(self):
         # systemd stops Before= units later. Without it the home's mount took the fixture down during the save (run 47270392161).
         captured, started = [], []
@@ -753,9 +771,8 @@ class BootObserverTest(unittest.TestCase):
             home = pathlib.Path(tmp)
             (home / 'level.dat').write_bytes(b'saved fixture')
             with mock.patch.object(walk, 'PARKED_HOME', str(home)), mock.patch.object(walk, 'daily_read', side_effect=read):
-                rows = walk.parked_home(window)
+                rows = walk.parked_home(window, 'parked')
             self.assertEqual(rows['AresHub/level.dat']['sha256'], walk.r29.sha256(b'saved fixture'))
-            self.assertEqual(guest.command.call_args.args[1], f'rm -- {walk.PARK_LINK} {walk.PARK_FILE}')
 
     def test_the_guest_observer_runs_only_the_reader_while_the_unit_is_activating(self):
         guest = mock.Mock()
@@ -1109,7 +1126,7 @@ class RecordingGuest:
             reason = 'the latest change is forward, with no current update outcome'
             if stage == 'stage-7-returned':
                 reason = reason.replace('forward', 'previous')
-            if stage == 'stage-8-failed':
+            if stage in ('stage-8-failed', 'stage-8-closed'):
                 reason += '. outcome.json records a shutdown finish error'
         return self.answer('reader', stage, self.result(status, {0: 'confirmed', 11: 'under way, or waiting for the restart', 12: 'did not finish',
                                     13: 'stopped before any change', 14: 'not confirmed yet'}[status],
@@ -1324,6 +1341,7 @@ class WalkRouteTest(unittest.TestCase):
             ('one-shot no sudo', 'probe', 'stage-5-one-shot', ('sudo',), 'sudo used', 'one-shot used sudo'),
             ('one-shot SELinux', 'probe', 'stage-5-one-shot', ('avcs',), 'avc: denied comm="python3"', 'SELinux refused a check'),
             ('health record', 'public', 'stage-5', (*health, 'change'), 'wrong', 'health and change do not agree'),
+            ('another change confirmed', 'public', 'stage-5', (*outcome, 'made_in'), 'earlier', 'confirmed a different change'),
             ('health check', 'public', 'stage-5', (*health, 'lines'), [], 'health pass lacks the check'),
             ('health journal', 'probe', 'stage-5-one-shot', ('pending',), True, 'private journal and public outcome disagree'),
             ('daily write denial', 'probe', 'stage-5-daily-denials', ('health.json write',), False, 'daily user could change'),
@@ -1340,6 +1358,7 @@ class WalkRouteTest(unittest.TestCase):
             ('return confirmation', 'caller', 'stage-7-returned', ('routine', 'stdout'), 'PASS check\n', 'check did not confirm the return'),
             ('return outcome', 'public', 'stage-7-returned', (*outcome, 'digest'), 'wrong', 'unexpected public outcome'),
             ('return home', 'home', 'stage-7-home', ('worlds', 'Release28Rehearsal/level.dat', 'sha256'), 'changed', 'saved-world contents'),
+            ('return parked home', 'parked', 'stage-7-parked-home', ('stdout',), '{".":{"sha256":"changed"}}', 'saved-world contents'),
             ('forward queues', 'console', 'stage-8-forward', (), [], 'forward reported the wrong release'),
             ('outer boot remounted', 'probe', 'stage-8-forward-inject', ('after', 'vfs-options'), 'rw,relatime',
              '/boot mount options changed'),
@@ -1356,6 +1375,11 @@ class WalkRouteTest(unittest.TestCase):
              'boot-complete was not skipped on the second start'),
             ('second boot retained the marker', 'probe', 'stage-8-closed-one-shot', ('marker_present',), True,
              'finish marker remains on the second start'),
+            *((f'{boot} reader lost a message', 'reader', boot, ('stdout',),
+               f'not confirmed yet\n{only}. The running release digest is sha256:{"c" * 64}.\n', 'reader reason or running digest')
+              for boot in ('stage-8-failed', 'stage-8-closed')
+              for only in ('the latest change is forward, with no current update outcome',
+                           'outcome.json records a shutdown finish error')),
             ('finish error survived', 'public', 'stage-8-closed', (*outcome, 'finish', 'text'), 'changed', 'lost the original finish error'),
         ]
         for name, probe, stage, path, value, message in cases:
