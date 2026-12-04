@@ -289,7 +289,8 @@ public final class ShellClient implements AutoCloseable {
     public boolean canPickWorld() { return world != null && canPickWorld(connection); }
 
     private boolean canPickWorld(Connection current) {
-        return !closed && current != null && current.worldPicked && opens.isEmpty()
+        return !closed && current != null && current.worldPicked
+                && opens.values().stream().noneMatch(open -> !open.future().isDone())
                 && current.appWindows.values().stream().anyMatch(app -> !app.hidden());
     }
 
