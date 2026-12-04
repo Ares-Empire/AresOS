@@ -393,6 +393,81 @@ class SearchViewTest(unittest.TestCase):
         self.assertEqual(self.open(view), helper.UNAVAILABLE)
         self.assertEqual(server.opens, [])
 
+    def test_ping_waits_for_the_first_catalogue_to_reach_the_search_model(self):
+        server = self.helper()
+        server.first = [dict(id='e-1', event='view_ping', ping=71)]
+        server.start()
+        gtk = queue.Queue()
+        model = search.Search()
+        view = helper.HomeView(server.path, INSTANCE, TOKEN, lambda _: None,
+                               lambda callback, *args: gtk.put((callback, args)), apps=model.set_catalogue)
+        view.start()
+        self.addCleanup(view.stop)
+        self.connected(server)
+
+        def dispatch():
+            callback, args = gtk.get(timeout=3)
+            self.assertFalse(callback(*args))
+
+        self.assertEqual(model.hint, search.OFFLINE)
+        dispatch()  # ping during hello, before the first publication to the search
+        self.assertEqual(model.hint, search.OFFLINE)
+        view.focus_changed(False, 'icons')  # worker barrier behind an echo, if there was one
+        wait_for(lambda: dict(op='view_focus', focused=False, surface='icons') in server.sent(), duration=3)
+        self.assertFalse(any('ping' in request for request in server.sent()))
+
+        dispatch()  # publish the first complete catalogue on GTK
+        self.assertIsNotNone(model.by_id)
+        self.assertFalse(view.focus[0])
+        server.emit('view_ping', ping=72)
+        dispatch()
+        wait_for(lambda: dict(op='view_alive', ping=72) in server.sent(), duration=3)
+
+    @needs(find_spec('gi') is not None, 'PyGObject')
+    def test_private_main_context_echoes_only_after_the_current_catalogue(self):
+        from gi.repository import GLib
+        model = search.Search()
+        view = helper.HomeView(None, None, None, None, None, apps=model.set_catalogue)
+        old, view.peer = mock.Mock(), mock.Mock()
+        context = GLib.MainContext.new()
+
+        def dispatch(callback, *args):
+            source = GLib.idle_source_new()
+            source.set_callback(lambda *_: callback(*args))
+            source.attach(context)
+            self.assertTrue(context.iteration(False))
+
+        with mock.patch.object(view, '_hop', side_effect=lambda fn, *args: fn(*args)):
+            dispatch(view._ping_on_gtk, view.peer, 1)
+            view.peer.send.assert_not_called()
+            dispatch(view._catalogue_on_gtk, view.peer, ([], []))
+            self.assertIsNotNone(model.by_id)
+            dispatch(view._ping_on_gtk, old, 2)
+            dispatch(view._ping_on_gtk, view.peer, 3)
+            view.peer.send.assert_called_once_with('view_alive', ping=3)
+            old.send.assert_not_called()
+
+    def test_drawing_callback_cannot_reply_on_a_replacement_connection(self):
+        server = self.helper()
+        server.start()
+        drawing = queue.Queue()
+        view = helper.HomeView(server.path, INSTANCE, TOKEN, lambda _: None,
+                               lambda callback, *args: drawing.put((callback, args)), apps=lambda _: None)
+        view.start()
+        self.addCleanup(view.stop)
+        self.connected(server)
+        publish, args = drawing.get(timeout=3)
+        publish(*args)
+        server.emit('view_ping', ping=71)
+        callback, args = drawing.get(timeout=2)
+        server.drop()
+        server.start()
+        self.connected(server, 2)
+        self.assertFalse(callback(*args))
+        view.focus_changed(True, 'icons')  # barrier behind the old callback on the worker
+        wait_for(lambda: dict(op='view_focus', focused=True, surface='icons') in server.sent(), duration=3)
+        self.assertFalse(any('ping' in request for request in server.sent()))
+
     def test_view_focus_is_sent_again_after_a_reconnect_while_the_search_is_open(self):
         server = self.helper()
         server.start()
@@ -651,6 +726,78 @@ class SearchViewTest(unittest.TestCase):
 class RealHelperTest(shell_views.ViewBase):
     """HomeView against the real helper in this process (package 366): Super's search_requested, the beat, the
     supervisor's notice, and an open that brings a window back. No compositor: the windows are the helper's model."""
+
+    def test_picture_waits_for_one_unfocused_drawing_turn_then_saves_and_closes(self):
+        import test_aresos_guardian as guardian
+
+        game = guardian.WorldOffTest()
+        self.addCleanup(game.doCleanups)
+        game.setUp()
+        sup, pid, lifecycle = game.connected()
+        game.runner.lock_held = True
+        service = self.start(tracked=True, token=TOKEN)
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        for end in (parent, child):
+            self.addCleanup(end.close)
+            end.setblocking(False)
+        shell = shell_tests.shell
+        service.status = shell.StatusPipe(child.fileno())
+        path = os.path.join(self.folder.name, 'ping.sock')
+        server = shell.Server(path, service, status_fd=child.fileno(), managed=True)
+        self.addCleanup(server.close)
+        drawing = queue.Queue()
+        model = search.Search()
+        view = helper.HomeView(path, shell_tests.INSTANCE, TOKEN, lambda _: None,
+                               lambda callback, *args: drawing.put((callback, args)), apps=model.set_catalogue)
+
+        def step():
+            server.step(timeout=.01)
+            while True:
+                try:
+                    packet = parent.recv(4096)
+                except BlockingIOError:
+                    break
+                sup.on_helper_status(json.loads(packet))
+            sup.tick()
+            return True
+
+        def queued_draw():
+            step()
+            return not drawing.empty()
+
+        def send(packet):
+            return parent.send(packet) == len(packet)
+
+        with mock.patch.object(game.runner, 'send_helper', side_effect=send):
+            sup.send_helper_state()
+            step()
+            view.start()
+            self.addCleanup(view.stop)
+            wait_for(queued_draw, duration=3)
+            publish, args = drawing.get_nowait()
+            self.assertEqual(args[0]['style'], 'minecraft')
+            publish(*args)
+            wait_for(queued_draw, duration=3)
+            publish, args = drawing.get_nowait()
+            publish(*args)
+            self.assertIn('browser', model.by_id)
+
+            answers = game.off(sup)
+            wait_for(queued_draw, duration=3)
+            view.focus_changed(False, 'icons')  # the worker still serves the socket while drawing waits
+            wait_for(lambda: step() and service.search_view().focus_surface == 'icons', duration=3)
+            self.assertEqual((answers, lifecycle.sent, game.record()), ([], [], None))
+            self.assertFalse(service.search_view().focused)
+            callback, args = drawing.get_nowait()
+            self.assertFalse(callback(*args), 'a GLib idle callback must run just once')
+            wait_for(lambda: step() and lifecycle.sent, duration=3)
+            self.assertEqual([msg['op'] for msg in lifecycle.sent], ['save_world'])
+            self.assertIsNone(service.search_view().alive_at)
+            game.confirm(sup, lifecycle)
+            game.end_game(sup, pid, 143)
+            game.unlock(sup)
+            self.assertEqual([reply['pick'] for reply in answers], ['saved'])
+            game.assert_picture(sup)
 
     def test_search_requested_notice_and_an_open(self):
         service = self.start(tracked=True, token=TOKEN)
