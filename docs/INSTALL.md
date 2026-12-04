@@ -159,7 +159,7 @@ sudo /var/lib/ares/at verify
 ```
 
 Look for **GitHub username:**. Enter your GitHub username. Look for **Read-only token (hidden):**. Enter the approved unexpired **read:packages-only** token. Record its identifying note/expiry privately for retirement, never the secret. Require `PASS login` and `PASS verify` for the exact release/signature:
-`ghcr.io/ares-empire/aresos@sha256:c00eda36a96459f8528ea47df9b26c372ca0f23c445a28e2f6b0d3d914949ebb`.
+`ghcr.io/ares-empire/aresos@sha256:c0a7b4fbc2eceb3654880f70877f79b58e65f93f582e3404c92f23b6ca14cd22`.
 Credentials are root-owned mode0600 in `/etc/ostree/auth.json`; no token in commands/photos/chat/records. Failed checks → help, never public-image/signature bypass.
 - [ ] Step 5 marker still valid, verify PASS:
 
@@ -255,6 +255,7 @@ An update keeps Windows first. It keeps the AresOS you are using as the way back
 #### For Claude
 
 - **Before the go.** Read the installed releases and name the one that will be removed, if any. Review the [current gate](INSTALL-STATUS.md#current-gates), the announcement, the saved installation proof, and the registry token's expiry date. If a new token is needed, the owner uses the console login in the stage box below. Read any earlier attempt's result before a new go, when no owner command is running. If the first-start check (`aresos-after-update.service`) is queued or running, wait for it to finish before starting a new go. Keep other Claude sessions from running owner commands during the update.
+- **Copy the Chrome profile before AresOS 30.** It brings Chrome 158, and Chrome 157 on AresOS 29 may not read everything in a profile that 158 has used. Ask the owner to close Chrome, check that it is closed, and copy `~/.config/google-chrome` to `~/.config/google-chrome.before-30`. After a return to AresOS 29, with Chrome closed, move the newer folder aside and put the copy in its place. Delete neither until the owner agrees.
 - **Source and phone item.** Bring the checkout to the announced commit by fast-forward only. Keep other sessions' work. Take **tools-folder**, **update-routine** and **export-routine** from that commit's `os/owner-tools/commands.json` using `git show <commit>:os/owner-tools/commands.json`. Use the full announced hash for the folder line. It checks the commit against origin/main, the checkout and this guide's fingerprint. On the owner's go, post the single phone item with `board ask` under `aresos` before the window opens. Keep the restart question in chat. Leave a note for the next Claude session with the announcement, digest, log and open item.
 - **Use `board done` to close the phone item only on reader exit 0, after the owner has seen a failure, or after the owner has pressed Cancel in the update window.** Ignore the board's reminder to close this item after answering.
 - **Log the whole run.** Create `~/.local/state/aresos` first. Use `~/.local/state/aresos/update-30.log` with the announced number. Keep the log private. Save any earlier attempt's log before starting a new one. From the start, redirect stdout and stderr to the file in the calling shell, without a pipe to Claude. Run the folder line as the desktop user. Require `SHA256SUMS: OK` before the window line. A `STOP tools folder` opens no window and needs no export.

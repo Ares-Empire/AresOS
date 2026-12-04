@@ -1815,6 +1815,12 @@ class OwnerPathTest(unittest.TestCase):
             anchor = 'shutdown-or-restart-hangs' if page == 'EMERGENCY.md' else 'hung-shutdown-or-restart'
             self.assertIn('“AresOS … is ready. Restart now?” is ', section(texts[page], anchor))
 
+    def test_the_guide_names_the_tools_own_release_and_the_chrome_copy(self):
+        text = documents()['INSTALL.md']
+        current = json.loads((ROOT/'os/manifest/release.json').read_text())['reference']
+        self.assertEqual(re.findall(r'ghcr\.io/ares-empire/aresos@sha256:[0-9a-f]{64}', text), [current])
+        self.assertIn('copy `~/.config/google-chrome` to `~/.config/google-chrome.before-30`', section(text, 'for-claude'))
+
     def test_claude_has_one_rule_for_closing_the_phone_item(self):
         rules = section(documents()['INSTALL.md'], 'for-claude')
         closing = ('- **Use `board done` to close the phone item only on reader exit 0, after the owner has seen a failure, '
