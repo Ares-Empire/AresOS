@@ -44,13 +44,15 @@ Point 6 settles the earlier scope question. The seam fixture had assumed each te
 
 # 384b world focus and window minimization
 
+This section records the first implementation. The second review fix round below supersedes its focus policy.
+
 ## Focus paths before the change
 
 The foreign-toplevel protocol reports which windows are active. It gives the helper the same state events for a click, a keyboard switch and a compositor-driven focus change. A focus change can also arrive as separate `done` events, with both windows briefly reported active.
 
 | How the world gets focus | Whose choice it is | Existing shell behavior |
 | --- | --- | --- |
-| Click the visible world, or choose it with Alt+Tab or Shift+Alt+Tab | The owner directly chooses the world. | `follow_windows` calls `uncover` on a focus change and minimizes the known same-screen maximized or fullscreen windows. |
+| Click the visible world, or choose it with the keyboard window switcher | The owner directly chooses the world. | `follow_windows` calls `uncover` on a focus change and minimizes the known same-screen maximized or fullscreen windows. |
 | A reviewed foreground app closes its last window | The owner may have chosen to close the app. The helper chooses the world through `return_to_desktop`. | labwc may first choose the world itself or choose another surviving app. The helper requests the world either way. When the activation arrives in a later read, it looks like the same focus change as a click. A surviving part-screen window currently stays. |
 | A discovered foreground app closes its last window | The helper chooses the world after the close grace period, if return is still wanted and allowed. labwc can also pick it before the helper acts. | The delayed return uses the same activation request. If labwc goes there first, the world focus cancels the pending return. |
 | labwc falls back after a window closes, unmaps or is minimized | labwc chooses the world. This includes a close with a sibling window left, an unowned app, and removing a cover or message window. | The usual `follow_windows` transition can uncover maximized or fullscreen windows. A close with a surviving sibling does not issue a helper return. |
@@ -95,7 +97,7 @@ No file over 500 MB was present in the worktree's `.work/`.
 
 ## Not verified
 
-- Physical clicks and Alt+Tab in Minecraft, two real monitors, and restoring an actual video or editor with a live dialog. The headless session used one virtual output. The two-output and dialog checks used synthetic compositor messages.
+- Physical clicks and keyboard window switching in Minecraft, two real monitors, and restoring an actual video or editor with a live dialog. The headless session used one virtual output. The two-output and dialog checks used synthetic compositor messages.
 
 ## JUDGMENT-CALL
 
@@ -146,10 +148,12 @@ No file over 500 MB was present in the worktree's `.work/`.
 
 # 384 review fix round
 
+This section records the first review fixes. The second review fix round below supersedes the helper focus and gate-return changes here.
+
 ## Done
 
 - The desktop sends a negotiated `world_picked` request for a mouse press delivered to the world while the helper reports a visible app window. The helper applies same-output minimization immediately, including when the world already has focus. Free-pointer app shortcuts and captured app-item use follow their existing app request paths.
-- A compositor-only switch to the world waits 250 ms. A desktop app request, Super or a newer focus elsewhere cancels it. Closing an app skips activating a world that already has focus. A requested return keeps its marker until labwc acknowledges the request and its focus lands, with a one-second expiry. This also covers a return that lands and loses focus within one compositor read.
+- A compositor-only switch to the world uses a short delay. A desktop app request, Super or a newer focus elsewhere cancels it. Closing an app skips activating a world that already has focus. A requested return keeps its marker until labwc acknowledges the request and its focus lands, with a one-second expiry. This also covers a return that lands and loses focus within one compositor read.
 - A tracked walk-in visit needs a matching app focus before a click or helper focus event can return it. Build mode and death end the visit and release its movement stop even after dispatch. Gate entry clears saved toggle state as well as current movement. The client keeps its native focus path when no helper tracks windows.
 - The hotbar keeps its marks behind inventory and chat as the lead decided. The scale-4 review crop uses the actual framebuffer bounds at non-divisible window sizes.
 
@@ -188,13 +192,13 @@ Tracked review screenshots were restored with `git checkout`. The focused 384c c
 - The full 35-entry client suite did not run in this round. That includes the new world-click and app-slot assertions in the FreePointer client fixture. The wire behavior passed the unit tests and the helper's private labwc check.
 
 - Walking again during a slow launch can still place letters in Terminal after it takes focus. The three-second override can also request the app while a key remains down. The laptop check still needs the owner's physical keyboard. After five seconds from dispatch a slow app may open after movement has resumed.
-- Alt+Tab during the restored world's immediate hand-back interval can still leave the apps up. A world press with the negotiated capability goes through the explicit request. A slot request delayed past the 250 ms focus window can arrive after broad minimization.
+- Keyboard window switching during the restored world's immediate hand-back interval can still leave the apps up. A world press with the negotiated capability goes through the explicit request. A slot request delayed past the focus delay can arrive after broad minimization.
 - A second gate after dispatch can replace the server's pending visit and lose the first return. The movement stop makes this unlikely during the five seconds after dispatch.
 - Physical input on both monitors, and the behavior of an actual app with a modal dialog, remain unverified. A tracked visit that never gets a matching app-focus report leaves the player where they are. Native focus on platforms without helper window tracking remains the signal there.
 
 ## Judgment calls
 
-- If the app request reaches the helper before its matching compositor focus event, the same 250 ms grace suppresses that event. A deliberate Alt+Tab in that narrow interval can leave apps visible. Removing the grace in that order would bring back the slot race.
+- If the app request reaches the helper before its matching compositor focus event, the same delay suppresses that event. A deliberate keyboard switch in that narrow interval can leave apps visible. Removing the grace in that order would bring back the slot race.
 - Captured use input is classified once vanilla has applied queued hotbar selections. The alternative would read the previous slot and could put unrelated windows away on an app launch.
 
 ## Plan gap
@@ -204,3 +208,48 @@ Tracked review screenshots were restored with `git checkout`. The focused 384c c
 ## Open questions
 
 - How the launch handoff feels when the owner's Terminal is slow and walking starts again before it opens.
+
+# 384b second review fix round
+
+## Done
+
+- The helper uses main's focus, search and automatic-return paths. Only a negotiated `world_picked` request can put away the smaller windows. It checks for the world alone active after the round's compositor reads. It waits up to 500 ms when labwc reports no active window and drops the press if another window takes focus. Windows on the world's reported output are eligible, with the cover, laptop home and message rules from the brief.
+- The mod distinguishes mouse presses from keyboard Use and checks them against the app-shortcut, screen, overlay, gate-stop and pending-launch guards. A stale app slot still gives the unknown-app message. Main's `FocusReturn` and `returnedFromApp` decide when a gate visit returns. The gate's movement stop, its first-review cleanup and the hotbar rendering stay in place.
+- The protocol table, window behavior and state note describe the click rule. The pending release bindings were refreshed.
+
+## Verified
+
+| Command | Result |
+| --- | --- |
+| `nice -n 15 python3 -m unittest discover -s os/tests -p 'test_aresos_shell_home.py'` | 30 passed. Includes late-click rejection, same-round activation, split and coalesced focus updates, the wait bound, reload, two outputs, unknown output, covers, laptop home, message windows, dialog and sibling close. |
+| Same command for `test_aresos_shell_search.py` and `test_aresos_shell_protocol.py` | 73 and 23 passed respectively. |
+| Same command for `test_aresos_shell.py`, `test_aresos_shell_windows.py`, `test_aresos_shell_open_apps.py` and `test_aresos_shell_views.py` | 81, 33, 34 and 45 passed respectively. |
+| Same command for `test_aresos_shell_review_fixes.py` and variants 2, 3 and 4 | 31, 16, 12 and 11 passed respectively. |
+| Same command for `test_aresos_laptop_home.py` | 16 passed. |
+| `nice -n 15 python3 os/tests/check_aresos_shell_session.py` | Nine PASS lines and `HEADLESS_SHELL_SESSION_PASSED`. A stale click left both apps up, closing one left its neighbor in place, and the keyboard switch left the small window painted. The next click put it away. The slot restored the same window at `(340, 204, 940, 556)`. |
+| `nice -n 15 python3 os/tests/check_aresos_search.py` | Eight scenarios passed and `SEARCH_CHECK_PASSED` in 21 s. |
+| `python3 reviews/27-first-update-release/rebind.py pending '384b revised: Explicit world clicks minimize apps on the active world output and discard a stale click. Focus and gate returns use the main behavior.'` | `pending: 37 bound files differ from the active bindings, 0 removed`. |
+| `git diff --check` | Exit 0. |
+
+The old helper failed 11 assertions in the initial 29-test home run and one in the 73-test search run. Its private labwc run failed when keyboard switching put away the part-screen window. With the new click action disabled, the private labwc check timed out waiting for the small window to minimize. Setting the new wait to zero failed the arrival-within-the-bound test at 490 ms. Extending it to 600 ms failed the expiry test at 500 ms. Each timer mutation ran one test with one failure. Both headless rigs used private runtime directories and reserved the owner's usual Wayland socket name.
+
+## Not verified
+
+- Mod build and focused client results are pending the laptop availability check. The full client suite belongs to the lead after merging with main.
+- Physical input on two monitors and the slow real-Terminal return remain unverified. No file in the worktree's `.work/` was over 500 MB.
+
+## JUDGMENT-CALL
+
+- Discard a click when any other toplevel is reported active, including a split update that still reports both windows active. Waiting through that case could minimize an app that just got the keyboard. With this choice a press can be missed while labwc is still reporting the previous app. A second press on the world works when focus has settled. Changing this would require a compositor input or focus sequence that can identify the press.
+- The helper ties a waiting press to the reported world window and clears it on a desktop or readiness change. When no world window has been identified, it drops the press. Carrying it forward could apply it to a replacement world.
+- The commit author follows the earlier Codex commits on the package branch. The current main history has no commits with Codex in the author field.
+
+## PLAN-GAP
+
+- Main already accepts a world click as a gate return during a slow launch. The first review's contrary assertion was replaced with a check for main's accepted early return. The movement stop still ends on focus loss, failure or its timeout.
+- The revised click rule matches main for part-screen windows on ordinary focus. Main still uncovers maximized or fullscreen windows during ordinary focus changes, including after a close. The surviving-window checks use part-screen windows.
+- The linked `briefs/380-style-switch.md` is absent from this checkout.
+
+## Open questions
+
+- How often a physical press arrives before the helper learns that the previous app lost focus.
