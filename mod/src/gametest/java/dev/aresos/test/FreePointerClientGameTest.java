@@ -1,5 +1,6 @@
 package dev.aresos.test;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.aresos.AresOs;
 import dev.aresos.client.*;
 import dev.aresos.client.launch.LinuxAppLauncher;
@@ -11,14 +12,23 @@ import dev.aresos.shell.FakeHelper;
 import dev.aresos.shell.ShellClient;
 import dev.aresos.test.mixin.AppsTestAccess;
 import dev.aresos.test.mixin.ChatMessagesTestAccess;
+import dev.aresos.test.mixin.HudTestAccess;
+import dev.aresos.test.mixin.KeyboardTestAccess;
 import dev.aresos.test.mixin.MouseTestAccess;
 import dev.aresos.test.mixin.WindowTestAccess;
 import dev.aresos.world.DesktopWorld;
+import dev.aresos.zone.ZoneLaunchPayload;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Overlay;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -89,6 +99,7 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
                     checkEdges(context, helper, nativeApps);
                     reconnect(context, helper, shell, heardFocus);
                     hotbar(context, world, helper, shell, nativeApps);
+                    worldPickGuards(context, world, helper, shell);
                     lostRelease(context, helper);
                     gates(context, world, helper);
                     nativeApps.activate("desktop");
@@ -263,6 +274,24 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
             check(context.computeOnClient(HomeScreen::freePointer), "Native app-slot click captured the pointer");
             nativeApps.activate("terminal"); background(helper, "terminal"); context.waitTicks(2);
         }
+        background(helper, "notepad");
+        context.waitFor(HomeScreen::freePointer);
+        int requests = helper.launches.get();
+        context.runOnClient(client -> {
+            var apps = AresOs.apps();
+            try {
+                AppsTestAccess.aresos$setApps(List.of(NOTES));
+                pointAtSlot(client, 3);
+                check(HomePointer.hoveredSlot(client) == 3, "The stale shortcut was missing from the hotbar");
+                click(client, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+            } finally {
+                AppsTestAccess.aresos$setApps(apps);
+            }
+        });
+        context.waitFor(client -> ((ChatMessagesTestAccess) (Object) client.gui.hud.getChat()).aresos$messages().stream()
+                .anyMatch(line -> line.content().getString().contains("Unknown AresOS app")));
+        context.waitTicks(3);
+        check(helper.launches.get() == requests, "The stale shortcut reached the launch helper");
         check(helper.received("world_picked").isEmpty(), "An app-slot click reported choosing the world");
         int worldPicks = 0;
         for (int slot : new int[]{1, 2, -1}) {
@@ -281,6 +310,71 @@ public final class FreePointerClientGameTest implements FabricClientGameTest {
         world.getConnection().waitForServerboundPackets();
         check(world.getServer().computeOnServer(server -> world.getConnection().getServerPlayer().getInventory().getItem(2).getCount()) == 8,
                 "A background/entry click used the stone stack");
+    }
+
+    private static void worldPickGuards(ClientGameTestContext context, TestSingleplayerContext world, FakeHelper helper,
+                                        ShellClient shell) {
+        int picks = helper.received("world_picked").size();
+        context.waitFor(client -> shell.canPickWorld() && client.gui.screen() == null);
+        context.runOnClient(client -> {
+            client.gui.setScreen(new InventoryScreen(client.player));
+            click(client, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+            client.gui.setScreen(null);
+            client.gui.setOverlay(new Overlay() {
+                @Override public void extractRenderState(GuiGraphicsExtractor graphics, int x, int y, float delta) { }
+            });
+            click(client, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+            client.gui.setOverlay(null);
+        });
+        context.waitTicks(3);
+        check(helper.received("world_picked").size() == picks, "A menu or overlay click reported choosing the world");
+
+        String oldUse = context.computeOnClient(client -> client.options.keyUse.saveString());
+        KeyEvent use = new KeyEvent(GLFW.GLFW_KEY_KP_0, 0, 0);
+        try {
+            context.runOnClient(client -> {
+                client.options.keyUse.setKey(InputConstants.getKey(use));
+                KeyMapping.resetMapping();
+                key(client, GLFW.GLFW_PRESS, use);
+                key(client, GLFW.GLFW_RELEASE, use);
+            });
+            context.waitTicks(3);
+            check(helper.received("world_picked").size() == picks, "Keyboard Use reported a mouse click");
+        } finally {
+            context.runOnClient(client -> {
+                client.options.keyUse.setKey(InputConstants.getKey(oldUse));
+                KeyMapping.resetMapping();
+            });
+        }
+
+        world.getServer().runOnServer(server -> world.getConnection().getServerPlayer().setGameMode(GameType.SURVIVAL));
+        context.waitFor(AppsScreen::active);
+        context.runOnClient(client -> key(client, GLFW.GLFW_PRESS, use));
+        try {
+            world.getServer().runOnServer(server -> ServerPlayNetworking.send(
+                    world.getConnection().getServerPlayer(), new ZoneLaunchPayload("terminal", 384)));
+            context.waitFor(client -> {
+                var hud = (HudTestAccess) (Object) client.gui.hud;
+                return hud.aresos$overlayTime() > 0 && hud.aresos$overlayMessage().getString().equals("Opening Pointer Terminal…");
+            }, 40);
+            context.runOnClient(client -> click(client, GLFW.GLFW_MOUSE_BUTTON_LEFT));
+            context.waitTicks(3);
+            check(helper.received("world_picked").size() == picks, "A mouse press during the gate stop chose the world");
+        } finally {
+            context.runOnClient(client -> {
+                var escape = new KeyEvent(GLFW.GLFW_KEY_ESCAPE, 0, 0);
+                key(client, GLFW.GLFW_PRESS, escape);
+                key(client, GLFW.GLFW_RELEASE, escape);
+                key(client, GLFW.GLFW_RELEASE, use);
+            });
+        }
+        context.runOnClient(client -> click(client, GLFW.GLFW_MOUSE_BUTTON_RIGHT));
+        context.waitFor(client -> helper.received("world_picked").size() > picks);
+        check(helper.received("world_picked").size() == picks + 1, "Captured mouse Use did not report exactly one click");
+    }
+
+    private static void key(Minecraft client, int action, KeyEvent event) {
+        ((KeyboardTestAccess) client.keyboardHandler).aresos$keyPress(client.getWindow().handle(), action, event);
     }
 
     private static void gates(ClientGameTestContext context, TestSingleplayerContext world, FakeHelper helper) {

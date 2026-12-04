@@ -25,9 +25,6 @@ public final class AresOsClient implements ClientModInitializer {
     public static final FocusReturn FOCUS_RETURN = new FocusReturn();
     private static long zoneFocusToken;
     private static long zoneVisit;
-    private static String zoneApp;
-    private static boolean zoneUsesHelper;
-    private static boolean zoneHandedOff;
     // Focus tokens of launches that may still fail later, by request ID; bounded, client thread only.
     private static final java.util.Map<String, Long> LATE_TOKENS = new java.util.LinkedHashMap<>() {
         @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Long> eldest) { return size() > 32; }
@@ -150,18 +147,13 @@ public final class AresOsClient implements ClientModInitializer {
     public static boolean regainedFocus(Object screen) {
         boolean close = FOCUS_RETURN.regainedFocus(screen);
         long returned = FOCUS_RETURN.takeReturnedToken();
-        if (returned != 0 && returned == zoneFocusToken && !zoneUsesHelper)
-            finishZone(WalkInClient.live(Minecraft.getInstance()));
+        if (returned != 0 && returned == zoneFocusToken) finishZone(true);
         return close;
     }
 
-    static void appTookFocus(String appId) {
-        if (appId != null && appId.equals(zoneApp)) zoneHandedOff = true;
-    }
-
-    /** A world click is only a return after the requested app has held the keyboard. */
+    /** The app helper gave the hub its focus back (AresOS); the GLFW focus path may already have done this. */
     static void returnedFromApp() {
-        if (zoneHandedOff) finishZone(WalkInClient.live(Minecraft.getInstance()));
+        if (zoneVisit != 0) finishZone(true);
     }
 
     static void cancelWalkInReturn() {
@@ -174,9 +166,6 @@ public final class AresOsClient implements ClientModInitializer {
         if (returned || !WalkInClient.launchFailed(Minecraft.getInstance(), zoneVisit)) reportZone(zoneVisit, returned);
         zoneVisit = 0;
         zoneFocusToken = 0;
-        zoneApp = null;
-        zoneUsesHelper = false;
-        zoneHandedOff = false;
     }
 
     static void reportZone(long visit, boolean returned) {
@@ -200,12 +189,7 @@ public final class AresOsClient implements ClientModInitializer {
             return;
         }
         long token = FOCUS_RETURN.arm(System.nanoTime());
-        if (visit != 0) {
-            zoneFocusToken = token;
-            zoneApp = id;
-            var shell = AresOs.shell();
-            zoneUsesHelper = HomeScreen.active(client) && shell != null && shell.tracksWindows();
-        }
+        zoneFocusToken = visit == 0 ? 0 : token;
         try {
             var launch = switch (action) {
                 case BRING_BACK -> launcher.launchTracked(app);

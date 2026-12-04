@@ -164,17 +164,6 @@ public final class GateKeysClientGameTest implements FabricClientGameTest {
             check(!client.options.keyUp.isDown(), "W was accepted before focus or failure");
             key(client, GLFW_RELEASE, W);
         });
-        if (look == LookMode.CLICK && fail) {
-            context.runOnClient(client -> {
-                client.mouseHandler.releaseMouse();
-                ((MouseTestAccess) (Object) client.mouseHandler).aresos$onMove(client.getWindow().handle(), 20, 20);
-                check(HomePointer.button(client, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS), "Click should choose the world");
-                HomePointer.button(client, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE);
-            });
-            context.waitTicks(4);
-            check(context.computeOnClient(client -> motionless(client, stopped)),
-                    "A world click returned the visit before Terminal took focus");
-        }
         if (fail) {
             context.runOnClient(client -> completion.completeExceptionally(new IOException("Fixture launch failure")));
             context.waitFor(client -> "Couldn't open Terminal".equals(overlay(client)), 100);
@@ -185,6 +174,16 @@ public final class GateKeysClientGameTest implements FabricClientGameTest {
                 var screenshots = Path.of(System.getProperty("aresos.repoDir"), "reviews",
                         "384-home-findings", "screenshots");
                 context.takeScreenshot(TestScreenshotOptions.of("384a-opening-terminal").withDestinationDir(screenshots));
+            }
+            if (look == LookMode.CLICK) {
+                // Main's return accepts the click even though a slow app has yet to take focus.
+                context.runOnClient(client -> {
+                    client.mouseHandler.releaseMouse();
+                    ((MouseTestAccess) (Object) client.mouseHandler).aresos$onMove(client.getWindow().handle(), 20, 20);
+                    check(HomePointer.button(client, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS), "Click should choose the world");
+                    HomePointer.button(client, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE);
+                });
+                context.waitFor(client -> client.player.position().distanceToSqr(exit) < 0.01, 100);
             }
             context.runOnClient(client -> completion.complete(null));
             if (look == LookMode.EDGE) {

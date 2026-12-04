@@ -286,12 +286,18 @@ public final class ShellClient implements AutoCloseable {
         return closed || current == null ? Map.of() : current.appWindows;
     }
 
+    public boolean canPickWorld() { return world != null && canPickWorld(connection); }
+
+    private boolean canPickWorld(Connection current) {
+        return !closed && current != null && current.worldPicked && opens.isEmpty()
+                && current.appWindows.values().stream().anyMatch(app -> !app.hidden());
+    }
+
     /** A world click is transient. A later connection or world must never replay it. */
     public void worldPicked() {
         var current = connection;
         String pickedWorld = world;
-        if (closed || current == null || !current.worldPicked || pickedWorld == null
-                || current.appWindows.values().stream().noneMatch(app -> !app.hidden())) return;
+        if (pickedWorld == null || !canPickWorld(current)) return;
         later(() -> {
             if (connection != current || !pickedWorld.equals(world) || !pickedWorld.equals(current.reportedWorld)) return;
             try { current.send(request("wp", "world_picked")); }

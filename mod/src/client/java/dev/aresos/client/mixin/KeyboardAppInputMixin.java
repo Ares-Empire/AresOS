@@ -24,7 +24,7 @@ public abstract class KeyboardAppInputMixin {
         // Package 328b: with look = click a movement key starts look mode; Minecraft then walks as always.
         dev.aresos.client.ClickToLook.key(client, action, event);
         if (client.options.keyUse.matches(event)) {
-            AppInput.onUseInput(client, action);
+            AppInput.onUseInput(client, action, false);
         }
     }
 }

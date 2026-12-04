@@ -144,6 +144,17 @@ class ShellClientTest {
 
         helper.raw(example("1.3", "apps-state-event").toString());
         FakeHelper.await(() -> client.appWindows().size() == 3, "visible app");
+        helper.launchState = "starting";
+        var opening = client.open("terminal");
+        FakeHelper.await(() -> helper.received("open_app").size() == 3, "starting app request");
+        assertFalse(opening.isDone());
+        client.worldPicked();
+        helper.launchState = "focused";
+        join(client.open("notepad")); // Drain the writer through the suppressed click.
+        assertTrue(helper.received("world_picked").isEmpty(), "A click during a pending launch reached the helper");
+        var request = helper.received("open_app").get(2);
+        helper.event("app_state", Map.of("request_id", request.get("id").getAsString(), "state", "focused"));
+        join(opening);
         client.worldPicked();
         join(client.open("terminal"));
         var actual = helper.received("world_picked").getFirst();

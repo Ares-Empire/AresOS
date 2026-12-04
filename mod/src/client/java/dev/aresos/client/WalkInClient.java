@@ -40,6 +40,10 @@ public final class WalkInClient {
         return AppsScreen.active(client) && client.player.isAlive() && !ModeSwitchClient.pending();
     }
 
+    static boolean stopped() {
+        return KEYS.stoppedVisit() != null;
+    }
+
     static GateKeys.Visit tick(Minecraft client) {
         boolean live = live(client);
         if (!live) AresOsClient.cancelWalkInReturn();
