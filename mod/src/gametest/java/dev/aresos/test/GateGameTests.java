@@ -207,6 +207,9 @@ public final class GateGameTests {
 
     @GameTest
     public void entranceMatPaletteUsesStableNonBurningFloorBlocks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var unsupported = helper.absolutePos(BlockPos.ZERO).atY(level.getMaxY() - 1);
+        check(level.getBlockState(unsupported.below()).isAir(), "The support test needs air under the block");
         for (var colour : GatePalette.BLOCKS) {
             var picture = GatePicture.plain(colour.block(), 12);
             var plan = GatePlan.of(picture, Level.OVERWORLD, BlockPos.ZERO, Direction.NORTH, "Fixture", null);
@@ -219,7 +222,7 @@ public final class GateGameTests {
                 var fire = FlammableBlockRegistry.getDefaultInstance().get(block);
                 check(fire == null || fire.getBurnOdds() == 0 && fire.getIgniteOdds() == 0, name + " burns");
                 check(!(block instanceof Fallable) && state.getLightEmission() == 0
-                        && state.isCollisionShapeFullBlock(air, BlockPos.ZERO) && state.canSurvive(air, BlockPos.ZERO),
+                        && state.isCollisionShapeFullBlock(air, BlockPos.ZERO) && state.canSurvive(level, unsupported),
                         name + " falls, glows or needs support");
                 check(!state.isRandomlyTicking() && state.getFluidState().isEmpty(), name + " changes by itself");
             }
