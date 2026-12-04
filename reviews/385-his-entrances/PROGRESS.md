@@ -75,3 +75,5 @@ A real power cut can leave the saved chunks and records from different points. T
 | Unlaid mat | Use recorded original mat ground to distinguish a removed mat from ordinary grass or dirt. | A redraw leaves an unlaid mat alone and uninstall takes the unedited entrance down. |
 
 Build 1 showed all eight failures before the fixes. Build 2 passed all eight on the branch. Build 3 passed the existing town-renewal fixture on main. Client run 1 completed. Client attempt 2 returned 75 before Gradle.
+
+The wait expired at 02:26 Berlin time with the owner's game still running. A second complete client run and the last unfiltered server build could not start. The seven-entrance pattern and the clean-town comparison still need their final run on this branch. The client run's rewritten screenshots were restored.

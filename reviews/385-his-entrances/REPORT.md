@@ -125,6 +125,14 @@ Build 1 failed on the eight intended assertions. Another gate filled the mined c
 
 Full client run 1 used `nice -n 15 mod/dev/client-test.sh` and returned 0 on the RTX 4060. Gradle printed `BUILD SUCCESSFUL in 14m 46s`. Client attempt 2 returned 75 because the owner's game was running. It did not start Gradle.
 
+Build 2 also reported 360 unit tests passed and six Windows catalogue tests skipped. The headless run rewrote 66 tracked screenshots, which were restored. Its 25 new untracked screenshots were removed. The closing check found no files over 500 MB in `.work/`.
+
+## Not verified
+
+The remaining laptop wait ended at 02:26 Berlin time with the owner's game running and 3,152,336 KiB available. The gate checked every two minutes and required the game to be closed and 6.5 GiB available. Client run 3 and unfiltered branch build 4 never started. As a result, the final branch runs of the seven-entrance fixture across two redraws and reload, the clean-town comparison fixture, and the rest of the full server suite are still pending.
+
+The lead's check against a copy of the owner's world and a real interruption during the flushed save remain outside the observed runs.
+
 ## Known limits
 
 - A redraw can put an opaque pixel over grass placed inside a picture. A vanilla random tick can turn it to dirt. The cell remains an edit.
