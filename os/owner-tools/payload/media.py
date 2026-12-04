@@ -147,7 +147,7 @@ def export(host, store, accepted, checked_bundle, require, reader=None):
             if target.exists():
                 require(target.read_bytes() == path.read_bytes() or path.name in
                     ('title.json', 'record-c.json', 'layout-pending.json', 'layout-completed.json', 'layout-abandoned.json', 'prepare-intent.json',
-                     'outcome-pending.json'),
+                     'outcome-pending.json', 'last-change.json'),
                     'USB has a different immutable record; preserve both and get help')
         return destination, paths
     try:

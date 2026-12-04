@@ -228,8 +228,7 @@ class Oracle:
             self.synced()
             return dict(status='stopped', trace=self.host.trace[offset:], error=str(stop))
         if name == 'check':
-            lines = ['System console de; X11 de variant ', 'Loaded y/z map, cmdline and all retained BLS maps passed', *lines,
-                     'Also prove yz-/!ü by physical typing in the console and labwc terminal']
+            lines = ['System console de; X11 de variant ', 'Loaded y/z map, cmdline and all retained BLS maps passed', *lines]
         self.synced()
         return dict(status='passed', trace=self.host.trace[offset:], result=[*tools.notes, *lines])
 

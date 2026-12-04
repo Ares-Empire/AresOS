@@ -1,0 +1,12 @@
+# Review of the walk: Claude Opus 5.5 (2026-12-03, commit dbefcb5d)
+
+A fresh reviewer from the other family than the builder; its report, shortened. **NOT SAFE for dbefcb5d.** It found no stage that passes on a broken update; every stage of B370's section 9 and every item of "also covers" is there, with the real lines, the daily user and the real window. Two stops would come although the system is right.
+
+1. **Blocking: the root shell ended by SIGTERM expects what can't happen** (`release_walk.py:527-531`, `:791`; the shape was run). `sudo` relays the signal only to its own command, the root shell, which dies at once. `owner.py` gets none and finishes staging. FIXES-TOOLS-5.md accepts exactly this as a known limit. The walk demands "was stopped safely" and reader status 13. The stand-in prints that STOP by itself (`test_release_walk.py:222`).
+2. **Blocking: the fixture home is still there at release 30's first start** (`:365`, `:586`, `:680-703`; the judging code was run). The supervisor finds a good home, opens Prism without an account, stays in `STARTING`, and the check after the start writes `not-yet`. The walk parks the home only after it has demanded `pass`.
+3. Material: the fixture game is armed before the blocked restart; after 120 s release 29 says `slow_start` and opens a window, and the focus check stops the run (read, about 75 to 100 s estimated).
+4. Material: the disk copies have 600 s and no space check, about 60 GB per copy beside the ISO on a runner with about 100 GB free. The first restore copies identical files back.
+5. Material: nothing executes `UpdateWalk`. No stage 2, no repeat, no stage 6, no stage 8, no blocked restart, the harness rebooting by itself, public files not compared, `shape()` checking nothing: all 21 tests stay green each time. The receipt copies its stages from the route's data.
+6. Minor: the inhibitor and the lock holder live 120 s; the baseline's inputs omit `release_walk.py` (whose `prepare` and `rehearsal` run the baseline) and `current_release.py`; nothing in the workflow calls the baseline's `check-receipt`; "no window" at the restart is only implied.
+
+Checked: the probes on an installed release 29; the installed polkit policy allows his restart and refuses it under the inhibitor; the baseline receipt names the historical inputs and nothing of the candidate; the older walks have no weaker check. Not exercised: sudo, a VM, Prism in a guest.

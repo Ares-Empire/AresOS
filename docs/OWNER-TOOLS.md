@@ -1,5 +1,5 @@
-Owner tools version 7: 4b35243c
+Owner tools version 8: 0d02eb40
 
-4b35243c8390b275fb94a7648d81fecb2078b54213d7e28ebfe7c81def3999c8
+0d02eb40a2be3e3b735514e507fb105d971086a3e694ab2428bf85cfdca139b9
 
 This is the fingerprint of the owner tools that the AresOS guide installs now, and of nothing else. Before you type your password to install them, the window must show the same 8 characters as the first line here, after "AresOS owner tools".

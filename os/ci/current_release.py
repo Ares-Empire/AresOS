@@ -15,6 +15,8 @@ BUILD_MODES = ('dry-run', PUBLISH_MODE)
 WALK_MODES = ('release-baseline', 'release-trial', 'release-qualify')
 WALK_JOBS = dict(zip(WALK_MODES, (
     'Historical release baseline preflight', 'Release trial rehearsal', 'Release qualifying rehearsal')))
+WALK_DRIVER = 'release_walk'
+BASELINE_DRIVER = 'release_baseline'
 PUBLISH_JOB = 'release-publish'
 SIGNER = 'https://token.actions.githubusercontent.com'
 IMAGE = 'ghcr.io/ares-empire/aresos'
@@ -94,18 +96,14 @@ def candidate():
 
 
 def require_walk(mode):
-    # The workflow calls this before runner setup. The owner VM uses the same lookup.
+    """The workflow asks this before any runner setup: owner_vm.py drives the walk with this module."""
     import importlib.util
 
     if mode not in WALK_MODES:
         raise ValueError('STOP: unknown current release rehearsal mode')
-    module = f"release{load()['number']}_walk"
-    if importlib.util.find_spec(module) is None:
-        raise SystemExit(f'STOP: {mode} has no driver yet. The release walk is delivered in step 3.')
-    driver = __import__(module)
-    if not callable(getattr(driver, 'dispatch', None)):
-        raise SystemExit(f'STOP: {mode} has no driver entry point.')
-    return driver.dispatch
+    driver = BASELINE_DRIVER if mode == 'release-baseline' else WALK_DRIVER
+    if importlib.util.find_spec(driver) is None:
+        raise SystemExit(f'STOP: {mode} has no driver yet ({driver}.py is missing)')
 
 
 if __name__ == '__main__':

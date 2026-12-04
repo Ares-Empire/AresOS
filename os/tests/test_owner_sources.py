@@ -110,7 +110,7 @@ def events(home, stop=None):
         return result
     with patch.object(owner.shutil, 'copy2', side_effect=lambda *a, **k: after('copy', copy2, *a, **k)), \
             patch.object(pathlib.Path, 'replace', lambda path, target: after('replace', replace, path, target)), \
-            patch.object(owner.Tools, 'save', lambda obj, name, value: after('save', save, obj, name, value)):
+            patch.object(owner.Tools, 'save', lambda obj, name, value, *mode: after('save', save, obj, name, value, *mode)):
         yield seen
 
 

@@ -756,8 +756,11 @@ class CurrentSelectorsTest(unittest.TestCase):
             self.assertEqual(workflow_text(build['steps'][1]['env'][STEP_ENV], context), mode)
             self.assertEqual(CAPS['job_bounds'][build['name']][mode], bound)
             self.assertEqual(CAPS['reservations'][mode], bound)
-        self.assertEqual(CAPS['reservations']['checks'], 130)
-        self.assertEqual([int(JOBS[name]['timeout-minutes']) for name in ('checks-authorize', 'regressions', 'model')], [5, 90, 35])
+        bounds = [int(JOBS[name]['timeout-minutes']) for name in ('checks-authorize', 'regressions', 'model')]
+        self.assertEqual(bounds, [5, 90, 60])
+        self.assertEqual(CAPS['job_bounds'][JOBS['model']['name']], 60)
+        self.assertEqual(CAPS['reservations']['checks'], sum(bounds))
+        self.assertIn('python3 os/ci/rehearsal_guard.py ci 155', [step.get('run') for step in JOBS['checks-authorize']['steps']])
         for name in ('regressions', 'model'):
             self.assertEqual(JOBS[name]['needs'], 'checks-authorize')
         allowed = world(**{'inputs.checks_only': True, 'needs.checks-authorize.result': 'success'})
@@ -771,11 +774,12 @@ class CurrentSelectorsTest(unittest.TestCase):
             context = world(**{'inputs.rehearsal': mode})
             self.assertEqual(run_name(context), CAPS['titles'][mode])
             self.assertEqual(workflow_text(JOBS[WALK_JOB]['name'], context), current_release.WALK_JOBS[mode])
-            if not (ROOT / f"os/ci/release{CURRENT['number']}_walk.py").is_file():
-                result = subprocess.run([sys.executable, '-B', 'os/ci/owner_vm.py', mode], cwd=ROOT,
-                                        capture_output=True, text=True, timeout=5)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(mode + ' has no driver yet', result.stderr)
+            subprocess.run([sys.executable, '-B', 'os/ci/current_release.py', 'walk-ready', mode], cwd=ROOT,
+                           check=True, timeout=5)
+            driver = 'BASELINE_DRIVER' if mode == 'release-baseline' else 'WALK_DRIVER'
+            with patch.object(current_release, driver, 'release_walk_that_is_missing'):
+                with self.assertRaisesRegex(SystemExit, mode + ' has no driver yet'):
+                    current_release.require_walk(mode)
         job = JOBS[WALK_JOB]
         steps = job['steps']
         self.assertIn('walk-ready', steps[1]['run'])

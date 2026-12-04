@@ -2,7 +2,6 @@ import json
 import hashlib
 import pathlib
 import re
-import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -14,6 +13,10 @@ import release28_walk
 import release29_walk
 
 ROOT = common.ROOT
+# Version 7, on the laptop since 2026-12-02: the payload package 331's rehearsal ran.
+TOOLS_V7, = {row['sha256'] for table in json.loads((ROOT / 'os/manifest/ci/331/source-bindings.json').read_text())['tables']
+             for row in table['sources'] if row['path'] == 'os/owner-tools/payload/SHA256SUMS'}
+TOOLS_V7_COMMIT = 'c9d9a57f0207e847f41f4079d8ec50efe11ad09d'  # R29's merge, where the owner's line came from
 OWNER_PAGES = ('INSTALL.md', 'INSTALL-PROCEDURES.md', 'INSTALL-REFERENCE.md',
                'INSTALL-RECORD.md', 'EMERGENCY.md', 'INSTALL-STATUS.md', 'OWNER-TOOLS.md')
 
@@ -87,6 +90,9 @@ def check_fingerprints(documents, fingerprint):
             retired = 'Tools fingerprint `' + release28_walk.TOOLS_V4 + '`'
             text = re.sub(r'(?m)^(\| Owner tools without the stick \(package 22d\) \|[^\n]+? \| )'
                           + re.escape(retired), r'\1', text, count=1)
+            # Package 331's row keeps the fingerprint its rehearsal ran and the laptop installed (version 7).
+            text = re.sub(r'(?m)^(\| Signed update on an existing AresOS install \(package 331\) \|[^\n]+? \| )'
+                          + re.escape('Tools fingerprint `' + TOOLS_V7 + '`'), r'\1', text, count=1)
             text = text.replace('- **R27 (earlier):** `' + r27 + '`', '', 1)
             text = text.replace('- **R28 (previous):** `' + r28 + '`', '', 1)
             # Keep the qualified R28 evidence for the laptop's rollback.
@@ -156,8 +162,8 @@ class EqualityTest(unittest.TestCase):
                 value = json.loads(raw)
                 if path == release_payload:
                     # The signed release's image-diff evidence has its own schema.
-                    self.assertEqual(raw, (ROOT / 'os/manifest/releases/29.json').read_bytes(),
-                                     'The payload must carry the exact R29 release record')
+                    self.assertEqual(raw, (ROOT / 'os/manifest/releases/30.json').read_bytes(),
+                                     'The payload must carry the exact R30 release record')
                     del value['image_diff']
                 check(value)
 
@@ -202,10 +208,10 @@ class EqualityTest(unittest.TestCase):
         guide=(ROOT/'docs/INSTALL.md').read_bytes()
         check_bootstrap(guide,commands)
         # Each mutation in each block that holds it: the two stick blocks, and the tools-only
-        # routine line for the lines it shares with them.
+        # and update routine lines for the lines they share with them.
         for before,after,copies in ((b'ro,nodev,nosuid,noexec',b'ro',2),
-                                    (b'sha256sum -c --strict SHA256SUMS',b'true',3),
-                                    (b'bash ./at install',b'bash ./at install ',3)):
+                                    (b'sha256sum -c --strict SHA256SUMS',b'true',4),
+                                    (b'bash ./at install',b'bash ./at install ',4)):
             parts = guide.split(before)
             self.assertEqual(len(parts), copies+1)
             for index in range(copies):
@@ -274,7 +280,7 @@ class EqualityTest(unittest.TestCase):
             changed[page]+='\nTools manifest fingerprint: `'+stale+'`.\n'
             with self.subTest(page=page), self.assertRaisesRegex(AssertionError,'Stale tools fingerprint'):
                 check_fingerprints(changed,fingerprint)
-        for historical in (release28_walk.TOOLS_V4, release29_walk.TOOLS_V5):
+        for historical in (release28_walk.TOOLS_V4, release29_walk.TOOLS_V5, TOOLS_V7):
             changed=dict(documents, **{'INSTALL-STATUS.md': documents['INSTALL-STATUS.md'] + '\n' + historical})
             with self.subTest(historical=historical), self.assertRaisesRegex(AssertionError,'Stale tools fingerprint'):
                 check_fingerprints(changed,fingerprint)
@@ -287,7 +293,16 @@ class EqualityTest(unittest.TestCase):
     def test_every_documented_owner_pass_equals_captured_entry_stdout(self):
         entry.check_documented_pass_lines({name:(ROOT/'docs'/name).read_text() for name in entry.OWNER_PAGES})
 
-    def test_every_owner_command_equals_the_command_physically_typed_by_ci(self):
+    def test_every_owner_command_equals_one_that_ci_typed_the_routine_lines_as_version_7s(self):
+        """What was walked, and what that covers of today's commands:
+
+        - the words themselves and the stick block: typed by the modelled walks below, over today's tools;
+        - the routine lines: version 7's command, run as R29's rehearsal ran it, and 22d's export line
+          (version 4). No rehearsal has run version 8's own lines. Today's are those lines with only the
+          fingerprint replaced, which is all that this test shows. test_owner_bootstrap runs version 8's
+          own folder and tools lines in bash over this payload, without sudo, the window and the install;
+          R30's walk (B370, step 7) runs them whole and replaces the substitution here.
+        """
         commands=json.loads((ROOT/'os/owner-tools/commands.json').read_text())
         result=walk.walk()
         # Package 27's update route types update and previous on top of the qualification;
@@ -295,23 +310,25 @@ class EqualityTest(unittest.TestCase):
         update=walk.walk(route='update')
         ways_back=walk.walk(route='ways-back')
         typed={text.rstrip('\n') for text,profile in result['visible_blocks']+update['visible_blocks']+ways_back['visible_blocks']}
-        # Walk the desktop caller with the committed R29 candidate, as the qualifying VM does.
+        # Walk the desktop caller with R29's bundle as it was published (version 7), as the qualifying VM did.
         from test_release29_rehearsal import CandidateRouteTest
         route = CandidateRouteTest()
         route.setUpClass()
         self.addCleanup(route.doClassCleanups)
         work = pathlib.Path(route.folder.name) / 'committed-candidate'
-        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
         vm = SimpleNamespace(td=SimpleNamespace(WORK=work))
-        route.qualified = release29_walk.prepare_candidate(vm, SimpleNamespace(records=route.records), head)
+        route.qualified = release29_walk.prepare_candidate(vm, SimpleNamespace(records=route.records), TOOLS_V7_COMMIT)
+        self.assertEqual(route.qualified.candidate['fingerprint'], TOOLS_V7)
+        fingerprint=common.bundle.check(ROOT/'os/owner-tools/payload')
         with route.model() as model:
             model.run_route()
-            ran = set(model.local.ran['r29-tools'].values())
+            walked = set(model.local.ran['r29-tools'].values())
+            self.assertTrue(all(TOOLS_V7[:8] in line for line in walked), walked)
+            ran = {line.replace(TOOLS_V7, fingerprint).replace(TOOLS_V7[:8], fingerprint[:8]) for line in walked}
         # The export path was walked by 22d. Its only input that moves with the payload is the label's fingerprint.
         local=walk.walk(route='tools-local')['local']
         exported=local.lines('tl-export')['routine']
         self.assertIn(release28_walk.TOOLS_V4[:8], exported)
-        fingerprint=common.bundle.check(ROOT/'os/owner-tools/payload')
         ran.add(exported.replace(release28_walk.TOOLS_V4[:8], fingerprint[:8], 1))
         guide='\n'.join((ROOT/name).read_text() for name in
             ('docs/INSTALL.md', 'docs/INSTALL-PROCEDURES.md'))

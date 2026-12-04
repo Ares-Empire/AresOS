@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 
+from current_release import WALK_MODES, load as current_release
 import two_disk_vm as td
 import switch_vm as sw
 import keyboard_vm as kb
@@ -36,6 +37,10 @@ from owner_media import Media, bundle_module
 from prepare_two_disks import wait_loop_partitions
 
 COMMANDS = json.loads(pathlib.Path('os/owner-tools/commands.json').read_text())
+RELEASE_MODES = WALK_MODES
+# These walks read the private images with the job token and log in inside the guest.
+CURRENT_PACKAGE = str(current_release()['package'])
+JOB_TOKEN_PACKAGES = ('331', CURRENT_PACKAGE)
 TEXT = 'yz-/!ü'
 PROBE_MEDIA = None
 OWNER_COMMAND_TIMEOUT = 900
@@ -150,7 +155,7 @@ class Guest(td.Guest):
             attached=False, needed=self.mode == 'live' or getattr(self, 'boot_purpose', '') == 'tools-stock',
             removals=[])
         # Package 331's preflight removes host auth before the guest uses the job token at login.
-        super().__init__(*args, legacy_registry_auth=os.environ.get('REHEARSAL_PACKAGE') != '331', **kwargs)
+        super().__init__(*args, legacy_registry_auth=os.environ.get('REHEARSAL_PACKAGE') not in JOB_TOKEN_PACKAGES, **kwargs)
         # The CPU has never run. Set carrier before even the firmware starts.
         self.monitor.command('set_link', {'name': 'owner-net', 'up': self.network_up})
         self.monitor.command('cont')
@@ -194,7 +199,7 @@ class Guest(td.Guest):
                 boot_stall(self, getattr(self, 'boot_purpose', self.mode))
             raise
         self.owner_signed_in = True
-        if self.mode == 'installed' and os.environ.get('REHEARSAL_PACKAGE') == '331':
+        if self.mode == 'installed' and os.environ.get('REHEARSAL_PACKAGE') in JOB_TOKEN_PACKAGES:
             import release29_probes
             release29_probes.installed_hostname(self, self.boot_purpose, sys.modules[__name__])
         self.keyboard_device()
@@ -306,7 +311,7 @@ PY'''))
                 super().close(stage)
             finally:
                 # start_guest owns cleanup if the installed guest never reaches the walk.
-                if os.environ.get('REHEARSAL_PACKAGE') == '331' and self.mode == 'installed' \
+                if os.environ.get('REHEARSAL_PACKAGE') in JOB_TOKEN_PACKAGES and self.mode == 'installed' \
                         and not getattr(self, 'owner_login_complete', False) and sys.exc_info()[0] and self.audit is not None:
                     self.audit.check(stage, self)
 
@@ -1924,6 +1929,14 @@ def cut_wait(condition, seconds):
             'else: raise SystemExit("The cut watcher did not answer")\n')
 
 
+def nothing_confirmed(lines, last):
+    """No line confirms anything. Tools from version 8 on say again, with its date, how the last change
+    ended while none is open (B370): that exact line about `last` is the only one that may hold the word."""
+    again = 'Last change: ' + re.escape(last) + r': confirmed, written \d{4}-\d\d-\d\d \d\d:\d\d UTC'
+    said = [line for line in lines if 'confirmed' in line.lower() and not re.fullmatch(again, line)]
+    assert not said, 'STOP: expected no confirmation: ' + repr(said)
+
+
 class WaysBack:
     """The rehearsal's record: every typed owner command with the lines it printed, and each
     stage's three deployments by identity (reorder_probe.Probe: nothing created, nothing removed,
@@ -2255,7 +2268,8 @@ def ways_back_rehearsal(audit, media, password, hashed, ares_password, version_2
         menu = walk.restart(console, 'forward-27d', take='S')
     with walk.boot('menu-stock', 'S', 'the plain Bazzite row taken in the boot menu', menu=menu) as (guest, console):
         # Rule 8's neutral line, and no cause named.
-        walk.check(console, 'menu-stock', never=('confirmed', 'in place', 'not finished', 'was not applied', 'interrupted'))
+        for lines in walk.check(console, 'menu-stock', never=('in place', 'not finished', 'was not applied', 'interrupted')):
+            nothing_confirmed(lines, 'forward to ' + new)
         walk.move(console, 'keep-stock', 'owner-keep-stock', settled='applied')
         walk.restart(console, 'menu-stock')
     with walk.boot('stock-2', 'S', 'restart with no choice') as (guest, console):
@@ -2316,11 +2330,7 @@ def bound_sources(walk_sources, package='27', before='16'):
 def main():
     global PROBE_MEDIA
     mode, = sys.argv[1:]
-    from current_release import WALK_MODES, require_walk
-    if mode in WALK_MODES:
-        require_walk(mode)(sys.modules[__name__], mode)
-        return
-    assert mode in ('probe', 'owner-tools', 'update', 'reorder-probe', 'ways-back', 'tools-local', 'release-28', 'release-29')
+    assert mode in ('probe', 'owner-tools', 'update', 'reorder-probe', 'ways-back', 'tools-local', 'release-28', 'release-29', *RELEASE_MODES)
     from owner_media import require_runner
     require_runner()
     package=os.environ['REHEARSAL_PACKAGE']
@@ -2330,9 +2340,12 @@ def main():
     assert (package=='22d') == (mode=='tools-local'), 'STOP: the tools-local rehearsal is package 22d only'
     assert (package=='42') == (mode=='release-28'), 'STOP: the release-28 rehearsal is package 42 only'
     assert (package=='331') == (mode=='release-29'), 'STOP: the release-29 rehearsal is package 331 only'
-    authorization = json.loads(pathlib.Path('evidence/'+package+'-dispatch-authorization.json').read_text())
-    assert authorization['allowance'] == package and authorization['native']['status'] == 'passed'
-    assert authorization['native']['sha'] == os.environ['GITHUB_SHA']
+    assert (package == CURRENT_PACKAGE) == (mode in RELEASE_MODES), 'STOP: the release walk needs a dispatch of the current release'
+    path = 'evidence/release-dispatch-authorization.json' if mode in RELEASE_MODES else 'evidence/'+package+'-dispatch-authorization.json'
+    authorization = json.loads(pathlib.Path(path).read_text())
+    assert authorization['allowance'] == package
+    if mode not in ('release-baseline', 'release-trial'):
+        assert authorization['native']['status'] == 'passed' and authorization['native']['sha'] == os.environ['GITHUB_SHA']
     if package == '331':
         import registry_auth
         dispatch = dict(mode=os.environ['REHEARSAL_MODE'], **registry_auth.baseline_run())
@@ -2340,6 +2353,18 @@ def main():
         model = authorization['model']
         assert model['status'] == 'passed' and model['sha'] == os.environ['GITHUB_SHA'] and \
             model['run'] == authorization['native']['run'], 'STOP: R29 same-head model receipt differs'
+    if mode in RELEASE_MODES:
+        import registry_auth
+        if mode == 'release-baseline':
+            import release_baseline
+        else:
+            import release_walk
+        dispatch = dict(mode=mode, **registry_auth.baseline_run())
+        assert os.environ['REHEARSAL_MODE'] == mode and authorization['dispatch'] == dispatch, 'STOP: stale dispatch receipt'
+        if mode == 'release-qualify':
+            model = authorization['model']
+            assert model['status'] == 'passed' and model['sha'] == os.environ['GITHUB_SHA'] and \
+                model['run'] == authorization['native']['run'], 'STOP: same-head model receipt differs'
     from owner_capabilities import CHECKS
     capabilities = json.loads(pathlib.Path('evidence/14-host-capabilities.json').read_text())
     assert capabilities['status'] == 'passed' and capabilities['sha'] == os.environ['GITHUB_SHA']
@@ -2353,15 +2378,20 @@ def main():
     if mode == 'release-29':
         import release29_walk
         walk_path = release29_walk.HOST_WALK_RECEIPT
-    walk = json.loads(pathlib.Path(walk_path).read_text())
-    assert walk['status'] == 'passed' and walk['stick_across_reboot'] is False
-    assert isinstance(walk['sources'], list) and walk['sources']
-    assert len({row['path'] for row in walk['sources']}) == len(walk['sources']), 'Duplicate host source'
-    if mode == 'release-29':
-        release29_walk.check_host_receipt(walk)
-    for row in walk['sources']:
-        assert list(row) == ['sha256', 'path'], 'Host source must put hash before path'
-        assert hashlib.sha256(pathlib.Path(row['path']).read_bytes()).hexdigest() == row['sha256'], 'Host walk is stale'
+    if mode in RELEASE_MODES:
+        if mode != 'release-baseline':
+            walk = release_walk.r29.read_json(release_walk.HOST_RECEIPT)
+            release_walk.check_host_receipt(walk)
+    else:
+        walk = json.loads(pathlib.Path(walk_path).read_text())
+        assert walk['status'] == 'passed' and walk['stick_across_reboot'] is False
+        assert isinstance(walk['sources'], list) and walk['sources']
+        assert len({row['path'] for row in walk['sources']}) == len(walk['sources']), 'Duplicate host source'
+        if mode == 'release-29':
+            release29_walk.check_host_receipt(walk)
+        for row in walk['sources']:
+            assert list(row) == ['sha256', 'path'], 'Host source must put hash before path'
+            assert hashlib.sha256(pathlib.Path(row['path']).read_bytes()).hexdigest() == row['sha256'], 'Host walk is stale'
     td.EVIDENCE.mkdir(parents=True, exist_ok=True)
     if package == '27':
         # The checkout bytes this walk ran on, for source-bindings.json after a pass.
@@ -2386,6 +2416,12 @@ def main():
             candidate_proof = release29_walk.read_json(registry_auth.CANDIDATE_REGISTRY)
             registry_auth.check_candidate_registry(candidate_proof, release, registry_auth.baseline_run())
             candidate = release29_walk.prepare_candidate(sys.modules[__name__], baseline, os.environ['GITHUB_SHA'])
+    if mode in RELEASE_MODES:
+        (td.EVIDENCE / (mode + '.json')).unlink(missing_ok=True)
+        if mode == 'release-baseline':
+            prepared = release_baseline.prepare(sys.modules[__name__])
+        else:
+            prepared, route, candidate = release_walk.prepare(sys.modules[__name__], mode, os.environ['GITHUB_SHA'])
     sw.WORK, sw.EVIDENCE = td.WORK, td.EVIDENCE
     td.Guest = sw.Guest = Guest
     Guest.order = 'protected-second'
@@ -2394,7 +2430,7 @@ def main():
         with (td.WORK / name).open('wb') as output:
             subprocess.run(['bsdtar', '-xOf', str(td.WORK / td.LIVE['filename']), 'images/pxeboot/' + name], stdout=output, check=True)
     media = Media()
-    if mode in ('update', 'reorder-probe', 'ways-back', 'tools-local', 'release-28', 'release-29'):
+    if mode in ('update', 'reorder-probe', 'ways-back', 'tools-local', 'release-28', 'release-29', *RELEASE_MODES):
         media.create(source=laptop_payload(td.WORK / 'laptop-tools'))
     else:
         media.create()
@@ -2479,6 +2515,28 @@ def main():
                     td.save('release-29-qualification', dict(status='passed', **registry_auth.baseline_run(),
                         registry=candidate_proof, historical_registry=baseline.registry, equality=candidate.equality,
                         checks=authorization['model'], deployment=deployment))
+            finally:
+                del daily_password
+        elif mode in RELEASE_MODES:
+            daily_password = ''.join(secrets.choice(ARES_LETTERS) for _ in range(24))
+            print(f'::add-mask::{daily_password}', flush=True)
+            try:
+                version_2 = laptop_payload(td.WORK / 'tools-version-2', TOOLS_V2_COMMIT, TOOLS_V2)
+                if mode == 'release-baseline':
+                    release_baseline.rehearsal(sys.modules[__name__], audit, media, password, hashed, daily_password,
+                                              version_2, prepared)
+                else:
+                    release_walk.rehearsal(sys.modules[__name__], mode, audit, media, password, hashed, daily_password,
+                                           version_2, prepared, route, candidate)
+                kept = [mode + '.json']
+                if mode == 'release-qualify':
+                    td.save(CURRENT_PACKAGE + '-bound-sources', bound_sources(walk['sources'], CURRENT_PACKAGE, '331'))
+                    kept.append(CURRENT_PACKAGE + '-bound-sources.json')
+                # The workflow keeps this folder for 30 days, the rest of the evidence for 3.
+                receipt = td.EVIDENCE.parent / 'release-receipt'
+                receipt.mkdir()
+                for name in kept:
+                    shutil.copyfile(td.EVIDENCE / name, receipt / name)
             finally:
                 del daily_password
         else:

@@ -87,7 +87,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REHEARSAL_MODE: checks
-        run: python3 os/ci/rehearsal_guard.py ci 130
+        run: python3 os/ci/rehearsal_guard.py ci 155
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-checks-authorization
@@ -204,7 +204,7 @@ jobs:
     runs-on: ubuntu-24.04
     # 22c's exhaustive model took 12 to 21 minutes on hosted runners (1275 s in run
     # 43547375701); it runs beside the regressions job, not inside it.
-    timeout-minutes: 35
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:

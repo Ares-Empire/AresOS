@@ -1144,7 +1144,7 @@ class RouteModel:
                     if self.session.jvm and self.fault == 'recovery-game-scope':
                         state.update(state='RECOVERY', reason='prism_failed')
                     elif not self.session.jvm:
-                        state.update(state='RECOVERY', reason='killed')
+                        state.update(state='RECOVERY', reason='killed', latched=True, jvm_pid=None)
                     else:
                         state.update(jvm_pid=4242)
                 return subprocess.CompletedProcess(argv, 0, json.dumps(state), '')
@@ -1581,7 +1581,7 @@ class CandidateRouteTest(unittest.TestCase):
                                             'helper within 300 s at release-28: .*' + seen):
                     model.run_route()
                 ready = model.saved['release-28-hub-ready']
-                self.assertEqual((ready['ready'], ready['polls']), (False, probes.HUB_READY_SECONDS + 1))
+                self.assertEqual((ready['ready'], ready['polls']), (False, probes.HUB_READY_SECONDS))
                 self.assertNotIn('error', ready)
                 # Nothing ended the SETUP foot or asked the helper to open anything.
                 self.assertNotIn(('release-28-end-foot', 'probe'), model.events)
@@ -1668,11 +1668,15 @@ class CandidateRouteTest(unittest.TestCase):
                 self.assertEqual(result['qualification_fetch'], 'Verified record accepted.')
                 self.assertEqual(result['refusals'], probes.REFUSALS)
                 self.assertEqual(session.chrome_tab_calls, dict(closed=4, opened=2))
+                self.assertEqual([row['reply'].get('error', {}).get('code')
+                                  for row in result['connection_replies'] if row['reply']],
+                                 ['chrome_unavailable', code, probes.REFUSALS['tabs']])
+                self.assertEqual(len(result['after_write_replies']), 2)
 
     def test_chrome_first_use_requires_the_tab_chrome_started_on(self):
         for fault, error, calls in ((None, None, 1), ('chrome-late-tab', None, 2),
-                                    ('chrome-no-tabs', 'did not list the tab Chrome started on', 61),
-                                    ('chrome-other-tab', 'did not list the tab Chrome started on', 61)):
+                                    ('chrome-no-tabs', 'did not list the tab Chrome started on', 60),
+                                    ('chrome-other-tab', 'did not list the tab Chrome started on', 60)):
             with self.subTest(fault=fault), self.model(fault) as model:
                 session = model.session
                 result = self.chrome_first_use(session)

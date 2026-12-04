@@ -17,7 +17,7 @@ From the two reviews of `57ca5179`, sorted by harm.
 
 - **Two image inputs missing in `IMAGE_SOURCES_30`** (Codex 3): `os/mod-build.sh` and `os/mod_store.py` join the static list on the release branch, now that 368d is on main.
 
-## Proposed as known limits, for the fix check to accept or refuse
+## Known limits, accepted in FIXCHECK-JOBS-1.md
 
-- **Build and publishing share one job** (Codex 1, the rest): the job's permissions hold for all its steps, so a compromised build helper or downloaded tool on the runner could reach them although its own environment doesn't show them. Releases 13 to 29 were made the same way; the code comes from the reviewed cut, the tools are pinned by hash. Splitting it into a read-only build job and a small publisher needs the 10 GB image to travel between jobs. A package of its own after release 30.
+- **Build and publishing share one job** (Codex 1, the rest): the job's permissions hold for all its steps, so a compromised build helper or downloaded tool on the runner could reach them although its own environment doesn't show them. Releases 13 to 29 were made the same way; the code comes from the reviewed cut, the tools are pinned by hash. Splitting it into a read-only build job and a small publisher needs the 10 GB image to travel between jobs. `env -u` around the shipment checks guards against accidents, not against hostile code of the same user: in `publish.sh` the second check is a child of a shell that still holds the tokens. The split is a package of its own after release 30.
 - **The walk's step holds a read-only package token** next to the browser driver (Codex 4, the rest), as in release 29. It can read the private image, nothing else.

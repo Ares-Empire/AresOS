@@ -1,4 +1,4 @@
-"""Releases 27–29: compare the full rebuild with the release before it; explain every difference.
+"""Releases 27–30: compare the full rebuild with the release before it; explain every difference.
 
 Release 27 (package 27): release 13 is release 6's image plus two keyboard
 files. Release 27 rebuilds the reviewed Containerfile on the same pinned base.
@@ -18,6 +18,7 @@ import fnmatch
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -680,12 +681,12 @@ def rpm_files(output):
     return files
 
 
-def rpm_file_matches(records, after):
+def rpm_file_matches(records, after, *, allowed_special_mode=0):
     """Verify non-ghost RPM records against the mounted image inventory."""
     if not records or after is None or after['uid'] or after['gid'] or after['xattrs'] \
             or after['kind'] not in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK):
         return False
-    if after['kind'] != stat.S_IFLNK and after['mode'] & 0o7022:
+    if after['kind'] != stat.S_IFLNK and after['mode'] & (0o7022 & ~allowed_special_mode):
         return False
     for record in records:
         if record['flags'] & RPMFILE_GHOST or (record['user'], record['group']) != ('root', 'root') \
@@ -1178,7 +1179,7 @@ def audit_changes(old, new, dropin, addition=None):
     return rows
 
 
-def alternatives_admin(raw):
+def alternatives_admin(raw, *, require_no_family=False):
     """An alternatives record with each choice's own master/slave targets, or None when malformed.
 
     The file names the master link, then pairs of slave name and link up to an
@@ -1212,7 +1213,7 @@ def alternatives_admin(raw):
         if end > len(lines) or not absolute(lines[at]) or lines[at] in masters:
             return None
         priority = re.fullmatch(r'(?:@([^@/]+)@)?(-?[0-9]+)', lines[at + 1])
-        if not priority:
+        if not priority or (require_no_family and priority.group(1) is not None):
             return None
         targets = dict(zip([None, *slaves], [lines[at], *lines[at + 2:end]]))
         if any(target and not absolute(target) for target in targets.values()):
@@ -1457,52 +1458,50 @@ class Classifier28:
         Auto mode must select a complete choice of the highest priority.
         """
         if self.groups is None:
-            self.groups = {}
-            folder = self.new_root / ALTERNATIVES_ADMIN
-            for path in sorted(folder.iterdir()) if folder.is_dir() else ():
-                rel = ALTERNATIVES_ADMIN + path.name
-                record = entry(self.new_root, rel)
-                if (not existing and entry(self.old_root, rel) is not None) or not record or record['kind'] != stat.S_IFREG \
-                        or not root_owned(record, 0o644) or record['xattrs']:
-                    continue
-                parsed = alternatives_admin(path.read_bytes())
-                if not parsed or path.name in parsed['links'].values() or any(
-                        not self.alternative_payload(target, existing) for choice in parsed['choices']
-                        for target in choice['targets'].values() if target):
-                    continue
-                links = {public: name or path.name for public, name in parsed['links'].items()}
-                choices = [dict(priority=choice['priority'], targets={name or path.name: target
-                           for name, target in choice['targets'].items()}) for choice in parsed['choices']]
-                expected = self.expected_alternatives.get(path.name)
-                if not expected or links != expected['links'] or sorted(choices, key=lambda choice: choice['targets'][path.name]) \
-                        != sorted(expected['choices'], key=lambda choice: choice['targets'][path.name]):
-                    continue
-                priority = max(choice['priority'] for choice in parsed['choices'])
-                for choice in choices:
-                    if parsed['mode'] == 'auto' and choice['priority'] != priority:
-                        continue
-                    targets = choice['targets']
-                    if all(self.alternative_target(name, target) for name, target in targets.items()) and all(
-                            self.alternative_link(public.lstrip('/'), '/' + ALTERNATIVES + name if targets[name] else '')
-                            for public, name in links.items()):
-                        self.groups[path.name] = (links, targets)
-                        break
+            self.groups = self.alternatives_at(self.new_root, self.expected_alternatives, existing=existing)
         return self.groups
 
-    def alternative_payload(self, target, existing):
+    def alternatives_at(self, root, expected_groups, *, existing, require_auto=False, require_no_family=False):
+        def link_matches(rel, target):
+            value = entry(root, rel)
+            return exact_link(value, target) if target else value is None
+
+        groups = {}
+        folder = root / ALTERNATIVES_ADMIN
+        for path in sorted(folder.iterdir()) if folder.is_dir() else ():
+            rel = ALTERNATIVES_ADMIN + path.name
+            expected = expected_groups.get(path.name)
+            if not expected or (not existing and entry(self.old_root, rel) is not None) \
+                    or not plain_file(entry(root, rel), 0o644):
+                continue
+            parsed = alternatives_admin(path.read_bytes(), require_no_family=require_no_family)
+            if not parsed or (require_auto and parsed['mode'] != 'auto') or path.name in parsed['links'].values() or any(
+                    not self.alternative_payload(target, existing, root) for choice in parsed['choices']
+                    for target in choice['targets'].values() if target):
+                continue
+            links = {public: name or path.name for public, name in parsed['links'].items()}
+            choices = [dict(priority=choice['priority'], targets={name or path.name: target
+                       for name, target in choice['targets'].items()}) for choice in parsed['choices']]
+            if links != expected['links'] or sorted(choices, key=lambda choice: choice['targets'][path.name]) \
+                    != sorted(expected['choices'], key=lambda choice: choice['targets'][path.name]):
+                continue
+            priority = max(choice['priority'] for choice in parsed['choices'])
+            for choice in choices:
+                if parsed['mode'] == 'auto' and choice['priority'] != priority:
+                    continue
+                targets = choice['targets']
+                if all(link_matches(ALTERNATIVES + name, target) for name, target in targets.items()) and all(
+                        link_matches(public.lstrip('/'), '/' + ALTERNATIVES + name if targets[name] else '')
+                        for public, name in links.items()):
+                    groups[path.name] = (links, targets)
+                    break
+        return groups
+
+    def alternative_payload(self, target, existing, root):
         if not existing:
             return target in self.owned['new']
-        # R29's Java is already installed. The locked scriptlets name the same payload targets.
-        row = entry(self.new_root, target[1:])
+        row = entry(root, target[1:])
         return row is not None and row['kind'] in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK)
-
-    def alternative_target(self, name, target):
-        return self.alternative_link(ALTERNATIVES + name, target)
-
-    def alternative_link(self, rel, target):
-        link = entry(self.new_root, rel)
-        return (link is None if not target else link is not None and link['kind'] == stat.S_IFLNK
-                and root_owned(link, 0o777) and not link['xattrs'] and link['target'] == target)
 
     def alternatives_rule(self, rel, before, after):
         if rel.startswith(ALTERNATIVES_ADMIN):
@@ -2013,24 +2012,24 @@ def changed_build_context29():
                   and not any(path == rule or path.startswith(rule + '/') for rule in exclusions))
 
 
-def verify_source29(previous, main_base):
-    """Bind R28's historical inputs and R29's checkout to the source commits used by the two builds."""
-    allowed, differing = source_changes(main_base, sources=IMAGE_SOURCES_29, exceptions=BRANCH_SOURCE_CHANGES_29)
+def verify_sources(previous, main_base, old_release, old_revision, old_sources, sources, exceptions):
+    """Bind the previous release's recorded trees and the candidate's checkout."""
+    allowed, differing = source_changes(main_base, sources=sources, exceptions=exceptions)
     main = dict(merge_base=main_base, branch_changes=allowed, differing=differing)
     problems = []
     if differing:
         problems.append(f"image sources differ from main at the merge base {main_base}: " + ', '.join(differing))
     try:
         old_trees = {row['path']: row['tree'] for row in previous['source_trees']}
-        assert previous['source_commit'] == PREVIOUS_SOURCE_29
-        assert previous['control']['source_revision'] == PREVIOUS_SOURCE_29
-        assert len(old_trees) == len(previous['source_trees']) and old_trees.keys() == set(IMAGE_SOURCES)
-        assert all(git('rev-parse', f'{PREVIOUS_SOURCE_29}:{path}', text=True, stderr=subprocess.PIPE).strip() == oid
+        assert previous['source_commit'] == old_revision
+        assert previous['control']['source_revision'] == old_revision
+        assert len(old_trees) == len(previous['source_trees']) and old_trees.keys() == set(old_sources)
+        assert all(git('rev-parse', f'{old_revision}:{path}', text=True, stderr=subprocess.PIPE).strip() == oid
                    for path, oid in old_trees.items())
     except (AssertionError, KeyError, subprocess.CalledProcessError):
-        problems.append('release 28 source is missing or does not match its recorded image inputs')
-    paths = set(git('ls-tree', '--name-only', 'HEAD', *IMAGE_SOURCES_29, text=True).splitlines())
-    missing = sorted(set(IMAGE_SOURCES_29) - paths)
+        problems.append(f'release {old_release} source is missing or does not match its recorded image inputs')
+    paths = set(git('ls-tree', '--name-only', 'HEAD', *sources, text=True).splitlines())
+    missing = sorted(set(sources) - paths)
     if missing:
         problems.append('image sources missing from HEAD: ' + ', '.join(missing))
     labwc_inputs = {}
@@ -2052,8 +2051,8 @@ def verify_source29(previous, main_base):
     main['gh_inputs'] = gh_inputs
     if gh_inputs.keys() != set(GH_INPUTS_29):
         problems.append('gh lock or signing key missing or of the wrong Git type or mode')
-    dirty = git('diff', '--name-only', 'HEAD', '--', *IMAGE_SOURCES_29, text=True).splitlines()
-    dirty += git('ls-files', '--others', '--exclude-standard', '--', *IMAGE_SOURCES_29, text=True).splitlines()
+    dirty = git('diff', '--name-only', 'HEAD', '--', *sources, text=True).splitlines()
+    dirty += git('ls-files', '--others', '--exclude-standard', '--', *sources, text=True).splitlines()
     if dirty:
         problems.append('image sources differ from HEAD in the checkout: ' + ', '.join(sorted(set(dirty))))
     # The mod and Control come from a Git archive. COPY . reads the local os/ directory.
@@ -2064,6 +2063,11 @@ def verify_source29(previous, main_base):
     if os.environ.get('GITHUB_SHA') != git('rev-parse', 'HEAD', text=True).strip():
         problems.append('the run source revision is not this checkout')
     return main, problems
+
+
+def verify_source29(previous, main_base):
+    return verify_sources(previous, main_base, '28', PREVIOUS_SOURCE_29, IMAGE_SOURCES,
+                          IMAGE_SOURCES_29, BRANCH_SOURCE_CHANGES_29)
 
 
 def package_diff29(old, new, old_lock, new_lock, labwc):
@@ -2156,10 +2160,11 @@ def exact_link(value, target):
         and not value['xattrs'] and value['target'] == target
 
 
-def labwc_module(revision, path):
+def source_module(revision, path):
     # The checked Git blob is the input even if a local bytecode cache exists.
     source = git_bytes(revision, path)
     module = types.ModuleType(pathlib.PurePosixPath(path).stem)
+    module.__file__ = path
     exec(compile(source, path, 'exec'), module.__dict__)
     return module, source
 
@@ -2181,7 +2186,7 @@ print(json.dumps({path: stage['normalized_sha256'](path) for path in sys.argv[2:
 """
 
 
-def labwc_payload29(image, root, inventory, nevra, elf, *, stock):
+def labwc_payload29(image, root, inventory, nevra, elf, *, stock, check_states=False):
     """Read the installed RPM and bind its two build-ID links to the actual ELF notes."""
     binaries = {}
     for path in LABWC_BINS_29:
@@ -2210,6 +2215,8 @@ def labwc_payload29(image, root, inventory, nevra, elf, *, stock):
     records = rpm_files(image_diff.command(*rpm, '-q', '--qf', RPM_FILE_FORMAT, nevra))
     assert len(paths) == len(expected) and {'/' + rel for rel in expected} == set(paths) and expected == records.keys(), \
         'RPM file list differs from the reviewed labwc inventory'
+    if check_states:
+        check_rpm_states30(rpm, nevra, paths)
     for rel, rows in sorted(records.items()):
         assert len(rows) == 1 and rpm_file_matches(rows, inventory.get(rel)), \
             'missing or different non-ghost RPM file: /' + rel
@@ -2219,39 +2226,49 @@ def labwc_payload29(image, root, inventory, nevra, elf, *, stock):
     return dict(paths=sorted(paths), binaries=binaries), records, links, folders
 
 
-def compare_labwc29(images, roots, inventories, revision, labwc, stage_source):
+def compare_labwc29(images, roots, inventories, revision, labwc, stage_source, *, old_rebuild=None):
     """Validate both installed payloads before allowing any path changes for the swap."""
     evidence = dict(replaces=labwc['replaces'], nevra=labwc['nevra'], varying_sections=list(LABWC_VARYING_SECTIONS_29))
     allowed = {}
-    elf, _ = labwc_module(revision, LABWC_ELF_29)
+    elf, _ = source_module(revision, LABWC_ELF_29)
     side = 'old'
     try:
         records, links, folders = {}, {}, {}
-        for side, nevra in (('old', labwc['replaces']), ('new', labwc['nevra'])):
+        old_nevra = old_rebuild[0]['nevra'] if old_rebuild else labwc['replaces']
+        if old_rebuild:
+            evidence['replaces'] = old_nevra
+        for side, nevra in (('old', old_nevra), ('new', labwc['nevra'])):
             verify = evidence[side + '_rpm_verify'] = rpm_verify(images[side], [nevra])
             assert not verify['exit_code'] and not verify['line_count'], 'rpm verification failed or produced unexpected output'
             evidence[side], records[side], links[side], folders[side] = labwc_payload29(
-                images[side], roots[side], inventories[side], nevra, elf, stock=side == 'old')
+                images[side], roots[side], inventories[side], nevra, elf,
+                stock=side == 'old' and not old_rebuild, check_states=old_rebuild is not None)
 
         side = 'comparison'
         old, new = inventories['old'], inventories['new']
         differing = sorted(rel for rel in LABWC_FIXED_PATHS_29.difference(path[1:] for path in LABWC_BINS_29)
                            if old[rel] != new[rel] or records['old'][rel] != records['new'][rel])
         assert not differing, 'changed bytes or metadata outside the two binaries: ' + ', '.join(differing)
-        assert not (links['old'] & new.keys() or links['new'] & old.keys()), \
+        shared = links['old'] & links['new'] if old_rebuild else set()
+        assert not ((links['old'] - shared) & new.keys() or (links['new'] - shared) & old.keys()) \
+            and all(old[rel] == new[rel] for rel in shared), \
             'build-ID link occurs in both images'
 
-        side = 'new'
         # Run the same normalizer as the build with the image's Fedora objcopy.
         # Only objcopy's temporary copy is writable.
-        normalized = json.loads(image_diff.command(
-            'podman', 'run', '--pull=never', '--network=none', '--read-only', '--tmpfs', '/tmp', '--rm',
-            '--env=PATH=/usr/bin:/bin', '--entrypoint=/usr/bin/python3', images['new'],
-            '-I', '-c', LABWC_NORMALIZE_29, stage_source.decode(), *LABWC_BINS_29))
-        loaded = {path: elf.loaded_sha256(roots['new'] / path[1:]) for path in LABWC_BINS_29}
-        evidence['normalized_sha256'], evidence['loaded_sha256'] = normalized, loaded
-        for kind, values in (('normalized_sha256', normalized), ('loaded_sha256', loaded)):
-            assert values == labwc[kind], f'{kind} differs from the lock: {values!r}'
+        pins = {'new': (labwc, stage_source)}
+        if old_rebuild:
+            pins['old'] = old_rebuild
+        for side, (pin, recipe) in pins.items():
+            normalized = json.loads(image_diff.command(
+                'podman', 'run', '--pull=never', '--network=none', '--read-only', '--tmpfs', '/tmp', '--rm',
+                '--env=PATH=/usr/bin:/bin', '--entrypoint=/usr/bin/python3', images[side],
+                '-I', '-c', LABWC_NORMALIZE_29, recipe.decode(), *LABWC_BINS_29))
+            loaded = {path: elf.loaded_sha256(roots[side] / path[1:]) for path in LABWC_BINS_29}
+            target = evidence[side] if old_rebuild else evidence
+            target['normalized_sha256'], target['loaded_sha256'] = normalized, loaded
+            for kind, values in (('normalized_sha256', normalized), ('loaded_sha256', loaded)):
+                assert values == pin[kind], f'{kind} differs from the lock: {values!r}'
 
         allowed.update({path[1:]: 'Installed binary matches the normalized and loaded-image pins' for path in LABWC_BINS_29})
         for side, other in (('old', 'new'), ('new', 'old')):
@@ -2265,10 +2282,15 @@ def compare_labwc29(images, roots, inventories, revision, labwc, stage_source):
 class Classifier29(Classifier28):
     """R28 is the baseline. Reuse its validators without reusing its reasons for changing the image."""
 
+    previous_source = PREVIOUS_SOURCE_29
+    config_pins = CONFIG_PINS_29
+    new_executables = NEW_EXECUTABLES_29
+    old_labwc = old_gh = False
+
     def __init__(self, roots, packages, owned, policy):
         self.old_root, self.new_root, self.base_root = map(pathlib.Path, roots)
         self.packages, self.owned, self.policy = packages, owned, policy
-        self.revisions = dict(old=PREVIOUS_SOURCE_29, new=os.environ['GITHUB_SHA'])
+        self.revisions = dict(old=self.previous_source, new=os.environ['GITHUB_SHA'])
         self.config_trees = {side: config_tree(commit) for side, commit in self.revisions.items()}
         old, new = self.config_trees['old'], self.config_trees['new']
         self.config = {rel for rel in old.keys() | new.keys() if old.get(rel) != new.get(rel)}
@@ -2288,10 +2310,13 @@ class Classifier29(Classifier28):
         self.gh_lock_bytes = git_bytes(self.revisions['new'], GH_LOCK_29)
         self.gh_lock = json.loads(self.gh_lock_bytes)
         self.font_caches = []
+        self.load_alternatives()
+
+    def load_alternatives(self):
         alternatives = json.loads(git_bytes(PREVIOUS_SOURCE_29, ALTERNATIVES_MANIFEST_28))
         self.expected_alternatives = alternatives['groups']
         assert alternatives['package'] in json.loads(git_bytes(PREVIOUS_SOURCE_29, 'os/packages.lock.json'))['packages'] \
-            and all(alternatives['package']['nevra'] in installed for installed in packages.values()), \
+            and all(alternatives['package']['nevra'] in installed for installed in self.packages.values()), \
             'STOP: existing Java package differs from the R28 alternatives pin'
 
     def classify(self, rel, before, after):
@@ -2305,12 +2330,12 @@ class Classifier29(Classifier28):
         git_entry = self.config_trees[side].get(rel)
         if git_entry is None:
             return value is None
-        if side == 'new' and rel in NEW_EXECUTABLES_29 and git_entry[0] != '100755':
+        if side == 'new' and rel in self.new_executables and git_entry[0] != '100755':
             return False
         forced = CHMOD_0755_28 if side == 'old' else self.policy['executables']
         mode = CONFIG_MODES.get(rel, 0o755 if git_entry[0] == '100755' or rel in forced else 0o644)
         digest = self.config_hashes[side].get(rel)
-        if side == 'new' and digest != CONFIG_PINS_29.get(rel, digest):
+        if side == 'new' and digest != self.config_pins.get(rel, digest):
             return False
         return plain_file(value, mode) and value['sha256'] == digest
 
@@ -2399,7 +2424,7 @@ class Classifier29(Classifier28):
                                      wheels_unchanged=True, vendor_unchanged=True)
         return {path: after[path] for path in changed}
 
-    def gh_problems(self, new):
+    def gh_problems(self, new, side='new'):
         pin = self.gh_lock
         payload = pin['payload_paths']
         problems = []
@@ -2410,7 +2435,7 @@ class Classifier29(Classifier28):
             problems.append('18c-b gh RPM payload outside the one extracted binary: ' + ', '.join(unexpected))
         key = pin['signing_key']
         if key['file'] != GH_KEY_29.removeprefix('os/') or \
-                hashlib.sha256(git_bytes(self.revisions['new'], GH_KEY_29)).hexdigest() != key['sha256']:
+                hashlib.sha256(git_bytes(self.revisions[side], GH_KEY_29)).hexdigest() != key['sha256']:
             problems.append('18c-b gh signing key differs from its lock')
         licence = new.get(GH_LICENCE_29)
         if not plain_file(licence, 0o644) or licence['sha256'] != pin['license_sha256']:
@@ -2422,6 +2447,9 @@ class Classifier29(Classifier28):
         return problems
 
     def audit_rows(self):
+        return self.audit_addition(GUARDIAN_AUDIT, (CONTROL_AUDIT, CONSOLE_KEYMAP_AUDIT), CONFIG_REASONS_29[GUARDIAN_UNIT])
+
+    def audit_addition(self, addition, required, reason):
         def unique_fields(pairs):
             fields = dict(pairs)
             if len(fields) != len(pairs):
@@ -2431,24 +2459,24 @@ class Classifier29(Classifier28):
         old, new = (self.read(side, UPDATERS) for side in ('old', 'new'))
         # The image audit enumerates unit-specific drop-ins. The session-.scope prefix is a systemd
         # ordering rule, but its path does not appear in the offline audit's source rows.
-        rows = audit_changes(old, new, lambda *_: False, GUARDIAN_AUDIT)
+        rows = audit_changes(old, new, lambda *_: False, addition)
         if rows:
             try:
                 before, after = (json.loads(raw, object_pairs_hook=unique_fields) for raw in (old, new))
             except ValueError:
                 return None
-            expected = sorted([*before, GUARDIAN_AUDIT], key=lambda row: (row['scope'], row['name']))
+            expected = sorted([*before, addition], key=lambda row: (row['scope'], row['name']))
             prior_rows = {json.dumps(row, sort_keys=True) for row in before}
-            if all(json.dumps(row, sort_keys=True) in prior_rows for row in (CONTROL_AUDIT, CONSOLE_KEYMAP_AUDIT)) \
+            if all(json.dumps(row, sort_keys=True) in prior_rows for row in required) \
                     and json.dumps(after, sort_keys=True) == json.dumps(expected, sort_keys=True):
-                return [dict(rows[0], reason=CONFIG_REASONS_29[GUARDIAN_UNIT])]
+                return [dict(rows[0], reason=reason)]
         return None
 
     def manifest_matches(self, side, rel, value):
-        if rel == LABWC_RECORD and side == 'old':
+        if rel == LABWC_RECORD and side == 'old' and not self.old_labwc:
             return value is None
         if rel in (GH_BINARY_29, GH_RECORD_29):
-            if side == 'old':
+            if side == 'old' and not self.old_gh:
                 return value is None
             mode, sha256 = (0o755, self.gh_lock['binary_sha256']) if rel == GH_BINARY_29 else (
                 0o644, hashlib.sha256(self.gh_lock_bytes).hexdigest())
@@ -2748,6 +2776,564 @@ AFTER_UPDATE_REASONS = {
 }
 
 
+PREVIOUS_30 = 'os/manifest/releases/29.json'
+PREVIOUS_SOURCE_30 = '6731aafe4ddda2ff8e6a832e7c089517b4d673c6'
+PREVIOUS_RECORD_SHA256_30 = '10a31c283cc401ebf14b02d8fa58c5d32e343ec0677a3c5904cade4d71c271e7'
+PACKAGES_LOCK = 'os/packages.lock.json'
+CHROME_PACKAGE = 'google-chrome-stable'
+CHROME_LOCK = 'os/google-chrome.lock.json'
+CHROME_RECORD = MANIFEST + 'google-chrome.lock.json'
+CHROME_NEVRA_29 = 'google-chrome-stable-157.0.8103.50-1.x86_64'
+CHROME_NEVRA_30 = 'google-chrome-stable-158.0.8127.107-1.x86_64'
+CHROME_SHA256_30 = '064db0770a166e392d4b4d545b7651aeaf213d14a51105b3d777671b5d84816d'
+# Chrome 157's header uses long sizes; RPM also exposes ordinary sizes through this tag.
+CHROME_RPM_FILE_FORMAT = RPM_FILE_FORMAT.replace('%{FILESIZES}', '%{LONGFILESIZES}')
+# CHROME_RPM_FILE_FORMAT, sorted in C locale. R29 comes from the installed 157 RPM
+# header; R30 comes from Google's signature-checked RPM (resolve 47100741340).
+CHROME_HEADER_SHA256_30 = {
+    CHROME_NEVRA_29: 'a961ca0ef4c8f6d2778a19123a0e53ec3ac43f6e40880e1e6e73df2fbe11e476',
+    CHROME_NEVRA_30: 'c2a922cc286843a999c6039bd9b2314a4229b8bdd274a2035da4498bcd6edfb7',
+}
+CHROME_RPM_OPT = 'opt/google/'
+CHROME_IMAGE_OPT = 'usr/lib/' + CHROME_RPM_OPT
+CHROME_CRON = 'etc/cron.daily/google-chrome'
+CHROME_STABLE_COMMAND = 'usr/bin/google-chrome-stable'
+CHROME_SANDBOX = CHROME_IMAGE_OPT + 'chrome/chrome-sandbox'
+PORTAL_PIN = 'os/manifest/input-portal.sha256'
+PORTAL_RECORD = MANIFEST + 'input-portal.sha256'
+PORTAL_BINARY = 'usr/libexec/aresos-input-portal'
+PORTAL_FILES = {
+    'usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.aresos-input.service': ('data/org.freedesktop.impl.portal.desktop.aresos-input.service', 0o644),
+    'usr/share/xdg-desktop-portal/portals/aresos-input.portal': ('data/aresos-input.portal', 0o644),
+    'usr/share/aresos/input-portal/allowed-apps': ('data/allowed-apps', 0o644),
+    'usr/share/licenses/aresos-input-portal/LICENSE': ('LICENSE', 0o644),
+}
+PORTAL_DIRECTORIES = ('usr/share/aresos/input-portal', 'usr/share/licenses/aresos-input-portal')
+IMAGE_SOURCES_30 = IMAGE_SOURCES_29 + (
+    '.gitattributes', 'os/ci/build-mod.sh', 'os/locked_rpms.py', 'os/deskflow-stable.json', 'os/deskflow-rpm.sh',
+    ALTERNATIVES_MANIFEST_28, PORTAL_PIN, 'os/mod-build.sh', 'os/mod_store.py',
+    *('os/input-portal/' + path for path in ('build.sh', 'toolchain.env', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'data', 'src')),
+)
+JAVA_NAMES_30 = {'java-25-openjdk-headless', 'java-25-openjdk-crypto-adapter'}
+JAVA_REVIEW_30 = 'be9f721eed83bd10be5a6cd122ac318e29f7fe38'  # 368c, resolve 47005533589.
+DESKFLOW_ENTRY = 'usr/share/applications/org.deskflow.deskflow.desktop'
+DESKFLOW_PACKAGES = {'deskflow', 'libportal'}
+DESKFLOW_DIRECTORIES_30 = {'usr/share/deskflow', 'usr/share/deskflow/translations'}
+HICOLOR_30 = 'usr/share/icons/hicolor/'
+ICON_CACHE_30 = HICOLOR_30 + 'icon-theme.cache'
+PACKAGE_REASONS_30 = {
+    **dict.fromkeys(JAVA_NAMES_30, '368c: replace the old Java 25 RPM with its November security update'),
+    'deskflow': '321: add the Fedora Deskflow RPM from the stable receipt',
+    'libportal': '321: add the libportal runtime required by Deskflow',
+    'labwc': '321 and 368: rebuild labwc with capture-layer fixes. 373b adds delayed double-click when its patch is in the lock',
+    CHROME_PACKAGE: '375d: replace Chrome 157 with the pinned stable Chrome 158 RPM',
+}
+HOME_MODULES = 'usr/lib/aresos-home/aresos_home'
+CONFIG_REASONS_30 = {
+    **{f'{HOME_MODULES}/{name}.py': f'{reason}: {name} module of the native home' for name, reason in (
+        ('__init__', '362'), ('finder', '362'), ('helper', '362, 365 and 366'), ('look', '362 and 366'),
+        ('paint', '362'), ('pictures', '362'), ('process', '365'), ('search', '366'),
+        ('surfaces', '362, 365 and 366'), ('town', '362'))},
+    'usr/libexec/aresos-desktop': '361, 365, 366, 371 and 372a+b: session helper, native home, search, Prism start and planned stops. 372c removes the pin-file dependency if included',
+    'usr/libexec/aresos-desktop-java': '361: give the mod the session helper channel',
+    'usr/libexec/aresos-home': '365 and 366: entry point for the native home and outside search',
+    'usr/libexec/aresos-laptop-home': '362 and 365: use the native home modules',
+    'usr/libexec/aresos-prism-start': '371: start Prism without the offline prompt',
+    'usr/libexec/aresos-shell': '361, 365, 366 and 321: coordinate the session, native home, search and Deskflow',
+    'usr/bin/aresos-input-sharing': '321: entry point for the sharing switch',
+    'usr/libexec/aresos-input-sharing-set': '321: apply the reviewed polkit authorization for the sharing switch',
+    'usr/libexec/aresos-deskflow': '321 and 321b: guarded launcher and takeover of an existing Deskflow core',
+    'usr/libexec/aresos-deskflow-login': '321: start Deskflow at login when enabled',
+    DESKFLOW_ENTRY: '321: replace the net-shared Fedora entry with the guarded launcher',
+    'usr/share/applications/org.aresos.InputSharing.desktop': '321: desktop entry for the sharing switch',
+    'usr/share/aresos/apps/org-deskflow-deskflow.json': '321: add Deskflow to the AresOS catalogue',
+    'usr/share/aresos/labwc/autostart': '321: start the Deskflow login launcher with labwc',
+    'usr/share/polkit-1/actions/org.aresos.input-sharing.policy': '321: require authorization to enable input sharing',
+    'usr/share/xdg-desktop-portal/aresos-portals.conf': '321: route capture and clipboard through the AresOS input portal',
+    RC_XML: '366 and 321: outside search, release and recovery bindings. 373: outer snap range and double-click timing',
+    AFTER_UPDATE_UNIT: AFTER_UPDATE_REASONS[AFTER_UPDATE_UNIT],
+    'usr/libexec/aresos-after-update': AFTER_UPDATE_REASONS['usr/libexec/aresos-after-update'],
+}
+RC_ROW_REASONS_30 = {
+    'keyboard: <keybind key="Super_L"': '366: open outside search on release of Super',
+    'keyboard: <keybind allowWhenInhibited="yes" key="W-S-Escape"': '321: release Deskflow capture',
+    'keyboard: <keybind allowWhenInhibited="yes" key="W-C-Escape"': '366 and 321: stop search and release capture before recovery',
+    'keyboard: <keybind key="W-C-Escape"': '366 and 321: replace the old recovery binding',
+    'snapping: <snapping>': '373: snap only within two pixels of the outer edge',
+    'mouse: <doubleClickTime>': '373: use a 350 ms double-click interval',
+}
+RC_XML_PINS_30 = {
+    False: '9e3dbd8bed744c73379acedc78475eb82d29b3914e44f13b54b853550420812f',
+    True: '367cbc1f2312bc4bf94e0bcd07d888431b4971b8bafa0ec3b4288e5d86021cef',
+}
+AFTER_UPDATE_ALLOWLIST = 'usr/share/aresos/policy/updater-allowlist.json'
+COUNTME_30 = {path for path, _ in GENERATED_28 if path.endswith('/countme')}
+DNF_REPO_DIRECTORIES_30 = {'var/lib/dnf/repos'} | {posixpath.dirname(path) for path in COUNTME_30}
+LINKER_CACHE_30 = 'etc/ld.so.cache'
+GENERATED_30 = {path: '368b, 368c and 321: ' + reason for path, reason in GENERATED_29.items()
+                if path not in COUNTME_30}
+GENERATED_30[LINKER_CACHE_30] = '321 and 368c: ldconfig cache mappings match a fresh rebuild from the installed libraries'
+GENERATED_30[RPM_DATABASE] = '321, 368c and 375d: RPM database for Deskflow, libportal, labwc, Java and Chrome, with full NEVRA lists compared'
+
+
+def previous_release30():
+    """The signed predecessor's pinned record, shared with the caller that verifies and pulls it."""
+    raw = pathlib.Path(PREVIOUS_30).read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == PREVIOUS_RECORD_SHA256_30, 'STOP: release 29 record hash differs'
+    return json.loads(raw)
+
+
+def mod_pin_only30(before, after):
+    def unpin(raw):
+        lock = json.loads(raw)
+        jar, = [row for row in lock['mods'] if row.get('file') == 'aresos.jar']
+        if 'url' in jar or not re.fullmatch('[0-9a-f]{64}', jar.pop('sha256')):
+            raise ValueError('invalid AresOS jar pin')
+        return lock, jar.pop('prebuilt', None)
+
+    try:
+        old, old_prebuilt = unpin(before)
+        new, new_prebuilt = unpin(after)
+        return json.dumps(old, sort_keys=True) == json.dumps(new, sort_keys=True) \
+            and (old_prebuilt is None or new_prebuilt is not None)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def mod_pin30(revision, raw):
+    jar, = [row for row in json.loads(raw)['mods'] if row.get('file') == 'aresos.jar']
+    assert 'url' not in jar and re.fullmatch('[0-9a-f]{64}', jar['sha256']), 'invalid AresOS jar pin'
+    recipe, _ = source_module(revision, 'os/mod_store.py')
+    paths = ('os/mod-build.sh', 'os/Containerfile', 'os/minecraft/desktop.lock.json')
+    with tempfile.TemporaryDirectory() as folder:
+        tree = pathlib.Path(folder)
+        for path in paths:
+            target = tree / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(git_bytes(revision, path))
+        recipe.OS = tree / 'os'
+        identity = dict(mod_tree=git('rev-parse', f'{revision}:mod', text=True).strip(),
+                        build_mod_sha256=hashlib.sha256(git_bytes(revision, 'os/ci/build-mod.sh')).hexdigest(),
+                        attributes_sha256=hashlib.sha256(git_bytes(revision, '.gitattributes')).hexdigest())
+        recipe.release_pin(jar, recipe.identity(revision, json.dumps(dict(revision=revision, identity=identity))))
+
+
+def verify_source30(previous, main_base):
+    main, problems = verify_sources(previous, main_base, '29', PREVIOUS_SOURCE_30, IMAGE_SOURCES_29, IMAGE_SOURCES_30, {
+        'os/minecraft/desktop.lock.json': ('361 and 368d: renew only the AresOS jar SHA-256 and its prebuilt store pin', mod_pin_only30),
+    })
+    if not problems:
+        main['source_trees'] = [dict(path=path, tree=git('rev-parse', f'HEAD:{path}', text=True).strip()) for path in IMAGE_SOURCES_30]
+        revision = os.environ['GITHUB_SHA']
+        try:
+            raw = git_bytes(revision, 'os/minecraft/desktop.lock.json')
+            assert mod_pin_only30(git_bytes(PREVIOUS_SOURCE_30, 'os/minecraft/desktop.lock.json'), raw), \
+                'desktop lock changes more than the AresOS jar pin'
+            mod_pin30(revision, raw)
+        except (AssertionError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+            problems.append(f'361 and 368d mod pin: {error}')
+    return main, problems
+
+
+def labwc_pin30(revision):
+    stage, recipe = source_module(revision, LABWC_STAGE_29)
+    try:
+        lock = stage.validate_lock(json.loads(git_bytes(revision, LABWC_LOCK_29)))
+    except stage.Refusal as error:
+        raise ValueError(f'labwc lock for {revision}: {error}') from error
+    assert stage.VARYING_SECTIONS == LABWC_VARYING_SECTIONS_29 and stage.PINNED_BINARIES == LABWC_BINS_29, \
+        'labwc stage differs from the reviewed sections or binaries'
+    patches = [lock['patch']] if 'patch' in lock else lock['patches']
+    for patch in patches:
+        actual = hashlib.sha256(git_bytes(revision, 'os/labwc/' + patch['file'])).hexdigest()
+        assert patch['sha256'] == actual, 'labwc patch differs from its lock: ' + patch['file']
+    return lock['result'], recipe
+
+
+def rpm_name(nevra):
+    return nevra.rsplit('-', 2)[0]
+
+
+def chrome_pins30(old, new):
+    previous, candidate = map(json.loads, (old, new))
+    expected = previous | dict(nevra=CHROME_NEVRA_30, sha256=CHROME_SHA256_30,
+                               url=previous['url'].replace(previous['nevra'], CHROME_NEVRA_30))
+    assert previous['nevra'] == CHROME_NEVRA_29 and candidate == expected, \
+        'STOP: Chrome RPM pins differ from the reviewed release 29 and 375d pins'
+    return dict(old=previous['nevra'], new=candidate['nevra'])
+
+
+def package_diff30(old, new, old_entries, new_entries, chrome, labwc):
+    assert [row for row in old_entries if rpm_name(row['nevra']) not in JAVA_NAMES_30] == [
+        row for row in new_entries if rpm_name(row['nevra']) not in JAVA_NAMES_30 | DESKFLOW_PACKAGES
+    ], 'STOP: unrelated R30 download lock change'
+    assert sorted(rpm_name(row['nevra']) for row in new_entries if rpm_name(row['nevra']) in DESKFLOW_PACKAGES) \
+        == sorted(DESKFLOW_PACKAGES), 'STOP: unexpected additions to the R30 download lock'
+    java = [row for row in json.loads(git_bytes(JAVA_REVIEW_30, PACKAGES_LOCK))['packages']
+            if rpm_name(row['nevra']) in JAVA_NAMES_30]
+    assert [row for row in new_entries if rpm_name(row['nevra']) in JAVA_NAMES_30] == java, \
+        'STOP: Java differs from the 368c pins'
+    effective = {}
+    for side, entries, installed in (('old', old_entries, old), ('new', new_entries, new)):
+        pin = labwc[side]
+        locked = [row['nevra'] for row in entries]
+        assert locked.count(pin['replaces']) == 1 and pin['replaces'] == LABWC_FEDORA_29, 'STOP: unexpected Fedora labwc swap input'
+        lock = {nevra: rpm_name(nevra) for nevra in locked if nevra != pin['replaces']}
+        lock.update({pin['nevra']: 'labwc', chrome[side]: CHROME_PACKAGE})
+        effective[side] = list(lock)
+        for nevra, name in lock.items():
+            assert installed.get(nevra) == name, f'STOP: {side} image is missing locked RPM {nevra}'
+        for name in PACKAGE_REASONS_30.keys() | {'gh'}:
+            actual = {nevra for nevra, rpm in installed.items() if rpm == name}
+            assert actual == {nevra for nevra, rpm in lock.items() if rpm == name}, f'STOP: {side} has an unexpected {name} RPM'
+    rows, added, removed = package_diff(old, new, effective['old'], effective['new'], PACKAGE_REASONS_30)
+    assert set(removed) == set(effective['old']) - set(effective['new']), 'STOP: removed RPMs differ from the lock change'
+    return rows, added, removed
+
+
+def check_rpm_states30(rpm, nevra, paths, net_shared=()):
+    states = image_diff.command(*rpm, '-q', '--qf', r'[%{FILESTATES:fstate}|%{FILENAMES}\n]', nevra).splitlines()
+    rows = [line.partition('|') for line in states]
+    assert len(rows) == len(paths) and {path for _, _, path in rows} == set(paths), \
+        'RPM file states differ from the file list: ' + nevra
+    assert {path for state, _, path in rows if state == 'net shared'} == set(net_shared), \
+        'unexpected net-shared RPM entry: ' + nevra
+    for state, _, path in rows:
+        assert state == ('net shared' if path in net_shared else 'normal'), f'unexpected RPM file state {state}: {path}'
+
+
+def chrome_payload30(image, nevra, records, inventory, payload):
+    """Check what the packages layer leaves after Chrome's RPM transaction."""
+    for rel, target in (CHROME_LINKS | CHROME_NSS_LINKS).items():
+        assert exact_link(inventory.get(rel), target), 'missing or different Chrome link: /' + rel
+    directory = CHROME_IMAGE_OPT.rstrip('/')
+    assert plain_directory(inventory.get(directory)), 'missing or different Chrome directory: /' + directory
+    defaults = inventory.get('etc/default/google-chrome')
+    assert plain_file(defaults, 0o644) and defaults['sha256'] == hashlib.sha256(CHROME_DEFAULTS).hexdigest(), \
+        'Chrome updater defaults differ from the build'
+    expected = set(payload) | {'/' + rel for rel in CHROME_NSS_LINKS}
+    extra = {rel for rel in inventory if rel.startswith(CHROME_IMAGE_OPT) and '/' + rel not in expected}
+    assert not extra, 'extra paths in the Chrome tree: ' + ', '.join(sorted(extra))
+    assert CHROME_CRON not in inventory, 'Chrome cron job returned: /' + CHROME_CRON
+    repos = [rel for rel in inventory if rel.startswith('etc/yum.repos.d/') and
+             ('google' in rel.lower() or 'chrome' in rel.lower())]
+    assert not repos, 'Chrome repository file returned: ' + ', '.join(sorted(repos))
+    assert not {'opt/google', 'var/opt/google', 'etc/apparmor.d/google-chrome-stable'} & inventory.keys(), \
+        'unexpected Chrome files outside the image tree'
+    # RPM keeps normal file states after mv/rm/ln. Its verification still uses the
+    # original paths and is expected to see the missing files and the retargeted link.
+    verification = rpm_verify(image, [nevra], options=('--nomtime',))
+    expected = {('missing', '/' + rel) for rel in records if rel.startswith(CHROME_RPM_OPT) or rel == CHROME_CRON}
+    expected.add(('....L....', '/' + CHROME_STABLE_COMMAND))
+    actual = {tuple(line.split()) for line in verification['lines']}
+    assert verification['exit_code'] == 1 and verification['line_count'] == len(expected) and actual == expected, \
+        f'unexpected Chrome rpm verification for {nevra}: missing {sorted(expected - actual)[:5]}, ' \
+        f'extra {sorted(actual - expected)[:5]}, exit {verification["exit_code"]}, lines {verification["line_count"]}'
+    return verification
+
+
+def package_payload30(image, nevras, inventory):
+    """Every non-ghost payload row is checked, including paths equal in both images."""
+    rpm = ('podman', 'run', '--pull=never', '--network=none', '--read-only', '--rm', '--entrypoint=/usr/bin/rpm', image)
+    paths = collections.defaultdict(set)
+    verification = rpm_verify(image, [nevra for nevra in nevras if rpm_name(nevra) != CHROME_PACKAGE])
+    evidence = dict(verification=verification, payload={})
+    assert not verification or (not verification['exit_code'] and not verification['line_count']), \
+        'rpm verification failed or produced unexpected output'
+    for nevra in nevras:
+        name = rpm_name(nevra)
+        chrome = name == CHROME_PACKAGE
+        listed = image_diff.command(*rpm, '-ql', nevra).splitlines()
+        output = image_diff.command(*rpm, '-q', '--qf', CHROME_RPM_FILE_FORMAT if chrome else RPM_FILE_FORMAT, nevra)
+        records = rpm_files(output)
+        assert records and len(listed) == len(records) and set(listed) == {'/' + rel for rel in records}, \
+            'RPM file list and records differ: ' + nevra
+        if chrome:
+            digest = hashlib.sha256(('\n'.join(sorted(output.splitlines())) + '\n').encode()).hexdigest()
+            assert digest == CHROME_HEADER_SHA256_30[nevra], 'Chrome RPM file records differ from the reviewed header: ' + nevra
+        net_shared = ['/' + DESKFLOW_ENTRY] if name == 'deskflow' else []
+        check_rpm_states30(rpm, nevra, listed, net_shared)
+        payload = []
+        for rel, rows in records.items():
+            assert posixpath.normpath('/' + rel) == '/' + rel and len(rows) == 1, 'invalid RPM path: /' + rel
+            if chrome:
+                if rel == CHROME_CRON or rel in CHROME_LINKS:
+                    continue
+                if rel.startswith(CHROME_RPM_OPT):
+                    rel = 'usr/lib/' + rel
+            if rows[0]['flags'] & RPMFILE_GHOST or '/' + rel in net_shared:
+                continue
+            allowed = 0o4000 if chrome and rel == CHROME_SANDBOX else 0
+            assert rpm_file_matches(rows, inventory.get(rel), allowed_special_mode=allowed), \
+                'missing or different non-ghost RPM file: /' + rel
+            paths[rel].add(name)
+            payload.append('/' + rel)
+        assert payload, 'no verified RPM payload: ' + nevra
+        evidence['payload'][nevra] = dict(files=sorted(payload), net_shared=net_shared)
+        if chrome:
+            evidence['payload'][nevra]['verification'] = chrome_payload30(image, nevra, records, inventory, payload)
+    return paths, evidence
+
+
+def check_linker_cache30(image):
+    def mappings(output):
+        header, *rows = output.splitlines() or ['']
+        count = re.fullmatch(r"[0-9]+ libs? found in cache `[^']+'", header)
+        if rows and rows[-1].startswith('Cache generated by: '):
+            rows.pop()
+        parsed = [re.fullmatch(r'\s*(\S+) \(([^)]+)\) => (/\S+)', row) for row in rows]
+        assert count and rows and int(header.split()[0]) == len(rows) and all(parsed), 'invalid linker cache listing'
+        return [row.groups() for row in parsed]
+
+    run = ('podman', 'run', '--pull=never', '--network=none', '--read-only', '--rm', '--env=LC_ALL=C')
+    installed = image_diff.command(*run, '--entrypoint=/usr/bin/ldconfig', image, '-p', '-C', '/' + LINKER_CACHE_30)
+    # Ignore the auxiliary cache and leave symlinks alone. Both cache outputs have scratch space.
+    rebuilt = image_diff.command(*run, '--tmpfs', '/tmp', '--tmpfs', '/var/cache/ldconfig',
+                                 '--entrypoint=/usr/bin/sh', image, '-ec',
+                                 '/usr/bin/ldconfig -i -X -C /tmp/ld.so.cache && '
+                                 '/usr/bin/ldconfig -p -C /tmp/ld.so.cache')
+    installed_rows = mappings(installed)
+    # The order of duplicate sonames can affect library selection.
+    for actual, expected in itertools.zip_longest(installed_rows, mappings(rebuilt)):
+        assert actual == expected, ('linker cache mappings differ from the candidate rebuild '
+                                    f'(installed {actual!r}, rebuilt {expected!r})')
+    return dict(mappings=len(installed_rows), matches_rebuild=True)
+
+
+class Classifier30(Classifier29):
+    """Compare R30 with the released R29, including the installs already present on both sides."""
+
+    previous_source = PREVIOUS_SOURCE_30
+    new_executables = {path for path in CONFIG_REASONS_30 if path.startswith(('usr/bin/', 'usr/libexec/'))}
+    old_labwc = old_gh = True
+    config_reasons = CONFIG_REASONS_30
+    directories = {
+        'usr/lib/aresos-home': '362: parent directory of the native home modules',
+        HOME_MODULES: '362 and 366: Python package for the native home and search',
+        **dict.fromkeys(PORTAL_DIRECTORIES, '321: input portal install directory'),
+    }
+    MANIFEST_REASONS = {
+        MANIFEST + 'packages.lock.json': '321 and 368c: download lock adds Deskflow and libportal and renews Java',
+        MANIFEST + 'packages.txt': '321, 368c and 375d: installed RPM inventory after the labwc, Java and Chrome replacements and Deskflow install',
+        CHROME_RECORD: '375d: installed Chrome RPM lock from each image source',
+        LABWC_RECORD: '321, 368 and 373b: installed labwc lock from the source of each rebuild',
+        MOD_JAR: '361: session helper support in the AresOS jar. 368d: checked store jar when using the prebuilt stage',
+        MOD_RECORD: '361 and 368d: bind the installed jar SHA-256 and pin to the image source revision',
+        DESKTOP_LOCK: '361 and 368d: renew the AresOS jar pin and record the prebuilt store when present',
+        AFTER_UPDATE_ALLOWLIST: AFTER_UPDATE_REASONS[AFTER_UPDATE_ALLOWLIST],
+    }
+    CONTROL_REASONS = {
+        CONTROL_RECORD: '331 and 375: record the new image source revision and the rebuilt Chrome bundle',
+        **{f'{CHROME_BUNDLE_29}/{name}': f'18c-b and 375: regenerate {name} for the build’s own verified extension key'
+           for name in ('extension.crx', 'policy.json', 'native-host.json', 'update.xml')},
+    }
+
+    def __init__(self, roots, packages, owned, policy):
+        super().__init__(roots, packages, owned, policy)
+        lock = json.loads(git_bytes(self.revisions['new'], LABWC_LOCK_29))
+        patches = lock['patches'] if 'patches' in lock else [lock['patch']]
+        drag_after_click = any(patch['file'] == '0003-drag-after-click.patch' for patch in patches)
+        self.config_pins = {RC_XML: RC_XML_PINS_30[drag_after_click]}
+        portal_pin = git_bytes(self.revisions['new'], PORTAL_PIN)
+        assert re.fullmatch(rb'[0-9a-f]{64}  /usr/libexec/aresos-input-portal\n', portal_pin), 'STOP: invalid portal pin'
+        self.portal_outputs = {PORTAL_BINARY: (portal_pin[:64].decode(), 0o755),
+                               PORTAL_RECORD: (hashlib.sha256(portal_pin).hexdigest(), 0o644)}
+        self.portal_outputs.update({rel: (hashlib.sha256(git_bytes(self.revisions['new'], 'os/input-portal/' + path)).hexdigest(), mode)
+                                    for rel, (path, mode) in PORTAL_FILES.items()})
+
+    def load_alternatives(self):
+        self.alternative_pins = {}
+        for side, revision in self.revisions.items():
+            raw = git_bytes(revision, ALTERNATIVES_MANIFEST_28)
+            pin = json.loads(raw)
+            assert pin['package'] in json.loads(git_bytes(revision, PACKAGES_LOCK))['packages'] \
+                and pin['package']['nevra'] in self.packages[side], 'STOP: Java alternatives pin differs from installed Java'
+            if side == 'new':
+                assert raw == git_bytes(JAVA_REVIEW_30, ALTERNATIVES_MANIFEST_28), 'STOP: Java alternatives differ from the 368c review'
+            self.alternative_pins[side] = pin['groups']
+        self.alternative_groups = None
+
+    def paired_alternatives(self):
+        if self.alternative_groups is None:
+            self.alternative_groups = {side: self.alternatives_at(root, self.alternative_pins[side],
+                                                                 existing=True, require_auto=True, require_no_family=True)
+                                       for side, root in (('old', self.old_root), ('new', self.new_root))}
+        return self.alternative_groups
+
+    def classify(self, rel, before, after):
+        return None if before == after else super().classify(rel, before, after)
+
+    def config_rule(self, rel, before, after):
+        if rel in self.config_reasons and rel in self.config and all(
+                self.matching_config(side, rel, value) for side, value in (('old', before), ('new', after))):
+            return 'config', self.config_reasons[rel]
+        if rel in self.directories and before is None and plain_directory(after):
+            return 'config', self.directories[rel]
+        return None
+
+    def audit_rows(self):
+        return self.audit_addition(AFTER_UPDATE_AUDIT, (GUARDIAN_AUDIT, CONTROL_AUDIT, CONSOLE_KEYMAP_AUDIT),
+                                   AFTER_UPDATE_REASONS[UPDATERS])
+
+    def manifest_matches(self, side, rel, value):
+        if rel == CHROME_RECORD:
+            return plain_file(value, 0o644) and self.read(side, rel) == git_bytes(self.revisions[side], CHROME_LOCK)
+        if rel == AFTER_UPDATE_ALLOWLIST:
+            return plain_file(value, 0o644) and self.read(side, rel) == git_bytes(
+                self.revisions[side], 'os/policy/updater-allowlist.json')
+        return super().manifest_matches(side, rel, value)
+
+    def manifest_rule(self, rel, before, after):
+        if rel in self.MANIFEST_REASONS and self.manifest_matches('old', rel, before) \
+                and self.manifest_matches('new', rel, after):
+            return 'build' if rel == MOD_JAR else 'manifest', self.MANIFEST_REASONS[rel]
+        if rel in self.CONTROL_REASONS and rel in self.control_entries():
+            return 'control', self.CONTROL_REASONS[rel]
+        if rel == UPDATERS and all(plain_file(value, 0o644) for value in (before, after)) and self.audit_rows():
+            return 'manifest', AFTER_UPDATE_REASONS[UPDATERS]
+        return None
+
+    def build_rule(self, rel, before, after):
+        if rel == AFTER_UPDATE_LINK[0] and before is None and exact_link(after, AFTER_UPDATE_LINK[1]):
+            return 'build', AFTER_UPDATE_REASONS[rel]
+        if rel in self.portal_outputs:
+            digest, mode = self.portal_outputs[rel]
+            if before is None and plain_file(after, mode) and after['sha256'] == digest:
+                return 'build', '321, 321b and 321c: input portal output matches the source file or executable pin'
+        if rel.startswith(FONT_CACHES) and self.font_cache_rule(rel, before, after):
+            return 'build', '23b and 375: rebuild the paired system font caches from the existing fonts'
+        if rel in ('etc/shadow', 'etc/shadow-') and self.shadow_change(rel, before, after):
+            return 'build', '18c and 375: refresh existing account creation dates during the image build'
+        return None
+
+    def package_rule(self, rel, before, after):
+        labwc = self.policy['labwc_paths'].get(rel)
+        if labwc:
+            return 'package', PACKAGE_REASONS_30['labwc'] + '. ' + labwc
+        if rel.startswith(ALTERNATIVES_ADMIN):
+            name = rel.removeprefix(ALTERNATIVES_ADMIN)
+            if all(name in groups for groups in self.paired_alternatives().values()):
+                return 'package', '368c: Java alternatives record matches both reviewed priorities and all link chains'
+        if rel in DESKFLOW_DIRECTORIES_30 and before is None and plain_directory(after):
+            return 'package', '321: parent directory of the installed Deskflow payload'
+        old, new = (self.policy['payloads'][side].get(rel, set()) for side in ('old', 'new'))
+        # Package metadata was checked against the exact inventories before classification.
+        if (old or before is None) and (new or after is None) and (old or new):
+            reason = '. '.join(PACKAGE_REASONS_30[name] for name in sorted(old | new))
+            if CHROME_PACKAGE in old | new and rel.startswith(CHROME_IMAGE_OPT):
+                reason += '. RPM payload moved from /opt/google to /usr/lib/opt/google by the packages layer'
+            return 'package', reason
+        return None
+
+    def generated_rule(self, rel, before, after):
+        if rel in COUNTME_30 and plain_file(before, 0o644) and after is None:
+            return 'generated', '368b: local RPM store leaves no Fedora mirror countme marker'
+        if rel in DNF_REPO_DIRECTORIES_30 and plain_directory(before) and after is None:
+            return 'generated', '368b: local RPM store leaves no Fedora mirror state directory'
+        if rel == ICON_CACHE_30 and (before is None or plain_file(before, 0o644)) and plain_file(after, 0o644):
+            if any(path.startswith(HICOLOR_30) and path != rel and 'deskflow' in packages
+                   and self.policy['inventory'][path]['kind'] == stat.S_IFREG
+                   for path, packages in self.policy['payloads']['new'].items()):
+                return 'generated', '321: Fedora icon trigger rebuilds the hicolor cache for the Deskflow icons'
+        mode = 0o600 if rel == 'var/cache/ldconfig/aux-cache' else 0o644
+        if rel in GENERATED_30 and all(plain_file(value, mode) for value in (before, after)):
+            return 'generated', GENERATED_30[rel]
+        return None
+
+    def compare_control(self):
+        from control import chrome_image
+        from cryptography.exceptions import InvalidSignature
+
+        typed, records = {}, {}
+        with tempfile.TemporaryDirectory() as folder:
+            for side, root, inventory in (('old', self.old_root, self.policy['old_inventory']),
+                                          ('new', self.new_root, self.policy['inventory'])):
+                tree = pathlib.Path(folder) / side
+                tree.mkdir()
+                revision = self.revisions[side]
+                control_source29(revision, tree, chrome=True)
+                expected = control_install_map(tree)
+                record = records[side] = json.loads(self.read(side, CONTROL_RECORD))
+                assert all(plain_directory(inventory.get(path)) for path in CHROME_LINK_PARENTS_29), 'Chrome link parent metadata'
+                assert 'var/lib/aresos-control' not in inventory and CHROME_SITES_29 not in inventory, 'Chrome sites state in image'
+                chrome_image.compare(record, expected, tree / 'control')
+                bundle = record['chrome_extension']
+                try:
+                    chrome_image.bundle_content({name: self.read(side, f'{CHROME_BUNDLE_29}/{name}')
+                                                 for name in chrome_image.NAMES}, bundle)
+                except InvalidSignature as error:
+                    raise AssertionError(f'invalid Chrome CRX signature in {side}') from error
+                typed[side] = control_inventory(root, revision, expected=expected, requirements=tree / 'control/requirements.lock',
+                                                extension_files=bundle['files'])
+        old, new = records['old'], records['new']
+        assert old['chrome_build'] == self.policy['previous_control']['chrome_build'], 'Chrome build differs from the R29 record'
+        assert all(old[field] == new[field] for field in ('chrome_build', 'requirements_lock', 'wheels', 'vendor', 'gh')), \
+            'Control build, gh or vendor differs from R29'
+        before, after = typed['old'], typed['new']
+        changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+        assert CONTROL_RECORD in changed and changed <= self.CONTROL_REASONS.keys(), \
+            'unreviewed Control install delta: ' + ', '.join(sorted(changed - self.CONTROL_REASONS.keys()))
+        self.control_evidence = dict(chrome_build=new['chrome_build'], chrome_extension=new['chrome_extension'], gh=new['gh'],
+                                     install_changes=sorted(changed), previous_revision=self.revisions['old'],
+                                     source_revision=self.revisions['new'])
+        return {path: after[path] for path in changed}
+
+    def extra(self):
+        old, new = self.policy['old_inventory'], self.policy['inventory']
+        labwc = self.policy['labwc_evidence']
+        problems = [labwc['error']] if 'error' in labwc else []
+        for rel in sorted(self.config ^ self.config_reasons.keys()):
+            problems.append('unreviewed config change or reason for unchanged path: ' + rel)
+        for rel in sorted(self.config & self.config_reasons.keys()):
+            if not self.config_rule(rel, old.get(rel), new.get(rel)):
+                problems.append('changed os/config path missing or different: ' + rel)
+        for rel in self.directories:
+            if not self.config_rule(rel, old.get(rel), new.get(rel)):
+                problems.append('new directory missing or different: ' + rel)
+        for rel in self.portal_outputs:
+            if not self.build_rule(rel, old.get(rel), new.get(rel)):
+                problems.append('input portal output missing or different: ' + rel)
+        for rel in self.MANIFEST_REASONS.keys() | {GH_BINARY_29, GH_RECORD_29}:
+            if not all(self.manifest_matches(side, rel, inv.get(rel)) for side, inv in (('old', old), ('new', new))):
+                problems.append('pinned input or image record missing or different: ' + rel)
+        if self.mod_pins['old'] == self.mod_pins['new']:
+            problems.append('361 mod changes require a renewed AresOS jar pin')
+        if not self.build_rule(AFTER_UPDATE_LINK[0], old.get(AFTER_UPDATE_LINK[0]), new.get(AFTER_UPDATE_LINK[0])):
+            problems.append('after-update enable link missing or different')
+        rows = self.audit_rows()
+        if rows is None or not all(plain_file(inv.get(UPDATERS), 0o644) for inv in (old, new)):
+            problems.append('after-update audit row missing or different, or existing rows changed')
+        for rel in COUNTME_30:
+            if not self.generated_rule(rel, old.get(rel), new.get(rel)):
+                problems.append('expected countme removal missing or different: ' + rel)
+        groups = self.paired_alternatives()
+        for side, inventory in (('old', old), ('new', new)):
+            missing = self.alternative_pins[side].keys() - groups[side].keys()
+            if missing:
+                problems.append(f'{side} Java alternatives missing or different: ' + ', '.join(sorted(missing)))
+            problems.extend(self.gh_problems(inventory, side))
+            problems.extend(self.control_identity_problems(side, inventory))
+            for rel, target in (GUARDIAN_LINK, CONSOLE_KEYMAP_LINK, DESKTOP_COMMAND, PRISM_COMMAND):
+                if not exact_link(inventory.get(rel), target):
+                    problems.append(f'existing image link missing or different in {side}: {rel}')
+        # A regular file from an old RPM cannot survive outside the new payload unless it belongs to the pinned base.
+        old_payload, new_payload = (self.policy['payloads'][side] for side in ('old', 'new'))
+        for rel in old_payload.keys() - new_payload.keys():
+            value = new.get(rel)
+            if value and value['kind'] != stat.S_IFDIR and value != entry(self.base_root, rel):
+                problems.append('removed RPM payload retained: ' + rel)
+        if not self.control_entries():
+            problems.append('Control install differs from the R29/R30 sources or records: ' + str(self.control_error))
+        rc = rc_xml_changes(self.read('old', RC_XML), self.read('new', RC_XML)) if self.config_rule(
+            RC_XML, old.get(RC_XML), new.get(RC_XML)) else None
+        rc_reasons = {row: reason for row in (*rc['added'], *rc['removed'])
+                      for prefix, reason in RC_ROW_REASONS_30.items() if row.startswith(prefix)} if rc else {}
+        if rc and set(rc_reasons) != set(rc['added'] + rc['removed']):
+            problems.append('unreviewed labwc rc.xml row')
+        return dict(control=self.control_evidence, updaters=rows, alternatives=groups, rc_xml=rc, labwc=labwc,
+                    rc_xml_reasons=rc_reasons, font_caches=sorted(self.font_caches, key=lambda row: row['path'])), problems
+
+
 RELEASES = {
     '27': dict(previous=PREVIOUS, previous_release='13', previous_source=PREVIOUS_SOURCE, reasons=PACKAGE_REASONS,
                classifier=Classifier, executables=CHMOD_0755, previous_chrome=False, main_sources=False, package_files=False,
@@ -2759,6 +3345,9 @@ RELEASES = {
                main_sources=True, package_files=True),
     '29': dict(previous=PREVIOUS_29, previous_release='28', previous_source=PREVIOUS_SOURCE_29, reasons=PACKAGE_REASONS_29,
                classifier=Classifier29, executables=CHMOD_0755_29, previous_chrome=True, unmasked=set(),
+               main_sources=True, package_files=True),
+    '30': dict(previous=PREVIOUS_30, previous_release='29', previous_source=PREVIOUS_SOURCE_30, reasons=PACKAGE_REASONS_30,
+               classifier=Classifier30, executables=CHMOD_0755_29, previous_chrome=True, unmasked=set(),
                main_sources=True, package_files=True),
 }
 
@@ -2785,13 +3374,13 @@ def package_diff(old, new, old_lock, new_lock, reasons=None):
     return rows, added, removed
 
 
-def rpm_verify(image, nevras):
+def rpm_verify(image, nevras, *, options=()):
     """rpm -V of the added packages. Release 28 requires a clean verification, as dry runs 3 and 4 recorded."""
     if not nevras:
         return None
     try:
         output, code = image_diff.command('podman', 'run', '--pull=never', '--network=none', '--read-only', '--rm',
-                                          '--entrypoint=/usr/bin/rpm', image, '-V', *nevras), 0
+                                          '--entrypoint=/usr/bin/rpm', image, '-V', *options, *nevras), 0
     except subprocess.CalledProcessError as error:
         output, code = (error.output or '').strip(), error.returncode
     lines = output.splitlines()
@@ -2799,7 +3388,7 @@ def rpm_verify(image, nevras):
 
 
 def main(tools, run=None, release='27', evidence='evidence/image-diff'):
-    """Compare a rebuild with its recorded predecessor and write the image diff evidence."""
+    """Compare locally available images and write evidence. The caller verifies image signatures."""
     profile = RELEASES[release]
     before_release, source = profile['previous_release'], profile['previous_source']
     from build_tools import validate
@@ -2808,10 +3397,11 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
     evidence = pathlib.Path(evidence)
     evidence.mkdir(parents=True)
     main_base = main_merge_base() if profile['main_sources'] else None
-    previous = json.loads(pathlib.Path(profile['previous']).read_text())
+    previous = previous_release30() if release == '30' else json.loads(pathlib.Path(profile['previous']).read_text())
     base_reference = json.loads(pathlib.Path('os/manifest/base.json').read_text())['reference']
-    if release == '29':
-        main_sources, problems = verify_source29(previous, main_base)
+    if release in ('29', '30'):
+        verify_source = verify_source30 if release == '30' else verify_source29
+        main_sources, problems = verify_source(previous, main_base)
         if problems:
             stopped = dict(status='stopped', release=release, previous=previous['reference'], previous_source=source,
                            main=main_sources, problems=problems)
@@ -2820,6 +3410,8 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
     assert previous['base'] == base_reference, f'STOP: release {before_release} was built on another base'
     images = dict(old=previous['reference'], new=NEW, base=base_reference)
     mounts, roots, packages, names = [], {}, {}, {}
+    problems, unexplained = [], []
+    result_written = False
     try:
         for name, image in images.items():
             container = command('podman', 'create', '--pull=never', '--network=none', '--entrypoint=/usr/bin/true', image)
@@ -2829,11 +3421,11 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
                 rows = command('podman', 'run', '--pull=never', '--network=none', '--read-only', '--rm',
                                '--entrypoint=/usr/bin/rpm', image, '-qa', '--qf', '%{NEVRA}\t%{NAME}\n').splitlines()
                 names[name] = dict(row.split('\t') for row in rows)
-                if release == '29':
+                if release in ('29', '30'):
                     assert len(names[name]) == len(rows), 'STOP: duplicate installed RPM NEVRA'
                 packages[name] = sorted(names[name])
         old_entries = json.loads(git_bytes(source, 'os/packages.lock.json'))['packages']
-        if release == '29':
+        if release in ('29', '30'):
             revision = os.environ['GITHUB_SHA']
             new_entries = json.loads(git_bytes(revision, 'os/packages.lock.json'))['packages']
             chrome = git_bytes(revision, 'os/google-chrome.lock.json')
@@ -2848,7 +3440,7 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             # Release 27 already carries Chrome from its pin: only a renewed pin would add or remove it.
             old_lock.append(json.loads(git_bytes(source, 'os/google-chrome.lock.json'))['nevra'])
         if release == '29':
-            stage, stage_source = labwc_module(revision, LABWC_STAGE_29)
+            stage, stage_source = source_module(revision, LABWC_STAGE_29)
             try:
                 labwc = stage.validate_lock(json.loads(git_bytes(revision, LABWC_LOCK_29)))['result']
                 assert stage.VARYING_SECTIONS == LABWC_VARYING_SECTIONS_29 and stage.PINNED_BINARIES == LABWC_BINS_29, \
@@ -2862,6 +3454,17 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
                                main=main_sources, problems=[problem])
                 (evidence / 'result.json').write_text(json.dumps(stopped, indent=2) + '\n')
                 raise AssertionError('STOP: ' + problem) from error
+        elif release == '30':
+            old_labwc = labwc_pin30(source)
+            new_labwc = labwc_pin30(revision)
+            chrome_pins = chrome_pins30(git_bytes(source, CHROME_LOCK), chrome)
+            stable = json.loads(git_bytes(revision, 'os/deskflow-stable.json'))
+            deskflow = dict(nevra=stable['nevra'].replace('-0:', '-', 1), sha256=stable['sha256'])
+            assert stable['repo'] == 'updates' and rpm_name(deskflow['nevra']) == 'deskflow' \
+                and deskflow in new_entries, 'STOP: Deskflow RPM differs from the stable receipt'
+            package_rows, added, removed = package_diff30(names['old'], names['new'], old_entries, new_entries,
+                                                          chrome_pins,
+                                                          dict(old=old_labwc[0], new=new_labwc[0]))
         else:
             package_rows, added, removed = package_diff(names['old'], names['new'], old_lock, new_lock, profile['reasons'])
         (evidence / 'packages.json').write_text(json.dumps(dict(old=packages['old'], new=packages['new'], changes=package_rows), indent=2) + '\n')
@@ -2872,9 +3475,9 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             output = command('podman', 'run', '--pull=never', '--network=none', '--read-only', '--rm',
                              '--entrypoint=/usr/bin/rpm', image, '-ql', *nevras)
             return {line for line in output.splitlines() if line.startswith('/')}
-        ownership = {} if release == '29' else dict(old=owned(images['old'], removed), new=owned(images['new'], added))
+        ownership = {} if release in ('29', '30') else dict(old=owned(images['old'], removed), new=owned(images['new'], added))
         records = {}
-        if profile['package_files'] and added:
+        if release != '30' and profile['package_files'] and added:
             checked = added
             if release == '29':
                 checked = [GTK_LAYER_29]
@@ -2885,6 +3488,8 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
         inventories = {}
         for name in ('old', 'new'):
             inventories[name] = image_diff.inventory(roots[name])
+            if release == '30':
+                inventories[name]['.'] = entry(roots[name], '.')
             with gzip.open(evidence / (name + '-files.json.gz'), 'wt', encoding='utf-8') as stream:
                 json.dump(inventories[name], stream, sort_keys=True)
                 stream.write('\n')
@@ -2894,8 +3499,14 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
         def masked(root):
             return {line.strip() for name in ('masked-system-units.txt', 'masked-user-units.txt')
                     for line in (root / 'usr/share/aresos/policy' / name).read_text().splitlines() if line.strip()}
-        unmasked = masked(roots['old']) - masked(roots['new'])
-        if release != '29':
+        try:
+            unmasked = masked(roots['old']) - masked(roots['new'])
+        except (OSError, UnicodeError) as error:
+            if release != '30':
+                raise
+            problems.append(f'cannot compare masked units: {error}')
+            unmasked = set()
+        if release not in ('29', '30'):
             assert unmasked <= profile['unmasked'], \
                 'STOP: unreviewed unit unmasked: ' + repr(sorted(unmasked))
         children = lambda rel: any(p.startswith(rel + '/') for p in old)
@@ -2908,8 +3519,16 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             policy['old_inventory'] = old
             policy['labwc_paths'], policy['labwc_evidence'] = compare_labwc29(
                 images, roots, inventories, revision, labwc, stage_source)
+        if release == '30':
+            policy['old_inventory'], policy['previous_control'] = old, previous['control']
+            policy['labwc_paths'], policy['labwc_evidence'] = compare_labwc29(
+                images, roots, inventories, revision, *new_labwc, old_rebuild=old_labwc)
+            policy['payloads'], rpm_evidence = {}, {}
+            for side, changed_rpms, rebuilt in (('old', removed, old_labwc), ('new', added, new_labwc)):
+                nevras = [nevra for nevra in changed_rpms if nevra != rebuilt[0]['nevra']]
+                policy['payloads'][side], rpm_evidence[side] = package_payload30(images[side], nevras, inventories[side])
         classifier = profile['classifier']((roots['old'], roots['new'], roots['base']), packages, ownership, policy)
-        details, unexplained = {}, []
+        details = {}
         for rel in changed:
             found = classifier.classify(rel, old.get(rel), new.get(rel))
             if found is None:
@@ -2922,8 +3541,7 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             stream.write('\n')
         units = {rel: dict(rule=row['rule'], reason=row.get('reason')) for rel, row in details.items()
                  if re.search(r'(^|/)systemd/', rel)}
-        problems = []
-        if release == '29' and unmasked:
+        if release in ('29', '30') and unmasked:
             problems.append('unreviewed unit unmasked: ' + repr(sorted(unmasked)))
         if any(row['rule'] == 'generated' for row in units.values()):
             problems.append('a unit changed only as a generated file')
@@ -2937,7 +3555,7 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             extra, found = classifier.extra()
             extra = dict(release=release, **extra)
             problems.extend(found)
-        if release == '29':
+        if release in ('29', '30'):
             extra['main'] = main_sources
         elif profile['main_sources']:
             # Everything that rides is main's (brief 42): the image's sources on this commit equal main's at the
@@ -2946,7 +3564,15 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             extra['main'] = dict(merge_base=main_base, branch_changes=allowed, differing=differing)
             if differing:
                 problems.append(f'image sources differ from main at the merge base {main_base}: ' + ', '.join(differing))
-        if profile['package_files']:
+        if release == '30':
+            extra['expected_previous_signer'] = previous['signature']
+            try:
+                extra['linker_cache'] = check_linker_cache30(images['new'])
+            except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as error:
+                problems.append(f'linker cache: {error}')
+            extra['rpm_verify'] = rpm_evidence['new']['verification']
+            extra['rpm_payloads'] = rpm_evidence
+        elif profile['package_files']:
             extra['rpm_verify'] = rpm_verify(images['new'], [GTK_LAYER_29] if release == '29' else added)
             if extra['rpm_verify'] and (extra['rpm_verify']['exit_code'] != 0 or extra['rpm_verify']['line_count']):
                 problems.append('rpm verification of the added packages failed or produced unexpected output')
@@ -2960,7 +3586,7 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             problems.append(f'release {release} base ancestry differs')
         old_config, new_config = (dict(c['config']) for c in configs)
         old_labels, new_labels = old_config.pop('Labels'), new_config.pop('Labels')
-        if release == '29' and (old_labels.get('org.opencontainers.image.revision') != source
+        if release in ('29', '30') and (old_labels.get('org.opencontainers.image.revision') != source
                                 or old_labels.get('org.opencontainers.image.source') != 'https://github.com/Ares-Empire/AresOS'):
             problems.append(f'release {before_release} source labels differ from its record')
         runtime = {k: dict(before=old_config.get(k), after=new_config.get(k)) for k in sorted(old_config.keys() | new_config.keys())
@@ -2985,9 +3611,21 @@ def main(tools, run=None, release='27', evidence='evidence/image-diff'):
             metadata_note='File mtimes/inodes are storage metadata, excluded as in release 13; full classified inventory in classified-files.json.gz.',
             **extra)
         (evidence / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+        result_written = True
         assert not problems, 'STOP: ' + '; '.join(problems)
         assert not unexplained, f'STOP: {len(unexplained)} unexplained image differences, first: {unexplained[:20]}'
         print(f'IMAGE_DIFF_PASSED: {len(changed)} changed paths, all explained: ' + json.dumps(counts, sort_keys=True))
+    except (AssertionError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        if release == '30' and not result_written:
+            problem = str(error).removeprefix('STOP: ')
+            problems.append(problem)
+            stopped = dict(status='stopped', release=release, previous=images['old'], previous_source=source,
+                           main=main_sources, problems=problems)
+            if unexplained:
+                stopped.update(unexplained=unexplained[:500], unexplained_count=len(unexplained))
+            (evidence / 'result.json').write_text(json.dumps(stopped, indent=2) + '\n')
+            raise AssertionError('STOP: ' + '; '.join(problems)) from error
+        raise
     finally:
         for container in reversed(mounts):
             command('podman', 'unmount', container)

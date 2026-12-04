@@ -1,0 +1,7 @@
+# Package 375 comparison
+
+- **Done.** Added the five missing bad-image rows. Each caught its own rule removal, and the source was restored after each run. Linker mismatches and command failures now join the other findings. A missing or unreadable mask list allows independent checks to run. A later stop preserves accumulated problems and unexplained paths. Checked the merged 372c supervisor and 373b labwc stage, lock and `rc.xml` against their comparison reasons and pins.
+- **Verified.** `test_release30.py` passed all 9 tests, including 59 bad-image rows. Each of the five rule-removal runs failed only its own row. Pending rebind reported 63 changed bound files and zero removals. All six historical binding files match HEAD byte for byte.
+- **Left, in order.** The lead reviews and takes the uncommitted changes, verifies the cut's jar and lock pins, then dry-runs the signed R29 comparison and requires zero unexplained paths.
+- **Decisions.** A failed mask-list read leaves the unmask comparison unavailable. Classification can still report file changes. OCI inspection still stops at the first unreadable or malformed config because ancestry and runtime comparisons need those inputs.
+- **PLAN-GAP.** The hosted dry run still needs to confirm root metadata between the pulled and locally built images, actual generated paths, the linker cache rebuild and the RPM checks. The Deskflow and libportal samples establish layout only because their file digests differ from the pinned payloads. The cut list records the two accepted limits.

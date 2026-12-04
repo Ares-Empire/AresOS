@@ -56,6 +56,7 @@ class Ledger:
     settings: tuple = ()  # (deployment, console profile, X11 profile)
     loaded: str = 'de'
     restoring: tuple = ()  # (deployment, console, X11) at the durable restoration intent
+    unanswered: bool = False  # this bundle's last update is unanswered
 
     def keyboard(self, role=None):
         return next(p[1:] for p in self.settings if p[0] == (role or self.running))
@@ -101,6 +102,11 @@ def trial_refusal(t):
 def transition(s, event):
     """Predict a step solely from the ledger and the chosen event, before calling any tools."""
     word, phase = event
+    repeat = word == 'update again'
+    if repeat:
+        word = 'update'
+    elif word == 'check after-start':
+        word = 'check'
     t, j = s.trial, s.journal
     if word in ('restart', 'power-off'):
         rows = s.rows
@@ -131,7 +137,8 @@ def transition(s, event):
             return Result(s, stop='update')
         if outcome == 'not-applied':
             archives.append('not-applied')
-            s, j, outcome = replace(s, journal=None), None, 'none'
+            s, j, outcome = replace(s, journal=None, unanswered=s.unanswered or
+                                    j.word == 'update' and j.target == s.bundle), None, 'none'
         elif j and outcome not in ('retry', 'complete') and j.phase == 'intent':
             j = replace(j, phase='recorded')
             s = replace(s, journal=j)
@@ -284,12 +291,15 @@ def transition(s, event):
         return result(stop='at forward')
     if stage and any(n[0] == s.running for n in s.repairs):
         return result(stop='layout abandon')
+    if stage and s.unanswered and not repeat:
+        return result(stop='Help decides a repeat')
     archived = {'target-boot-confirmed': 'confirmed', 'selection-applied': 'applied-not-restarted',
-                'in-place-not-started': 'in-place-not-started', 'retry': 'retried'}
-    if j:
+                'in-place-not-started': 'in-place-not-started'}
+    # An interrupted staging that goes on in the same boot is the same change (B370): nothing is closed.
+    if j and outcome != 'retry':
         archives.append(archived[outcome])
     j = Journal(word, 'staging' if stage else 'reorder', 'intent', target, s.running, s.rows)
-    s = replace(s, journal=j)
+    s = replace(s, journal=j, unanswered=s.unanswered and not repeat)
     removed = next((r for r in releases if r != s.running), '') if stage else ''
     if phase == 'intent':
         return result(s, cut=True)
@@ -305,10 +315,13 @@ def transition(s, event):
 
 def steps(s):
     """Compute each candidate once; events and the exploration share these predictions."""
-    for word in ('check', 'title', 'records', 'reboot', 'update', 'forward', 'previous', 'rollback', 'keep-stock', 'abandon'):
+    j = s.journal
+    owes_answer = s.unanswered or j and j.word == 'update' and j.target == s.bundle and s.outcome() == 'not-applied'
+    update_words = ('update', 'update again') if owes_answer else ('update',)
+    for word in ('check', 'title', 'records', 'reboot', *update_words, 'forward', 'previous', 'rollback', 'keep-stock', 'abandon'):
         event = word, 'full'
         yield event, transition(s, event)
-    for word in ('update', 'forward', 'previous', 'rollback', 'keep-stock', 'abandon'):
+    for word in (*update_words, 'forward', 'previous', 'rollback', 'keep-stock', 'abandon'):
         for phase in (('intent', 'console', 'persistent') if word == 'abandon' else ('intent', 'primitive', 'record')):
             # A refused/no-op command never reaches a phase to cut. Its full event
             # above still runs; omit only these physically nonexistent cut points.
@@ -373,7 +386,7 @@ def invariants(s, predicted=None):
     newest = max(r for r in installed if r != 'S')
     for (word, phase), result in (predicted if predicted is not None else dict(steps(s))).items():
         after = result.state
-        if word == 'update':
+        if word in ('update', 'update again'):
             # It never selects an installed system: the installed rows keep their order, and the
             # only row it may add is the bundle's release, staged in front.
             assert tuple(r for r in after.rows if r != after.stage) == installed and after.stage in (s.stage, s.bundle), \
@@ -399,8 +412,12 @@ def invariants(s, predicted=None):
             if any(n[0] == s.running for n in s.repairs):
                 assert update.stop == 'layout abandon', ('staged from a system with a repair note', s, update)
             else:
-                assert update.state.stage == s.bundle and update.announcement == next((r for r in installed if r not in ('S', s.running)), ''), \
-                    ('update must stage the bundle', s, update)
+                attempt = update
+                if update.state.unanswered:
+                    assert update.stop == 'Help decides a repeat', ('unanswered update was allowed', s, update)
+                    attempt = step(s, ('update again', 'full'))
+                assert attempt.state.stage == s.bundle and not attempt.state.unanswered and attempt.announcement == next((r for r in installed if r not in ('S', s.running)), ''), \
+                    ('allowed attempt must stage the bundle', s, attempt)
 
     for role, console, x11 in s.settings:
         if console != x11:
@@ -442,10 +459,23 @@ def invariants(s, predicted=None):
                 assert not proof.stop
                 finished = step(proof.state, ('finish', 'full'))
                 assert not finished.stop and not finished.state.trial, 'proof/finish cannot end trial'
+    if s.journal and not s.journal.same_boot:
+        # B370: the first check after a start closes the open change or leaves it as it was
+        # (an intent whose change is in place is recorded; nothing else about it moves).
+        left = checked.state.journal
+        assert left is None or replace(left, phase=s.journal.phase) == s.journal, ('check altered an open change', s, checked)
     for row, event in destinations(s):
         selected = step(s, event)
         assert not selected.stop, ('destination refuses', row, s, selected)
         assert selected.state.rows[0] == row and not selected.state.stage, ('destination missing', row, s)
+    if s.unanswered:
+        answered = replace(s, unanswered=False)
+        for word in ('previous', 'forward', 'rollback', 'keep-stock'):
+            event = word, 'full'
+            result = step(s, event)
+            other = step(answered, event)
+            assert result.state.unanswered and replace(result, state=replace(result.state, unanswered=False)) == other, \
+                ('the repeat guard changed a way back', s, word, result, other)
 
 
 def reduced(s):
@@ -480,4 +510,4 @@ def reduced(s):
     else:
         trial = t.row, t.old, t.new, t.finishing
     repairs = tuple(n for n in s.repairs if n[0] in s.rows)
-    return s.bundle, s.rows, s.running, s.stage, journal, trial, repairs, s.settings, s.loaded
+    return s.bundle, s.rows, s.running, s.stage, journal, trial, repairs, s.settings, s.loaded, s.unanswered

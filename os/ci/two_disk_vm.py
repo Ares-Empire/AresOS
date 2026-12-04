@@ -13,17 +13,34 @@ import subprocess
 import sys
 import time
 
+from current_release import load as current_release
 import switch_vm as sw
 import stock_image
 from grub_bls import stock_bls_entry, confirm_menu_ocr, StockSelectionError
 from registry_auth import auth_file, guest_mount_command, REFERENCE
+import disk_audit
 from disk_audit import (all_variables, boot_variables, compare_disk, offline_disk,
-                        protected_writes, set_variable, gpt, efi_files, entry_target, firmware_baseline, nvram_audit,
+                        protected_writes, set_variable, entry_target, firmware_baseline, nvram_audit,
                         check_boot_next, linux_entry, ordered_options)
 
 WORK = pathlib.Path('.work/installer').resolve()
 EVIDENCE = pathlib.Path('evidence/two-disk').resolve()
 LIVE = next(i for i in json.loads(pathlib.Path('os/manifest/installer-isos.json').read_text()) if i['kind'] == 'live')
+
+
+def target_view(disk, **options):
+    return Guest.target_view(disk, **options) if pathlib.Path(disk) == WORK / 'target.raw' else contextlib.nullcontext(disk)
+
+
+def gpt(disk):
+    """The partition table. While a walk runs on an overlay, the overlay answers for the target's raw file."""
+    with target_view(disk) as view:
+        return disk_audit.gpt(view)
+
+
+def efi_files(disk, layout):
+    with target_view(disk, include_esp=True) as view:
+        return disk_audit.efi_files(view, layout)
 
 
 def save(name, value):
@@ -41,6 +58,13 @@ class Guest(sw.Guest):
     boot_purpose = 'installed'
     # The host directory with the base image, for one live boot only (stock_share below).
     stock_share = None
+    target_override = None
+
+    @classmethod
+    def target_view(cls, disk, *, include_esp=False):
+        if cls.target_override is not None:
+            return cls.target_override.view(include_esp=include_esp)
+        return contextlib.nullcontext(disk)
 
     def stock_args(self):
         return stock_image.qemu_args(self.stock_share) if self.mode == 'live' and self.stock_share else []
@@ -50,8 +74,8 @@ class Guest(sw.Guest):
 
     def __init__(self, disk, password, secrets, *, legacy_registry_auth=True):
         assert 'GHCR_READ_TOKEN' not in os.environ, 'Owner token must not enter the VM observer environment'
-        if os.environ.get('REHEARSAL_PACKAGE') == '331':
-            assert not legacy_registry_auth, 'STOP: package 331 requires the owner guest login route'
+        if os.environ.get('REHEARSAL_PACKAGE') in ('331', str(current_release()['package'])):
+            assert not legacy_registry_auth, 'STOP: this release walk requires the owner guest login route'
             self.owner_auth_directory = None
         else:
             assert legacy_registry_auth
@@ -122,7 +146,8 @@ class Guest(sw.Guest):
             raise
 
     def storage_specs(self):
-        specs = [('protected', WORK / 'protected.raw', 'MICRON-KEEP'), ('target', WORK / 'target.raw', 'CRUCIAL-TARGET')]
+        specs = [('protected', WORK / 'protected.raw', 'MICRON-KEEP'),
+                 ('target', self.target_override.path if self.target_override else WORK / 'target.raw', 'CRUCIAL-TARGET')]
         if self.order == 'protected-second':
             specs.reverse()
         # Assign addresses before filtering: protected stays at 3 in reverse order.
@@ -161,7 +186,8 @@ class Guest(sw.Guest):
         args = []
         for name, path, serial, slot in self.storage_specs():
             assert path.is_file() and path.resolve().is_relative_to(WORK)
-            args += ['-drive', f'file={path},format=raw,if=none,id={name}',
+            disk_format = self.target_override.format if name == 'target' and self.target_override else 'raw'
+            args += ['-drive', f'file={path},format={disk_format},if=none,id={name}',
                      '-device', f'virtio-blk-pci,drive={name},id={name}-device,serial={serial},addr=0x{slot:x}']
         if self.mode in ('live', 'marker-baseline'):
             args += ['-drive', f'file={WORK / LIVE["filename"]},format=raw,if=none,id=installer-cd,media=cdrom,readonly=on',
@@ -480,6 +506,10 @@ def live_inventory(guest, stage):
         records = historical_records()
         check_baseline_registry(json.loads(BASELINE_REGISTRY.read_bytes()), records, baseline_run())
         release = json.loads(records['13'])
+    elif package == str(current_release()['package']):
+        # The host verified these signatures in this run. The live installer is offline.
+        from release_baseline import signed_history
+        release = json.loads(signed_history()[0]['13'])
     else:
         release = json.loads(pathlib.Path('os/manifest/release.json').read_text())
         assert release['reference'] == REFERENCE
@@ -492,7 +522,7 @@ def live_inventory(guest, stage):
         assert proof['identity'] == release['signature']['identity'] and proof['issuer'] == release['signature']['issuer']
         assert proof['sha'] == os.environ['GITHUB_SHA']
         assert __import__('hashlib').sha256(signatures).hexdigest() == proof['signature_sha256']
-    elif package != '331':
+    elif package not in ('331', str(current_release()['package'])):
         verify = pathlib.Path('os/release/verify.sh').read_text().replace('@REFERENCE@', REFERENCE).replace('@IDENTITY@', release['signature']['identity'])
         guest.command(stage + '-release-signature', verify, timeout=180)
     save(stage + '-release-signature-proof', dict(status='passed', reference=release['reference'],
