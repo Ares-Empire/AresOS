@@ -143,3 +143,64 @@ No file over 500 MB was present in the worktree's `.work/`.
 ## Open questions
 
 - How the minimized treatment reads on a full-bleed icon in the owner's everyday resource pack.
+
+# 384 review fix round
+
+## Done
+
+- The desktop sends a negotiated `world_picked` request for a mouse press delivered to the world while the helper reports a visible app window. The helper applies same-output minimization immediately, including when the world already has focus. Free-pointer app shortcuts and captured app-item use follow their existing app request paths.
+- A compositor-only switch to the world waits 250 ms. A desktop app request, Super or a newer focus elsewhere cancels it. Closing an app skips activating a world that already has focus. A requested return keeps its marker until labwc acknowledges the request and its focus lands, with a one-second expiry. This also covers a return that lands and loses focus within one compositor read.
+- A tracked walk-in visit needs a matching app focus before a click or helper focus event can return it. Build mode and death end the visit and release its movement stop even after dispatch. Gate entry clears saved toggle state as well as current movement. The client keeps its native focus path when no helper tracks windows.
+- The hotbar keeps its marks behind inventory and chat as the lead decided. The scale-4 review crop uses the actual framebuffer bounds at non-divisible window sizes.
+
+## Verified
+
+| Run | Result |
+| --- | --- |
+| New helper tests before implementation, one module at a time with `nice -n 15` | Home ran 32 tests with 10 failures. Search ran 74 with 2 failures. Protocol ran 23 with 1 failure. |
+| Coalesced return regression before the follow-up | Home ran 33 tests with 1 failure. |
+| `nice -n 15 python3 -m unittest discover -s os/tests -p 'test_aresos_shell_home.py'` | 33 passed. |
+| Same command for `test_aresos_shell_search.py` and `test_aresos_shell_protocol.py` | 74 and 23 passed respectively. |
+| Same command for `test_aresos_shell.py`, `test_aresos_shell_windows.py` and `test_aresos_shell_views.py` | 81, 33 and 45 passed respectively. |
+| Same command for `test_aresos_shell_review_fixes.py`, `test_aresos_shell_review_fixes_2.py` and `test_aresos_shell_review_fixes_3.py` | 31, 16 and 12 passed respectively. |
+| `nice -n 15 python3 os/tests/check_aresos_shell_session.py` | Eight PASS lines and `HEADLESS_SHELL_SESSION_PASSED`. The app stayed visible on automatic return, the slot request cancelled the click-induced focus choice, and a click on the already-focused world took the app offscreen. `activate_app` restored the same window at `(340, 204, 940, 556)`. |
+| `nice -n 15 python3 os/tests/check_aresos_search.py` | Eight scenarios passed and `SEARCH_CHECK_PASSED`. The private rig completed in 21 s. |
+| `python3 reviews/27-first-update-release/rebind.py pending '384b review: distinguish world clicks from app shortcuts and bound the compositor acknowledgement of an automatic return.'` | `pending: 37 bound files differ from the active bindings, 0 removed`. |
+
+Both labwc checks used private runtime directories and headless outputs.
+
+The wait command found the game absent after 44 minutes with 9,849,784 KiB available. The mod checks ran at `nice -n 15` on the private runner.
+
+| Run | Result |
+| --- | --- |
+| `mod/dev/build.sh --console=plain` | All 106 required server game tests passed. JUnit ran 383 tests with 2 failures and 6 skips. Both failures were exact hello fixtures that still expected 15 capabilities. |
+| `mod/dev/build.sh --console=plain -x runGameTest` | After the fixture expectations included `world_picked`, JUnit recorded 377 passed, 6 Windows-only skips and 0 failures. `BUILD SUCCESSFUL in 55s`. |
+| `mod/dev/client-test.sh --console=plain` with only the 384a entrypoint | Six scenarios passed across Classic, Click and Edge, including the early world click before the failed launch. `BUILD SUCCESSFUL in 38s`. |
+| `mod/dev/client-test.sh --console=plain` with only the 384c entrypoint | The four states passed their rendered pixel checks at GUI scales 2, 3 and 4, including window closure and the HUD guards. `BUILD SUCCESSFUL in 24s`. |
+| Full `mod/dev/client-test.sh --console=plain` | Queued for the shared lock for about 15 minutes. The wrapper returned 75 after acquiring the lock because the game had reopened. No client tests started. Checks resumed within the original two-hour window, which expired without another opening. |
+
+The 328 × 85 review image shows foreground, open, minimized and closed from left to right with the fixture's own art. [Hotbar review screenshot](screenshots/384c-hotbar-app-slots.png)
+
+Tracked review screenshots were restored with `git checkout`. The focused 384c capture is the screenshot added by this round. No file in `.work/` was over 500 MB.
+
+## Not verified and known limits
+
+- The full 35-entry client suite did not run in this round. That includes the new world-click and app-slot assertions in the FreePointer client fixture. The wire behavior passed the unit tests and the helper's private labwc check.
+
+- Walking again during a slow launch can still place letters in Terminal after it takes focus. The three-second override can also request the app while a key remains down. The laptop check still needs the owner's physical keyboard. After five seconds from dispatch a slow app may open after movement has resumed.
+- Alt+Tab during the restored world's immediate hand-back interval can still leave the apps up. A world press with the negotiated capability goes through the explicit request. A slot request delayed past the 250 ms focus window can arrive after broad minimization.
+- A second gate after dispatch can replace the server's pending visit and lose the first return. The movement stop makes this unlikely during the five seconds after dispatch.
+- Physical input on both monitors, and the behavior of an actual app with a modal dialog, remain unverified. A tracked visit that never gets a matching app-focus report leaves the player where they are. Native focus on platforms without helper window tracking remains the signal there.
+
+## Judgment calls
+
+- If the app request reaches the helper before its matching compositor focus event, the same 250 ms grace suppresses that event. A deliberate Alt+Tab in that narrow interval can leave apps visible. Removing the grace in that order would bring back the slot race.
+- Captured use input is classified once vanilla has applied queued hotbar selections. The alternative would read the previous slot and could put unrelated windows away on an app launch.
+
+## Plan gap
+
+- Section 5 of `HOME-OUTSIDE.md` did not yet include `world_picked`. The capability, request and success envelope are now documented there and in the 1.3 protocol examples.
+
+## Open questions
+
+- How the launch handoff feels when the owner's Terminal is slow and walking starts again before it opens.
