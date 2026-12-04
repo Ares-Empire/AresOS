@@ -241,8 +241,8 @@ class GatePictureColoursTest {
             assertEquals(GatePicture.mainColours(first.get(i).image(), SIZE), GatePicture.mainColours(second.get(i).image(), SIZE), name);
             assertFalse(GatePicture.of(first.get(i).image(), SIZE).isEmpty(), name);
         }
-        // The rules changed with package 327: older standing logos are drawn again (HUB.md 2.5).
-        assertEquals(3, GatePicture.CONVERTER);
+        // Package 385c adds the back and mat to the picture hash and renews older logos (HUB.md 2.5).
+        assertEquals(4, GatePicture.CONVERTER);
     }
 
     @Test void twoMainColoursShareABlockOnlyWhenTheyAreNearlyTheSame() {
