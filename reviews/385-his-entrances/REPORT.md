@@ -111,6 +111,20 @@ The copy-world check can establish how the owner's current landscaping and loade
 
 The redraw checks other doorways' triggers and exit support, and leaves blocks recorded to other logos in their records. Manual placement respects edited town cells. An unchanged unloaded entrance waits for its own chunks. Grass and dirt in an unlaid mat are ordinary ground. An unrecorded block counts while it stands. The existing position list still preserves a recorded block mined to air. The 385b full-save path also flushes a pass that redrew one or more logos.
 
+## Verified
+
+Every build used `nice -n 15 mod/dev/build.sh`. The selection was passed through `JAVA_TOOL_OPTIONS=-Dfabric-api.gametest.filter=<selection>`.
+
+| Build | Selection | Result |
+|---|---|---|
+| 1 | `aresos-test:review_game_tests*`, before the fixes | The tests compiled. The runner reported `8 required tests failed` in 46s. |
+| 2 | `aresos-test:review_game_tests*`, with the fixes | `All 8 required tests passed`. `BUILD SUCCESSFUL in 1m 38s`. |
+| 3 | `aresos-test:*roads_counts_renewals*`, on main at `a0e0275a` | `All 1 required tests passed`. `BUILD SUCCESSFUL in 1m 20s`. This is the comparison for an unedited town's placement, roads, counts and renewal. |
+
+Build 1 failed on the eight intended assertions. Another gate filled the mined corner. The town claimed the manual wall pixel. A redraw buried the one-cell trigger and a separate redraw removed an exit platform. Two redraws triggered zero flushed saves. A removed temporary block left a hole. An unchanged unloaded logo kept the town pending. Grass in an unlaid mat kept an unedited entrance standing.
+
+Full client run 1 used `nice -n 15 mod/dev/client-test.sh` and returned 0 on the RTX 4060. Gradle printed `BUILD SUCCESSFUL in 14m 46s`. Client attempt 2 returned 75 because the owner's game was running. It did not start Gradle.
+
 ## Known limits
 
 - A redraw can put an opaque pixel over grass placed inside a picture. A vanilla random tick can turn it to dirt. The cell remains an edit.

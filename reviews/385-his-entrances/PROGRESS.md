@@ -73,3 +73,5 @@ A real power cut can leave the saved chunks and records from different points. T
 | 6. Temporary block | Save the loss of a recorded or known fixed block. Find other edits from the blocks currently in the entrance. | A temporary block reserves the entrance while it stands. Removing it lets the next picture fill the cell. |
 | Unloaded standing logo | Check the unavailable entrance's chunks without scheduling repeating town passes just for an unchanged logo. | An unchanged unloaded logo stays reserved without keeping the pass pending. |
 | Unlaid mat | Use recorded original mat ground to distinguish a removed mat from ordinary grass or dirt. | A redraw leaves an unlaid mat alone and uninstall takes the unedited entrance down. |
+
+Build 1 showed all eight failures before the fixes. Build 2 passed all eight on the branch. Build 3 passed the existing town-renewal fixture on main. Client run 1 completed. Client attempt 2 returned 75 before Gradle.
