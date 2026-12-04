@@ -146,3 +146,56 @@ The list still uses the same optional positions field. New saves need it for cha
 ## PLAN-GAP
 
 The brief's crash rule assumes that the next picture matches the interrupted redraw and the older record survives. The review found mismatches in both directions. The full save narrows the exposure while leaving the interrupted-save case documented.
+
+# 385b — after the review
+
+## Done
+
+- Entrance preflight checks ownership of target cells even when a carried state already matches the block there. The 385a gate check already catches the reported matching-pixel clear case. The new fixture reaches the remaining carry path.
+- Swaps carry forward the site's grass record where grass decayed to dirt. Move leaves other standing entrances reserved. Front checks the actual sign at vacant places and saves stale places for stationary apps, including when every logo is already in place.
+- An unsuccessful entrance command retains the pending snapshot and the previous history. Pruning to 20 follows a flush that reports success.
+- The front snapshot test checks all source and destination positions and full states in the one newly created file. The fixture includes air, a dimmed light and an obstructed mat. The check rejects duplicates, missing cells and wrong states.
+
+## Verified
+
+The single availability wait started at 02:34:46 and released at 02:56:46 Berlin time. It checked the Lunar game and 6.5 GiB of available memory every two minutes.
+
+Every build used `nice -n 15 mod/dev/build.sh`. A selection was passed through `JAVA_TOOL_OPTIONS=-Dfabric-api.gametest.filter=<selection>`.
+
+| Build | Selection and result |
+|---|---|
+| 1 | Review selection before the fixes. `compileGametestJava` could not resolve `Blocks.RED_CONCRETE`. `BUILD FAILED in 7s`. The fixture now uses the block registry. |
+| 2 | Same selection before the fixes. The matching-carried-pixel swap succeeded when it should have refused. The raw assertion stopped the server at the first case. `BUILD FAILED in 18s`. The fixtures now report assertions through the game-test runner. |
+| 3 | `aresos-test:entrance_command_review_game_tests*` before the fixes, with 385a in place. `6 required tests failed`. `BUILD FAILED in 49s`. |
+| 4 | Same selection with the fixes. `All 6 required tests passed`. `BUILD SUCCESSFUL in 1m 43s`. |
+| 5 | Full server build. The older getting-around fixture expected the move to refuse and stopped the run when it correctly moved to the next place. `BUILD FAILED in 3m 26s`. |
+| 6 | `aresos-test:*move_sends_alogo_to_another_group` on a fresh game-test save. `All 1 required tests passed`. `BUILD SUCCESSFUL in 27s`. The fixture checks the next place, the standing logo and its torch. Its ordinary newcomer and unloaded-place checks still run. |
+| 7 | Final full server build. `All 128 required tests passed`. `BUILD SUCCESSFUL in 3m 58s`. Unit results showed 360 passing cases and six skipped Windows catalogue cases. |
+
+Build 3 showed the matching wall pixel taken over, the reverse swap rejected at dirt, the next pass undoing front, the failed command discarding a recovery file, move stopping at the absent app and front stopping at the actual sign obstruction. Build 4 used the same six assertions. The snapshot change strengthens a test of already-correct output, so it has no pre-fix production failure.
+
+Build 7 ran the seven-entrance fixture through two redraws, saved-record reloads and front. It checked the owner-style edits by their coordinates relative to each logo and the restored vacated cells. It also ran the clean-town fixture for roads, counts, renewal and rebuild. That fixture's test method is unchanged from main, where 385a review build 3 passed it at `a0e0275a`. The 385a review batch and the full source and destination snapshot comparison passed in build 7.
+
+Both client runs used `nice -n 15 mod/dev/client-test.sh` and exited 0 on the headless RTX 4060. Gradle printed `BUILD SUCCESSFUL in 14m 36s` for client run 1 and `BUILD SUCCESSFUL in 14m 38s` for client run 2. Restored 66 tracked screenshots and moved 25 generated untracked images to `.work/385b-review/client-screenshots/`. The stopped build's disposable game-test save was moved to `.work/385b-review/failed-game-test-world/` (349 MiB). The closing check found no files over 500 MiB in `.work/`.
+
+## Known limits
+
+- An earlier failed disk write can leave a chunk clean and unwritten. The entrance command can then flush and report success while an edit in another entrance remains in memory only. Reopening can lose that edit. The earlier failure is logged and the command's snapshot covers the participating entrances. The server home command provides the vanilla flush. The older-write repair used by the desktop supervisor is in the client save path.
+- A text display customized through commands can still look like the recorded sign to the ownership check. An entrance change can discard its extra data, which the block snapshot cannot restore. A zero-size display placed exactly at a cell edge can also escape occupancy detection and stay behind. Item frames, paintings and armour stands have a size and are checked as occupants.
+- A power cut during an entrance change or its final save can leave the chunks, town records and app places out of step. The synced snapshot holds the pre-command entrance states. Applying it is manual.
+
+## Not verified
+
+The owner-world comparison remains with the lead. The seven-entrance test uses a reconstruction. A real disk failure or power cut, and the command-created display edge cases, were outside this round's runs.
+
+## JUDGMENT-CALL
+
+A snapshot survives a rollback or a reported flush failure along with the prior history. The directory can temporarily exceed 20 files. The next command whose flush reports success restores the limit. Pruning on command entry would remove recovery history even when the new change failed.
+
+## PLAN-GAP
+
+Rule 5 refers to `/sethome` for the complete save. The server command in this branch is `/aresos home set`, which requests the vanilla flushed save and has no repair-and-certification result to share. The lead's known-limit decision applies. The brief also names E0L0 for Lunar Client's original front place while recording a foreign mat there. Front passes it when that obstruction is present.
+
+## Open questions
+
+The lead's comparison on a copy can establish how the owner's actual terrain and entrance contents interact with command preflight.
