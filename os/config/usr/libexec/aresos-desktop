@@ -2814,7 +2814,9 @@ class Supervisor:
             return
         self.sync_helper()
         start = self.helper_snapshot[3]['start']
-        if intent == 'anyway' and (start != 'memory' or seq != self.helper_seq):
+        start_id = packet.get('start_id')
+        if intent == 'anyway' and (not guarded or start != 'memory' or type(start_id) is not int
+                                   or start_id != self.helper_seq or seq != start_id):
             refuse('This start is no longer waiting for memory.')
             return
         if home and value == 'minecraft' and seq != self.helper_seq:

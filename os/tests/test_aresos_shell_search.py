@@ -100,7 +100,8 @@ class SettingProtocolTest(SearchBase):
         helper.connected(conn)
         credentials = dict(role=role, view=view, token=TOKEN) if role == 'view' else dict(nonce=NONCE)
         result = self.call(helper, conn, 'hello', major=1, minor=minor, instance=INSTANCE,
-                           capabilities=['settings', 'world_power', 'screens', 'notices'], **credentials)
+                           capabilities=['settings', 'world_power', 'screens', 'notices',
+                                         'search_view', 'view_alive'], **credentials)
         self.assertTrue(result['ok'], result)
         return conn, result['capabilities']
 
@@ -108,6 +109,55 @@ class SettingProtocolTest(SearchBase):
         state = dict(op='state', seq=7, launch=dict(nonce=NONCE, keep_foreground=False), world='off',
                      search='view', style='minecraft', waits=True, start='memory', open_apps='diamond')
         helper.apply_session_state(shell.parse_status(json.dumps(dict(state, **fields)).encode()))
+
+    def test_super_gets_switched_screens_without_window_tracking(self):
+        helper = self.start(tracked=False)
+        published, grants = self.client(helper, view='published')
+        self.assertNotIn('screens', grants)
+        self.assertFalse(published.events('screens'))
+        self.switched(helper, style='picture', start='picture', waits=False)
+        desktop, grants = self.client(helper, 'desktop')
+        self.assertNotIn('screens', grants)
+        self.assertFalse(desktop.events('screens'))
+        view, grants = self.client(helper)
+        self.assertIn('screens', grants)
+        self.assertEqual(len(view.events('screens')), 1)
+
+        # Super can arrive in the same round as a new state, before the helper ticks.
+        for seq, world, style, start in (
+                (7, 'off', 'picture', 'picture'), (8, 'off', 'minecraft', 'closed'),
+                (9, 'off', 'minecraft', 'memory'), (10, 'starting', 'minecraft', None),
+                (11, 'awake', 'minecraft', None), (12, 'off', 'minecraft', None)):
+            with self.subTest(world=world, start=start):
+                waits = start == 'memory'
+                self.switched(helper, seq=seq, world=world, style=style, start=start, waits=waits)
+                helper.search()
+                screens = view.events('screens')[-1]
+                self.assertEqual((screens['world'], screens['style'], screens['start'], screens['start_id'],
+                                  screens['screens'], screens.get('waits')),
+                                 (world, style, start, seq, [], 'memory' if waits else None))
+                self.assertEqual(view.sent[-1]['event'], 'search_requested')
+                self.assertTrue(self.call(helper, view, 'view_focus', focused=True, surface='search')['ok'])
+                self.assertTrue(self.call(helper, view, 'view_focus', focused=False, surface='search')['ok'])
+                self.now[0] += 1
+
+    def test_wake_requires_the_id_of_the_current_memory_wait(self):
+        helper = self.start()
+        self.switched(helper)
+        view, _ = self.client(helper)
+        sent = []
+        helper.status = lambda **packet: sent.append(packet) or True
+        self.switched(helper, seq=9)
+        for fields in ({}, {'start_id': 7}, {'start_id': 10}, {'start_id': True}, {'start_id': '9'}):
+            with self.subTest(fields=fields):
+                self.assertFalse(self.call(helper, view, 'wake_world', reason='anyway', **fields)['ok'])
+        self.assertEqual(sent, [])
+        self.assertEqual(self.call(helper, view, 'wake_world', reason='anyway', start_id=9)['state'], 'accepted')
+        self.assertEqual((sent[-1]['intent'], sent[-1]['start_id']), ('anyway', 9))
+        helper.setting_answer(sent[-1]['ticket'], 'home', 'saved', 'The world is starting.')
+        self.switched(helper, seq=10, world='starting', start=None, waits=False)
+        self.assertFalse(self.call(helper, view, 'wake_world', reason='anyway', start_id=10)['ok'])
+        self.assertEqual(len(sent), 1)
 
     def test_grants_early_acceptance_results_and_changed_colours(self):
         helper = self.start()
@@ -122,7 +172,7 @@ class SettingProtocolTest(SearchBase):
         self.assertEqual([p['open-apps'] for p in asker.sent if p.get('event') == 'settings'], ['diamond'])
         self.assertEqual(self.call(helper, asker, 'set_setting', name='open-apps', value='gold')['state'], 'accepted')
         self.assertNotIn('setting_result', [p.get('event') for p in asker.sent])
-        self.assertEqual(self.call(helper, view, 'wake_world', reason='anyway').get('error'), 'busy')
+        self.assertEqual(self.call(helper, view, 'wake_world', reason='anyway', start_id=7).get('error'), 'busy')
         ticket = sent[-1]['ticket']
         helper.setting_answer(ticket, 'open-apps', 'saved', 'The open-app colour was saved.')
         result, = [p for p in asker.sent if p.get('event') == 'setting_result']
@@ -161,7 +211,7 @@ class SettingProtocolTest(SearchBase):
                        dict(name='open-apps', value='blue'), dict(name='home', value='minecraft', start_id=6)):
             self.assertFalse(self.call(helper, view, 'set_setting', **fields)['ok'], fields)
         self.assertFalse(self.call(helper, view, 'wake_world', reason='pointer')['ok'])
-        self.assertFalse(self.call(helper, desktop, 'wake_world', reason='anyway')['ok'])
+        self.assertFalse(self.call(helper, desktop, 'wake_world', reason='anyway', start_id=7)['ok'])
         self.assertEqual(sent, [])
 
     def test_a_disconnecting_peer_cannot_skip_the_next_settings_listener(self):
@@ -188,7 +238,8 @@ class SettingProtocolTest(SearchBase):
                 helper.status = lambda **packet: sent.append(packet) or True
                 self.switched(helper)
                 asker, _ = self.client(helper)
-                self.assertEqual(self.call(helper, asker, 'wake_world', reason='anyway')['state'], 'accepted')
+                self.assertEqual(self.call(helper, asker, 'wake_world', reason='anyway', start_id=7)['state'],
+                                 'accepted')
                 ticket = sent[-1]['ticket']
                 helper = self.start() if replaced else helper
                 viewer, _ = self.client(helper)

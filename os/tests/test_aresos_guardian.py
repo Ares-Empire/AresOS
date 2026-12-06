@@ -3812,17 +3812,39 @@ class OffPresentationTest(SessionBase):
         for ticket, seq, intent in (('a' * 32, wait_seq, 'anyway'),
                                     ('b' * 32, sup.helper_seq, 'anyway'),
                                     ('c' * 32, wait_seq, 'pick')):
+            fields = {'start_id': seq} if intent == 'anyway' else {}
             sup.on_helper_status(dict(event='setting_request', ticket=ticket, seq=seq,
-                                      name='home', value='minecraft', intent=intent, guarded=True))
+                                      name='home', value='minecraft', intent=intent, guarded=True, **fields))
         results = [p for p in self.runner.helper_packets[-1] if p['op'] == 'setting_result']
         self.assertEqual([p['result'] for p in results], ['unchanged'] * 3)
         self.assertEqual((sup.reason, sup.chosen(), self.runner.prisms), ('quit', 'closed', []))
+
+    def test_a_new_memory_wait_refuses_missing_stale_and_unknown_ids(self):
+        sup = self.closed('waits')
+        sup.sync_helper()
+        first = sup.helper_seq
+        self.assertTrue(self.stop(sup)[0]['ok'])
+        self.assertTrue(self.world(sup)[0]['ok'])
+        sup.sync_helper()
+        current = sup.helper_seq
+        self.assertGreater(current, first)
+        self.assertEqual((sup.reason, sup.chosen()), ('waits', 'waits'))
+        for number, fields in enumerate(({}, {'start_id': first}, {'start_id': current + 1},
+                                         {'start_id': True}, {'start_id': str(current)})):
+            with self.subTest(fields=fields):
+                ticket = format(number, '032x')
+                sup.on_helper_status(dict(event='setting_request', ticket=ticket, seq=current, name='home',
+                                          value='minecraft', intent='anyway', guarded=bool(fields), **fields))
+                result = self.runner.helper_packets[-1][-1]
+                self.assertEqual((result['ticket'], result['result']), (ticket, 'unchanged'))
+                self.assertEqual(self.runner.prisms, [])
+                self.assertEqual((sup.reason, sup.chosen()), ('waits', 'waits'))
 
     def test_explicit_memory_override_is_consumed_once(self):
         sup = self.closed('waits')
         sup.sync_helper()
         wake = dict(event='setting_request', ticket='a' * 32, seq=sup.helper_seq, name='home',
-                    value='minecraft', intent='anyway', guarded=True)
+                    value='minecraft', intent='anyway', guarded=True, start_id=sup.helper_seq)
         sup.on_helper_status(wake)
         sup.on_helper_status(wake)
         sup.on_helper_status(dict(wake, ticket='b' * 32))

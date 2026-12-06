@@ -1541,7 +1541,7 @@ class SearchSurfaceTest(unittest.TestCase):
             self.close_search(server)
 
     def test_world_rows_require_selection_and_use_the_settings_socket(self):
-        state = dict(screens(world='off'), style='minecraft', start='closed', start_id=17)
+        state = dict(screens(world='off'), screens=[], style='minecraft', start='closed', start_id=17)
         server, gui, _ = self.start(grants=[*GRANTS, 'settings', 'world_power'], state=state)
 
         def choices():
