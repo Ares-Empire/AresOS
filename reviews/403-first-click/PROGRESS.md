@@ -21,3 +21,22 @@ The checkout has the 328a progress notes in Git history (`b7f8129a`). The existi
 
 - Client run 3 (`--session`, only the new entrypoint) passed with `BUILD SUCCESSFUL in 28s`. The simulated world captured on hover, the menu case stayed free, and labwc restored GLFW hover and capture with zero pointer motion after the cover closed.
 - Client run 4 (only the new entrypoint) kept the retry and temporarily removed the cancellation from `MouseHandler.releaseMouse`. The hover case still passed and the menu case failed with `The world later captured after the AresOS menu closed` (`BUILD FAILED in 22s`, exit 1). The hook was restored immediately.
+
+## Rule controls
+
+Build 1 compiled separate copies of the rule with one condition or action removed from each. Only the matching unit cases ran against those copies. The server suite passed all 140 required tests and the unit task reported `14 tests completed, 14 failed` (`BUILD FAILED in 5m 3s`, exit 1). The mutations were confined to the ignored `mod/build/` directory.
+
+| Rule | What made its test fail |
+| --- | --- |
+| A refusal is remembered | Disabled recording the owed world. |
+| The retry runs once | Removed consumption of the debt on take. |
+| The 328a guard still decides | Removed the capture-allowed check on take. |
+| The window must be active | Removed the active-window check on take. |
+| A free pointer owes nothing | Removed the free-pointer check when recording. |
+| Click and edge owe nothing | Removed the classic check when recording. Both mode cases failed. |
+| Opening a screen drops it | Removed the screen check on take. Client run 4 also failed with only the release hook removed. |
+| An app coming in front drops it | Removed the app-in-front check on take. |
+| Leaving the world drops it | Removed the world identity check on take. |
+| A replacement world needs its own debt | The world identity control also failed on replacement. |
+| Changing away from classic drops it | Removed the classic check on take. Both mode cases failed. |
+| Focus loss, release and capture by another path drop it | Made their shared immediate cancellation do nothing. |
