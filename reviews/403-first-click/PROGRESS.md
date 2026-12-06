@@ -61,4 +61,24 @@ right after the cover ends.
 - The real cover (`aresos-cover`, GTK4) and the owner's real labwc: the rig uses a stand-in window kept on top. His next start on
   release 31 is the real test.
 - Only the join's grab is owed (the brief's "any grab" read as startup-only, the safer reading). A world that gets the focus back by
-  Alt+Tab while the pointer rests on another screen still waits for a click or a pointer move onto it, as before.
+  Alt+Tab while the pointer rests on another screen still waits for the next click on the world, as before (328a's record; corrected
+  by the review).
+
+## Review (fresh Opus reviewer, SAFE for aa60ceee)
+
+No finding at fix level. Known limits, with trigger and harm:
+
+1. **A layer surface that takes the keyboard does not drop the debt.** Trigger: the debt is pending because the pointer was on the
+   laptop screen when the cover ended, he clicks the laptop home (keyboard on demand), then moves onto the world. Harm: the world
+   captures without the compositor's keyboard focus, so labwc does not hold the hidden pointer (328a's keyboard leak). Not reachable
+   today: nothing starts the laptop home yet (awaiting 23c). Re-check when 23c wires it.
+2. **The debt has no time limit and is recorded even when the window is not active.** Trigger: the world lacks GLFW focus at the join
+   with no app reported in front, and later gets it back by Alt+Tab with the pointer elsewhere. Harm: it captures on hover without a
+   click, classic behaviour; rare at a real start (labwc activates the game under the cover).
+3. **A resource reload at the join drops the debt.** Trigger: an icon-pack reload overlay open when the loading screen closes. Harm: that
+   start needs one click, as before.
+4. **One tick between the hover read and the grab.** Trigger: an unfocused app window over a focused world at startup and the pointer
+   crossing a thin strip of world in one tick. Harm: the lock may only confine the pointer; the same race exists on the other grab paths.
+
+Behaviour note: vanilla consumes the click that captures. With the world already holding the mouse, his habitual first click after
+startup reaches the world (an attack or a use).
