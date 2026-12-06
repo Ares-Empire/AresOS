@@ -13,13 +13,17 @@ import dev.aresos.config.AppDefinition;
 import dev.aresos.shell.FakeHelper;
 import dev.aresos.shell.ShellClient;
 import dev.aresos.test.mixin.AppsTestAccess;
+import dev.aresos.test.mixin.KeyboardTestAccess;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+import net.minecraft.client.input.KeyEvent;
+import org.lwjgl.glfw.GLFW;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -42,6 +46,7 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
     private static final String INSTRUCTIONS = "Your world is saved and closed. Pick Minecraft world again to come back.";
     private static final String SAVING = "Saving your world…";
     private static final String UNCONFIRMED = "The change could not be confirmed.";
+    private static final String UNAVAILABLE = "Home style settings are unavailable.";
 
     @Override public void runTest(ClientGameTestContext context) {
         var oldShell = AresOs.shell();
@@ -86,9 +91,10 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
                             .map(button -> button.getMessage().getString()).toList());
                     check(buttons.indexOf("Settings…") + 1 == buttons.indexOf(STYLE), "Home style must follow Settings");
                     screenshot(context, "380e-menu");
+                    unavailableBeforePicking(context, helper, shell);
                     colours(context, helper, shell);
                     homeMenu(context, helper, shell);
-                    searchAction(context, helper);
+                    searchAction(context, helper, shell);
                     check(context.computeOnClient(client -> client.getSingleplayerServer() != null),
                             "Only the supervisor can close the world");
                 }
@@ -126,6 +132,28 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
         escape(context);
     }
 
+    private static void unavailableBeforePicking(ClientGameTestContext context, FakeHelper helper, ShellClient shell)
+            throws IOException {
+        click(context, STYLE);
+        status(context, INSTRUCTIONS);
+        var caps = helper.capabilities;
+        int lists = helper.received("list_apps").size();
+        helper.capabilities = caps.stream().filter(capability -> !capability.equals("settings")).toList();
+        helper.drop();
+        context.waitFor(client -> helper.received("list_apps").size() > lists && !shell.settingView().available());
+        context.waitFor(client -> !active(client.gui.screen(), PICTURE));
+        check(context.computeOnClient(client -> widget(client.gui.screen(), UNAVAILABLE) != null),
+                "Lost settings grant left the save-and-close instructions");
+        check(helper.received("set_setting").isEmpty(), "Opening Home style sent a setting");
+        helper.capabilities = caps;
+        helper.drop();
+        context.waitFor(client -> shell.settingView().available());
+        settings(helper, "white");
+        context.getInput().pressKey(InputConstants.KEY_ESCAPE);
+        context.waitForScreen(AresOsMenuScreen.class);
+        context.waitFor(client -> active(client.gui.screen(), "Open apps: White"));
+    }
+
     private static void colours(ClientGameTestContext context, FakeHelper helper, ShellClient shell) throws IOException {
         helper.event("apps_state", Map.of("apps", List.of(Map.of("id", "front", "windows", 1, "active", true,
                 "hidden", false))));
@@ -133,7 +161,15 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
         String[] labels = {"White", "Green", "Diamond", "Gold", "White"};
         int[] rgb = {0xffffff, 0x55ff55, 0x55ffff, 0xffaa00, 0xffffff};
         for (int step = 0; step < rgb.length - 1; step++) {
-            click(context, "Open apps: " + labels[step]);
+            String button = "Open apps: " + labels[step];
+            if (step == 0) click(context, button);
+            else {
+                focus(context, button);
+                enter(context, GLFW.GLFW_REPEAT);
+                check(shell.settingView().colourEnabled(), "Repeated Enter stepped the colour");
+                enter(context, GLFW.GLFW_RELEASE);
+                context.getInput().pressKey(InputConstants.KEY_RETURN);
+            }
             var pick = request(context, helper, step);
             helper.replyToSetting(pick, null);
             helper.settingResult(pick, "saved", "The open-app colour was saved.");
@@ -151,29 +187,38 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
     }
 
     private static void homeMenu(ClientGameTestContext context, FakeHelper helper, ShellClient shell) throws IOException {
-        click(context, STYLE);
+        focus(context, STYLE);
+        enter(context, GLFW.GLFW_PRESS);
         status(context, INSTRUCTIONS);
+        check(focused(context, PICTURE), "Keyboard opening did not focus Picture for the held-Enter check");
+        enter(context, GLFW.GLFW_REPEAT);
+        check(!shell.settingView().saving(), "Holding Enter after opening Home style picked Picture");
+        enter(context, GLFW.GLFW_RELEASE);
         check(context.computeOnClient(client -> widget(client.gui.screen(), "✓ Minecraft world") != null
                 && !active(client.gui.screen(), "✓ Minecraft world")), "Minecraft world should be marked as current");
         screenshot(context, "380e-home-style");
-        click(context, PICTURE);
+        enter(context, GLFW.GLFW_PRESS);
         var first = request(context, helper, 4);
         status(context, SAVING);
         screenshot(context, "380e-saving");
         helper.replyToSetting(first, null);
+        String refusal = "Could not confirm the home search is ready. Try Picture again.";
+        helper.settingResult(first, "unchanged", refusal);
+        status(context, refusal);
+        check(focused(context, PICTURE), "Picture lost its focus on refusal");
+        enter(context, GLFW.GLFW_REPEAT);
+        check(!shell.settingView().saving(), "Repeated Enter resent a refused pick of Picture");
+        enter(context, GLFW.GLFW_RELEASE);
+        context.getInput().pressKey(InputConstants.KEY_RETURN);
+        var second = request(context, helper, 5);
+        check(!first.get("id").equals(second.get("id")), "Explicit retry reused the original request");
+        helper.replyToSetting(second, null);
         context.getInput().pressKey(InputConstants.KEY_ESCAPE);
         context.waitForScreen(AresOsMenuScreen.class);
         click(context, STYLE);
         status(context, SAVING);
         click(context, PICTURE);
-        check(helper.received("set_setting").size() == 5, "Esc or reopening repeated Picture");
-        String uncertain = "The settings change could not be confirmed.";
-        helper.settingResult(first, null, uncertain);
-        status(context, uncertain);
-        click(context, PICTURE);
-        var second = request(context, helper, 5);
-        check(!first.get("id").equals(second.get("id")), "Explicit retry reused the original request");
-        helper.replyToSetting(second, null);
+        check(helper.received("set_setting").size() == 6, "Esc or reopening repeated Picture");
         helper.drop();
         status(context, UNCONFIRMED);
         context.waitFor(client -> shell.settingView().available());
@@ -185,7 +230,7 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
         escape(context);
     }
 
-    private static void searchAction(ClientGameTestContext context, FakeHelper helper) throws IOException {
+    private static void searchAction(ClientGameTestContext context, FakeHelper helper, ShellClient shell) throws IOException {
         search(context, helper, "");
         context.getInput().pressKey(InputConstants.KEY_RETURN);
         check(context.computeOnClient(client -> client.gui.screen() instanceof WorldSearchScreen)
@@ -195,8 +240,8 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
             search(context, helper, word);
             check(context.computeOnClient(client -> {
                 var screen = (WorldSearchScreen) client.gui.screen();
-                return screen.note() == null && screen.found().isEmpty();
-            }), "No independent home style row for " + word);
+                return screen.note() == null && screen.found().isEmpty() && !screen.pictureFramed();
+            }), "The sole Picture match was missing or framed by itself for " + word);
             if (word.equals("minecraft")) screenshot(context, "380e-world-search");
             escape(context);
         }
@@ -207,7 +252,23 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
         context.waitFor(client -> !helper.received("open_app").isEmpty());
         check("same-name".equals(FakeHelper.string(helper.received("open_app").getFirst(), "app_id"))
                 && helper.received("set_setting").size() == 6, "The same-named app lost its own row");
-        search(context, helper, "minecraft");
+
+        search(context, helper, "picture");
+        context.getInput().pressKey(InputConstants.KEY_DOWN);
+        check(context.computeOnClient(client -> ((WorldSearchScreen) client.gui.screen()).pictureFramed()),
+                "Down did not frame Picture alongside the matching app");
+        context.runOnClient(client -> AppsTestAccess.aresos$setApps(List.of()));
+        context.waitFor(client -> ((WorldSearchScreen) client.gui.screen()).found().isEmpty());
+        check(context.computeOnClient(client -> !((WorldSearchScreen) client.gui.screen()).pictureFramed()),
+                "The rebuilt search framed Picture without another Down");
+        context.getInput().pressKey(InputConstants.KEY_RETURN);
+        check(context.computeOnClient(client -> client.gui.screen() instanceof WorldSearchScreen)
+                && helper.received("set_setting").size() == 6, "Enter picked Picture after the matching app disappeared");
+        context.getInput().pressKey(InputConstants.KEY_DOWN);
+        enter(context, GLFW.GLFW_REPEAT);
+        check(context.computeOnClient(client -> client.gui.screen() instanceof WorldSearchScreen)
+                && helper.received("set_setting").size() == 6, "Repeated Enter picked the framed search result");
+        enter(context, GLFW.GLFW_RELEASE);
         context.getInput().pressKey(InputConstants.KEY_RETURN);
         var pick = request(context, helper, 6);
         check("home".equals(FakeHelper.string(pick, "name")) && "picture".equals(FakeHelper.string(pick, "value")),
@@ -219,7 +280,44 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
         status(context, line);
         context.getInput().pressKey(InputConstants.KEY_ESCAPE);
         context.waitForScreen(WorldSearchScreen.class);
+        escape(context);
+        settings(helper, "white");
+        context.waitFor(client -> shell.settingView().pictureEnabled());
+        search(context, helper, "picture");
+        clickSoleSearchResult(context);
+        var clicked = request(context, helper, 7);
+        check("home".equals(FakeHelper.string(clicked, "name")) && "picture".equals(FakeHelper.string(clicked, "value")),
+                "Clicking the unframed Picture row sent the wrong operation");
         check(helper.received("open_app").size() == 1, "The home style action launched an app");
+    }
+
+    private static void clickSoleSearchResult(ClientGameTestContext context) {
+        double[] at = context.computeOnClient(client -> {
+            var screen = (WorldSearchScreen) client.gui.screen();
+            var box = screen.children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast)
+                    .findFirst().orElseThrow();
+            var window = client.getWindow();
+            return new double[] {(box.getX() + box.getWidth() / 2.0) * window.getScreenWidth() / window.getGuiScaledWidth(),
+                    (box.getBottom() + 14.0) * window.getScreenHeight() / window.getGuiScaledHeight()};
+        });
+        context.getInput().setCursorPos(at[0], at[1]);
+        context.waitTick();
+        context.getInput().pressMouse(0);
+    }
+
+    private static void enter(ClientGameTestContext context, int action) {
+        context.runOnClient(client -> ((KeyboardTestAccess) client.keyboardHandler)
+                .aresos$keyPress(client.getWindow().handle(), action, new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0)));
+    }
+
+    private static boolean focused(ClientGameTestContext context, String label) {
+        return context.computeOnClient(client -> client.gui.screen().getFocused() instanceof AbstractWidget child
+                && child.getMessage().getString().equals(label));
+    }
+
+    private static void focus(ClientGameTestContext context, String label) {
+        for (int i = 0; i < 10 && !focused(context, label); i++) context.getInput().pressKey(InputConstants.KEY_TAB);
+        check(focused(context, label), "Tab did not focus " + label);
     }
 
     private static void settings(FakeHelper helper, String colour) throws IOException {

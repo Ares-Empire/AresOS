@@ -141,6 +141,8 @@ public final class AresOsMenuScreen extends Screen {
         return Component.literal("Open apps: " + settings.colour().label);
     }
 
+    boolean openAppsFocused() { return openApps != null && getFocused() == openApps; }
+
     private void updateOpenApps(SettingView settings) {
         if (openApps == null) return;
         openApps.setMessage(openAppsLabel(settings));

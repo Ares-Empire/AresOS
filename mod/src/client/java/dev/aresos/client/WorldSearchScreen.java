@@ -38,9 +38,9 @@ import java.util.function.Predicate;
 
 /**
  * Package 53d: the search over the world, which Super opens (docs/design/LAPTOP-HOME.md section 6). A search box and
- * under it what the typing finds: My apps first, then the other programs, the best hit framed. Enter opens the framed
- * one, a click opens any of them, Escape goes back to the world. It is the quickest way to an app, so it shows nothing
- * until he types and it never pauses the world.
+ * under it what the typing finds: My apps first, then the other programs, the best program framed. Enter opens the
+ * framed result, a click opens any of them, and Escape goes back to the world. Picture needs an explicit Down to
+ * frame it, or a click. The search shows nothing until he types and it never pauses the world.
  *
  * <p>Which program is the best hit is {@link AppSearch#ranked}'s rule, not this screen's. The best hit stays at the
  * top of the list while the rest scrolls under it, so the program Enter opens is always in view, wherever the bar has
@@ -70,7 +70,7 @@ public final class WorldSearchScreen extends Screen {
     private sealed interface Line permits Heading, Row, HomeStyle, Note { }
     private record Heading(Component label) implements Line { }
     private record Row(AppDefinition app, ItemStack icon, boolean best) implements Line { }
-    private record HomeStyle(boolean best) implements Line { }
+    private record HomeStyle() implements Line { }
     private record Note(Component text) implements Line { }
 
     /**
@@ -86,7 +86,7 @@ public final class WorldSearchScreen extends Screen {
     private List<Line> lines = List.of();
     // The program Enter opens: the first hit of a query that is not blank.
     private String best;
-    private boolean bestHomeStyle;
+    private boolean pictureFramed;
     private boolean offersSettings;
     // Which line stands in which slot: the first lines, up to the best hit, stay at the top where there is room.
     private SearchLines view = SearchLines.of(0, -1, 1);
@@ -228,7 +228,7 @@ public final class WorldSearchScreen extends Screen {
         String query = search.getValue();
         var built = new ArrayList<Line>();
         best = null;
-        bestHomeStyle = false;
+        pictureFramed = false;
         // Nothing until he types: the bar is over the world, and a list of every program would hide it.
         if (!query.isBlank()) {
             var found = AppSearch.ranked(shownApps, query);
@@ -243,15 +243,12 @@ public final class WorldSearchScreen extends Screen {
                 var app = found.get(at);
                 built.add(new Row(app, AppItems.create(app), at == 0));
             }
-            if (homeStyle) {
-                bestHomeStyle = found.isEmpty();
-                built.add(new HomeStyle(bestHomeStyle));
-            }
+            if (homeStyle) built.add(new HomeStyle());
         }
         lines = built;
         // The best hit and its heading stand at the top whatever is scrolled (review 1: Enter's program stays in view),
         // where the bar has the room (SearchLines).
-        int bestLine = bestHomeStyle ? 0 : -1;
+        int bestLine = -1;
         for (int at = 0; best != null && bestLine < 0 && at < built.size(); at++)
             if (built.get(at) instanceof Row) bestLine = at;
         view = SearchLines.of(built.size(), bestLine, frame.rows);
@@ -303,7 +300,14 @@ public final class WorldSearchScreen extends Screen {
         int page = Math.max(1, frame.rows - 1);
         int step = event.isDown() ? 1 : event.isUp() ? -1 : event.key() == GLFW.GLFW_KEY_PAGE_DOWN ? page
                 : event.key() == GLFW.GLFW_KEY_PAGE_UP ? -page : 0;
-        if (step != 0) { scrollBy(step); return true; }
+        if (step != 0) {
+            scrollBy(step);
+            // Picture is the last result. A Down that reaches it explicitly chooses it.
+            if (event.isDown() && scroll == maxScroll() && !lines.isEmpty() && lines.getLast() instanceof HomeStyle)
+                pictureFramed = true;
+            if (event.isUp()) pictureFramed = false;
+            return true;
+        }
         return super.keyPressed(event);
     }
 
@@ -314,13 +318,16 @@ public final class WorldSearchScreen extends Screen {
         return true;
     }
 
-    private void scrollBy(int step) { scroll = Math.clamp(scroll + step, 0, maxScroll()); }
+    private void scrollBy(int step) {
+        scroll = Math.clamp(scroll + step, 0, maxScroll());
+        if (scroll < maxScroll()) pictureFramed = false;
+    }
 
-    /** Enter opens the best hit. With nothing typed or nothing found there is none, and Enter does nothing. */
+    /** Enter opens the best app or the explicitly framed Picture row. */
     private void enter() {
-        if (best == null && !bestHomeStyle) return;
+        if (best == null && !pictureFramed) return;
         AbstractWidget.playButtonClickSound(minecraft.getSoundManager());
-        if (bestHomeStyle) pickHomeStyle();
+        if (pictureFramed) pickHomeStyle();
         else open(best);
     }
 
@@ -387,7 +394,7 @@ public final class WorldSearchScreen extends Screen {
                 case Heading heading -> heading(graphics, heading, frame.x, y, lineWidth);
                 case Note note -> graphics.centeredText(font, note.text, frame.x + lineWidth / 2, y + 6, CommonColors.WHITE);
                 case Row row -> row(graphics, row, frame.x, y, lineWidth, line == hovered);
-                case HomeStyle style -> homeStyle(graphics, style, frame.x, y, lineWidth, line == hovered);
+                case HomeStyle style -> homeStyle(graphics, frame.x, y, lineWidth, line == hovered);
             }
         }
         // Beside the lines that scroll, not beside the pinned best hit.
@@ -396,11 +403,11 @@ public final class WorldSearchScreen extends Screen {
             scroller(graphics, frame.x + frame.width - SCROLLER_WIDTH, scrolling, listBottom - scrolling);
     }
 
-    private void homeStyle(GuiGraphicsExtractor graphics, HomeStyle style, int x, int y, int width, boolean hovered) {
-        if (hovered || style.best) graphics.fill(x, y, x + width, y + ROW, HOVER);
-        if (style.best) graphics.outline(x, y, width, ROW, CommonColors.WHITE);
+    private void homeStyle(GuiGraphicsExtractor graphics, int x, int y, int width, boolean hovered) {
+        if (hovered || pictureFramed) graphics.fill(x, y, x + width, y + ROW, HOVER);
+        if (pictureFramed) graphics.outline(x, y, width, ROW, CommonColors.WHITE);
         int right = x + width - 5;
-        if (style.best) {
+        if (pictureFramed) {
             right -= font.width(ENTER);
             graphics.text(font, ENTER, right, y + 6, CommonColors.LIGHT_GRAY);
             right -= 8;
@@ -420,11 +427,12 @@ public final class WorldSearchScreen extends Screen {
     /** One program as the Apps screen shows it: its icon, its name, his short command in gold, its kind in gray. */
     private void row(GuiGraphicsExtractor graphics, Row row, int x, int y, int width, boolean hovered) {
         var app = row.app;
-        if (hovered || row.best) graphics.fill(x, y, x + width, y + ROW, HOVER);
-        if (row.best) graphics.outline(x, y, width, ROW, CommonColors.WHITE);
+        boolean framed = row.best && !pictureFramed;
+        if (hovered || framed) graphics.fill(x, y, x + width, y + ROW, HOVER);
+        if (framed) graphics.outline(x, y, width, ROW, CommonColors.WHITE);
         graphics.fakeItem(row.icon, x + 3, y + 2);
         int textX = x + 3 + 16 + 6, textY = y + 6, right = x + width - 5;
-        if (row.best) {
+        if (framed) {
             // The frame says which one, the word says which key.
             right -= font.width(ENTER);
             graphics.text(font, ENTER, right, textY, CommonColors.LIGHT_GRAY);
@@ -470,7 +478,9 @@ public final class WorldSearchScreen extends Screen {
     }
 
     /** The program Enter opens, or null. */
-    public String best() { return best; }
+    public String best() { return pictureFramed ? null : best; }
+
+    public boolean pictureFramed() { return pictureFramed; }
 
     /** The line that says nothing was found, or null. */
     public String note() {

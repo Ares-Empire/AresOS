@@ -16,6 +16,7 @@ final class HomeStyleScreen extends Screen {
     private static final Component INSTRUCTIONS = Component.literal(
             "Your world is saved and closed. Pick Minecraft world again to come back.");
     private static final Component SAVING = Component.literal("Saving your world…");
+    private static final Component UNAVAILABLE = Component.literal("Home style settings are unavailable.");
 
     private final Screen parent;
     private LinearLayout layout;
@@ -60,8 +61,9 @@ final class HomeStyleScreen extends Screen {
     @Override public void tick() {
         var settings = settings();
         picture.active = settings.pictureEnabled();
-        var message = settings.saving() ? SAVING : settings.homeMessage() == null
-                ? INSTRUCTIONS : Component.literal(settings.homeMessage());
+        var message = settings.saving() ? SAVING
+                : settings.homeMessage() != null ? Component.literal(settings.homeMessage())
+                : settings.available() ? INSTRUCTIONS : UNAVAILABLE;
         if (!message.equals(detail.getMessage())) {
             detail.setMessage(message);
             repositionElements();
