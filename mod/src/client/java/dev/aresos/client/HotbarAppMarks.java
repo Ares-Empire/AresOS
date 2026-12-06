@@ -8,7 +8,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /** Running app indicators on the world's own hotbar. */
 public final class HotbarAppMarks {
-    private static final int MARK_RGB = 0xffffff;
     // The muted interior of the stock slot with its 6% fill.
     private static final int MINIMIZED_VEIL = 0x66343215;
     private static final int SIZE = 16;
@@ -23,8 +22,10 @@ public final class HotbarAppMarks {
                 || !LiveMode.isLive(true, client.gameMode.getPlayerMode())) return 0;
         var shell = AresOs.shell();
         if (shell == null) return 0;
-        var snapshot = shell.appWindows();
-        if (snapshot.isEmpty()) return 0;
+        var snapshot = shell.openAppsSnapshot();
+        var windows = snapshot.windows();
+        if (windows.isEmpty()) return 0;
+        int rgb = snapshot.colour().rgb;
 
         int minimized = 0;
         var inventory = client.player.getInventory();
@@ -34,13 +35,13 @@ public final class HotbarAppMarks {
             var item = inventory.getItem(slot);
             if (!item.is(AppItems.APP)) continue;
             var id = item.get(AppItems.APP_ID);
-            var state = id == null ? null : snapshot.get(id);
+            var state = id == null ? null : windows.get(id);
             if (state == null) continue;
 
             int x = left + slot * STEP;
             boolean hidden = !state.active() && state.hidden();
-            int fill = tint(state.active() ? 217 : hidden ? 15 : 77);
-            int edge = tint(state.active() ? 255 : hidden ? 140 : 191);
+            int fill = tint(state.active() ? 217 : hidden ? 15 : 77, rgb);
+            int edge = tint(state.active() ? 255 : hidden ? 140 : 191, rgb);
             graphics.fill(x + 1, y + 1, x + SIZE - 1, y + SIZE - 1, fill);
             if (hidden) {
                 minimized |= 1 << slot;
@@ -68,8 +69,8 @@ public final class HotbarAppMarks {
         return graphics.guiWidth() / 2 - 88;
     }
 
-    private static int tint(int alpha) {
-        return alpha << 24 | MARK_RGB;
+    private static int tint(int alpha, int rgb) {
+        return alpha << 24 | rgb;
     }
 
     private static void dashedEdge(GuiGraphicsExtractor graphics, int x, int y, int fill, int edge) {

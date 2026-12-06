@@ -573,3 +573,296 @@ replays, 22,579 second world-off replays and 21,584 second world-on replays.
 Python sources and `git diff --check` passed. The binding update printed
 `pending: 37 bound files differ from the active bindings, 0 removed`. All 37 hashes matched.
 There were no files larger than 500 MB under `.work/`.
+
+## 380d
+
+### Plan before implementation
+
+A connection must complete hello and negotiate 1.3 `settings` for `set_setting` (desktop or view) or `world_power` for `wake_world` (views only). The helper gets those grants from the supervisor's switched state. Allow only `home` with `picture` or `minecraft`, `open-apps` with `white`, `green`, `diamond` or `gold`, and wake reason `anyway`. Refuse unknown fields, paths and a second change. Reply immediately with `state: accepted` on dispatch. The supervisor owns the in-flight change through helper replacement. Its answer arrives as `setting_result` with the originating request ID, name, `saved`, `pending` or `unchanged`, and one line. The line becomes a notice if the original connection is gone. A replacement learns the outcome without replaying the pick. Existing command and recovery routes keep their supervisor checks.
+
+| Supervisor presentation | Empty search on the switched image | Typed search, after matching apps |
+|---|---|---|
+| Picture | Home style: Minecraft world | Home style: Minecraft world |
+| Minecraft closed for this sign-in | Start the Minecraft world | Start the Minecraft world, Home style: Picture |
+| Minecraft waiting for memory | Start the Minecraft world anyway | Start the Minecraft world anyway, Home style: Picture |
+| Minecraft starting, running, in setup/sign-in, at a fault, or stopping | No action row | Home style: Picture |
+
+Without the switch, every row above is absent, including with typed text. Empty search starts unframed. Down, a row click, or a typed match selects an action. Search actions carry the state they came from. A stale or repeated start must pass the supervisor's current admission checks and cannot become a fresh start for a different state. App names and action identities are independent. Picture is searchable even during recovery. The supervisor keeps the watched-home check before it closes the world.
+
+Before the fixes, reproduce the repeat while a styled stop is open, the logout/shutdown order, the stale shutdown answer and the runtime-lock log. Move style answers and toast text to the same decision, name the fresh pick on the stop and give the OFF display one record. Verify new and mixed protocol versions with stand-ins, using the supplied runners one module at a time.
+
+### Built
+
+- The helper negotiates settings with today's authenticated desktop and views. It queues a fixed choice on the supervisor's private socket, replies immediately, and sends the eventual line only to the asker or as a notice. The supervisor owns one in-flight choice across helper replacement. It publishes the open-app colour after a write and checks for command-line changes on the helper beat.
+- The native search shows the switched home actions alongside its existing app catalogue. Empty-query actions are unframed. A painted row cannot act after it disappears or changes, and a start ID becomes invalid when the supervisor moves through a different home state. The supervisor still checks memory and the home view itself.
+- A repeated Picture choice in a styled stop answers pending. Each supervisor decision supplies its reply and any command toast. A fresh pick is named on the stop and the OFF display's live check has one record. A called-off shutdown preserves a wait only when the shutdown was what cancelled it, and newer stopping evidence retires an older check. A runtime-lock timeout reaches the desktop log.
+
+### Decisions and design gaps
+
+- The old `screens` packet called every no-game state `off`. That included the closed world, setup and faults. The supervisor now supplies the specific start row and its state ID. A fault leaves Picture searchable and offers no automatic start row. A stale memory override cannot become a fresh start.
+- The three result words in 380d cannot describe a settings rename followed by a failed folder sync. The revised 380a rules reserve `unchanged` for a proven refusal and `pending` for an actual retry. The event carries a null result and the line explaining missing confirmation in this case, as the command already does without promising a result.
+- The command in this checkout is `os/config/usr/libexec/aresos-settings`. The open-app colour is an ordinary locked write and is hidden from the published command's help and output while the image switch is absent. A valid stored colour survives other writes.
+- Protocol examples are in HOME-OUTSIDE alongside the table. The in-world client and its fixtures belong to 380e.
+
+### Red checks
+
+| Rule | What failed with the earlier code |
+|---|---|
+| Runtime lock timeout reaches the log | The guardian fixture saw no desktop log after the timeout. |
+| Logout, then a called-off shutdown | The guardian reported OFF with `waits`, `closed` on disk and a live sample timer. |
+| Later stopping beats older running | The earlier answer lifted the block and the guardian returned to OFF instead of STOPPING. |
+| Repeat of a confirmed Picture stop | The repeated pick returned `unchanged` instead of `pending`. |
+| Fresh pick has a named origin | The prior-lock regression found no `fresh_pick` on the stop whose callbacks it reorders. |
+| OFF display question has one reset | The guardian found no display record to reset while it held a probe. |
+| A cancelled memory wait or stale row cannot start | The guardian received no explicit refusal from the old helper-to-supervisor route. |
+| Replacement in a confirmed stop and a second change | The old supervisor never began the helper's requested save. |
+| Current hello, grants and immediate acceptance | The old helper offered no `settings` or `world_power` and could not accept either request. |
+| Result stays with the asker and falls back on replacement | The old helper had no result route for a queued change or its replacement. |
+| The four rows, explicit selection and app names | The old search model had no home state or independent action identity. |
+| Ordinary open-app colour | The settings command refused each new colour, including with the switch. |
+
+The initial red runs used the supplied named runners. Guardian ran 399 tests with five failures and three errors. Shell search ran 86 with two failures and two errors. Home search ran 13 with ten errors. Settings ran 47 with 15 failures and two skips. The errors in the new paths include the missing model and state entry points.
+
+The same tests also ran against targeted reversions of the guards, with the working files restored before the passing runs.
+
+| Rule | What the targeted reversion broke |
+|---|---|
+| A switchless image has no settings controls | The helper advertised grants and the model showed a start row. |
+| A request carries only allowed names, values and fields | The helper accepted a request with an extra path. |
+| Only one change runs at a time | A second request was accepted instead of receiving `busy`. |
+| An absent asker receives a notice | The disconnect and replacement cases both lost the result line. |
+| Super then Enter and a stale frame | Bare Enter selected a start, and an old typed frame selected the replacement row. |
+| An app with the same name stays an app | Putting actions ahead of app hits sent the same-name query to the wrong target. |
+| Typing Picture never starts Minecraft | The prefix `pic` found a memory override when that row shared the Picture keyword. |
+| One explicit override applies to one wait | Ignoring the requested override kept the world waiting and launched no Prism. |
+| A failed sync cannot promise unchanged | Replacing the null outcome with `unchanged` made that false claim. |
+
+The mutations produced ten failures in 14 home-search tests, five failures in 88 shell-search tests and two failures in 402 guardian tests.
+
+
+| Rule | What failed before the last fixes |
+|---|---|
+| A disconnect cannot hide the next listener's update | The listener skipped during broadcast still had the old colour. |
+| A published command still treats open-app colour as unknown | It returned the new home-style refusal instead of the published unknown-setting error. |
+
+The broadcast check ran 89 tests with one failure. The command check ran 47 tests with one failure and two skips.
+
+### Verified locally
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 402 in 5.113 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian_loop` | 61 in 152.552 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_stop_timelines` | 7 in 5.092 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_crash_sweep` | 12 in 128.172 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_desktop` | 240 in 272.343 s, OK (skipped=1) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 64 in 35.636 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home_search` | 14 in 0.094 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_settings` | 47 in 2.228 s, OK (skipped=2) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell` | 81 in 27.019 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_search` | 89 in 0.389 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_guardian` | 31 in 0.164 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_views` | 45 in 1.973 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_protocol` | 23 in 0.670 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_open_apps` | 35 in 4.475 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_home` | 30 in 0.060 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_checkout_sources` | 10 in 1.308 s, OK |
+
+1,191 tests in 16 modules, with 1,188 passes and 3 skips. The desktop skip requires
+a user systemd manager. The two settings skips require a private indicator test environment. The headless home
+suite exercised bare Enter, Down and Enter, a refused choice's toast, and clicking the memory override.
+
+The crash sweep matched D3 (25) and R3 (31), with 3,410 second Picture replays, 22,579 second world-off replays,
+and 21,584 second world-on replays. The rebind reported ten changed bound files, zero removed, and all ten source
+hashes matched. Python 3.12 grammar accepted all 13 changed Python sources. The protocol examples parsed as JSON,
+and `git diff --check` passed. No files over 500 MB remained under `.work/`.
+
+### Fixes after REVIEW-D1
+
+| What the review found | Fix | Red on the reviewed code |
+|---|---|---|
+| Super opened search without style rows when window tracking was unavailable. | Switched views can negotiate `screens` alongside `settings` and get an empty output list with the current style, wait and start fields before a same-round Super. | The untracked helper declined `screens` at hello, leaving Super without state for the rows. |
+| An old view's unnumbered `wake_world` could start a later memory wait. | The helper requires the current memory wait's ID, forwards the view's ID and lets the supervisor validate it again. | The helper attached the new sequence to an ID-less request, and the supervisor accepted that request and started stand-in Prism under pressure. |
+| A first open-app colour could report `saved` while the new settings directory entry was still unsynced. | `open-apps` uses the existing ancestor sync for durable writes. | On the first successful write, the sync trace contained the settings directory but omitted the config directory that names it. |
+| A colour written before child-watch failure could be reported `unchanged`. | A failed spawn still refuses the write. A child-watch failure after spawn reports `result: null` with the uncertainty line and refreshes the colour from disk. | The watch failure published the written green colour while reporting `unchanged`. |
+
+HOME-OUTSIDE records the required memory wait ID on both protocol hops and the known limit when an asker disconnects
+after a result is queued. The owner can miss the confirmation in that case. The write and the world are unaffected.
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_search` | 91 in 0.401 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 404 in 5.172 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_settings` | 48 in 2.332 s, OK (skipped=2) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_open_apps` | 35 in 4.606 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_guardian` | 31 in 0.162 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_views` | 45 in 1.952 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_protocol` | 23 in 0.693 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home_search` | 14 in 0.094 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 64 in 35.835 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell` | 81 in 27.968 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_checkout_sources` | 10 in 1.408 s, OK |
+
+844 passed and two indicator tests skipped. The headless home test selected the closed-world and memory rows with an empty
+output list. Rebind reported ten changed bound files and zero removed, and all ten hashes matched. The Python 3.12 grammar
+accepted 18 sources and fixtures. Local execution used Python 3.14. All six protocol examples parsed as JSON and
+`git diff --check` passed. No files in `.work/` exceeded 500 MB. The settings test traces directory syncs, so durability
+across a physical power cut remains unverified.
+
+### What remains
+
+1. Review this 380d fix round, then build 380e's in-world menu, search and protocol reader.
+2. Let the owner try the controls before 380g.
+3. In 380g, remove the switch, run the image pass and update the release-facing instructions. Observe Prism's
+   lifetime and memory with the owner after the release, as 380f and 380g describe.
+
+### What these runs cannot show
+
+The tests use stand-in games, a private headless compositor and isolated settings. They show the native input,
+the protocol replies, and the supervisor's decision to save before closing. They do not show a real Minecraft
+save and close, the focus handoff to or from a real game, or a physical shutdown on the owner's laptop. The
+Python 3.12 check covers grammar. The local test interpreter was Python 3.14.
+
+## 380e
+
+### Plan before implementation
+
+Show Home style… directly under Settings…, then Open apps, only when this connection grants `settings`. The two home options show Minecraft world as the running home and offer Picture, with the brief's explanation below. The search offers Home style: Picture only with matching typed text, after matching apps. Its action uses the same screen and sends the same one pick. Empty search and Enter send nothing.
+
+| While the Home style screen is open | What it shows |
+|---|---|
+| Before a pick | “Your world is saved and closed. Pick Minecraft world again to come back.” |
+| Pick sent, including after immediate acceptance | “Saving your world…” until an outcome, loss of confirmation, or the game closes. Picture waits while the request is outstanding. |
+| `saved` | The helper's line. Saving the choice alone does not establish that the game will close. |
+| `pending` | The helper's line about the accepted change and its retry. The screen does not keep claiming there is a save in progress. |
+| `unchanged` | The helper's line. A new pick requires a new action. |
+| `result: null` | The helper's uncertainty line. An explicit repeat can send a new request with a fresh ID. |
+| No result by 90 s, or helper gone or replaced while waiting | “The change could not be confirmed.” Never replay on reconnect. An explicit repeat needs a currently negotiated helper. |
+| Esc | Return to the menu or search. The request keeps running and reopening shows its current status without sending again. |
+
+Open apps cycles White, Green, Diamond, Gold, White. A click asks for the next colour from the latest reported value. Suppress further clicks while the request is active and, after success, while its colour update is still outstanding. Only a recognized `settings` value changes the slot marks or the displayed colour. Keep the last recognized value on that connection when a value is unknown, with White as the initial display. An older or switchless helper shows neither menu row and no style action in search.
+
+### Built
+
+- Esc's AresOS menu puts Home style… under Settings… and shows Open apps beneath it when the helper grants `settings`. The current Minecraft world is marked. Picture sends the one helper request. Esc returns to the parent screen and the last answer stays available on reopening.
+- The world search finds Home style: Picture by home, style, world, Minecraft and picture, with the native search's partial matching. Matching apps come first. The action opens the same status screen and sends the same request.
+- The mod offers and reads the 1.3 `settings` capability. It checks the ID and name of the outcome, waits up to 90 seconds and retires a request with its connection. An explicitly repeated unconfirmed pick gets a fresh ID. The helper and supervisor make changes. This mod path sends only the protocol request.
+- Open apps uses the four choices in order. White uses the existing tint. Green, Diamond and Gold use Minecraft's green, aqua and gold colours. The slot marks keep their existing fill, edge and minimized treatment. The menu and hotbar take their colour from a recognized `settings` snapshot. Each hotbar frame uses windows and colour from one connection.
+
+### Decisions and design gaps
+
+- “Settled here”, 6 groups `settings` and `world_power` together. The table gives `world_power` to views and 380e calls for `settings` in the mod, so the mod requires its own grant.
+- The 380e sentence about “Saving your world…” could leave it showing after an accepted choice that still has work to do. The revised 380a result describes the pick. The mod shows the helper's line for every recognized result, including a null result. The initial implementation kept Picture unavailable after `saved` or `pending`. Review E1 changes the `pending` case below. `unchanged`, null, loss and timeout permit a fresh explicit pick once the helper reports Minecraft.
+- The protocol table now gives the result text's existing 400-character limit. The mod keeps the whole line and can wrap it on narrow windows.
+- An unknown home value disables Picture. An unknown colour leaves the last recognized colour in view and pauses cycling until a valid colour arrives. White is the initial colour. An accepted colour write releases its cycle when the matching snapshot and outcome have both arrived, in either order. The deadline releases the request if the snapshot never arrives.
+
+### Red checks
+
+| Rule | What failed |
+|---|---|
+| One explicit Picture request | Removing the in-flight guard let the second click queue a second pick in `helloAndOnePictureRequestMatchTheProtocol`. |
+| Acceptance keeps the wait visible | Clearing the saving flag at the immediate accepted reply failed the wire test before any result arrived. |
+| `saved` shows the helper's result | Leaving the saving flag set for `saved` failed the saved case of `homeShowsTheHelperLineAndOnlyAnExplicitRepeatCanSend`. |
+| `pending` shows the helper's result | The same mutation kept “Saving your world…” for a pending choice and failed the pending case. |
+| `unchanged` shows its reason | Dropping this result's text replaced the specific refusal with the generic uncertainty line. |
+| `result: null` shows its reason | Dropping the null result's text lost the helper's uncertainty line. |
+| A late result cannot finish a fresh explicit retry | Removing the request-ID check let the first response end the second wait after null and unchanged. |
+| A result names the right setting | Removing the name check let an open-app result end the home wait. |
+| A missed answer times out | Removing deadline completion left the shortened test request saving until the assertion timed out. |
+| A lost helper leaves an unconfirmed pick | Removing connection cleanup left both sent and queued requests without the uncertainty line when a replacement connected. |
+| A switchless connection has no settings controls | Ignoring the grant exposed a settings view to a helper that declined it. |
+| The full result line reaches the mod | The earlier 200-character reader dropped a valid 400-character line. |
+| The colour cycle wraps in the four-colour order | Replacing the next-colour rule with Green sent Green for the second click, where the fixture expected Diamond. |
+| A new tint needs a reported value | Updating the colour on dispatch showed green while the last report was white. |
+| An unknown colour is safe | Resetting to White on an unknown snapshot lost the last reported Gold. |
+| The old helper's menu has neither new row | Without the menu's grant check, the client test found the new rows on the old connection. |
+| The reported colour reaches the actual hotbar | With a fixed white renderer, the first reported green edge stayed white in the framebuffer. |
+| Esc returns to the previous screen | Closing straight to the world timed out waiting for the parent menu. The restored test reopens while the original request is active and counts the requests across the retry and reconnect. |
+| In-world search recognizes the style words | Removing the Minecraft keyword left no style row for that query. |
+| Empty search and Enter send nothing | Making the style row a blank-query match let Enter send Picture from an empty search. |
+| A matching app keeps its own action | Forcing the style action ahead of a same-named app let Enter choose Picture instead of reaching the app's fake launcher. |
+
+The focused client mutations temporarily listed only the 380e client fixture. The full runs used the complete restored registry.
+
+### Verified locally
+
+All build invocations used `nice -n 15 mod/dev/build.sh`. The three focused mutation builds added
+`test --tests dev.aresos.shell.ShellSettingsTest -x runGameTest`. The first two builds found a Java variable shadowing error
+and a fixture import error, with Gradle exits 1 after 12 s and 9 s. The next build passed all 140 server game tests and
+reported 401 unit tests with one failure and six skips. That failure used the earlier compiled 200-character reader.
+The wire-guard, correlation and acceptance/colour-cycle mutations each ran 13 settings tests, with 12, 3 and 6 failures
+in 15 s, 10 s and 9 s.
+
+All client invocations used `nice -n 15 mod/dev/client-test.sh --keep-screenshots .work/380e/<run>-screenshots`.
+The focused unmutated run printed `BUILD SUCCESSFUL in 32s`. The six client mutations exited 1 in the order shown above,
+with Gradle timings of 25 s, 24 s, 35 s, 28 s, 27 s and 42 s. Their test failures are recorded in Red checks.
+
+| Full run | Result |
+|---|---|
+| Build 6 | `All 140 required tests passed :)` and `BUILD SUCCESSFUL in 5m 56s`. Unit tests passed 395 of 401, including all 13 settings cases, with six Windows-only skips. |
+| Client 8 | Full 36-entrypoint suite. `380e home style, search and reported hotbar colours passed`. `BUILD SUCCESSFUL in 15m 31s`. Exit 0 on the headless NVIDIA renderer. |
+| Client 9 | Full 36-entrypoint suite. `380e home style, search and reported hotbar colours passed`. `BUILD SUCCESSFUL in 15m 30s`. Exit 0 on the headless NVIDIA renderer. |
+| Build 8, `--rerun-tasks` | `All 140 required tests passed :)` and `BUILD SUCCESSFUL in 6m 11s`. Unit tests again passed 395 of 401, including all 13 settings cases, with six Windows-only skips. |
+
+The full runs produced the same five new screenshot numbers, 0107 through 0111, for the menu, gold hotbar mark,
+style choices, saving state and typed search. The images are in the two full client runs' saved screenshots under
+`.work/380e/`. The tracked screenshots were restored after each client run. The eight build and nine client invocation logs are in `.work/380e/`. No file under `.work/` exceeded 500 MB.
+
+### What these runs cannot show
+
+The headless client tests use a private socket and a stand-in helper. They cover the controls, the outgoing choice, the incoming result and rendered hotbar pixels. The shortened timeout test exercises expiry and checks the production duration of 90 seconds. The native pointer subchecks are opt-in through `--session`. The tests leave the real supervisor handoff, the native home taking focus and the return to Minecraft for the owner's tryout. A real game may have already closed when the supervisor's line is ready.
+
+### What remains
+
+1. Review the 380e fixes and the branch's 380d fixes.
+2. Let the owner try the menu and search before 380g, in a disposable session. The lead can use the captured screens for cases that are hard to stage.
+3. Build the new mod jar for the store and finish 380g's image pass and release instructions. After the release, check the handoff, Prism's lifetime and memory with the owner.
+
+### Review E1 fixes
+
+The held-key, search framing and `pending` findings blocked the in-world switch. The review also found that losing the settings grant before the first pick left the save-and-close instructions over disabled buttons.
+
+- The keyboard hook drops confirmation repeats for Picture in the style screen and search, and for the focused Open apps button. A fresh confirmation press or click can send the setting, including after a refusal.
+- The lead chose the safer reading of “Settled here”, rule 4 for the action that closes the world. Typing can find Picture, and Down frames it when it comes into view. A click can pick it directly. Every results rebuild clears its frame, even when Picture becomes the only match. Apps keep their usual automatic best hit until the owner frames Picture.
+- An outstanding request still holds the settings slot. A `pending` answer keeps the helper's line, releases the slot, and waits for a new snapshot that reports Minecraft before accepting an explicit Picture pick. A replacement helper can supply that snapshot. The supervisor decides what happens to the new request.
+- The style screen says “Home style settings are unavailable.” when the grant is gone and there is no request outcome to show. The design records that a pick already accepted before connection loss can still finish, with uncertainty in the mod and a possible notice outside the game.
+
+#### Red checks
+
+| Fix | What failed when removed |
+|---|---|
+| Held confirmation | Client 2 let the Enter repeat that followed opening Home style pick Picture. |
+| Explicit Picture frame | Client 3 framed a sole match when automatic framing was restored. Client 4 kept an explicitly framed Picture after the matching app vanished when the rebuild reset was removed. |
+| Retry after `pending` | Build 1 restored the permanent latch. Both the same-helper and replacement-helper cases failed to allow an explicit retry after a fresh Minecraft report. |
+| Settings unavailable | Client 5 left the save-and-close instructions in place after the grant disappeared before any pick. |
+
+#### Verification
+
+Builds used `nice -n 15 mod/dev/build.sh`. The focused red build added `test --tests dev.aresos.shell.ShellSettingsTest -x runGameTest` and ran 15 tests with two failures (`BUILD FAILED in 11s`, exit 1). The final build added `--rerun-tasks`.
+
+Clients used `nice -n 15 mod/dev/client-test.sh --keep-screenshots .work/380e-review/<run>-screenshots`. Client 1 passed the focused fixture in 37 s. Clients 2–5 failed at the assertions above in 29 s, 29 s, 30 s and 23 s, each with exit 1. Client 6 passed the restored focused fixture in 32 s. The full runs used the complete 36-entrypoint registry and the headless NVIDIA renderer.
+
+| Full run | Result |
+|---|---|
+| Build 2 | `All 140 required tests passed :)` and `BUILD SUCCESSFUL in 5m 59s`. Of 403 unit tests, 397 passed and six Windows-only cases skipped. All 15 settings cases passed. |
+| Client 7 | All 36 entrypoints, including `380e home style, search and reported hotbar colours passed`. `BUILD SUCCESSFUL in 15m 37s`. Exit 0. |
+| Build 3 | `All 140 required tests passed :)` and `BUILD SUCCESSFUL in 6m 9s`. Of 403 unit tests, 397 passed and six Windows-only cases skipped. All 15 settings cases passed. |
+| Client 8 | The command running the suite exited 143 before the final fixture completed. The screenshots in `reviews/` were restored and the full suite was rerun separately. |
+| Client 9 | All 36 entrypoints, including `380e home style, search and reported hotbar colours passed`. `BUILD SUCCESSFUL in 15m 39s`. Exit 0. |
+
+Logs and screenshots are in `.work/380e-review/`. Client runs 7 and 9 saved screenshots 0107 through 0111, including the sole Picture match without a frame or Enter hint. After each client attempt the generated files in `reviews/` were restored or cleaned. `git diff --check` passed. No file in `.work/` exceeded 500 MB.
+
+The headless fixtures use private sockets and stand-in helpers. The real supervisor save and close, the handoff to native home, and delivery of a notice outside the game after the mod loses its connection remain unverified.
+
+## 380e, after the review over both steps
+
+The Opus review of 0fd74ddd (REVIEW-PR2.md) found two of REVIEW-E1's blockers only partly fixed. The lead fixed both:
+
+| What the review found | Fix | Red on 0fd74ddd |
+|---|---|---|
+| A held Space got past the repeat filter: buttons answer `isSelection()` (Enter, keypad Enter, Space), the filter checked only `isConfirmation()`. | `repeatsSettingAction` drops a repeat of every selection key. The client test holds Space on Picture and on "Open apps" too. | Client run with the old filter: "Repeated Space stepped the colour". |
+| After `pending`, the mod waited for a `settings` event that the same helper never sends when a stop is called off, so Picture stayed greyed out. | `pending` frees the slot and keeps the reported style; an explicit retry goes to the supervisor, which answers `pending` again while the stop runs or starts a fresh stop after a call-off. | `ShellSettingsTest.pendingAllowsAnExplicitRetryWithoutANewSnapshot`, same-helper case. |
+
+Known limit, written down rather than fixed (native search, `search.py`): with a typed query, Picture can become the
+framed first row when the matching app leaves the app list mid-search. Enter then closes the world after its save is
+confirmed. Rare, and typing may frame a row outside the game by the brief.

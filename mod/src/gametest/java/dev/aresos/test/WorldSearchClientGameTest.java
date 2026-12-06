@@ -601,7 +601,7 @@ public final class WorldSearchClientGameTest implements FabricClientGameTest {
     }
 
     /** Clicks the button that says {@code label} on the open screen, as he would with the pointer. */
-    private static void click(ClientGameTestContext context, String label) {
+    static void click(ClientGameTestContext context, String label) {
         double[] at = context.computeOnClient(client -> {
             var button = client.gui.screen().children().stream()
                     .filter(child -> child instanceof AbstractWidget widget && widget.getMessage().getString().equals(label))
@@ -702,7 +702,7 @@ public final class WorldSearchClientGameTest implements FabricClientGameTest {
     }
 
     /** Super: the helper's shell_search opens the bar, and he types. The pointer waits in a corner, so no line is under it. */
-    private static void search(ClientGameTestContext context, FakeHelper helper, String query) {
+    static void search(ClientGameTestContext context, FakeHelper helper, String query) {
         superPressed(helper);
         context.waitForScreen(WorldSearchScreen.class);
         // Only now, with the pointer free: in the world a moved pointer would turn his head.
@@ -712,7 +712,7 @@ public final class WorldSearchClientGameTest implements FabricClientGameTest {
         context.waitTicks(2);
     }
 
-    private static void escape(ClientGameTestContext context) {
+    static void escape(ClientGameTestContext context) {
         context.getInput().pressKey(InputConstants.KEY_ESCAPE);
         context.waitFor(client -> client.gui.screen() == null);
     }

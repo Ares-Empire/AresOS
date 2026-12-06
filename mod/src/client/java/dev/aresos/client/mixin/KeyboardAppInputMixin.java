@@ -1,6 +1,7 @@
 package dev.aresos.client.mixin;
 
 import dev.aresos.client.AppInput;
+import dev.aresos.client.AresOsClient;
 import dev.aresos.client.WalkInClient;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
@@ -16,11 +17,11 @@ public abstract class KeyboardAppInputMixin {
     private void aresos$useInput(long handle, int action, KeyEvent event, CallbackInfo ci) {
         var client = Minecraft.getInstance();
         if (handle != client.getWindow().handle()) return;
-        if (WalkInClient.key(client, action, event)) {
+        if (AresOsClient.repeatsSettingAction(client, action, event) || WalkInClient.key(client, action, event)) {
             ci.cancel();
             return;
         }
-        dev.aresos.client.AresOsClient.modeKeyInMenu(client, action, event);
+        AresOsClient.modeKeyInMenu(client, action, event);
         // Package 328b: with look = click a movement key starts look mode; Minecraft then walks as always.
         dev.aresos.client.ClickToLook.key(client, action, event);
         if (client.options.keyUse.matches(event)) {

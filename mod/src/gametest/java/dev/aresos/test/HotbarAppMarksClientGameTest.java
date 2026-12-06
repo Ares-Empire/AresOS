@@ -125,7 +125,7 @@ public final class HotbarAppMarksClientGameTest implements FabricClientGameTest 
         }
     }
 
-    private static void fixture(ClientGameTestContext context, TestSingleplayerContext world) {
+    static void fixture(ClientGameTestContext context, TestSingleplayerContext world) {
         world.getServer().runOnServer(server -> {
             var player = world.getConnection().getServerPlayer();
             player.getInventory().clearContent();
@@ -310,7 +310,7 @@ public final class HotbarAppMarksClientGameTest implements FabricClientGameTest 
         close.run();
     }
 
-    private static Frame frame(ClientGameTestContext context) {
+    static Frame frame(ClientGameTestContext context) {
         return frame(context, null);
     }
 
@@ -407,7 +407,7 @@ public final class HotbarAppMarksClientGameTest implements FabricClientGameTest 
         return result;
     }
 
-    private record Frame(BufferedImage image, int scale, int x, int y) {
+    record Frame(BufferedImage image, int scale, int x, int y) {
         int slot(int index, int dx, int dy) {
             return image.getRGB((x + index * 20 + dx) * scale + scale / 2, (y + dy) * scale + scale / 2) & 0xffffff;
         }

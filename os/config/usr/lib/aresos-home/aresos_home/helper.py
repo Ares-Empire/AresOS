@@ -119,6 +119,7 @@ class HelperPeer:
         self.prefix = os.urandom(8).hex()
         self.serial = 0
         self.requests = {}
+        self.setting_results = {}
         self.authenticated = False
         self.running = None
         self.refresh = asyncio.Event()
@@ -333,15 +334,15 @@ def check_screens(message):
 # Package 366: what the native home asks for. It requires views only; each grant read from the reply turns on only
 # what needs it.
 _HOME_CAPABILITIES = ['views', 'screens', 'search_view', 'view_alive', 'notices', 'list_apps', 'list_paging',
-                      'app_details', 'apps_changed', 'home_state', 'open_app', 'app_state', 'activate_app']
+                      'app_details', 'apps_changed', 'home_state', 'open_app', 'app_state', 'activate_app',
+                      'settings', 'world_power']
 _SURFACES = (None, 'search', 'icons')
 _NOTICE_TEXT = 200
 
 
-def _plain_text(text):
-    """A notice the toast can show: 1 to 200 characters, none of them a C0 or C1 control, DEL or a lone surrogate (the
-    helper's own rule for the supervisor's notices)."""
-    return (isinstance(text, str) and 0 < len(text) <= _NOTICE_TEXT
+def _plain_text(text, limit=_NOTICE_TEXT):
+    """One line for the toast, with the wire limit and no controls or lone surrogates."""
+    return (isinstance(text, str) and 0 < len(text) <= limit
             and not any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 or 0xd800 <= ord(c) < 0xe000 for c in text))
 
 
@@ -390,13 +391,15 @@ class HomeView(_HelperWorker):
 
     The socket runs on the worker thread. focus_changed, alive and open are called on the GTK thread and hop to the
     worker with call_soon_threadsafe, so the order GTK calls them in is their order on the socket. Callbacks:
-    publish(screens or None); apps((programs, houses) or None); search_requested(); notice(text)."""
+    publish(screens or None); apps((programs, houses) or None); search_requested(); notice(text);
+    world(switched screens or None, wake_granted)."""
 
     def __init__(self, socket_path, instance, token, publish, schedule, *, apps=None, search_requested=None,
-                 notice=None):
+                 notice=None, world=None):
         self.socket_path, self.instance, self.token = socket_path, instance, token
         self.publish, self.schedule = publish, schedule
         self.apps, self.search_requested, self.notice = apps, search_requested, notice
+        self.world = world
         self.loop = None
         # The worker's own: the connection once its hello is accepted, what that hello granted, the last focus report
         # (replayed after each accepted hello) and the opens that wait for a reply.
@@ -405,6 +408,7 @@ class HomeView(_HelperWorker):
         self.focus = (False, None)
         self.opening = set()
         self._catalogue_peer = None  # GTK owns which connection populated the search model.
+        self._world_peer = None
 
     # -- the GTK thread
 
@@ -426,6 +430,20 @@ class HomeView(_HelperWorker):
         ...}; while not connected the message is "Opening is back in a moment" (UNAVAILABLE)."""
         if not self._hop(self._open, app_id, callback):
             self.schedule(callback, dict(UNAVAILABLE))
+
+    def change_world(self, action):
+        if not self._hop(self._change_world, self._world_peer, action) and self.notice is not None:
+            self.notice('The settings service could not be reached.')
+
+    def _publish_screens(self, peer, message, granted):
+        self.schedule(self.publish, message)
+        if self.world is not None:
+            self.schedule(self._world_on_gtk, peer, message, granted)
+
+    def _world_on_gtk(self, peer, message, granted):
+        enabled = message is not None and 'settings' in granted
+        self._world_peer = peer if enabled else None
+        self.world(message if enabled else None, enabled and 'world_power' in granted)
 
     def _catalogue_on_gtk(self, peer, pair):
         self.apps(pair)
@@ -482,6 +500,44 @@ class HomeView(_HelperWorker):
         self.opening.add(task)
         task.add_done_callback(self.opening.discard)
 
+    def _change_world(self, peer, action):
+        op, grant = ('wake_world', 'world_power') if action.anyway else ('set_setting', 'settings')
+        if peer is None or self.peer is not peer or grant not in self.granted:
+            if self.notice is not None:
+                self.schedule(self.notice, 'The home has changed. Open the search again.')
+            return
+        fields = {'reason': 'anyway'} if action.anyway else {'name': 'home', 'value': action.value}
+        if action.start_id is not None:
+            fields['start_id'] = action.start_id
+        try:
+            request_id = peer.send(op, **fields)
+        except (OSError, RuntimeError):
+            if self.notice is not None:
+                self.schedule(self.notice, 'The settings service could not be reached.')
+            return
+        reply = peer.requests[request_id] = self.loop.create_future()
+        result = peer.setting_results[request_id] = self.loop.create_future()
+        task = self.loop.create_task(self._changed_world(peer, request_id, reply, result))
+        self.opening.add(task)
+        task.add_done_callback(self.opening.discard)
+
+    async def _changed_world(self, peer, request_id, reply, result):
+        line = 'The settings change could not be confirmed.'
+        try:
+            await asyncio.wait_for(peer.writer.drain(), 5)
+            received = await asyncio.wait_for(reply, 5)
+            if received.get('ok') is True and received.get('state') == 'accepted':
+                line = await asyncio.wait_for(result, 90)
+            elif _plain_text(received.get('message')):
+                line = received['message']
+        except (OSError, EOFError, ValueError):
+            pass
+        finally:
+            peer.requests.pop(request_id, None)
+            peer.setting_results.pop(request_id, None)
+        if self.peer is peer and self.notice is not None:
+            self.schedule(self.notice, line)
+
     async def _opened(self, peer, request_id, future, callback):
         result = dict(UNAVAILABLE)
         try:
@@ -505,7 +561,7 @@ class HomeView(_HelperWorker):
                 pass
             if self.connected:
                 attempt = 0
-            self.schedule(self.publish, None)
+            self._publish_screens(None, None, frozenset())
             if self.apps is not None:
                 self.schedule(self._catalogue_on_gtk, None, None)
             await asyncio.sleep(RECONNECT_DELAYS[min(attempt, len(RECONNECT_DELAYS) - 1)])
@@ -531,7 +587,7 @@ class HomeView(_HelperWorker):
             if granted is None:
                 kept = message
             elif 'screens' in granted:
-                self.schedule(self.publish, message)
+                self._publish_screens(peer, message, granted)
 
         def notice(message):
             # Best effort, as the supervisor sends it: a notice the toast could not show is dropped, and never ends
@@ -544,8 +600,16 @@ class HomeView(_HelperWorker):
             if type(ping) is int and 1 <= ping < (1 << 53):
                 deliver('search_view', self._ping_on_gtk, peer, ping)
 
+        def setting_result(message):
+            request_id, text = message.get('request_id'), message.get('text')
+            if (isinstance(request_id, str) and message.get('name') == 'home'
+                    and message.get('result') in ('saved', 'pending', 'unchanged', None) and _plain_text(text, 400)
+                    and (future := peer.setting_results.get(request_id)) is not None and not future.done()):
+                future.set_result(text)
+
         peer = HelperPeer(reader, writer, protocol=HOME_PROTOCOL, events={
             'screens': screens, 'notice': notice, 'view_ping': ping_home,
+            'setting_result': setting_result,
             'search_requested': lambda _message: deliver('search_view', self.search_requested)})
         read = asyncio.create_task(peer.read(lambda *_: None))
         hello = asyncio.create_task(peer.request(
@@ -568,7 +632,7 @@ class HomeView(_HelperWorker):
             # A new helper judges a search that is still open, and does not take the next Super for "open".
             self._send_focus(peer)
             if 'screens' not in granted or kept is not None:
-                self.schedule(self.publish, kept if 'screens' in granted else None)
+                self._publish_screens(peer, kept if 'screens' in granted else None, granted)
             kept = None
             for capability, callback, args in early:
                 deliver(capability, callback, *args)
@@ -581,6 +645,10 @@ class HomeView(_HelperWorker):
         finally:
             if self.peer is peer:
                 self.peer, self.granted = None, frozenset()
+            for request_id, future in list(peer.setting_results.items()):
+                future.cancel()
+                if request_id in peer.requests:
+                    peer.requests[request_id].cancel()
             for task in tasks:
                 task.cancel()
             writer.close()

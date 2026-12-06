@@ -284,7 +284,7 @@ class FakeRunner:
             self.notices.append(state)
             return True
         self.helper_packets[-1].append(state)
-        if self.ack_helper and self.on_status is not None:
+        if state['op'] == 'state' and self.ack_helper and self.on_status is not None:
             self.on_status(dict(event='ack', seq=state['seq']))
         return True
 
@@ -3077,9 +3077,11 @@ class HelperTest(Base):
         process.poll.return_value = None
         runner.helper = process
         peer, runner.helper_pipe = socket.socketpair()
+        pipe = runner.helper_pipe
         self.addCleanup(peer.close)
-        self.addCleanup(runner.helper_pipe.close)
+        self.addCleanup(pipe.close)
         runner.end_helper(4)
+        loop.drain_helper.assert_called_once_with(pipe, ended=True)
         process.terminate.assert_called_once_with()
         process.wait.assert_not_called()
         self.assertFalse(runner.helper_running())

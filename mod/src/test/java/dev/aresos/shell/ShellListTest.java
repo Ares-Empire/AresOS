@@ -475,6 +475,7 @@ class ShellListTest {
         capabilities.add("apps_state");
         capabilities.add("activate_app");
         capabilities.add("world_picked");
+        capabilities.add("settings");
         assertEquals(capabilities, hello.get("capabilities"));
         var requests = helper.received("list_apps");
         assertEquals(2, requests.size());

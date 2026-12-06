@@ -33,7 +33,9 @@
     "384b review: distinguish world clicks from app shortcuts and bound the compositor acknowledgement of an automatic return.",
     "384b revised: Explicit world clicks minimize apps on the active world output and discard a stale click. Focus and gate returns use the main behavior.",
     "384: gates stop him first, a click on the world puts windows away, white hotbar slots",
-    "375 on main with 372d to 372g, 380, 384 and 385, after the passed release 30 rehearsal."
+    "375 on main with 372d to 372g, 380, 384 and 385, after the passed release 30 rehearsal.",
+    "380d adds supervised settings requests, native home start and style rows, and OFF shutdown recovery fixes",
+    "380d review fixes for untracked Super search, memory wait IDs, durable open-app colours and uncertain child-watch results"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
@@ -58,11 +60,11 @@
       "path": "os/config/usr/libexec/aresos-after-update"
     },
     {
-      "sha256": "e34824f07131042f2f8ebee34e9351139134a40ec68100324afa330f467dc5ad",
+      "sha256": "c5a25adc92b2c83d80632cd19032f2058ccbf0c449aca85eb1252764a80600cd",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "3bb82717c354dda728cacf738c78e7190df5323b96478fd6cfefe4849a07d9be",
+      "sha256": "8dbc207b489502ec83d2874beb27af39377d619ea6b62e31ca4926138a972d4a",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {

@@ -5,7 +5,9 @@ of hits, My apps first within a kind, then by name. Standard library only and no
 laptop home never does. The painter draws what the model hands over and decides nothing.
 """
 
-from .finder import catalogue_index, search
+from dataclasses import dataclass
+
+from .finder import catalogue_index, score, search, squeeze
 
 MAX_QUERY = 128
 MAX_ROWS = 8
@@ -18,6 +20,21 @@ CLOSE = ('close', None)
 ENTER_KEYS = frozenset({'Return', 'KP_Enter', 'ISO_Enter'})
 UP_KEYS = frozenset({'Up', 'KP_Up'})
 DOWN_KEYS = frozenset({'Down', 'KP_Down'})
+STYLE_WORDS = ('home', 'style', 'world', 'minecraft', 'picture')
+START_LABELS = {'picture': 'Home style: Minecraft world', 'closed': 'Start the Minecraft world',
+                'memory': 'Start the Minecraft world anyway'}
+
+
+@dataclass(frozen=True)
+class WorldAction:
+    name: str
+    value: str
+    start_id: int | None = None
+    anyway: bool = False
+
+    def score(self, query):
+        keywords = STYLE_WORDS if self.value == 'picture' else STYLE_WORDS[:-1]
+        return score({'name': self.name, 'keywords': keywords}, query)
 
 
 def printable(text):
@@ -44,6 +61,8 @@ class Search:
         self.rows = []
         self.framed = None
         self.hint = OFFLINE
+        self.start = self.picture = None
+        self.frame_actions = True
 
     def set_catalogue(self, catalogue):
         """HomeView's pair (programs, houses), or None while there is none. The home's houses are My apps: marked
@@ -57,7 +76,27 @@ class Search:
 
     def reset(self):
         self.query, self.moved = '', None
+        self.frame_actions = True
         self.update()
+
+    def set_world(self, state, *, wake=False):
+        style = state.get('style') if state is not None else None
+        start = state.get('start') if style in ('picture', 'minecraft') else None
+        start_id = state.get('start_id') if isinstance(start, str) and start in START_LABELS else None
+        action = None
+        if (type(start_id) is int and start_id > 0 and (start != 'memory' or wake)
+                and (style == 'picture') == (start == 'picture')):
+            action = WorldAction(START_LABELS[start], 'minecraft', start_id, start == 'memory')
+        picture = WorldAction('Home style: Picture', 'picture') if style == 'minecraft' else None
+        if self.query and (self.start, self.picture) != (action, picture):
+            self.frame_actions = False
+        self.start, self.picture = action, picture
+        self.update()
+
+    def action(self, target):
+        if any(row['id'] == target for row in self.rows):
+            return ('world' if isinstance(target, WorldAction) else 'open', target)
+        return None
 
     def add_text(self, text):
         """Committed text appends to the query."""
@@ -70,14 +109,16 @@ class Search:
         if name == 'Escape':
             return CLOSE
         if name in ENTER_KEYS:
-            return ('open', self.framed) if self.framed is not None else None
+            return self.action(self.framed)
         if name == 'BackSpace':
             if self.query:
                 self.set_query(self.query[:-1])
         elif name in UP_KEYS or name in DOWN_KEYS:
             shown = [row['id'] for row in self.rows]
             if shown:
-                index = shown.index(self.framed) + (-1 if name in UP_KEYS else 1)
+                if self.framed is None and name in UP_KEYS:
+                    return None
+                index = shown.index(self.framed) + (-1 if name in UP_KEYS else 1) if self.framed is not None else 0
                 self.moved = shown[min(max(index, 0), len(shown) - 1)]
                 self.update()
         return None
@@ -96,18 +137,34 @@ class Search:
     def set_query(self, text):
         self.query = text.removeprefix('/')[:MAX_QUERY]
         self.moved = None
+        self.frame_actions = True
         self.update()
 
     def update(self):
         self.ranked = None if self.by_id is None else search(self.by_id, self.query)
-        shown = (self.ranked or [])[:MAX_ROWS]
+        actions = []
+        if self.by_id is not None:
+            if not self.query:
+                actions = [self.start] if self.start is not None else []
+            elif needle := squeeze(self.query):
+                matches = [(action.score(needle), action) for action in (self.start, self.picture) if action]
+                actions = [action for hit, action in sorted(matches, key=lambda match: -match[0]) if hit]
+        shown = (self.ranked or [])[:MAX_ROWS - len(actions)] + actions
         if self.moved not in shown:
             self.moved = None
-        self.framed = self.moved or (shown[0] if shown else None)
-        self.rows = [dict(id=app_id, name=self.by_id[app_id]['name'], framed=app_id == self.framed) for app_id in shown]
+        first = shown[0] if shown else None
+        if isinstance(first, WorldAction) and (not self.query or not self.frame_actions):
+            first = None
+        self.framed = self.moved or first
+        self.rows = [dict(id=target, name=target.name if isinstance(target, WorldAction) else self.by_id[target]['name'],
+                          framed=target == self.framed) for target in shown]
         if self.by_id is None:
             self.hint = OFFLINE
+        elif isinstance(self.framed, WorldAction):
+            self.hint = f'Enter selects {self.framed.name}'
         elif self.framed is not None:
             self.hint = f'Enter opens {self.by_id[self.framed]["name"]}'
+        elif actions:
+            self.hint = 'Press Down to select'
         else:
             self.hint = NOTHING if self.query else EMPTY

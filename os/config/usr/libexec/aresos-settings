@@ -27,8 +27,11 @@ CHOICES = {
     'indicator-size': ('small', 'medium', 'large'),
     'home': ('minecraft', 'picture'),
     'picture': ('black',),
+    'open-apps': ('white', 'green', 'diamond', 'gold'),
 }
-DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium', 'home': 'minecraft', 'picture': 'black'}
+DEFAULTS = {'look': 'B', 'indicator-place': 'top', 'indicator-size': 'medium', 'home': 'minecraft', 'picture': 'black',
+            'open-apps': 'white'}
+SWITCH_SETTINGS = ('home', 'picture', 'open-apps')
 # Settings whose change shows the plate once, with the current volume, at the new place and size.
 SHOWN = ('indicator-place', 'indicator-size')
 DESKTOP = '/usr/libexec/aresos-desktop'
@@ -131,7 +134,7 @@ def settings_lock(file, wait):
 
 
 def write(values, file, *, durable=False):
-    """Flush and replace under the directory lock. Home writes also sync writable ancestors."""
+    """Flush and replace under the directory lock. Durable writes also sync writable ancestors."""
     if durable:
         # An ordinary write may have made these folders without syncing them.
         # An existing settings file is no proof that its parent entries survived.
@@ -182,7 +185,7 @@ def merge_value(name, value, file, replay=False, *, confirmed_home=None):
     values[name] = value
     if name == 'home' and value == 'picture':
         values.setdefault('picture', 'black')
-    write(values, file, durable=name == 'home')
+    write(values, file, durable=name in ('home', 'open-apps'))
     if problems and replay:
         log('replacing what is not a setting: ' + '; '.join(problems))
     return True
@@ -217,7 +220,7 @@ def pick_home(value):
 def usage(home_enabled):
     return 'usage: aresos-settings get | set <name> <value>\n' + ''.join(
         f'  {name}: {" | ".join(values)} (default {DEFAULTS[name]})\n'
-        for name, values in CHOICES.items() if name not in ('home', 'picture') or home_enabled)
+        for name, values in CHOICES.items() if name not in SWITCH_SETTINGS or home_enabled)
 
 
 def main(argv):
@@ -226,6 +229,7 @@ def main(argv):
         values = load()
         if not home_enabled:
             del values['picture']
+            del values['open-apps']
         print(json.dumps(values, sort_keys=True))
         return 0
     if len(argv) == 3 and argv[0] == 'set':
@@ -233,7 +237,7 @@ def main(argv):
         if name in ('home', 'picture') and not home_enabled:
             sys.stderr.write('Home styles are not part of this AresOS version yet.\n')
             return 2
-        if name not in CHOICES or value not in CHOICES[name]:
+        if (name == 'open-apps' and not home_enabled) or name not in CHOICES or value not in CHOICES[name]:
             sys.stderr.write(f'aresos-settings: {name} {value} is not a setting\n{usage(home_enabled)}')
             return 2
         if name == 'home':

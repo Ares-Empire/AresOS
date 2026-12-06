@@ -103,7 +103,7 @@ def run(token):
         search = SearchControl(None, Search(), search_window, GLib.timeout_add, GLib.source_remove, display.sync,
                                toast.show)
         helper = search.view = HomeView(socket_path, instance, token, publish, schedule, apps=search.catalogue,
-                                        search_requested=search.requested, notice=toast.show)
+                                        search_requested=search.requested, notice=toast.show, world=search.world)
         helper.start()
 
     def quit_on_signal():

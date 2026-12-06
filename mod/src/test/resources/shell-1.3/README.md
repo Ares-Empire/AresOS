@@ -33,3 +33,9 @@ Package 366 adds three named capabilities for views. `view_alive` and `notices` 
   focus. The numbered request gets the usual empty success reply. Only the unnumbered request is a keyboard beat.
 - On a switched image `screens` also carries the effective `style` (`picture` or `minecraft`).
   While a start waits for memory it includes `"waits":"memory"`.
+
+A switched helper grants `settings` to a desktop that offers it. After hello and
+on change, `settings-event.json` reports the home style and open-app colour.
+`set-setting-request.json` picks Picture. Its reply acknowledges dispatch.
+`setting-result-event.json` reports the outcome to the original connection.
+Only a reported settings snapshot changes the hotbar colour.

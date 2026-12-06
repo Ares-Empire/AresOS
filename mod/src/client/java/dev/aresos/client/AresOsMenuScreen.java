@@ -1,5 +1,7 @@
 package dev.aresos.client;
 
+import dev.aresos.AresOs;
+import dev.aresos.shell.ShellClient.SettingView;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -37,6 +39,7 @@ public final class AresOsMenuScreen extends Screen {
 
     private LinearLayout layout;
     private Button apps;
+    private Button openApps;
     private Button buildMode;
     private StringWidget keyHint;
 
@@ -56,6 +59,18 @@ public final class AresOsMenuScreen extends Screen {
                 .width(BUTTON_WIDTH).build());
         layout.addChild(Button.builder(SETTINGS, button -> minecraft.gui.setScreen(new OptionsScreen(this, minecraft.options, true)))
                 .width(BUTTON_WIDTH).build());
+        var choices = HomeStyleScreen.settings();
+        openApps = null;
+        if (choices.available()) {
+            layout.addChild(Button.builder(HomeStyleScreen.ROW, button -> {
+                if (HomeStyleScreen.settings().available()) minecraft.gui.setScreen(new HomeStyleScreen(this));
+            }).width(BUTTON_WIDTH).build());
+            openApps = layout.addChild(Button.builder(openAppsLabel(choices), button -> {
+                var shell = AresOs.shell();
+                if (shell != null) shell.cycleOpenAppsColour();
+                updateOpenApps(HomeStyleScreen.settings());
+            }).width(BUTTON_WIDTH).build());
+        }
         buildMode = layout.addChild(Button.builder(BUILD_OFF, button -> ModeSwitchClient.requestToggle())
                 .tooltip(Tooltip.create(BUILD_HINT)).width(BUTTON_WIDTH).build());
         layout.addChild(Button.builder(NEW_HOME, button -> minecraft.gui.setScreen(
@@ -65,6 +80,7 @@ public final class AresOsMenuScreen extends Screen {
         keyHint.setMaxWidth(width - 16, StringWidget.TextOverflow.SCROLLING);
         layout.visitWidgets(this::addRenderableWidget);
         updateButtons();
+        updateOpenApps(choices);
         repositionElements();
     }
 
@@ -106,6 +122,7 @@ public final class AresOsMenuScreen extends Screen {
             keyHint.setMessage(hint(minecraft));
             repositionElements();
             updateButtons();
+            refreshSettings();
         }
     }
 
@@ -120,7 +137,28 @@ public final class AresOsMenuScreen extends Screen {
         buildMode.active = ModeSwitchClient.canRequestToggle(minecraft);
     }
 
-    @Override public void tick() { updateButtons(); }
+    private static Component openAppsLabel(SettingView settings) {
+        return Component.literal("Open apps: " + settings.colour().label);
+    }
+
+    boolean openAppsFocused() { return openApps != null && getFocused() == openApps; }
+
+    private void updateOpenApps(SettingView settings) {
+        if (openApps == null) return;
+        openApps.setMessage(openAppsLabel(settings));
+        openApps.active = settings.colourEnabled();
+    }
+
+    private void refreshSettings() {
+        var settings = HomeStyleScreen.settings();
+        if (settings.available() != (openApps != null)) rebuildWidgets();
+        else updateOpenApps(settings);
+    }
+
+    @Override public void tick() {
+        updateButtons();
+        refreshSettings();
+    }
 
     /** The world keeps moving behind it, as behind the Apps screen. */
     @Override public boolean isPauseScreen() { return false; }
