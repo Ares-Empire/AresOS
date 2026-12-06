@@ -164,6 +164,22 @@ class SettingProtocolTest(SearchBase):
         self.assertFalse(self.call(helper, desktop, 'wake_world', reason='anyway')['ok'])
         self.assertEqual(sent, [])
 
+    def test_a_disconnecting_peer_cannot_skip_the_next_settings_listener(self):
+        helper = self.start()
+        self.switched(helper)
+        first, _ = self.client(helper, view='first')
+        second, _ = self.client(helper, view='second')
+        send = first.send
+
+        def disconnected(message):
+            send(message)
+            if message.get('event') == 'settings':
+                helper.disconnected(first)
+
+        first.send = disconnected
+        self.switched(helper, seq=8, open_apps='green')
+        self.assertEqual([p['open-apps'] for p in second.events('settings')], ['diamond', 'green'])
+
     def test_result_after_replacement_or_disconnect_goes_to_notices(self):
         for replaced in (False, True):
             with self.subTest(replaced=replaced):

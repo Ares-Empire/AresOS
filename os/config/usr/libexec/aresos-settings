@@ -234,10 +234,10 @@ def main(argv):
         return 0
     if len(argv) == 3 and argv[0] == 'set':
         name, value = argv[1], argv[2]
-        if name in SWITCH_SETTINGS and not home_enabled:
+        if name in ('home', 'picture') and not home_enabled:
             sys.stderr.write('Home styles are not part of this AresOS version yet.\n')
             return 2
-        if name not in CHOICES or value not in CHOICES[name]:
+        if (name == 'open-apps' and not home_enabled) or name not in CHOICES or value not in CHOICES[name]:
             sys.stderr.write(f'aresos-settings: {name} {value} is not a setting\n{usage(home_enabled)}')
             return 2
         if name == 'home':

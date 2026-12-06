@@ -96,7 +96,9 @@ class DefaultsTest(SettingsCase):
         self.assertEqual(self.program.path(), self.file)
 
     def test_open_app_colours_are_ordinary_values_only_shown_with_the_switch(self):
-        self.assertNotEqual(self.run_main('set', 'open-apps', 'gold')[0], 0)
+        code, out, error = self.run_main('set', 'open-apps', 'gold')
+        self.assertEqual((code, out), (2, ''))
+        self.assertIn('open-apps gold is not a setting', error)
         self.assertFalse(self.file.exists())
         self.switch.touch()
         for value in ('green', 'diamond', 'gold', 'white'):

@@ -3891,7 +3891,7 @@ class Helper:
         elif self.nonce not in self.keep_armed:
             self.keep_armed.add(self.nonce)
             self.keep_foreground = True
-        self.report_settings(self.connections)
+        self.report_settings(tuple(self.connections))
 
     # -- restart reconciliation
 
