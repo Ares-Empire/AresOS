@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.Window;
 import dev.aresos.client.HomeScreen;
 import dev.aresos.client.WalkInClient;
 import dev.aresos.client.WorldCapture;
+import dev.aresos.client.WorldJoinCapture;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -40,6 +41,9 @@ public abstract class WindowHomeScreenMixin {
 
     @Inject(method = "onFocus", at = @At("RETURN"))
     private void aresos$gateFocus(long handle, boolean focused, CallbackInfo ci) {
-        if (!focused && ((Window) (Object) this).handle() == handle) WalkInClient.focusLost(Minecraft.getInstance());
+        if (!focused && ((Window) (Object) this).handle() == handle) {
+            WorldJoinCapture.cancel();
+            WalkInClient.focusLost(Minecraft.getInstance());
+        }
     }
 }

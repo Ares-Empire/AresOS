@@ -1,7 +1,10 @@
 package dev.aresos.client.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.aresos.client.HomeSwitch;
 import dev.aresos.client.HomeWorkingScreen;
+import dev.aresos.client.WorldJoinCapture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.LevelLoadingScreen;
@@ -18,6 +21,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(LevelLoadingScreen.class)
 public abstract class LevelLoadingCoverMixin {
+    @WrapMethod(method = "onClose")
+    private void aresos$joinGrab(Operation<Void> original) {
+        WorldJoinCapture.closeLoadingScreen(Minecraft.getInstance(), () -> original.call());
+    }
+
     @Inject(method = "extractRenderState", at = @At("HEAD"), cancellable = true)
     private void aresos$workingLine(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta, CallbackInfo ci) {
         if (!HomeSwitch.busy()) return;
