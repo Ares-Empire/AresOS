@@ -32,6 +32,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -66,9 +67,10 @@ public final class WorldSearchScreen extends Screen {
     /** Where the box and the lines stand: the lines are as wide as the box, the first one's top at {@code top}. */
     private record Frame(int x, int boxY, int width, int top, int rows) { }
 
-    private sealed interface Line permits Heading, Row, Note { }
+    private sealed interface Line permits Heading, Row, HomeStyle, Note { }
     private record Heading(Component label) implements Line { }
     private record Row(AppDefinition app, ItemStack icon, boolean best) implements Line { }
+    private record HomeStyle(boolean best) implements Line { }
     private record Note(Component text) implements Line { }
 
     /**
@@ -84,6 +86,8 @@ public final class WorldSearchScreen extends Screen {
     private List<Line> lines = List.of();
     // The program Enter opens: the first hit of a query that is not blank.
     private String best;
+    private boolean bestHomeStyle;
+    private boolean offersSettings;
     // Which line stands in which slot: the first lines, up to the best hit, stay at the top where there is room.
     private SearchLines view = SearchLines.of(0, -1, 1);
     // How many of the lines after the pinned ones are scrolled past.
@@ -212,38 +216,53 @@ public final class WorldSearchScreen extends Screen {
 
     @Override public void tick() {
         if (!AresOsClient.acceptsAppCommands(minecraft)) { onClose(); return; }
-        if (AresOs.apps() != shownApps || AresOs.generatedIcons != shownIcons) show(true);
+        if (AresOs.apps() != shownApps || AresOs.generatedIcons != shownIcons
+                || HomeStyleScreen.settings().available() != offersSettings) show(true);
     }
 
     /** Builds the lines again. {@code keepPlace}: the list changed under him; new typing starts at the best hit. */
     private void show(boolean keepPlace) {
         shownApps = AresOs.apps();
         shownIcons = AresOs.generatedIcons;
+        offersSettings = HomeStyleScreen.settings().available();
         String query = search.getValue();
         var built = new ArrayList<Line>();
         best = null;
+        bestHomeStyle = false;
         // Nothing until he types: the bar is over the world, and a list of every program would hide it.
         if (!query.isBlank()) {
             var found = AppSearch.ranked(shownApps, query);
             int mine = (int) found.stream().filter(AppDefinition::mine).count();
-            if (found.isEmpty()) built.add(new Note(Component.literal("No program matches \"" + query.strip() + "\".")
+            boolean homeStyle = offersSettings && matchesHomeStyle(query);
+            if (found.isEmpty() && !homeStyle) built.add(new Note(Component.literal("No program matches \"" + query.strip() + "\".")
                     .withStyle(ChatFormatting.GRAY)));
-            else best = found.getFirst().id();
+            if (!found.isEmpty()) best = found.getFirst().id();
             for (int at = 0; at < found.size(); at++) {
                 if (at == 0 && mine > 0) built.add(heading("My apps", mine));
                 if (at == mine) built.add(heading("Other programs", found.size() - mine));
                 var app = found.get(at);
                 built.add(new Row(app, AppItems.create(app), at == 0));
             }
+            if (homeStyle) {
+                bestHomeStyle = found.isEmpty();
+                built.add(new HomeStyle(bestHomeStyle));
+            }
         }
         lines = built;
         // The best hit and its heading stand at the top whatever is scrolled (review 1: Enter's program stays in view),
         // where the bar has the room (SearchLines).
-        int bestLine = -1;
+        int bestLine = bestHomeStyle ? 0 : -1;
         for (int at = 0; best != null && bestLine < 0 && at < built.size(); at++)
             if (built.get(at) instanceof Row) bestLine = at;
         view = SearchLines.of(built.size(), bestLine, frame.rows);
         scroll = keepPlace ? Math.clamp(scroll, 0, maxScroll()) : 0;
+    }
+
+    /** The native search squeezes the label and matches prefixes of the extra keywords. */
+    private static boolean matchesHomeStyle(String query) {
+        String word = query.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+        return !word.isEmpty() && ("homestylepicture".contains(word)
+                || "minecraft".startsWith(word) || "world".startsWith(word));
     }
 
     private static Heading heading(String name, int count) {
@@ -299,18 +318,35 @@ public final class WorldSearchScreen extends Screen {
 
     /** Enter opens the best hit. With nothing typed or nothing found there is none, and Enter does nothing. */
     private void enter() {
-        if (best == null) return;
+        if (best == null && !bestHomeStyle) return;
         AbstractWidget.playButtonClickSound(minecraft.getSoundManager());
-        open(best);
+        if (bestHomeStyle) pickHomeStyle();
+        else open(best);
     }
 
     @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && lineAt(event.x(), event.y()) instanceof Row row) {
-            AbstractWidget.playButtonClickSound(minecraft.getSoundManager());
-            open(row.app.id());
-            return true;
+        if (event.button() == 0) {
+            var line = lineAt(event.x(), event.y());
+            if (line instanceof Row row) {
+                AbstractWidget.playButtonClickSound(minecraft.getSoundManager());
+                open(row.app.id());
+                return true;
+            }
+            if (line instanceof HomeStyle) {
+                AbstractWidget.playButtonClickSound(minecraft.getSoundManager());
+                pickHomeStyle();
+                return true;
+            }
         }
         return super.mouseClicked(event, doubleClick);
+    }
+
+    private void pickHomeStyle() {
+        if (!AresOsClient.acceptsAppCommands(minecraft)) { onClose(); return; }
+        var shell = AresOs.shell();
+        if (shell == null || !shell.settingView().available() || !matchesHomeStyle(search.getValue())) return;
+        shell.pickPicture();
+        minecraft.gui.setScreen(new HomeStyleScreen(this));
     }
 
     /**
@@ -351,12 +387,26 @@ public final class WorldSearchScreen extends Screen {
                 case Heading heading -> heading(graphics, heading, frame.x, y, lineWidth);
                 case Note note -> graphics.centeredText(font, note.text, frame.x + lineWidth / 2, y + 6, CommonColors.WHITE);
                 case Row row -> row(graphics, row, frame.x, y, lineWidth, line == hovered);
+                case HomeStyle style -> homeStyle(graphics, style, frame.x, y, lineWidth, line == hovered);
             }
         }
         // Beside the lines that scroll, not beside the pinned best hit.
         int scrolling = lineY(view.pinned());
         if (maxScroll() > 0 && listBottom > scrolling)
             scroller(graphics, frame.x + frame.width - SCROLLER_WIDTH, scrolling, listBottom - scrolling);
+    }
+
+    private void homeStyle(GuiGraphicsExtractor graphics, HomeStyle style, int x, int y, int width, boolean hovered) {
+        if (hovered || style.best) graphics.fill(x, y, x + width, y + ROW, HOVER);
+        if (style.best) graphics.outline(x, y, width, ROW, CommonColors.WHITE);
+        int right = x + width - 5;
+        if (style.best) {
+            right -= font.width(ENTER);
+            graphics.text(font, ENTER, right, y + 6, CommonColors.LIGHT_GRAY);
+            right -= 8;
+        }
+        graphics.text(font, clip(HomeStyleScreen.PICTURE.getString(), right - x - 5),
+                x + 5, y + 6, CommonColors.WHITE);
     }
 
     /** The Apps screen's heading: the name, the count in gray, and a rule on both sides. */
