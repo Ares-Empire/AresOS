@@ -10,6 +10,7 @@ import dev.aresos.client.ModeSwitchClient;
 import dev.aresos.client.HomePointer;
 import dev.aresos.client.HomeScreen;
 import dev.aresos.client.WorldCapture;
+import dev.aresos.client.WorldJoinCapture;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
@@ -66,13 +67,15 @@ public abstract class MouseAppInputMixin {
     @Inject(method = "grabMouse", at = @At("HEAD"), cancellable = true)
     private void aresos$keepPointerFree(CallbackInfo ci) {
         var client = Minecraft.getInstance();
-        if (HomeScreen.freePointer(client)) {
-            // Loading may have captured before the desktop marker/player became active.
-            ((MouseHandler) (Object) this).releaseMouse();
-            ci.cancel();
-        } else if (!WorldCapture.allowed(client)) {
-            // Package 328a: without the compositor's focus and the pointer on the world, labwc's lock would not hold
-            // the hidden pointer. The pointer stays free until a click on the world.
+        boolean freePointer = HomeScreen.freePointer(client);
+        if (freePointer || !WorldCapture.allowed(client)) {
+            if (freePointer) {
+                // Loading may have captured before the desktop marker/player became active.
+                ((MouseHandler) (Object) this).releaseMouse();
+            }
+            // Package 328a: labwc's lock needs compositor focus and the pointer on the world. The classic join
+            // can retry once the same rule allows it. Later refusals leave the pointer free.
+            WorldJoinCapture.refused(client, freePointer);
             ci.cancel();
         }
     }
@@ -82,6 +85,7 @@ public abstract class MouseAppInputMixin {
             target = "Lcom/mojang/blaze3d/platform/InputConstants;grabOrReleaseMouse(Lcom/mojang/blaze3d/platform/Window;IDD)V"))
     private void aresos$captureHidden(Window window, int mode, double x, double y, Operation<Void> original) {
         WorldCapture.grab(window, x, y, (w, m, px, py) -> original.call(w, m, px, py));
+        WorldJoinCapture.cancel();
     }
 
     @WrapOperation(method = "releaseMouse", at = @At(value = "INVOKE",
@@ -93,6 +97,7 @@ public abstract class MouseAppInputMixin {
     // Package 328a: whenever the world lets go of the mouse in a desktop world, nothing it held stays held.
     @Inject(method = "releaseMouse", at = @At("HEAD"))
     private void aresos$releaseHeld(CallbackInfo ci) {
+        WorldJoinCapture.cancel();
         if (mouseGrabbed && (WorldCapture.ownsCapture() || HomeScreen.active(Minecraft.getInstance()))) {
             KeyMapping.releaseAll();
             AppInput.reset();

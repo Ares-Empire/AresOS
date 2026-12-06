@@ -101,6 +101,7 @@ public final class AresOsClient implements ClientModInitializer {
             var visit = WalkInClient.tick(client);
             if (visit != null) launch(visit.app(), visit.number(), LaunchAction.BRING_BACK, null);
         });
+        WorldJoinCapture.register();
     }
 
     /** Whether the debug key (F3 unless he changed it) is held: then H belongs to the game's F3+H. */
