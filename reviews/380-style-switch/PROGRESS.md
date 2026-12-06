@@ -722,3 +722,22 @@ The tests use stand-in games, a private headless compositor and isolated setting
 the protocol replies, and the supervisor's decision to save before closing. They do not show a real Minecraft
 save and close, the focus handoff to or from a real game, or a physical shutdown on the owner's laptop. The
 Python 3.12 check covers grammar. The local test interpreter was Python 3.14.
+
+## 380e
+
+### Plan before implementation
+
+Show Home style… directly under Settings…, then Open apps, only when this connection grants `settings`. The two home options show Minecraft world as the running home and offer Picture, with the brief's explanation below. The search offers Home style: Picture only with matching typed text, after matching apps. Its action uses the same screen and sends the same one pick. Empty search and Enter send nothing.
+
+| While the Home style screen is open | What it shows |
+|---|---|
+| Before a pick | “Your world is saved and closed. Pick Minecraft world again to come back.” |
+| Pick sent, including after immediate acceptance | “Saving your world…” until an outcome, loss of confirmation, or the game closes. Picture waits while the request is outstanding. |
+| `saved` | The helper's line. Saving the choice alone does not establish that the game will close. |
+| `pending` | The helper's line about the accepted change and its retry. The screen does not keep claiming there is a save in progress. |
+| `unchanged` | The helper's line. A new pick requires a new action. |
+| `result: null` | The helper's uncertainty line. An explicit repeat can send a new request with a fresh ID. |
+| No result by 90 s, or helper gone or replaced while waiting | “The change could not be confirmed.” Never replay on reconnect. An explicit repeat needs a currently negotiated helper. |
+| Esc | Return to the menu or search. The request keeps running and reopening shows its current status without sending again. |
+
+Open apps cycles White, Green, Diamond, Gold, White. A click asks for the next colour from the latest reported value. Suppress further clicks while the request is active and, after success, while its colour update is still outstanding. Only a recognized `settings` value changes the slot marks or the displayed colour. Keep the last recognized value on that connection when a value is unknown, with White as the initial display. An older or switchless helper shows neither menu row and no style action in search.
