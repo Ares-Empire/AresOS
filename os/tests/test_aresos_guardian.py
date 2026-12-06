@@ -14,6 +14,7 @@ import fcntl
 import io
 import itertools
 import json
+import logging
 import os
 import pathlib
 import re
@@ -21,7 +22,9 @@ import runpy
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -1557,6 +1560,31 @@ class WorldOffTest(StopBase):
     def assert_pick_left_world_alone(self, replies, peer):
         self.assertEqual(([reply['pick'] for reply in replies], peer.sent, self.record(), self.file.read_bytes()),
                          (['unchanged'], [], None, self.original))
+
+    def test_repeat_picture_during_a_confirmed_stop_is_pending(self):
+        sup, _, peer = self.connected()
+        original = self.off(sup)
+        self.confirm(sup, peer)
+        self.assertTrue(sup.styled_stop())
+        repeat, = self.off(sup)
+        self.assert_pending(repeat)
+        other, = self.off(sup, 'on', None)
+        self.assertEqual(other['pick'], 'unchanged')
+        self.assertFalse(any('Your home stayed the same' in p['text'] for p in self.runner.notices))
+        self.assertEqual(original, [])
+
+    def test_fresh_pick_does_not_depend_on_the_order_of_reply_callbacks(self):
+        sup, pid, _ = self.connected()
+        self.end_game(sup, pid, 1)
+        self.runner.lock_held = True
+        picture = self.off(sup)
+        plain = self.stop(sup)
+        self.assertEqual(sup.stop.phase, 'prior')
+        self.assertTrue(sup.stop.fresh_pick)
+        sup.stop.callers.reverse()
+        self.unlock(sup)
+        self.assertEqual(picture[0]['pick'], 'saved')
+        self.assertTrue(plain[0]['ok'])
 
     def test_home_exit_cancels_the_pick_before_a_queued_echo(self):
         for adopted in (False, True):
@@ -3708,7 +3736,7 @@ class OffPresentationTest(SessionBase):
         self.adopt_running_home(sup)
         self.missed_super(sup)
         sup.tick()
-        self.assertTrue(sup.off_home_alive)
+        self.assertTrue(sup.off_home.alive)
         self.assertIsNone(self.runner.visible_view)
 
     def test_empty_shutdown_keeps_the_pending_screen_check(self):
@@ -3734,6 +3762,45 @@ class OffPresentationTest(SessionBase):
         sup.tick()
         self.assertEqual((sup.state, sup.reason, sup.chosen()), ('OFF', 'quit', 'closed'))
         self.assertEqual(self.runner.prisms, [])
+
+    def test_refused_shutdown_joining_logout_keeps_cancelled_wait_closed(self):
+        sup = self.closed('waits')
+        self.runner.request_windows = lambda request: True
+        sup.labwc_watched, sup.windows = True, []
+        logout = self.stop(sup, 'logout')
+        self.assertEqual((logout, sup.stop.phase, sup.chosen()), ([], 'windows', 'closed'))
+        self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+        self.runner.system = False
+        self.runner.pressure = 0
+        self.advance(desktop.OFF_SHUTDOWN_RECHECK)
+        sup.tick()
+        self.assertEqual((sup.state, sup.reason, sup.chosen(), sup.wait_at), ('OFF', 'quit', 'closed', None))
+        self.assertEqual(self.runner.prisms, [])
+
+    def test_new_stopping_evidence_invalidates_an_older_running_check(self):
+        sup = self.closed('off')
+        self.assertTrue(self.stop(sup, 'shutdown')[0]['ok'])
+        with mock.patch.object(self.runner, 'start_shutdown_check', return_value=True):
+            sup.check_off_shutdown()
+        self.runner.system = True
+        with mock.patch.object(self.runner, 'cancel_shutdown_check') as cancel:
+            self.assertTrue(sup.weigh_shutdown())
+            sup.on_off_shutdown_checked(False)  # a late result without a current check
+            self.assertEqual((sup.state, sup.block_kind), ('STOPPING', 'shutdown'))
+            cancel.assert_called_once_with()
+
+    def test_leaving_off_resets_the_whole_display_question(self):
+        sup = self.closed('quit')
+        self.adopt_running_home(sup)
+        self.runner.ping_reply = None
+        self.missed_super(sup)
+        sup.tick()
+        self.assertIsNotNone(sup.off_home.probe)
+        ping = sup.off_home.probe.ping
+        sup.enter(desktop.RECOVERY, 'inputs')
+        self.assertEqual(sup.off_home, desktop.OffHome())
+        sup.on_helper_status(dict(event='view_alive', ping=ping, alive=True))
+        self.assertEqual(sup.off_home, desktop.OffHome())
 
     def test_no_world_keeps_a_display_or_a_recovery_attempt_through_one_failure(self):
         failures = ('window', 'home', 'helper', 'shutdown')
@@ -3784,7 +3851,7 @@ class OffPresentationTest(SessionBase):
                     if self.runner.visible_view == desktop.HOME_RECOVERY_VIEW:
                         self.assertTrue(sup.retry_home()[0])
                     sup.tick()
-                    self.assertTrue(sup.off_home_alive)
+                    self.assertTrue(sup.off_home.alive)
                     self.assertIsNone(self.runner.visible_view)
                 self.assertEqual((len(self.runner.prisms), self.runner.home_signals), (starts, []))
 
@@ -8216,6 +8283,26 @@ class GuardTest(SessionBase):
 
 
 class CommandTest(unittest.TestCase):
+    def test_supervisor_runtime_lock_timeout_is_logged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            logfile = pathlib.Path(folder, 'desktop.log')
+            paths = types.SimpleNamespace(run_dir=folder, log_file=logfile)
+
+            def logging_first(paths, foreground):
+                handler = logging.FileHandler(paths.log_file)
+                desktop.LOG.addHandler(handler)
+                self.addCleanup(handler.close)
+                self.addCleanup(desktop.LOG.removeHandler, handler)
+
+            timeout = TimeoutError('Timed out waiting to start the desktop supervisor.')
+            with mock.patch.object(desktop.LOG, 'disabled', False), \
+                    mock.patch.object(desktop, 'setup_logging', side_effect=logging_first), \
+                    mock.patch.object(desktop, 'keeper_lock', side_effect=timeout), \
+                    mock.patch.object(desktop, 'Loop') as loop, self.assertRaises(TimeoutError):
+                desktop.supervise(paths)
+            loop.assert_not_called()
+            self.assertIn(str(timeout), logfile.read_text())
+
     def test_use_home_takes_one_folder_and_no_other_command_takes_one(self):
         for words in (['use-home'], ['status', 'AresHub-2026-11-19_10-00-00-000'], ['use-home', 'a', 'b']):
             with self.subTest(words), self.assertRaises(SystemExit) as stopped:
