@@ -1568,6 +1568,10 @@ each piece.
   supervisor once it queues the message. If the asker disconnects before reading it, delivery is best effort and
   the owner can miss the confirmation. The settings write and the world are unaffected.
 
+- **An accepted Picture pick can finish after the mod loses its helper connection.** If the connection drops
+  before the mod reads the outcome, the owner sees “The change could not be confirmed” while the pick may still finish.
+  The mod never replays the pick. The result line can arrive separately as a notice outside the game.
+
 - **A full status socket or a busy GTK loop can temporarily refuse Picture.** The socket can drop the one-shot
   reply. A long paint or Wayland round trip can use up the deadline. The pick stays `unchanged` and the owner can
   pick Picture again. An older helper or search view can keep serving its existing operations but cannot confirm

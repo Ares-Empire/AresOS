@@ -752,7 +752,7 @@ Open apps cycles White, Green, Diamond, Gold, White. A click asks for the next c
 ### Decisions and design gaps
 
 - “Settled here”, 6 groups `settings` and `world_power` together. The table gives `world_power` to views and 380e calls for `settings` in the mod, so the mod requires its own grant.
-- The 380e sentence about “Saving your world…” could leave it showing after an accepted choice that still has work to do. The revised 380a result describes the pick. The mod shows the helper's line for every recognized result, including a null result. Picture remains unavailable after `saved` or `pending` in this game. `unchanged`, null, loss and timeout permit a fresh explicit pick once the helper reports Minecraft.
+- The 380e sentence about “Saving your world…” could leave it showing after an accepted choice that still has work to do. The revised 380a result describes the pick. The mod shows the helper's line for every recognized result, including a null result. The initial implementation kept Picture unavailable after `saved` or `pending`. Review E1 changes the `pending` case below. `unchanged`, null, loss and timeout permit a fresh explicit pick once the helper reports Minecraft.
 - The protocol table now gives the result text's existing 400-character limit. The mod keeps the whole line and can wrap it on narrow windows.
 - An unknown home value disables Picture. An unknown colour leaves the last recognized colour in view and pauses cycling until a valid colour arrives. White is the initial colour. An accepted colour write releases its cycle when the matching snapshot and outcome have both arrived, in either order. The deadline releases the request if the snapshot never arrives.
 
@@ -814,6 +814,42 @@ The headless client tests use a private socket and a stand-in helper. They cover
 
 ### What remains
 
-1. Review 380e and the branch's 380d fixes.
+1. Review the 380e fixes and the branch's 380d fixes.
 2. Let the owner try the menu and search before 380g, in a disposable session. The lead can use the captured screens for cases that are hard to stage.
 3. Build the new mod jar for the store and finish 380g's image pass and release instructions. After the release, check the handoff, Prism's lifetime and memory with the owner.
+
+### Review E1 fixes
+
+The held-key, search framing and `pending` findings blocked the in-world switch. The review also found that losing the settings grant before the first pick left the save-and-close instructions over disabled buttons.
+
+- The keyboard hook drops confirmation repeats for Picture in the style screen and search, and for the focused Open apps button. A fresh confirmation press or click can send the setting, including after a refusal.
+- The lead chose the safer reading of “Settled here”, rule 4 for the action that closes the world. Typing can find Picture, and Down frames it when it comes into view. A click can pick it directly. Every results rebuild clears its frame, even when Picture becomes the only match. Apps keep their usual automatic best hit until the owner frames Picture.
+- An outstanding request still holds the settings slot. A `pending` answer keeps the helper's line, releases the slot, and waits for a new snapshot that reports Minecraft before accepting an explicit Picture pick. A replacement helper can supply that snapshot. The supervisor decides what happens to the new request.
+- The style screen says “Home style settings are unavailable.” when the grant is gone and there is no request outcome to show. The design records that a pick already accepted before connection loss can still finish, with uncertainty in the mod and a possible notice outside the game.
+
+#### Red checks
+
+| Fix | What failed when removed |
+|---|---|
+| Held confirmation | Client 2 let the Enter repeat that followed opening Home style pick Picture. |
+| Explicit Picture frame | Client 3 framed a sole match when automatic framing was restored. Client 4 kept an explicitly framed Picture after the matching app vanished when the rebuild reset was removed. |
+| Retry after `pending` | Build 1 restored the permanent latch. Both the same-helper and replacement-helper cases failed to allow an explicit retry after a fresh Minecraft report. |
+| Settings unavailable | Client 5 left the save-and-close instructions in place after the grant disappeared before any pick. |
+
+#### Verification
+
+Builds used `nice -n 15 mod/dev/build.sh`. The focused red build added `test --tests dev.aresos.shell.ShellSettingsTest -x runGameTest` and ran 15 tests with two failures (`BUILD FAILED in 11s`, exit 1). The final build added `--rerun-tasks`.
+
+Clients used `nice -n 15 mod/dev/client-test.sh --keep-screenshots .work/380e-review/<run>-screenshots`. Client 1 passed the focused fixture in 37 s. Clients 2–5 failed at the assertions above in 29 s, 29 s, 30 s and 23 s, each with exit 1. Client 6 passed the restored focused fixture in 32 s. The full runs used the complete 36-entrypoint registry and the headless NVIDIA renderer.
+
+| Full run | Result |
+|---|---|
+| Build 2 | `All 140 required tests passed :)` and `BUILD SUCCESSFUL in 5m 59s`. Of 403 unit tests, 397 passed and six Windows-only cases skipped. All 15 settings cases passed. |
+| Client 7 | All 36 entrypoints, including `380e home style, search and reported hotbar colours passed`. `BUILD SUCCESSFUL in 15m 37s`. Exit 0. |
+| Build 3 | `All 140 required tests passed :)` and `BUILD SUCCESSFUL in 6m 9s`. Of 403 unit tests, 397 passed and six Windows-only cases skipped. All 15 settings cases passed. |
+| Client 8 | The command running the suite exited 143 before the final fixture completed. The screenshots in `reviews/` were restored and the full suite was rerun separately. |
+| Client 9 | All 36 entrypoints, including `380e home style, search and reported hotbar colours passed`. `BUILD SUCCESSFUL in 15m 39s`. Exit 0. |
+
+Logs and screenshots are in `.work/380e-review/`. Client runs 7 and 9 saved screenshots 0107 through 0111, including the sole Picture match without a frame or Enter hint. After each client attempt the generated files in `reviews/` were restored or cleaned. `git diff --check` passed. No file in `.work/` exceeded 500 MB.
+
+The headless fixtures use private sockets and stand-in helpers. The real supervisor save and close, the handoff to native home, and delivery of a notice outside the game after the mod loses its connection remain unverified.
