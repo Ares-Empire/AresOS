@@ -31,7 +31,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROGRAM = ROOT / 'os/config/usr/libexec/aresos-settings'
 DESKTOP = PROGRAM.with_name('aresos-desktop')
 PUBLISHED = {'indicator-place': 'top', 'indicator-size': 'medium', 'look': 'B', 'home': 'minecraft'}
-DEFAULTS = dict(PUBLISHED, picture='black')
+DEFAULTS = dict(PUBLISHED, picture='black', **{'open-apps': 'white'})
 
 
 def load_program():
@@ -91,8 +91,22 @@ class DefaultsTest(SettingsCase):
         self.assertEqual(self.program.DEFAULTS, DEFAULTS)
         self.assertEqual(self.program.CHOICES, {'look': ('A', 'B', 'C'), 'indicator-place': ('top', 'bottom'),
                                                 'indicator-size': ('small', 'medium', 'large'),
-                                                'home': ('minecraft', 'picture'), 'picture': ('black',)})
+                                                'home': ('minecraft', 'picture'), 'picture': ('black',),
+                                                'open-apps': ('white', 'green', 'diamond', 'gold')})
         self.assertEqual(self.program.path(), self.file)
+
+    def test_open_app_colours_are_ordinary_values_only_shown_with_the_switch(self):
+        self.assertNotEqual(self.run_main('set', 'open-apps', 'gold')[0], 0)
+        self.assertFalse(self.file.exists())
+        self.switch.touch()
+        for value in ('green', 'diamond', 'gold', 'white'):
+            self.assertEqual(self.run_main('set', 'open-apps', value)[0], 0)
+            self.assertEqual(self.get()[0]['open-apps'], value)
+        self.assertNotEqual(self.run_main('set', 'open-apps', '/gold')[0], 0)
+        self.switch.unlink()
+        self.assertNotIn('open-apps', self.get()[0])
+        self.assertEqual(self.run_main('set', 'look', 'C')[0], 0)
+        self.assertEqual(json.loads(self.file.read_bytes())['open-apps'], 'white')
 
     def test_xdg_config_home_is_honoured_and_a_relative_one_ignored(self):
         with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': 'relative/config'}):

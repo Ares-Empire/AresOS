@@ -3802,6 +3802,90 @@ class OffPresentationTest(SessionBase):
         sup.on_helper_status(dict(event='view_alive', ping=ping, alive=True))
         self.assertEqual(sup.off_home, desktop.OffHome())
 
+    def test_stale_search_request_cannot_start_after_wait_is_cancelled(self):
+        sup = self.closed('waits')
+        sup.sync_helper()
+        wait_seq = sup.helper_seq
+        self.assertTrue(self.stop(sup)[0]['ok'])
+        sup.sync_helper()
+        self.runner.pressure = 0
+        for ticket, seq, intent in (('a' * 32, wait_seq, 'anyway'),
+                                    ('b' * 32, sup.helper_seq, 'anyway'),
+                                    ('c' * 32, wait_seq, 'pick')):
+            sup.on_helper_status(dict(event='setting_request', ticket=ticket, seq=seq,
+                                      name='home', value='minecraft', intent=intent, guarded=True))
+        results = [p for p in self.runner.helper_packets[-1] if p['op'] == 'setting_result']
+        self.assertEqual([p['result'] for p in results], ['unchanged'] * 3)
+        self.assertEqual((sup.reason, sup.chosen(), self.runner.prisms), ('quit', 'closed', []))
+
+    def test_explicit_memory_override_is_consumed_once(self):
+        sup = self.closed('waits')
+        sup.sync_helper()
+        wake = dict(event='setting_request', ticket='a' * 32, seq=sup.helper_seq, name='home',
+                    value='minecraft', intent='anyway', guarded=True)
+        sup.on_helper_status(wake)
+        sup.on_helper_status(wake)
+        sup.on_helper_status(dict(wake, ticket='b' * 32))
+        results = [p for p in self.runner.helper_packets[-1] if p['op'] == 'setting_result']
+        self.assertEqual([(p['ticket'], p['result']) for p in results],
+                         [('a' * 32, 'saved'), ('b' * 32, 'unchanged')])
+        self.assertEqual((sup.state, sup.chosen(), len(self.runner.prisms)), ('STARTING', None, 1))
+
+    def test_replacement_does_not_repeat_a_queued_picture_change(self):
+        sup, pid, peer = self.session()
+        self.adopt_running_home(sup)
+        sup.sync_helper()
+        request = dict(event='setting_request', ticket='a' * 32, seq=sup.helper_seq, name='home',
+                       value='picture', intent='pick', guarded=False)
+        sup.on_helper_status(request)
+        self.confirm(sup, peer)
+        self.assertEqual([p['op'] for p in peer.sent], ['save_world'])
+        sup.on_helper_exit(1)
+        sup.start_helper()
+        self.assertTrue(self.runner.helper_packets[-1][0]['settings_busy'])
+        sup.on_helper_status(dict(request, ticket='b' * 32, seq=sup.helper_seq, value='minecraft'))
+        self.end_game(sup, pid, 143)
+        self.runner.lock_held = False
+        self.advance(desktop.STOP_LOCK_CHECK)
+        sup.tick()
+        results = [p for p in self.runner.helper_packets[-1] if p['op'] == 'setting_result']
+        self.assertEqual([(p['ticket'], p['result']) for p in results],
+                         [('b' * 32, 'unchanged'), ('a' * 32, 'saved')])
+        self.assertEqual(sup.home_style, 'picture')
+
+    def test_open_app_write_leaves_the_supervisor_free_and_publishes_the_new_value(self):
+        sup = self.closed('off')
+        sup.sync_helper()
+        ticket = 'e' * 32
+        packet = dict(event='setting_request', ticket=ticket, seq=sup.helper_seq, name='open-apps',
+                      value='green', intent='pick', guarded=False)
+        with mock.patch.object(self.runner, 'start_open_apps_write', create=True, return_value=True) as start:
+            sup.on_helper_status(packet)
+            self.assertTrue(sup.status()['helper'])
+            sup.on_helper_status(packet)
+            start.assert_called_once_with('green', sup.environ)
+        self.assertEqual(sup.open_apps_colour, 'white')
+        self.settings.write_text(json.dumps({'version': 1, 'home': 'picture', 'open-apps': 'green'}))
+        sup.on_open_apps_written(0)
+        result = self.runner.helper_packets[-1][-1]
+        self.assertEqual((result['ticket'], result['result']), (ticket, 'saved'))
+        self.assertEqual(self.runner.helper_packets[-1][-2]['open_apps'], 'green')
+        sup.on_helper_status(dict(event='setting_delivered', ticket=ticket))
+        self.assertNotIn(ticket, sup.setting_results)
+        self.settings.write_text(json.dumps({'version': 1, 'home': 'picture', 'open-apps': 'gold'}))
+        sup.beat_helper()  # a command ran outside the helper
+        self.assertEqual(self.runner.helper_packets[-1][-1]['open_apps'], 'gold')
+
+    def test_uncertain_disk_write_does_not_make_an_unchanged_promise(self):
+        sup = self.closed('off')
+        sup.sync_helper()
+        with mock.patch.object(sup, 'world_on', return_value=(False, None, 'The write could not be confirmed.')):
+            sup.on_helper_status(dict(event='setting_request', ticket='e' * 32, seq=sup.helper_seq, name='home',
+                                      value='minecraft', intent='pick', guarded=True))
+        result = self.runner.helper_packets[-1][-1]
+        self.assertIsNone(result['result'])
+        self.assertEqual(result['text'], 'The write could not be confirmed.')
+
     def test_no_world_keeps_a_display_or_a_recovery_attempt_through_one_failure(self):
         failures = ('window', 'home', 'helper', 'shutdown')
         for reason, failure in itertools.product(('off', 'quit', 'waits', 'setup', 'auth', 'fault'), failures):

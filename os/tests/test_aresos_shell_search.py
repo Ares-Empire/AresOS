@@ -94,6 +94,116 @@ class SessionSearchTest(SearchBase):
                 self.assertIsNone(helper.search_blocked())
 
 
+class SettingProtocolTest(SearchBase):
+    def client(self, helper, role='view', minor=3, view='home'):
+        conn = Conn()
+        helper.connected(conn)
+        credentials = dict(role=role, view=view, token=TOKEN) if role == 'view' else dict(nonce=NONCE)
+        result = self.call(helper, conn, 'hello', major=1, minor=minor, instance=INSTANCE,
+                           capabilities=['settings', 'world_power', 'screens', 'notices'], **credentials)
+        self.assertTrue(result['ok'], result)
+        return conn, result['capabilities']
+
+    def switched(self, helper, **fields):
+        state = dict(op='state', seq=7, launch=dict(nonce=NONCE, keep_foreground=False), world='off',
+                     search='view', style='minecraft', waits=True, start='memory', open_apps='diamond')
+        helper.apply_session_state(shell.parse_status(json.dumps(dict(state, **fields)).encode()))
+
+    def test_grants_early_acceptance_results_and_changed_colours(self):
+        helper = self.start()
+        sent = []
+        helper.status = lambda **packet: sent.append(packet) or True
+        self.switched(helper)
+        asker, grants = self.client(helper, 'desktop')
+        view, view_grants = self.client(helper)
+        self.assertIn('settings', grants)
+        self.assertNotIn('world_power', grants)
+        self.assertTrue({'settings', 'world_power'} <= set(view_grants))
+        self.assertEqual([p['open-apps'] for p in asker.sent if p.get('event') == 'settings'], ['diamond'])
+        self.assertEqual(self.call(helper, asker, 'set_setting', name='open-apps', value='gold')['state'], 'accepted')
+        self.assertNotIn('setting_result', [p.get('event') for p in asker.sent])
+        self.assertEqual(self.call(helper, view, 'wake_world', reason='anyway').get('error'), 'busy')
+        ticket = sent[-1]['ticket']
+        helper.setting_answer(ticket, 'open-apps', 'saved', 'The open-app colour was saved.')
+        result, = [p for p in asker.sent if p.get('event') == 'setting_result']
+        self.assertEqual((result['request_id'], result['name'], result['result']), ('r-1', 'open-apps', 'saved'))
+        self.assertFalse(any(p.get('event') == 'setting_result' for p in view.sent))
+        self.switched(helper, seq=8, open_apps='gold')
+        self.assertEqual([p['open-apps'] for p in view.sent if p.get('event') == 'settings'], ['diamond', 'gold'])
+
+    def test_switchless_or_old_clients_get_no_settings_grants(self):
+        helper = self.start()
+        sent = []
+        helper.status = lambda **packet: sent.append(packet) or True
+        view, grants = self.client(helper)
+        self.assertFalse({'settings', 'world_power'} & set(grants))
+        self.assertFalse(any(p.get('event') == 'settings' or 'style' in p for p in view.sent))
+        self.assertFalse(self.call(helper, view, 'set_setting', name='home', value='minecraft')['ok'])
+        self.switched(helper)
+        old, old_grants = self.client(helper, minor=2, view='old')
+        self.assertFalse({'settings', 'world_power'} & set(old_grants))
+        self.assertFalse(any(p.get('event') == 'settings' for p in old.sent))
+
+    def test_refusals_do_not_dispatch(self):
+        helper = self.start()
+        sent = []
+        helper.status = lambda **packet: sent.append(packet) or True
+        self.switched(helper)
+        desktop, _ = self.client(helper, 'desktop')
+        view, _ = self.client(helper)
+        guest = Conn()
+        helper.connected(guest)
+        sent.clear()
+        self.assertEqual(self.call(helper, guest, 'set_setting', name='home', value='picture')['error'],
+                         'hello_required')
+        for fields in (dict(name='video-file', value='picture'), dict(name='home', value='/picture'),
+                       dict(name='home', value='picture', path='/picture'), dict(name=['home'], value='picture'),
+                       dict(name='open-apps', value='blue'), dict(name='home', value='minecraft', start_id=6)):
+            self.assertFalse(self.call(helper, view, 'set_setting', **fields)['ok'], fields)
+        self.assertFalse(self.call(helper, view, 'wake_world', reason='pointer')['ok'])
+        self.assertFalse(self.call(helper, desktop, 'wake_world', reason='anyway')['ok'])
+        self.assertEqual(sent, [])
+
+    def test_result_after_replacement_or_disconnect_goes_to_notices(self):
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced):
+                helper = self.start()
+                sent = []
+                helper.status = lambda **packet: sent.append(packet) or True
+                self.switched(helper)
+                asker, _ = self.client(helper)
+                self.assertEqual(self.call(helper, asker, 'wake_world', reason='anyway')['state'], 'accepted')
+                ticket = sent[-1]['ticket']
+                helper = self.start() if replaced else helper
+                viewer, _ = self.client(helper)
+                helper.setting_answer(ticket, 'home', 'unchanged', 'The waiting start ended.')
+                self.assertEqual([p['text'] for p in viewer.sent if p.get('event') == 'notice'],
+                                 ['The waiting start ended.'])
+
+    def test_result_packet_is_delivered_once_and_acknowledged_on_the_status_socket(self):
+        helper = self.start()
+        self.switched(helper)
+        parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        for end in (parent, child):
+            self.addCleanup(end.close)
+            end.setblocking(False)
+        helper.status = shell.StatusPipe(child.fileno())
+        path = os.path.join(self.folder.name, 'shell.sock')
+        server = shell.Server(path, helper, status_fd=child.fileno())
+        self.addCleanup(server.close)
+        asker, _ = self.client(helper)
+        self.assertEqual(self.call(helper, asker, 'set_setting', name='home', value='picture')['state'], 'accepted')
+        packet = json.loads(parent.recv(4096))
+        self.assertEqual((packet['event'], packet['name'], packet['value']), ('setting_request', 'home', 'picture'))
+        result = dict(op='setting_result', ticket=packet['ticket'], name='home', result=None,
+                      text='The settings write could not be confirmed.')
+        parent.send(json.dumps(result).encode())
+        server.step(timeout=0)
+        answer, = asker.events('setting_result')
+        self.assertEqual((answer['result'], answer['text']), (None, result['text']))
+        self.assertEqual(json.loads(parent.recv(4096)), dict(event='setting_delivered', ticket=packet['ticket']))
+
+
 class StatusOrderTest(SearchBase):
     """Package 366, the OS lead's read of step 1: Super acts on the state the supervisor sent before its signal, never
     on an older beat that is read first in the same round."""
