@@ -134,7 +134,7 @@ def settings_lock(file, wait):
 
 
 def write(values, file, *, durable=False):
-    """Flush and replace under the directory lock. Home writes also sync writable ancestors."""
+    """Flush and replace under the directory lock. Durable writes also sync writable ancestors."""
     if durable:
         # An ordinary write may have made these folders without syncing them.
         # An existing settings file is no proof that its parent entries survived.
@@ -185,7 +185,7 @@ def merge_value(name, value, file, replay=False, *, confirmed_home=None):
     values[name] = value
     if name == 'home' and value == 'picture':
         values.setdefault('picture', 'black')
-    write(values, file, durable=name == 'home')
+    write(values, file, durable=name in ('home', 'open-apps'))
     if problems and replay:
         log('replacing what is not a setting: ' + '; '.join(problems))
     return True

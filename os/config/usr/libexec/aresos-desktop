@@ -2834,8 +2834,12 @@ class Supervisor:
             action = 'off' if value == 'picture' else 'on'
             self.request_world(action, 'picture' if action == 'off' else None, finish, anyway=intent == 'anyway',
                                show_notice=False)
-        elif self.ending() or not self.runner.start_open_apps_write(value, self.environ):
+            return
+        started = False if self.ending() else self.runner.start_open_apps_write(value, self.environ)
+        if started is False:
             refuse('The open-app colour could not be saved.')
+        elif started is None:
+            self.on_open_apps_written(None)
 
     def on_open_apps_written(self, code):
         if self.setting_ticket is not None:
@@ -6439,6 +6443,7 @@ class Runner:
             child.kill()  # the loop still reaps it, but it no longer has an answer
 
     def start_open_apps_write(self, colour, environ):
+        """Return True when watched, False if no child started, or None if the write cannot be tracked."""
         try:
             child = subprocess.Popen([SETTINGS, 'set', 'open-apps', colour], env=session_environment(environ),
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -6448,9 +6453,10 @@ class Runner:
             return False
         try:
             self.loop.watch_child('open-apps-write', child)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            LOG.error('could not watch the settings command: %s', error)
             kill_and_leave(child, 'the settings command')
-            return False
+            return None
         self.open_apps_write = child
         return True
 

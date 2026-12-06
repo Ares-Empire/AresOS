@@ -3898,6 +3898,38 @@ class OffPresentationTest(SessionBase):
         sup.beat_helper()  # a command ran outside the helper
         self.assertEqual(self.runner.helper_packets[-1][-1]['open_apps'], 'gold')
 
+    def test_open_app_spawn_and_child_watch_failures_have_different_results(self):
+        sup = self.closed('off')
+        sup.sync_helper()
+        request = dict(event='setting_request', seq=sup.helper_seq, name='open-apps',
+                       value='green', intent='pick', guarded=False)
+        loop = mock.Mock()
+        child = mock.Mock()
+        loop.watch_child.side_effect = OSError('could not watch child')
+        runner = desktop.Runner(sup.paths, loop)
+
+        def spawned(*args, **kwargs):
+            self.settings.write_text(json.dumps({'version': 1, 'home': 'picture', 'open-apps': 'green'}))
+            return child
+
+        with mock.patch.object(self.runner, 'start_open_apps_write', runner.start_open_apps_write, create=True), \
+                mock.patch.object(desktop.subprocess, 'Popen', side_effect=OSError('could not spawn child')):
+            sup.on_helper_status(dict(request, ticket='a' * 32))
+        refused = self.runner.helper_packets[-1][-1]
+        self.assertEqual((refused['result'], refused['text']),
+                         ('unchanged', 'The open-app colour could not be saved.'))
+        self.assertEqual(sup.open_apps_colour, 'white')
+        loop.watch_child.assert_not_called()
+        with mock.patch.object(self.runner, 'start_open_apps_write', runner.start_open_apps_write, create=True), \
+                mock.patch.object(desktop.subprocess, 'Popen', side_effect=spawned):
+            sup.on_helper_status(dict(request, ticket='b' * 32, seq=sup.helper_seq))
+        loop.watch_child.assert_called_once_with('open-apps-write', child)
+        child.kill.assert_called_once_with()
+        updated, result = self.runner.helper_packets[-1][-2:]
+        self.assertEqual(updated['open_apps'], 'green')
+        self.assertEqual((result['result'], result['text']), (None, 'The open-app colour could not be confirmed.'))
+        self.assertIsNone(sup.setting_ticket)
+
     def test_uncertain_disk_write_does_not_make_an_unchanged_promise(self):
         sup = self.closed('off')
         sup.sync_helper()

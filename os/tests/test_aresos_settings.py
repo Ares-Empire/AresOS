@@ -110,6 +110,16 @@ class DefaultsTest(SettingsCase):
         self.assertEqual(self.run_main('set', 'look', 'C')[0], 0)
         self.assertEqual(json.loads(self.file.read_bytes())['open-apps'], 'white')
 
+    def test_first_open_app_colour_syncs_the_parent_that_names_the_settings_folder(self):
+        self.switch.touch()
+        self.assertFalse(self.file.parent.exists())
+        with mock.patch.object(self.program, 'sync_folder', wraps=self.program.sync_folder) as sync:
+            self.assertEqual(self.run_main('set', 'open-apps', 'gold')[0], 0)
+        synced = [call.args[0] for call in sync.call_args_list]
+        self.assertIn(self.config, synced)
+        self.assertEqual(synced[-1], self.file.parent)
+        self.assertEqual(json.loads(self.file.read_bytes())['open-apps'], 'gold')
+
     def test_xdg_config_home_is_honoured_and_a_relative_one_ignored(self):
         with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': 'relative/config'}):
             self.assertEqual(self.program.path(), self.folder / 'home/.config/aresos/settings.json')
