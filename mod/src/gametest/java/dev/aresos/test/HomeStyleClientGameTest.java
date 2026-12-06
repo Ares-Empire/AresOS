@@ -143,6 +143,7 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
             int next = step + 1;
             context.waitFor(client -> shell.settingView().colourEnabled());
             expectPixel(context, rgb[next], "after the settings report");
+            if (labels[next].equals("Gold")) screenshot(context, "380e-open-app-gold");
             menu(context);
             check(context.computeOnClient(client -> active(client.gui.screen(), "Open apps: " + labels[next])),
                     "The menu did not show " + labels[next]);
@@ -158,6 +159,7 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
         click(context, PICTURE);
         var first = request(context, helper, 4);
         status(context, SAVING);
+        screenshot(context, "380e-saving");
         helper.replyToSetting(first, null);
         context.getInput().pressKey(InputConstants.KEY_ESCAPE);
         context.waitForScreen(AresOsMenuScreen.class);

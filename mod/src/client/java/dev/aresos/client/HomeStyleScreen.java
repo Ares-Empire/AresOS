@@ -46,7 +46,7 @@ final class HomeStyleScreen extends Screen {
             tick();
         }).width(buttonWidth).build());
         detail = layout.addChild(new MultiLineTextWidget(INSTRUCTIONS, font)
-                .setMaxWidth(Math.min(320, width - 16)).setCentered(true), settings -> settings.paddingTop(8));
+                .setMaxWidth(width - 32).setCentered(true), settings -> settings.paddingTop(8));
         layout.visitWidgets(this::addRenderableWidget);
         tick();
         repositionElements();
