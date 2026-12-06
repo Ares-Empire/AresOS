@@ -68,6 +68,7 @@ class WorldSearchShellTest {
         offered.add("apps_state");
         offered.add("activate_app");
         offered.add("world_picked");
+        offered.add("settings");
         var advertised = hello.getAsJsonArray("capabilities");
         assertEquals(offered.size(), advertised.size());
         assertEquals(new HashSet<>(offered.asList()), new HashSet<>(advertised.asList()));

@@ -49,7 +49,7 @@ public final class ShellClient implements AutoCloseable {
     // none is required, which keeps a 1.0 helper compatible.
     static final List<String> CAPABILITIES = List.of("list_apps", "open_app", "app_state", "shell_focus",
             "world_ready", "heartbeat", "windows", "app_details", "apps_changed", "list_paging", "shell_covered",
-            "home_state", "shell_search", "apps_state", "activate_app", "world_picked");
+            "home_state", "shell_search", "apps_state", "activate_app", "world_picked", "settings");
     static final List<String> REQUIRES = List.of("list_apps", "open_app");
     private static final Gson JSON = new Gson();
     private static final System.Logger LOG = System.getLogger("aresos");
@@ -65,6 +65,30 @@ public final class ShellClient implements AutoCloseable {
     public record Focus(boolean foreground, String reason, String appId, boolean activated) { }
     public record Launch(String requestId, String launchId, String state) { }
     public record AppWindows(int windows, boolean active, boolean hidden) { }
+    public record SettingView(boolean available, boolean pictureEnabled, boolean colourEnabled,
+                              OpenAppsColour colour, boolean saving, String homeMessage) {
+        public static final SettingView UNAVAILABLE = new SettingView(false, false, false, OpenAppsColour.WHITE, false, null);
+    }
+    static final Duration SETTING_TIMEOUT = Duration.ofSeconds(90);
+    private static final int SETTING_RESULT_CHARS = 400;
+    private static final String UNCONFIRMED = "The change could not be confirmed.";
+
+    /** A settings pick is sent at most once, on the connection that admitted it. */
+    private static final class SettingPick {
+        final String id, name;
+        final OpenAppsColour colour;
+        ScheduledFuture<?> deadline;
+        boolean accepted;
+        boolean answered;
+
+        SettingPick(String id, String name, OpenAppsColour colour) {
+            this.id = id;
+            this.name = name;
+            this.colour = colour;
+        }
+
+        boolean home() { return colour == null; }
+    }
     public enum State { STARTING, CONNECTED, UNAVAILABLE, INCOMPATIBLE, CLOSED }
     public record Status(State state, String detail) { }
     public record Settings(Duration replyTimeout, Duration openTimeout, Duration heartbeat, Duration firstRetry,
@@ -138,6 +162,7 @@ public final class ShellClient implements AutoCloseable {
     private final String nonce;
     private final String configProblem;
     private final Settings settings;
+    private final Duration settingTimeout;
     private final String session;
     private final AtomicLong ids = new AtomicLong();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
@@ -154,6 +179,11 @@ public final class ShellClient implements AutoCloseable {
     private volatile AppList catalogue = new AppList(List.of(), false);
     private volatile Connection connection;
     private volatile Connection attempt;
+    private final Object settingLock = new Object();
+    // Keep the last home answer while screens close and while the helper reconnects.
+    private String homeMessage;
+    private boolean homeAccepted;
+    private boolean homeSaving;
     private volatile boolean windows;
     // Reader thread only: what the helper last said about covering. Every connection starts uncovered.
     private boolean covered;
@@ -169,14 +199,24 @@ public final class ShellClient implements AutoCloseable {
     private Thread loop;
 
     public ShellClient(Path socket, String instance, String nonce, Settings settings) {
-        this(socket, instance, nonce, settings, null);
+        this(socket, instance, nonce, settings, null, SETTING_TIMEOUT);
     }
 
     private ShellClient(Path socket, String instance, String nonce, Settings settings, String configProblem) {
+        this(socket, instance, nonce, settings, configProblem, SETTING_TIMEOUT);
+    }
+
+    ShellClient(Path socket, String instance, String nonce, Settings settings, Duration settingTimeout) {
+        this(socket, instance, nonce, settings, null, settingTimeout);
+    }
+
+    private ShellClient(Path socket, String instance, String nonce, Settings settings, String configProblem,
+                        Duration settingTimeout) {
         this.socket = socket;
         this.instance = instance;
         this.nonce = nonce;
         this.settings = Objects.requireNonNull(settings);
+        this.settingTimeout = settingTimeout;
         this.configProblem = configProblem;
         var random = new byte[4];
         new SecureRandom().nextBytes(random);
@@ -284,6 +324,125 @@ public final class ShellClient implements AutoCloseable {
     public Map<String, AppWindows> appWindows() {
         var current = connection;
         return closed || current == null ? Map.of() : current.appWindows;
+    }
+
+    public SettingView settingView() {
+        synchronized (settingLock) {
+            var current = connection;
+            if (!offersSettings(current))
+                return new SettingView(false, false, false, OpenAppsColour.WHITE, homeSaving, homeMessage);
+            return new SettingView(true, canPickPicture(current), canCycleOpenAppsColour(current),
+                    current.openAppsColour, homeSaving, homeMessage);
+        }
+    }
+
+    private boolean offersSettings(Connection current) {
+        return !closed && current != null && current.offersSettings;
+    }
+
+    private boolean canPickPicture(Connection current) {
+        return current.settingPick == null && !homeAccepted && "minecraft".equals(current.homeStyle);
+    }
+
+    private static boolean canCycleOpenAppsColour(Connection current) {
+        return current.settingPick == null && current.knowsOpenAppsColour;
+    }
+
+    public boolean pickPicture() { return pickSetting(true); }
+
+    public void cycleOpenAppsColour() { pickSetting(false); }
+
+    private boolean pickSetting(boolean picture) {
+        synchronized (settingLock) {
+            var current = connection;
+            if (!offersSettings(current) || !(picture ? canPickPicture(current) : canCycleOpenAppsColour(current)))
+                return false;
+            var message = request("s", "set_setting");
+            String name = picture ? "home" : "open-apps";
+            var colour = picture ? null : current.openAppsColour.next();
+            message.addProperty("name", name);
+            message.addProperty("value", picture ? "picture" : colour.value);
+            var pick = new SettingPick(text(message, "id"), name, colour);
+            current.settingPick = pick;
+            if (picture) {
+                homeMessage = null;
+                homeSaving = true;
+            }
+            try {
+                pick.deadline = timer.schedule(() -> expireSetting(current, pick), settingTimeout.toNanos(),
+                        TimeUnit.NANOSECONDS);
+                if (later(() -> sendSetting(current, pick, message))) return true;
+            } catch (RejectedExecutionException stopped) {
+                // close() may shut down the executors before the connection loop exits.
+            }
+            finishSetting(current, pick, false, null);
+            return false;
+        }
+    }
+
+    private void sendSetting(Connection current, SettingPick pick, JsonObject message) {
+        synchronized (settingLock) {
+            if (connection != current || current.settingPick != pick || closed) return;
+        }
+        try { current.send(message); }
+        catch (IOException lost) { current.close(); }
+    }
+
+    private void expireSetting(Connection current, SettingPick pick) {
+        synchronized (settingLock) {
+            if (current.settingPick == pick) finishSetting(current, pick, false, null);
+        }
+    }
+
+    private void reportSettings(Connection current, JsonObject message) {
+        if (!current.offersSettings) return;
+        synchronized (settingLock) {
+            current.homeStyle = text(message, "home");
+            var colour = OpenAppsColour.reported(text(message, "open-apps"));
+            current.knowsOpenAppsColour = colour != null;
+            if (colour != null) current.openAppsColour = colour;
+            var pick = current.settingPick;
+            if (pick != null && pick.answered && pick.colour == colour) finishSetting(current, pick, true, null);
+        }
+    }
+
+    private void settingReply(Connection current, String id, JsonObject message) {
+        synchronized (settingLock) {
+            var pick = current.settingPick;
+            if (pick == null || !pick.id.equals(id) || pick.accepted || !message.has("ok")) return;
+            if (bool(message, "ok") && "accepted".equals(text(message, "state"))) pick.accepted = true;
+            else finishSetting(current, pick, false, line(message, "message", 200));
+        }
+    }
+
+    private void settingResult(Connection current, JsonObject message) {
+        synchronized (settingLock) {
+            var pick = current.settingPick;
+            if (pick == null || !pick.accepted || pick.answered || !pick.id.equals(text(message, "request_id"))
+                    || !pick.name.equals(text(message, "name"))) return;
+            String result = text(message, "result");
+            boolean accepted = "saved".equals(result) || "pending".equals(result);
+            boolean known = accepted || "unchanged".equals(result) || message.get("result") == JsonNull.INSTANCE;
+            if (!pick.home() && accepted && (!current.knowsOpenAppsColour || current.openAppsColour != pick.colour)) {
+                // A write result is not the colour snapshot. Keep the next click from repeating a stale colour.
+                pick.answered = true;
+                return;
+            }
+            String answer = known ? line(message, "text", SETTING_RESULT_CHARS * 2) : null;
+            if (answer != null && answer.codePointCount(0, answer.length()) > SETTING_RESULT_CHARS) answer = null;
+            finishSetting(current, pick, accepted, answer);
+        }
+    }
+
+    /** Called with settingLock held. Only the matching request can release its slot. */
+    private void finishSetting(Connection current, SettingPick pick, boolean accepted, String message) {
+        current.settingPick = null;
+        if (pick.deadline != null) pick.deadline.cancel(false);
+        if (pick.home()) {
+            homeSaving = false;
+            homeAccepted = accepted;
+            homeMessage = message == null ? UNCONFIRMED : message;
+        }
     }
 
     public boolean canPickWorld() { return world != null && canPickWorld(connection); }
@@ -502,6 +661,7 @@ public final class ShellClient implements AutoCloseable {
             current.activateApp = current.minor >= 3 && offered.contains("activate_app");
             current.appsState = current.minor >= 3 && offered.contains("apps_state");
             current.worldPicked = current.minor >= 3 && offered.contains("world_picked");
+            current.offersSettings = current.minor >= 3 && offered.contains("settings");
             windows = offered.contains("windows") && offered.contains("app_state");
             var listed = firstList(current);
             var snapshot = listed == null ? null : keep(current, listed);
@@ -538,7 +698,11 @@ public final class ShellClient implements AutoCloseable {
             if (current.expired) throw new IOException("no answer from the app helper");
             throw error;
         } finally {
-            if (connection == current) connection = null;
+            synchronized (settingLock) {
+                if (connection == current) connection = null;
+                var pick = current.settingPick;
+                if (pick != null) finishSetting(current, pick, false, null);
+            }
             if (attempt == current) attempt = null;
             current.close();
             synchronized (listeners) { lastFocus = null; }
@@ -875,6 +1039,8 @@ public final class ShellClient implements AutoCloseable {
                 case "apps_state" -> {
                     if (current.appsState) current.appWindows = parseAppsState(message);
                 }
+                case "settings" -> reportSettings(current, message);
+                case "setting_result" -> settingResult(current, message);
                 case "app_state" -> {
                     String id = String.valueOf(text(message, "request_id"));
                     var open = opens.get(id);
@@ -903,6 +1069,10 @@ public final class ShellClient implements AutoCloseable {
             return;
         }
         String id = String.valueOf(text(message, "id"));
+        if (id.startsWith("s-")) {
+            settingReply(current, id, message);
+            return;
+        }
         if (id.startsWith("p-")) {
             later(() -> homeReply(current, id, message));
             return;
@@ -1115,6 +1285,12 @@ public final class ShellClient implements AutoCloseable {
         boolean homeState;
         boolean activateApp, appsState, worldPicked;
         volatile Map<String, AppWindows> appWindows = Map.of();
+        boolean offersSettings;
+        // The settings snapshot and pick are guarded by settingLock.
+        String homeStyle;
+        OpenAppsColour openAppsColour = OpenAppsColour.WHITE;
+        boolean knowsOpenAppsColour;
+        SettingPick settingPick;
         // Home transfers belong to the writer. A fresh connection has no lastHome or in-progress parts.
         HomeState lastHome;
         HomeTransfer homeTransfer;

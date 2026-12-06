@@ -58,6 +58,8 @@ public final class FakeHelper implements AutoCloseable {
     public volatile boolean dropOnFirstOpen;
     /** The first connection stops reading right after list_apps, like a hung helper. */
     public volatile boolean stallFirstConnection;
+    /** Settings tests send the immediate reply and the later result independently. */
+    public volatile boolean holdSettingReply;
     private final CountDownLatch released = new CountDownLatch(1);
     private final ServerSocketChannel server;
     private final Thread acceptor;
@@ -129,6 +131,7 @@ public final class FakeHelper implements AutoCloseable {
                 var message = JsonParser.parseString(line).getAsJsonObject();
                 received.add(message);
                 var reply = override.apply(message);
+                if (holdSettingReply && "set_setting".equals(string(message, "op"))) continue;
                 if (reply == null && "publish_home".equals(string(message, "op"))) {
                     try {
                         if (negotiated.getOrDefault(channel, 0) < 2 || !offerHome)
@@ -194,7 +197,7 @@ public final class FakeHelper implements AutoCloseable {
                 reply.addProperty("minor", agreed);
                 var offered = new JsonArray();
                 capabilities.forEach(capability -> {
-                    if (!Set.of("apps_state", "activate_app", "world_picked").contains(capability)
+                    if (!Set.of("apps_state", "activate_app", "world_picked", "settings").contains(capability)
                             || agreed >= 3 && message.getAsJsonArray("capabilities").contains(new JsonPrimitive(capability)))
                         offered.add(capability);
                 });
@@ -283,6 +286,21 @@ public final class FakeHelper implements AutoCloseable {
         message.addProperty("event", event);
         fields.forEach((key, value) -> message.add(key, JSON.toJsonTree(value)));
         send(current, message);
+    }
+
+    public void replyToSetting(JsonObject request, String refusal) throws IOException {
+        var reply = homeReply(request, refusal == null ? null : "busy", refusal);
+        if (refusal == null) reply.addProperty("state", "accepted");
+        send(current, reply);
+    }
+
+    public void settingResult(JsonObject request, String result, String message) throws IOException {
+        var fields = new java.util.HashMap<String, Object>();
+        fields.put("request_id", string(request, "id"));
+        fields.put("name", string(request, "name"));
+        fields.put("result", result);
+        fields.put("text", message);
+        event("setting_result", fields);
     }
 
     public void raw(String line) throws IOException {
