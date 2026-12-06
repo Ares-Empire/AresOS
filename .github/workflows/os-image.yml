@@ -303,7 +303,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash os/ci/pull-package-store.sh
       - name: Resolve or build and check the image in local storage only
-        timeout-minutes: 80
+        timeout-minutes: 100
         env:
           CHECK_BUILD_MODE: ${{ inputs.check_build }}
         run: bash os/ci/check-build.sh "$CHECK_BUILD_MODE"
