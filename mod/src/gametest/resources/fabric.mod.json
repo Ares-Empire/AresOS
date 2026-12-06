@@ -57,7 +57,8 @@
       "dev.aresos.test.OpenAppsClientGameTest",
       "dev.aresos.test.GateKeysClientGameTest",
       "dev.aresos.test.HotbarAppMarksClientGameTest",
-      "dev.aresos.test.HomeStyleClientGameTest"
+      "dev.aresos.test.HomeStyleClientGameTest",
+      "dev.aresos.test.FirstClickClientGameTest"
     ]
   },
   "mixins": [
