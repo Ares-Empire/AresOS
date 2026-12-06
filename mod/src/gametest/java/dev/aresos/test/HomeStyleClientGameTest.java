@@ -46,8 +46,8 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
     @Override public void runTest(ClientGameTestContext context) {
         var oldShell = AresOs.shell();
         var oldApps = AresOs.apps();
-        try (var helper = new FakeHelper(Files.createDirectories(Path.of("p380e")));
-             var shell = helper.client(ShellClient.Settings.DEFAULT)) {
+        try (var helper = new FakeHelper(Files.createDirectories(Path.of("p380e")))) {
+            var shell = helper.client(ShellClient.Settings.DEFAULT);
             helper.minor = 3;
             helper.holdSettingReply = true;
             var caps = new ArrayList<>(helper.capabilities);
@@ -93,7 +93,10 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
                             "Only the supervisor can close the world");
                 }
             } finally {
-                context.runOnClient(client -> AresOsClient.replaceLauncher(oldLauncher));
+                context.runOnClient(client -> {
+                    shell.close();
+                    AresOsClient.replaceLauncher(oldLauncher);
+                });
             }
         } catch (IOException error) {
             throw new UncheckedIOException(error);

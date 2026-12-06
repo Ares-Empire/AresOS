@@ -208,6 +208,9 @@ class ShellSettingsTest {
         var drained = new CountDownLatch(1);
         assertTrue(client.later(drained::countDown));
         assertTrue(drained.await(5, TimeUnit.SECONDS));
+        int heartbeats = helper.received("heartbeat").size();
+        client.heartbeatNow();
+        FakeHelper.await(() -> helper.received("heartbeat").size() > heartbeats, "the replacement read past the queued pick");
         assertTrue(helper.received("set_setting").isEmpty());
     }
 
