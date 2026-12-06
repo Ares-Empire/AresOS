@@ -3,7 +3,7 @@
 import sys
 
 from .look import SHADOW, _A_CELLS, _A_COLOURS, _A_FONT, _A_PIXELS, rgb
-from .search import CLOSE, DOWN_KEYS, ENTER_KEYS, UP_KEYS
+from .search import CLOSE, DOWN_KEYS, ENTER_KEYS, UP_KEYS, WorldAction
 
 
 def picture_monitor(connectors, screens):
@@ -162,7 +162,7 @@ class SearchControl:
         if action == CLOSE:
             self.close()
         elif action is not None:
-            self.close(action[1])
+            self.choose(action)
         elif self.surface is not None:
             self.surface.redraw()
 
@@ -173,6 +173,23 @@ class SearchControl:
 
     def outside(self):
         self.close()
+
+    def choose(self, action):
+        kind, target = action
+        if kind == 'open':
+            self.close(target)
+        elif self.surface is not None and self.holding:
+            self.close()
+            self.view.change_world(target)
+
+    def click_world(self, target):
+        if isinstance(target, WorldAction) and (action := self.model.action(target)) is not None:
+            self.choose(action)
+
+    def world(self, state, wake):
+        self.model.set_world(state, wake=wake)
+        if self.surface is not None:
+            self.surface.redraw()
 
     def catalogue(self, pair):
         self.model.set_catalogue(pair)
@@ -367,6 +384,7 @@ class SearchWindow:
         self.control, self.gui, self.kit = control, gui, kit
         self.connector = monitor.get_connector() or 'unnamed output'
         self.box = None
+        self.action_rows = []
         window = self.window = Gtk.Window(application=app, decorated=False)
         window.add_css_class('aresos-overlay')
         layer.init_for_window(window)
@@ -416,6 +434,10 @@ class SearchWindow:
         if self.box is not None:
             left, top, width, height = self.box
             if left <= x < left + width and top <= y < top + height:
+                for target, row_top, row_bottom in self.action_rows:
+                    if row_top <= y < row_bottom:
+                        self.control.click_world(target)
+                        break
                 return
         self.control.outside()
 
@@ -430,6 +452,7 @@ class SearchWindow:
     def draw(self, _area, cr, width, height):
         kit, model, unit = self.kit, self.control.model, unit_for(height)
         rows = model.rows
+        self.action_rows = []
         inner = BAR - 2 * PAD
         lines = PAD + ROW + (6 + len(rows) * ROW if rows else 0) + ROW + PAD
         x = (width // unit - BAR) // 2
@@ -461,6 +484,9 @@ class SearchWindow:
         kit.fill(cr, (caret + 1, y + PAD + 4, 1, 12), 'ink' if self.control.holding else 'stone-400')
         cr.restore()
         for index, row in enumerate(rows):
+            if isinstance(row['id'], WorldAction):
+                row_top = (top + index * ROW) * unit
+                self.action_rows.append((row['id'], row_top, row_top + ROW * unit))
             name = kit.layout(row['name'], unit, inner - 2 * TEXT - 1)
             kit.text(cr, name, x + PAD + TEXT, top + index * ROW, 'gold-300' if row['framed'] else 'ink', unit)
         hint = kit.layout(model.hint, unit, inner - 2 * TEXT - 1)

@@ -61,6 +61,57 @@ class RankingCasesTest(unittest.TestCase):
 
 
 class ModelTest(unittest.TestCase):
+    def test_world_rows_by_presentation_and_switch(self):
+        labels = {'picture': 'Home style: Minecraft world', 'closed': 'Start the Minecraft world',
+                  'memory': 'Start the Minecraft world anyway', None: None}
+        for start, label in labels.items():
+            for switched in (False, True):
+                with self.subTest(start=start, switched=switched):
+                    found = model([])
+                    state = dict(style='picture' if start == 'picture' else 'minecraft', start=start, start_id=8)
+                    found.set_world(state if switched else None, wake=switched)
+                    self.assertEqual([row['name'] for row in found.rows], [label] if label and switched else [])
+                    self.assertIsNone(found.key('Return'))
+                    if switched and label:
+                        found.key('Down')
+                        self.assertEqual(found.key('Return')[0], 'world')
+                    for query in ('home', 'style', 'world', 'minecraft', 'picture'):
+                        found.set_query(query)
+                        picture = ['Home style: Picture'] if start != 'picture' else []
+                        start_match = [label] if label and query != 'picture' else []
+                        want = picture + start_match if query in ('home', 'style', 'picture') else start_match + picture
+                        self.assertEqual([row['name'] for row in found.rows], want if switched else [])
+
+    def test_typing_picture_never_prefers_start_even_from_a_memory_wait(self):
+        found = model([])
+        found.set_world(dict(style='minecraft', start='memory', start_id=21), wake=True)
+        found.set_query('pic')
+        self.assertEqual([row['name'] for row in found.rows], ['Home style: Picture'])
+        self.assertEqual(found.key('Return')[1].value, 'picture')
+
+    def test_same_app_name_and_stale_action_get_distinct_targets(self):
+        label = 'Start the Minecraft world'
+        found = model([app('start', label)])
+        found.set_world(dict(style='minecraft', start='closed', start_id=7), wake=True)
+        stale = found.rows[0]['id']
+        found.set_query('start')
+        self.assertEqual(found.key('Return'), ('open', 'start'))
+        found.key('Down')
+        self.assertEqual(found.key('Return'), ('world', stale))
+        found.set_world(dict(style='minecraft', start='memory', start_id=8), wake=True)
+        self.assertIsNone(found.action(stale))
+        self.assertEqual(found.key('Return'), ('open', 'start'))
+
+    def test_a_typed_start_needs_fresh_selection_after_state_changes(self):
+        found = model([])
+        found.set_world(dict(style='minecraft', start='closed', start_id=7), wake=True)
+        found.set_query('world')
+        self.assertEqual(found.key('Return')[0], 'world')
+        found.set_world(dict(style='minecraft', start='memory', start_id=8), wake=True)
+        self.assertIsNone(found.key('Return'))
+        found.key('Down')
+        self.assertEqual(found.key('Return')[1].start_id, 8)
+
     def test_hints(self):
         found = search.Search()
         self.assertEqual((found.hint, found.rows, found.ranked, found.framed), (search.OFFLINE, [], None, None))

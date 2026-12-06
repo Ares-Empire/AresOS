@@ -93,7 +93,7 @@ class ViewTest(unittest.TestCase):
                                        role='view', view='home', capabilities=[
                                            'views', 'screens', 'search_view', 'view_alive', 'notices', 'list_apps',
                                            'list_paging', 'app_details', 'apps_changed', 'home_state', 'open_app',
-                                           'app_state', 'activate_app'], requires=['views']))
+                                           'app_state', 'activate_app', 'settings', 'world_power'], requires=['views']))
         focus = self.server.requests[1].copy()
         self.assertTrue(isinstance(focus.pop('id', None), str))
         self.assertEqual(focus, dict(protocol=PROTOCOL, op='view_focus', focused=False))
@@ -235,6 +235,8 @@ class SearchHelper(StandIn):
         elif op in ('open_app', 'activate_app'):
             self.opens.append(request['app_id'])
             reply.update(self.results.get(request['app_id'], {'state': 'starting'}))
+        elif op in ('set_setting', 'wake_world'):
+            reply.update(state='accepted')
         elif op not in ('view_focus', 'view_alive'):
             reply = dict(id=request['id'], ok=False, error='invalid_state')
         self.write(peer, reply)
@@ -279,12 +281,12 @@ class SearchViewTest(unittest.TestCase):
         self.addCleanup(server.drop)
         return server
 
-    def view(self, server):
+    def view(self, server, *, world=None):
         view = helper.HomeView(server.path, INSTANCE, TOKEN, lambda message: self.got.put(('screens', message)),
                                lambda callback, *args: callback(*args),
                                apps=lambda pair: self.got.put(('apps', pair)),
                                search_requested=lambda: self.got.put(('search',)),
-                               notice=lambda text: self.got.put(('notice', text)))
+                               notice=lambda text: self.got.put(('notice', text)), world=world)
         view.start()
         self.addCleanup(lambda: view.thread.is_alive() and view.stop())
         return view
@@ -392,6 +394,14 @@ class SearchViewTest(unittest.TestCase):
         self.connected(server)
         self.assertEqual(self.open(view), helper.UNAVAILABLE)
         self.assertEqual(server.opens, [])
+
+    def test_old_helper_can_send_a_style_without_enabling_world_rows(self):
+        server = self.helper()
+        server.first = [dict(screens(), style='minecraft', start='closed', start_id=17)]
+        server.start()
+        self.view(server, world=lambda state, wake: self.got.put(('world', (state, wake))))
+        self.assertEqual(self.until('world'), (None, False))
+        self.assertIsNotNone(self.until('apps'))
 
     def test_ping_waits_for_the_first_catalogue_to_reach_the_search_model(self):
         server = self.helper()
@@ -1307,10 +1317,10 @@ class SearchSurfaceTest(unittest.TestCase):
         self.work = Path(self.enterContext(scratch()))
         self.socket_path = self.work / 'helper.sock'
 
-    def start(self, *, rc=False, font=False, programs=()):
-        server = SearchHelper(self.socket_path, page_size=100)
+    def start(self, *, rc=False, font=False, programs=(), grants=GRANTS, state=None):
+        server = SearchHelper(self.socket_path, page_size=100, grants=grants)
         server.programs = [*server.programs, *programs]
-        server.first = [screens(world='awake', on_output=True)]
+        server.first = [state if state is not None else screens(world='awake', on_output=True)]
         server.start()
         self.addCleanup(server.drop)
         path = self.work / 'fixture'
@@ -1529,3 +1539,36 @@ class SearchSurfaceTest(unittest.TestCase):
             self.evidence(gui, 'search-open.png')
             device.press('Escape')
             self.close_search(server)
+
+    def test_world_rows_require_selection_and_use_the_settings_socket(self):
+        state = dict(screens(world='off'), style='minecraft', start='closed', start_id=17)
+        server, gui, _ = self.start(grants=[*GRANTS, 'settings', 'world_power'], state=state)
+
+        def choices():
+            return [packet for packet in server.requests if packet['op'] in ('set_setting', 'wake_world')]
+
+        with gui.virtual_input() as device:
+            self.open_search(server, gui)
+            device.press('Return')
+            wait_for(lambda: dict(op='view_alive') in server.sent())
+            self.assertEqual(choices(), [])
+            device.press('Down')
+            device.press('Return')
+            self.close_search(server)
+            wait_for(lambda: choices())
+            start, = choices()
+            self.assertEqual((start['op'], start['name'], start['value'], start['start_id']),
+                             ('set_setting', 'home', 'minecraft', 17))
+            server.send(dict(id='result-1', event='setting_result', name='home', request_id=start['id'],
+                             result='unchanged', text='The home has changed. Open the search again.'))
+            wait_for(lambda: gui.surfaces('aresos-toast'))
+
+            server.send(dict(state, start='memory', start_id=18, waits='memory'))
+            self.open_search(server, gui, 2)
+            # The first painted row of the native search, at the center of the test output.
+            device.click(960, 336)
+            self.close_search(server, 2)
+            wait_for(lambda: len(choices()) == 2)
+            wake = choices()[-1]
+            self.assertEqual((wake['op'], wake['reason'], wake['start_id']), ('wake_world', 'anyway', 18))
+        self.assertEqual(server.opens, [])
