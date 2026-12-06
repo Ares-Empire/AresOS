@@ -590,3 +590,103 @@ A connection must complete hello and negotiate 1.3 `settings` for `set_setting` 
 Without the switch, every row above is absent, including with typed text. Empty search starts unframed. Down, a row click, or a typed match selects an action. Search actions carry the state they came from. A stale or repeated start must pass the supervisor's current admission checks and cannot become a fresh start for a different state. App names and action identities are independent. Picture is searchable even during recovery. The supervisor keeps the watched-home check before it closes the world.
 
 Before the fixes, reproduce the repeat while a styled stop is open, the logout/shutdown order, the stale shutdown answer and the runtime-lock log. Move style answers and toast text to the same decision, name the fresh pick on the stop and give the OFF display one record. Verify new and mixed protocol versions with stand-ins, using the supplied runners one module at a time.
+
+### Built
+
+- The helper negotiates settings with today's authenticated desktop and views. It queues a fixed choice on the supervisor's private socket, replies immediately, and sends the eventual line only to the asker or as a notice. The supervisor owns one in-flight choice across helper replacement. It publishes the open-app colour after a write and checks for command-line changes on the helper beat.
+- The native search shows the switched home actions alongside its existing app catalogue. Empty-query actions are unframed. A painted row cannot act after it disappears or changes, and a start ID becomes invalid when the supervisor moves through a different home state. The supervisor still checks memory and the home view itself.
+- A repeated Picture choice in a styled stop answers pending. Each supervisor decision supplies its reply and any command toast. A fresh pick is named on the stop and the OFF display's live check has one record. A called-off shutdown preserves a wait only when the shutdown was what cancelled it, and newer stopping evidence retires an older check. A runtime-lock timeout reaches the desktop log.
+
+### Decisions and design gaps
+
+- The old `screens` packet called every no-game state `off`. That included the closed world, setup and faults. The supervisor now supplies the specific start row and its state ID. A fault leaves Picture searchable and offers no automatic start row. A stale memory override cannot become a fresh start.
+- The three result words in 380d cannot describe a settings rename followed by a failed folder sync. The revised 380a rules reserve `unchanged` for a proven refusal and `pending` for an actual retry. The event carries a null result and the line explaining missing confirmation in this case, as the command already does without promising a result.
+- The command in this checkout is `os/config/usr/libexec/aresos-settings`. The open-app colour is an ordinary locked write and is hidden from the published command's help and output while the image switch is absent. A valid stored colour survives other writes.
+- Protocol examples are in HOME-OUTSIDE alongside the table. The in-world client and its fixtures belong to 380e.
+
+### Red checks
+
+| Rule | What failed with the earlier code |
+|---|---|
+| Runtime lock timeout reaches the log | The guardian fixture saw no desktop log after the timeout. |
+| Logout, then a called-off shutdown | The guardian reported OFF with `waits`, `closed` on disk and a live sample timer. |
+| Later stopping beats older running | The earlier answer lifted the block and the guardian returned to OFF instead of STOPPING. |
+| Repeat of a confirmed Picture stop | The repeated pick returned `unchanged` instead of `pending`. |
+| Fresh pick has a named origin | The prior-lock regression found no `fresh_pick` on the stop whose callbacks it reorders. |
+| OFF display question has one reset | The guardian found no display record to reset while it held a probe. |
+| A cancelled memory wait or stale row cannot start | The guardian received no explicit refusal from the old helper-to-supervisor route. |
+| Replacement in a confirmed stop and a second change | The old supervisor never began the helper's requested save. |
+| Current hello, grants and immediate acceptance | The old helper offered no `settings` or `world_power` and could not accept either request. |
+| Result stays with the asker and falls back on replacement | The old helper had no result route for a queued change or its replacement. |
+| The four rows, explicit selection and app names | The old search model had no home state or independent action identity. |
+| Ordinary open-app colour | The settings command refused each new colour, including with the switch. |
+
+The initial red runs used the supplied named runners. Guardian ran 399 tests with five failures and three errors. Shell search ran 86 with two failures and two errors. Home search ran 13 with ten errors. Settings ran 47 with 15 failures and two skips. The errors in the new paths include the missing model and state entry points.
+
+The same tests also ran against targeted reversions of the guards, with the working files restored before the passing runs.
+
+| Rule | What the targeted reversion broke |
+|---|---|
+| A switchless image has no settings controls | The helper advertised grants and the model showed a start row. |
+| A request carries only allowed names, values and fields | The helper accepted a request with an extra path. |
+| Only one change runs at a time | A second request was accepted instead of receiving `busy`. |
+| An absent asker receives a notice | The disconnect and replacement cases both lost the result line. |
+| Super then Enter and a stale frame | Bare Enter selected a start, and an old typed frame selected the replacement row. |
+| An app with the same name stays an app | Putting actions ahead of app hits sent the same-name query to the wrong target. |
+| Typing Picture never starts Minecraft | The prefix `pic` found a memory override when that row shared the Picture keyword. |
+| One explicit override applies to one wait | Ignoring the requested override kept the world waiting and launched no Prism. |
+| A failed sync cannot promise unchanged | Replacing the null outcome with `unchanged` made that false claim. |
+
+The mutations produced ten failures in 14 home-search tests, five failures in 88 shell-search tests and two failures in 402 guardian tests.
+
+
+| Rule | What failed before the last fixes |
+|---|---|
+| A disconnect cannot hide the next listener's update | The listener skipped during broadcast still had the old colour. |
+| A published command still treats open-app colour as unknown | It returned the new home-style refusal instead of the published unknown-setting error. |
+
+The broadcast check ran 89 tests with one failure. The command check ran 47 tests with one failure and two skips.
+
+### Verified locally
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 402 in 5.113 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian_loop` | 61 in 152.552 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_stop_timelines` | 7 in 5.092 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_crash_sweep` | 12 in 128.172 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_desktop` | 240 in 272.343 s, OK (skipped=1) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 64 in 35.636 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home_search` | 14 in 0.094 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_settings` | 47 in 2.228 s, OK (skipped=2) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell` | 81 in 27.019 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_search` | 89 in 0.389 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_guardian` | 31 in 0.164 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_views` | 45 in 1.973 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_protocol` | 23 in 0.670 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_open_apps` | 35 in 4.475 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_home` | 30 in 0.060 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_checkout_sources` | 10 in 1.308 s, OK |
+
+1,191 tests in 16 modules, with 1,188 passes and 3 skips. The desktop skip requires
+a user systemd manager. The two settings skips require a private indicator test environment. The headless home
+suite exercised bare Enter, Down and Enter, a refused choice's toast, and clicking the memory override.
+
+The crash sweep matched D3 (25) and R3 (31), with 3,410 second Picture replays, 22,579 second world-off replays,
+and 21,584 second world-on replays. The rebind reported ten changed bound files, zero removed, and all ten source
+hashes matched. Python 3.12 grammar accepted all 13 changed Python sources. The protocol examples parsed as JSON,
+and `git diff --check` passed. No files over 500 MB remained under `.work/`.
+
+### What remains
+
+1. Review 380d, then build 380e's in-world menu, search and protocol reader.
+2. Let the owner try the controls before 380g.
+3. In 380g, remove the switch, run the image pass and update the release-facing instructions. Observe Prism's
+   lifetime and memory with the owner after the release, as 380f and 380g describe.
+
+### What these runs cannot show
+
+The tests use stand-in games, a private headless compositor and isolated settings. They show the native input,
+the protocol replies, and the supervisor's decision to save before closing. They do not show a real Minecraft
+save and close, the focus handoff to or from a real game, or a physical shutdown on the owner's laptop. The
+Python 3.12 check covers grammar. The local test interpreter was Python 3.14.

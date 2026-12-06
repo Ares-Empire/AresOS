@@ -324,7 +324,7 @@ fit into.
 | Windows: whose, active, minimized, on which output, title | labwc | the helper | the mod, the native home, the overview, the supervisor |
 | Outputs: names, the home output, where the world's window is, covered or not, what the bar does | labwc | the helper | the mod, the native home, the supervisor |
 | The world's state: awake, asleep, starting, off; waiting for memory | the supervisor | the helper passes it on in `screens` | the native home |
-| Settings: look, home style, picture, video, icon alignment | `aresos-settings` | its file | everyone |
+| Settings: look, home style, picture, video, icon alignment, open-app colour | the supervisor for home style, `aresos-settings` for ordinary settings | the settings file | everyone |
 
 **What this removes.** The laptop home's own file of the last home. A second rule for the home output. A second
 covering rule for the bar. A second way to start a program. A keeper of his icons inside the program that draws them.
@@ -414,8 +414,11 @@ A side that did not offer a capability gets none of it. The laptop home pins min
 | `view_alive` | 6 | request `view_alive` | from a view | The native search sends it once a second while it holds the keyboard; `view_focus` true for the search counts as one beat. Only the view `home` holding `view_alive` whose last `view_focus` was true for the search is judged. More than 3 s since the last beat the helper read means silent, once per connection: the helper reports it as `home_silent` on its ack, and the supervisor kills the native home's process it watches, so the end counts in `home_ended` and the restart waits apply (B366). This unnumbered request remains the keyboard beat. |
 | `search_view` | 7 (380b, 380c) | event `view_ping` | to the view `home` | `{"ping":17}`. One fresh positive integer below 2^53 for a Picture request or an OFF liveness check. Only the current authenticated home holding the search receives it. |
 | `search_view` and `view_alive` | 7 (380b) | numbered request `view_alive` | from that home | `{"ping":17}`. GTK schedules the echo on the original connection if its first catalogue has already reached the search model. The echo requires no frame or keyboard focus. The helper accepts it for one second after dispatch. The ordinary empty success reply completes the view request. The keyboard watchdog uses only its existing unnumbered beats and focus reports. |
-| `settings` | 7 | request `set_setting` | desktop and views | The helper starts `aresos-settings set` off its loop and replies `accepted` at once. A change of style that closes the world can take a minute; the outcome shows in `screens`, and a refusal comes as a `notice`. It never carries a path: the helper refuses `picture-file` and `video-file` from every client. Those two are set only by the command, run by him or by Claude for him. |
-| `world_power` | 7, 9 | request `wake_world` | views | `{"reason": "anyway"}` from package 7: his "Start anyway" for a pending start. From package 9 also `click`, `pointer` and `home`: a wake. The helper passes it to the supervisor, which decides. |
+| `settings` | 7 (380d) | event `settings` | to the desktop and to views | `{"home":"minecraft","open-apps":"white"}`. Sent after hello and on change. Open-app colours are `white` (default), `green`, `diamond` and `gold`. |
+| `settings` | 7 (380d) | request `set_setting` | from the desktop and views | `{"name":"home","value":"picture"}` or `{"name":"open-apps","value":"gold"}`. Only these names and their enumerated values are accepted. The two home values are `picture` and `minecraft`. Extra fields, paths and a concurrent change are refused. The helper dispatches to the supervisor and replies `{"state":"accepted"}` immediately. The supervisor uses the ordinary settings command for open-app colour and handles home picks itself. |
+| `world_power` | 7 (380d), 9 | request `wake_world` | from views | `{"reason":"anyway"}` for a current memory wait, with the same immediate acceptance and subsequent result. From package 9, `click`, `pointer` and `home` are planned wake reasons. |
+| `settings` or `world_power` | 7 (380d) | event `setting_result` | to the asker, including the desktop | Carries `request_id`, `name`, `result`, and a single line of `text`. For `wake_world` the name is `home`. The usual results are `saved`, `pending`, and `unchanged`. If storage or the reply could not be confirmed, `result` is null and the text explains the uncertainty. If the asker has gone, the helper sends the line as a notice. |
+| `settings` with `screens` | 7 (380d) | `start` and `start_id` on `screens` | to views | `start` is `picture`, `closed`, `memory` or null. It identifies the start row in section 6. The native search sends that `start_id` back on `set_setting` for its Minecraft start rows and `wake_world` for the memory override. The supervisor refuses a start from an old state. The view needs `world_power` for the memory row. |
 | `window_list` | 4 | `list_windows`, `windows_changed`, `activate_window`, `close_window`, `go_home` | views | As COMPONENTS.md 4.5 planned them for the overview. The app menu uses the first four. |
 | `pins` | 11 | request `set_pin` | from the view `home` | `{"app_id": "chrome", "slot": 3}`, or `"slot": null` to unpin. Accepted only while no desktop is connected. With the mod connected it is refused as `invalid_state`: in the world he pins in the world. `home_changed` follows, as after a publish. |
 | `pins` | 11 | `"made_by"` and rows without `cells` in `get_home`'s answer | to a view that negotiated `pins` | `"made_by"` is `mod` or `helper`. A row the helper made has no `cells`: it carries no block logo. A view that did not negotiate `pins` never gets such a row or that field. To it a home the helper made is no home, and `get_home` answers with no revision and no rows (helper `:3495-3496`). |
@@ -432,16 +435,31 @@ A side that did not offer a capability gets none of it. The laptop home pins min
 - **Never sent to the game or a view:** a command, arguments, an environment, a path other than `icon`. As today.
 - **The player is no view.** It never connects to the helper (section 6).
 
+The helper offers these settings grants to a 1.3 client that asks for them after receiving the switched supervisor's
+settings state. An earlier client can keep the grants it already uses. Full 380d message examples:
+
+```jsonl
+{"protocol":"aresos-shell/1.3","id":"e-1","event":"settings","home":"minecraft","open-apps":"white"}
+{"protocol":"aresos-shell/1.3","id":"r-7","op":"set_setting","name":"home","value":"picture"}
+{"protocol":"aresos-shell/1.3","id":"r-7","ok":true,"state":"accepted"}
+{"protocol":"aresos-shell/1.3","id":"e-2","event":"setting_result","request_id":"r-7","name":"home","result":"unchanged","text":"Could not confirm the home search is ready. Try Picture again."}
+{"protocol":"aresos-shell/1.3","id":"e-3","event":"screens","world":"off","style":"minecraft","waits":"memory","start":"memory","start_id":23,"screens":[]}
+{"protocol":"aresos-shell/1.3","id":"r-8","op":"wake_world","reason":"anyway","start_id":23}
+```
+
+Acceptance means the helper queued the request on the supervisor's status socket. If the helper is replaced, the supervisor keeps the
+change and hands the outcome to the replacement. No new helper reissues the request.
+
 ### Other interfaces
 
 | Interface | Change |
 |---|---|
 | Lifecycle channel (mod and supervisor), 1.0 to 1.1 | Capability `still` (package 8): `{"op": "still", "id": n}`, answered `still_saved`. The mod writes one frame without its interface to a fixed file, `aresos/home/still.png` in his cache folder, whole or not at all. The supervisor never takes a path from the mod. Capability `sleep` (package 9): `sleep`, `wake` and `resume`, in outline in section 9. Gate 1 fixes their exact form. A mod without `sleep` never sleeps. |
-| Supervisor to helper (status socket) | The legacy `windows` request and a UTF-8 JSON `state` packet of at most 4096 bytes (package 1). The packet carries a fresh `seq` on each change, the live launch with its nonce and keep-foreground flag or `launch: null`, and `world` as `starting`, `awake` or `off`. Every new helper gets the current packet. On a switched image, 380b includes `style` and boolean `waits`, and sends `{"op":"view_ping","ping":17}` before accepting a new Picture pick. From package 6 (B366) it also carries `search`: `world` in IN_WORLD (the mod's search may answer Super), `none` in STOPPING (Super does nothing) and `view` in every other state; absent means `world`. A notice is its own packet from package 6, `{"op": "notice", "text": ...}` of 1 to 200 characters; a still's number (package 8) is another planned one. Super is SIGUSR1, sent only to the supervisor's own live helper child after that helper's first ack, and ignored until the helper sets its handler (B366). |
-| Helper to supervisor (status socket) | `{"event": "ack", "seq": n}` for the state packet alongside the existing readiness and window reports. From package 6 the ack carries `home_silent`: how many times the native search went silent while it held the keyboard, left out while 0; the supervisor acts once on each higher value (B366). 380b answers a Picture check on this same socket with `{"event":"view_alive","ping":17,"alive":true}`, or false when the home cannot answer. The supervisor allows two seconds in total. Later packages add the outputs with the home output, whether the view `home` is connected and what it negotiated, "Start anyway", `still_shown` (8), a wake request with its reason (9) and each output's covered state and whether its picture is up (3V). |
+| Supervisor to helper (status socket) | The legacy `windows` request and a UTF-8 JSON `state` packet of at most 4096 bytes (package 1). The packet carries a fresh `seq` on each change, the live launch with its nonce and keep-foreground flag or `launch: null`, and `world` as `starting`, `awake` or `off`. Every new helper gets the current packet. On a switched image, 380b includes `style` and boolean `waits`, and sends `{"op":"view_ping","ping":17}` before accepting a new Picture pick. In 380d the switched state also carries `start`, `open_apps` and `settings_busy`. A separate `setting_result` packet carries the helper's ticket and the outcome. From package 6 (B366) it also carries `search`: `world` in IN_WORLD (the mod's search may answer Super), `none` in STOPPING (Super does nothing) and `view` in every other state; absent means `world`. A notice is its own packet from package 6, `{"op": "notice", "text": ...}` of 1 to 200 characters; a still's number (package 8) is another planned one. Super is SIGUSR1, sent only to the supervisor's own live helper child after that helper's first ack, and ignored until the helper sets its handler (B366). |
+| Helper to supervisor (status socket) | `{"event": "ack", "seq": n}` for the state packet alongside the existing readiness and window reports. From package 6 the ack carries `home_silent`: how many times the native search went silent while it held the keyboard, left out while 0; the supervisor acts once on each higher value (B366). 380b answers a Picture check on this same socket with `{"event":"view_alive","ping":17,"alive":true}`, or false when the home cannot answer. The supervisor allows two seconds in total. 380d sends a `setting_request` with a ticket and the state sequence, and `setting_delivered` for the outcome's ticket. Later packages add the outputs with the home output, whether the view `home` is connected and what it negotiated, `still_shown` (8), sleeping-world wake reasons (9) and each output's covered state and whether its picture is up (3V). |
 | Supervisor and the player (a pipe pair; package 3V) | To the player: the screens whose picture is up, which of them are covered, and whether a cover or the black screen is up. From the player: the beat (section 6). The exact form is 3V's brief. The player gets no view token, no nonce and no socket of the helper's. |
 | Supervisor commands | `aresos-desktop world on`, `world off` and `world on --anyway` (package 7), `wake` (package 9), beside `search` (Super; package 6 carried 23c's step: it always exits 0 and never blocks). The normal style he picks goes with `world off --style <style>`, so the supervisor knows which home to write after the world closes. From package 3V also `video`: the supervisor reads the settings and makes the player match. In the Video style it starts the player afresh and clears its count of ends. In any other style it stops the player. |
-| Settings (`aresos-settings`) | `home` = `picture`, `video` or `minecraft`. Its default is `minecraft` until package 12 makes it `picture`; `video` joins with package 3V. `picture` = `plain`, `black`, `file` or `town` (default `plain`). `picture-file` and `video-file`: the program's first values that are not one of a list, each an absolute path to a file he can read, checked when set. They are set by the command only, never through `set_setting`. `video-battery-pause` = `never`, `below-20`, `below-50` or `always`: when a video pauses on battery (section 6). `icon-align` = `on` or `off` (default `on`). For a change to or from `minecraft`, the command asks the supervisor once. The supervisor writes the file in the order of gate 2's row 4. If the keeper has given up and the game lock is free, the command can still set Picture. From package 3V a change between `picture` and `video`, setting `home` to `video` while it already is `video`, any write of `video-file` (also the same value), or a change of `video-battery-pause` ends in `aresos-desktop video`. |
+| Settings (`aresos-settings`) | On a switched image, `open-apps` is an ordinary setting with the colours in section 5. `home` = `picture`, `video` or `minecraft`. Its default is `minecraft` until package 12 makes it `picture`; `video` joins with package 3V. `picture` = `plain`, `black`, `file` or `town` (default `plain`). `picture-file` and `video-file`: the program's first values that are not one of a list, each an absolute path to a file he can read, checked when set. They are set by the command only, never through `set_setting`. `video-battery-pause` = `never`, `below-20`, `below-50` or `always`: when a video pauses on battery (section 6). `icon-align` = `on` or `off` (default `on`). For a change to or from `minecraft`, the command asks the supervisor once. The supervisor writes the file in the order of gate 2's row 4. If the keeper has given up and the game lock is free, the command can still set Picture. From package 3V a change between `picture` and `video`, setting `home` to `video` while it already is `video`, any write of `video-file` (also the same value), or a change of `video-battery-pause` ends in `aresos-desktop video`. |
 | `publish_home` | The publisher's `revision` groups the parts of a complete publish. `get_home` and `home_changed` give the helper's view revision as a decimal string. |
 
 ---
@@ -526,18 +544,32 @@ is no world change: it ends in `aresos-desktop video` alone.
 - In the world: a row in the AresOS menu (Esc).
 - Outside: the home menu. It opens from the bar's Home slot and from a right click on the empty background (both
   from package 4). It lists the three styles with his one marked. Super's search finds the styles by name.
-- Until package 4 ships, the search shows "Home style: Minecraft world" as its first row in a normal style, as
-  revision 2 had "Turn the world on".
+- On an image with the switch, Super's search provides these choices before the home menu ships.
 - By command: `aresos-settings set home picture`, which Claude can run for him.
 - All end in the same supervisor request. "Video" is offered only once package 3V has shipped and the lead has told
   the owner its measured cost.
+
+| Home | Row with an empty query | Additional row found by typing |
+|---|---|---|
+| Picture | Home style: Minecraft world | |
+| Minecraft, closed for this sign-in | Start the Minecraft world | Home style: Picture |
+| Minecraft, waiting for memory | Start the Minecraft world anyway | Home style: Picture |
+| Minecraft, starting, running, in setup, at sign-in, or at a fault | | Home style: Picture |
+
+The empty-query row starts without a frame. Super followed by Enter leaves it alone. Down, clicking the row,
+or typing a matching name lets him choose. The words home, style, world, Minecraft and picture find the actions
+after matching apps. Typing Picture never selects a start row. The search validates the current row on selection
+and sends a settings operation. The
+supervisor still checks that a start belongs to the current state and that the watched home can answer before a
+Picture change. Without the switch, the search has its existing app rows.
 
 **A normal style needs a launcher outside.** Before turning the world off, the supervisor asks its watched home
 to confirm its search. The view must hold `search_view` and answer `view_ping` with `view_alive` within one second
 of the helper's dispatch, after GTK delivers the first catalogue to its search. The supervisor checks that the
 original process is still running and that it has sent the process no termination signal. An exit, a termination signal
 or a replacement ends the check with `unchanged`. A silent or hung view also leaves the pick unchanged. In 380b
-the caller gets the refusal in one line. On a switched image 380c also sends a one-line notice to the current views. Package 7 needs package 6 and 23c's Super key
+the caller gets the refusal in one line. A command can also send a notice (380c). In 380d a helper request gets its
+own result. If its connection closed, the line becomes a notice. Package 7 needs package 6 and 23c's Super key
 for the launcher (section 10). The native home is the same program in every style, including on a change to Video.
 
 **Leaving the Minecraft world: the game and Prism are closed.** Not frozen, not swapped.
@@ -547,7 +579,7 @@ for the launcher (section 10). The native home is the same program in every styl
 - Turning off is the supervisor's planned stop (package 25): the stop record, a confirmed save, SIGTERM, the wait for
   Java's real exit and the lock.
 - **If the save is not confirmed, the world stays on.** The stop is called off as today (supervisor `:3370-3378`).
-  The style stays Minecraft world, and a notice says why.
+  The style stays Minecraft world. The result or the recovery window says why.
 - **A normal style shows its background at once.** No still is made for it. Stills arrive with package 8.
 - **A sleeping world is closed without a thaw** (package 9; gate 1).
 - After Java has exited and the lock is free, the supervisor stops every `aresos-desktop-*.scope` of the session,
@@ -1078,9 +1110,8 @@ One bar on every output, the same content on each (the owner, T484). The helper 
   (LAPTOP-HOME.md section 6), and Super must give it at once.
 - It finds as the laptop home's typing line does (LAPTOP-HOME.md 2.2). Enter opens the best hit or brings it back, on
   the home output.
-- It finds the home styles by name. Its first row is "Start the Minecraft world" while that is his style and the
-  world is closed for this session, and "Start anyway" while a start is pending. Until package 4 ships, its first
-  row in a normal style is "Home style: Minecraft world" (section 6).
+- The switched search also finds the home styles and start actions in section 6. With an empty query, its start
+  row requires selection before Enter can act.
 - It is drawn in the Bar look the owner chose for the search on board #382 (`STATE.md:61`), from the look pack.
 - It reads typing through GTK's simple input context (`Gtk.IMContextSimple`): dead keys, compose and the keyboard's
   layout work, and an input method daemon (ibus, fcitx) does not reach it. AresOS runs none (B366, PLAN-GAP 2).
