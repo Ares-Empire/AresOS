@@ -40,3 +40,25 @@ Build 1 compiled separate copies of the rule with one condition or action remove
 | A replacement world needs its own debt | The world identity control also failed on replacement. |
 | Changing away from classic drops it | Removed the classic check on take. Both mode cases failed. |
 | Focus loss, release and capture by another path drop it | Made their shared immediate cancellation do nothing. |
+
+## Verification (lead, 2026-12-06/07, at the builder's head 9590bfcb)
+
+The builder was stopped at 20:59 when the owner started his own game, after its commits were pushed. The lead ran the remaining checks
+once the game was closed, one run at a time with `nice -n 15`:
+
+- `mod/dev/build.sh`: `BUILD SUCCESSFUL in 6m 19s`, all 140 required game tests passed, `JoinCaptureTest` green.
+- `mod/dev/client-test.sh`: `BUILD SUCCESSFUL in 15m 33s` (the whole client suite, `FirstClickClientGameTest` included).
+- `mod/dev/client-test.sh --session`: `BUILD SUCCESSFUL in 17m 34s`. The rig lines:
+  `403 rig: world ready with cover mapped, GLFW hover=false, capture=false, probe input=0`, then
+  `403 rig: cover removed, no motion: GLFW hover=true, active=true, capture=true`, and the probe counted nothing while the world got
+  the click and scroll. The existing 328a and free-pointer checks in the same run stayed green.
+
+So in the rig labwc tells Xwayland the pointer is over the world as soon as the cover goes, with no motion: the world takes the mouse
+right after the cover ends.
+
+## What the code and the rig don't show
+
+- The real cover (`aresos-cover`, GTK4) and the owner's real labwc: the rig uses a stand-in window kept on top. His next start on
+  release 31 is the real test.
+- Only the join's grab is owed (the brief's "any grab" read as startup-only, the safer reading). A world that gets the focus back by
+  Alt+Tab while the pointer rests on another screen still waits for a click or a pointer move onto it, as before.
