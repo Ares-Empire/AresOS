@@ -741,3 +741,79 @@ Show Home style… directly under Settings…, then Open apps, only when this co
 | Esc | Return to the menu or search. The request keeps running and reopening shows its current status without sending again. |
 
 Open apps cycles White, Green, Diamond, Gold, White. A click asks for the next colour from the latest reported value. Suppress further clicks while the request is active and, after success, while its colour update is still outstanding. Only a recognized `settings` value changes the slot marks or the displayed colour. Keep the last recognized value on that connection when a value is unknown, with White as the initial display. An older or switchless helper shows neither menu row and no style action in search.
+
+### Built
+
+- Esc's AresOS menu puts Home style… under Settings… and shows Open apps beneath it when the helper grants `settings`. The current Minecraft world is marked. Picture sends the one helper request. Esc returns to the parent screen and the last answer stays available on reopening.
+- The world search finds Home style: Picture by home, style, world, Minecraft and picture, with the native search's partial matching. Matching apps come first. The action opens the same status screen and sends the same request.
+- The mod offers and reads the 1.3 `settings` capability. It checks the ID and name of the outcome, waits up to 90 seconds and retires a request with its connection. An explicitly repeated unconfirmed pick gets a fresh ID. The helper and supervisor make changes. This mod path sends only the protocol request.
+- Open apps uses the four choices in order. White uses the existing tint. Green, Diamond and Gold use Minecraft's green, aqua and gold colours. The slot marks keep their existing fill, edge and minimized treatment. The menu and hotbar take their colour from a recognized `settings` snapshot. Each hotbar frame uses windows and colour from one connection.
+
+### Decisions and design gaps
+
+- “Settled here”, 6 groups `settings` and `world_power` together. The table gives `world_power` to views and 380e calls for `settings` in the mod, so the mod requires its own grant.
+- The 380e sentence about “Saving your world…” could leave it showing after an accepted choice that still has work to do. The revised 380a result describes the pick. The mod shows the helper's line for every recognized result, including a null result. Picture remains unavailable after `saved` or `pending` in this game. `unchanged`, null, loss and timeout permit a fresh explicit pick once the helper reports Minecraft.
+- The protocol table now gives the result text's existing 400-character limit. The mod keeps the whole line and can wrap it on narrow windows.
+- An unknown home value disables Picture. An unknown colour leaves the last recognized colour in view and pauses cycling until a valid colour arrives. White is the initial colour. An accepted colour write releases its cycle when the matching snapshot and outcome have both arrived, in either order. The deadline releases the request if the snapshot never arrives.
+
+### Red checks
+
+| Rule | What failed |
+|---|---|
+| One explicit Picture request | Removing the in-flight guard let the second click queue a second pick in `helloAndOnePictureRequestMatchTheProtocol`. |
+| Acceptance keeps the wait visible | Clearing the saving flag at the immediate accepted reply failed the wire test before any result arrived. |
+| `saved` shows the helper's result | Leaving the saving flag set for `saved` failed the saved case of `homeShowsTheHelperLineAndOnlyAnExplicitRepeatCanSend`. |
+| `pending` shows the helper's result | The same mutation kept “Saving your world…” for a pending choice and failed the pending case. |
+| `unchanged` shows its reason | Dropping this result's text replaced the specific refusal with the generic uncertainty line. |
+| `result: null` shows its reason | Dropping the null result's text lost the helper's uncertainty line. |
+| A late result cannot finish a fresh explicit retry | Removing the request-ID check let the first response end the second wait after null and unchanged. |
+| A result names the right setting | Removing the name check let an open-app result end the home wait. |
+| A missed answer times out | Removing deadline completion left the shortened test request saving until the assertion timed out. |
+| A lost helper leaves an unconfirmed pick | Removing connection cleanup left both sent and queued requests without the uncertainty line when a replacement connected. |
+| A switchless connection has no settings controls | Ignoring the grant exposed a settings view to a helper that declined it. |
+| The full result line reaches the mod | The earlier 200-character reader dropped a valid 400-character line. |
+| The colour cycle wraps in the four-colour order | Replacing the next-colour rule with Green sent Green for the second click, where the fixture expected Diamond. |
+| A new tint needs a reported value | Updating the colour on dispatch showed green while the last report was white. |
+| An unknown colour is safe | Resetting to White on an unknown snapshot lost the last reported Gold. |
+| The old helper's menu has neither new row | Without the menu's grant check, the client test found the new rows on the old connection. |
+| The reported colour reaches the actual hotbar | With a fixed white renderer, the first reported green edge stayed white in the framebuffer. |
+| Esc returns to the previous screen | Closing straight to the world timed out waiting for the parent menu. The restored test reopens while the original request is active and counts the requests across the retry and reconnect. |
+| In-world search recognizes the style words | Removing the Minecraft keyword left no style row for that query. |
+| Empty search and Enter send nothing | Making the style row a blank-query match let Enter send Picture from an empty search. |
+| A matching app keeps its own action | Forcing the style action ahead of a same-named app let Enter choose Picture instead of reaching the app's fake launcher. |
+
+The focused client mutations temporarily listed only the 380e client fixture. The full runs used the complete restored registry.
+
+### Verified locally
+
+All build invocations used `nice -n 15 mod/dev/build.sh`. The three focused mutation builds added
+`test --tests dev.aresos.shell.ShellSettingsTest -x runGameTest`. The first two builds found a Java variable shadowing error
+and a fixture import error, with Gradle exits 1 after 12 s and 9 s. The next build passed all 140 server game tests and
+reported 401 unit tests with one failure and six skips. That failure used the earlier compiled 200-character reader.
+The wire-guard, correlation and acceptance/colour-cycle mutations each ran 13 settings tests, with 12, 3 and 6 failures
+in 15 s, 10 s and 9 s.
+
+All client invocations used `nice -n 15 mod/dev/client-test.sh --keep-screenshots .work/380e/<run>-screenshots`.
+The focused unmutated run printed `BUILD SUCCESSFUL in 32s`. The six client mutations exited 1 in the order shown above,
+with Gradle timings of 25 s, 24 s, 35 s, 28 s, 27 s and 42 s. Their test failures are recorded in Red checks.
+
+| Full run | Result |
+|---|---|
+| Build 6 | `All 140 required tests passed :)` and `BUILD SUCCESSFUL in 5m 56s`. Unit tests passed 395 of 401, including all 13 settings cases, with six Windows-only skips. |
+| Client 8 | Full 36-entrypoint suite. `380e home style, search and reported hotbar colours passed`. `BUILD SUCCESSFUL in 15m 31s`. Exit 0 on the headless NVIDIA renderer. |
+| Client 9 | Full 36-entrypoint suite. `380e home style, search and reported hotbar colours passed`. `BUILD SUCCESSFUL in 15m 30s`. Exit 0 on the headless NVIDIA renderer. |
+| Build 8, `--rerun-tasks` | `All 140 required tests passed :)` and `BUILD SUCCESSFUL in 6m 11s`. Unit tests again passed 395 of 401, including all 13 settings cases, with six Windows-only skips. |
+
+The full runs produced the same five new screenshot numbers, 0107 through 0111, for the menu, gold hotbar mark,
+style choices, saving state and typed search. The images are in the two full client runs' saved screenshots under
+`.work/380e/`. The tracked screenshots were restored after each client run. The eight build and nine client invocation logs are in `.work/380e/`. No file under `.work/` exceeded 500 MB.
+
+### What these runs cannot show
+
+The headless client tests use a private socket and a stand-in helper. They cover the controls, the outgoing choice, the incoming result and rendered hotbar pixels. The shortened timeout test exercises expiry and checks the production duration of 90 seconds. The native pointer subchecks are opt-in through `--session`. The tests leave the real supervisor handoff, the native home taking focus and the return to Minecraft for the owner's tryout. A real game may have already closed when the supervisor's line is ready.
+
+### What remains
+
+1. Review 380e and the branch's 380d fixes.
+2. Let the owner try the menu and search before 380g, in a disposable session. The lead can use the captured screens for cases that are hard to stage.
+3. Build the new mod jar for the store and finish 380g's image pass and release instructions. After the release, check the handoff, Prism's lifetime and memory with the owner.
