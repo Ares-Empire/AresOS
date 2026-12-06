@@ -14,10 +14,14 @@ import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static dev.aresos.test.WorldKeepsPointerClientGameTest.captured;
 import static dev.aresos.test.WorldKeepsPointerClientGameTest.released;
 import static dev.aresos.test.WorldKeepsPointerClientGameTest.xFocused;
@@ -84,17 +88,28 @@ public final class FirstClickClientGameTest implements FabricClientGameTest {
         rig.tool("activate", "aresos-desktop");
         rig.restoreFocus();
         int[] box = rig.windowBox();
-        rig.moveTo(box, 320, 240, "403 before mapping the cover on the world output");
+        rig.moveTo(box, 180, 120, "403 before mapping the probe on the world output");
+        rig.openProbe();
+        rig.input("abs " + (box[0] + box[2] / 2) + " " + (box[1] + box[3] / 2));
+        rig.await(() -> rig.probe().contains("\"pointer_inside\": true"), "the probe over the world centre");
+        rig.tool("activate", "aresos-desktop");
+        rig.restoreFocus();
+        rig.moveTo(box, 180, 120, "403 before mapping the cover on the world output");
+        Process cover = null;
         try {
-            rig.probe = new ProcessBuilder("python3", "-I", rig.repo.resolve("reviews/328-look-around/rig/probe.py").toString(),
-                    rig.root.toString(), "1280", "720", "aresos.cover")
-                    .redirectErrorStream(true).redirectOutput(rig.root.resolve("cover.out").toFile()).start();
-            rig.await(() -> rig.count("keyboard_enter") > 0, "the cover to map");
+            Path coverDir = Files.createDirectories(rig.root.resolve("cover"));
+            Files.copy(rig.root.resolve("env"), coverDir.resolve("env"), REPLACE_EXISTING);
+            Path state = coverDir.resolve("probe.json");
+            Files.deleteIfExists(state);
+            cover = new ProcessBuilder("python3", "-I", rig.repo.resolve("reviews/328-look-around/rig/probe.py").toString(),
+                    coverDir.toString(), "1280", "720", "aresos.cover")
+                    .redirectErrorStream(true).redirectOutput(coverDir.resolve("cover.out").toFile()).start();
+            rig.await(() -> coverState(state).contains("\"keyboard_focus\": true"), "the cover to map");
             rig.moveOffWorld(box, "403 after the cover mapped");
             rig.tool("activate", "aresos-desktop");
             rig.restoreFocus();
-            rig.input("abs " + (box[0] + 320) + " " + (box[1] + 240));
-            rig.await(() -> rig.probe().contains("\"pointer_inside\": true"), "the pointer on the cover");
+            rig.input("abs " + (box[0] + 180) + " " + (box[1] + 120));
+            rig.await(() -> coverState(state).contains("\"pointer_inside\": true"), "the pointer on the cover");
             try (var world = save.open()) {
                 context.runOnClient(client -> {
                     check(ShellFocusClient.readyWorld(client) != null && client.gui.screen() == null,
@@ -103,12 +118,14 @@ public final class FirstClickClientGameTest implements FabricClientGameTest {
                                     && !WorldCapture.pointerOverWorld(client),
                             "Under the cover the ready world must have focus and be free with GLFW hover false");
                 });
-                check(rig.probe().contains("\"pointer_inside\": true"), "The cover stopped receiving the pointer during join");
+                check(coverState(state).contains("\"pointer_inside\": true"),
+                        "The cover stopped receiving the pointer during join");
+                long[] before = rig.counts();
                 check(rig.count("button") == 0 && rig.count("axis") == 0 && rig.count("key") == 0,
-                        "Input reached the inert cover probe during join: " + rig.probe());
+                        "Input reached the probe during join: " + rig.probe());
                 AresOs.LOGGER.info("403 rig: world ready with cover mapped, GLFW hover=false, capture=false, probe input=0");
-                rig.probe.destroy();
-                check(rig.probe.waitFor(5, TimeUnit.SECONDS), "The test cover did not exit");
+                cover.destroy();
+                check(cover.waitFor(5, TimeUnit.SECONDS), "The test cover did not exit");
                 context.waitTicks(10);
                 report(context, "cover removed, no motion");
                 if (!context.computeOnClient(WorldKeepsPointerClientGameTest::captured)) {
@@ -116,13 +133,38 @@ public final class FirstClickClientGameTest implements FabricClientGameTest {
                     context.waitTicks(10);
                     report(context, "after one motion");
                 }
-                if (!context.computeOnClient(WorldKeepsPointerClientGameTest::captured))
+                if (context.computeOnClient(WorldKeepsPointerClientGameTest::captured)) {
+                    // Send input only after proving the world captured with no click.
+                    rig.input("button left down");
+                    context.waitTicks(2);
+                    check(context.computeOnClient(client -> client.mouseHandler.isLeftPressed()),
+                            "The world did not receive the click after capture");
+                    rig.input("button left up");
+                    int slot = context.computeOnClient(client -> client.player.getInventory().getSelectedSlot());
+                    rig.input("scroll 15");
+                    context.waitTicks(4);
+                    check(context.computeOnClient(client -> client.player.getInventory().getSelectedSlot()) != slot,
+                            "The world did not receive the scroll after capture");
+                    long[] after = rig.counts();
+                    check(Arrays.equals(before, after), "The hidden pointer reached the probe: " + rig.probe());
+                    AresOs.LOGGER.info("403 rig: probe {} -> {} while the world received the click and scroll",
+                            Arrays.toString(before), Arrays.toString(after));
+                } else {
                     failures.add("The rig did not capture after the cover and one motion without a click");
+                }
                 context.runOnClient(client -> client.mouseHandler.releaseMouse());
                 context.waitFor(client -> released(client) && WorldCapture.settled());
             }
         } catch (IOException error) { throw new UncheckedIOException(error); }
         catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new AssertionError(error); }
+        finally {
+            if (cover != null && cover.isAlive()) cover.destroy();
+        }
+    }
+
+    private static String coverState(Path path) {
+        try { return Files.exists(path) ? Files.readString(path) : ""; }
+        catch (IOException error) { throw new UncheckedIOException(error); }
     }
 
     private static void report(ClientGameTestContext context, String point) {
