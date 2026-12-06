@@ -10,7 +10,7 @@
       "path": ".gitattributes"
     },
     {
-      "sha256": "eace281549282bfd55d1964b59adfcb2e17498451c7961615ed4af2b3444da71",
+      "sha256": "41d9050dea65582aa6d323296f8d8303062c7dad90efaea727636bc1c16d00f9",
       "path": ".github/workflows/os-image.yml"
     },
     {
@@ -366,11 +366,11 @@
       "path": "os/config/usr/libexec/aresos-after-update"
     },
     {
-      "sha256": "e34824f07131042f2f8ebee34e9351139134a40ec68100324afa330f467dc5ad",
+      "sha256": "c5a25adc92b2c83d80632cd19032f2058ccbf0c449aca85eb1252764a80600cd",
       "path": "os/config/usr/libexec/aresos-desktop"
     },
     {
-      "sha256": "3bb82717c354dda728cacf738c78e7190df5323b96478fd6cfefe4849a07d9be",
+      "sha256": "8dbc207b489502ec83d2874beb27af39377d619ea6b62e31ca4926138a972d4a",
       "path": "os/config/usr/libexec/aresos-shell"
     },
     {

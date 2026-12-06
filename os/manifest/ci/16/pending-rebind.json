@@ -35,10 +35,15 @@
     "384: gates stop him first, a click on the world puts windows away, white hotbar slots",
     "375 on main with 372d to 372g, 380, 384 and 385, after the passed release 30 rehearsal.",
     "380d adds supervised settings requests, native home start and style rows, and OFF shutdown recovery fixes",
-    "380d review fixes for untracked Super search, memory wait IDs, durable open-app colours and uncertain child-watch results"
+    "380d review fixes for untracked Super search, memory wait IDs, durable open-app colours and uncertain child-watch results",
+    "os-image: the image step gets 100 minutes (2 of the last 3 trial builds hit 80); host walk rerun on top of 380d-e"
   ],
   "rule": "Empty right after a VM rehearsal rebinds; then one row per bound file changed since, with its new checkout bytes (reviews/27-first-update-release/rebind.py pending). The next VM rehearsal rebinds these files and empties this list. Until then each file must match the checkout bytes below; any further change records its new bytes here deliberately.",
   "files": [
+    {
+      "sha256": "41d9050dea65582aa6d323296f8d8303062c7dad90efaea727636bc1c16d00f9",
+      "path": ".github/workflows/os-image.yml"
+    },
     {
       "sha256": "d73bfeb709b5da57909e556192a5e1278619d2a505cc360a1da4959bc93810f9",
       "path": "os/ci/checkout_sources.py"
