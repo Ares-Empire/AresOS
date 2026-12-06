@@ -573,3 +573,20 @@ replays, 22,579 second world-off replays and 21,584 second world-on replays.
 Python sources and `git diff --check` passed. The binding update printed
 `pending: 37 bound files differ from the active bindings, 0 removed`. All 37 hashes matched.
 There were no files larger than 500 MB under `.work/`.
+
+## 380d
+
+### Plan before implementation
+
+A connection must complete hello and negotiate 1.3 `settings` for `set_setting` (desktop or view) or `world_power` for `wake_world` (views only). The helper gets those grants from the supervisor's switched state. Allow only `home` with `picture` or `minecraft`, `open-apps` with `white`, `green`, `diamond` or `gold`, and wake reason `anyway`. Refuse unknown fields, paths and a second change. Reply immediately with `state: accepted` on dispatch. The supervisor owns the in-flight change through helper replacement. Its answer arrives as `setting_result` with the originating request ID, name, `saved`, `pending` or `unchanged`, and one line. The line becomes a notice if the original connection is gone. A replacement learns the outcome without replaying the pick. Existing command and recovery routes keep their supervisor checks.
+
+| Supervisor presentation | Empty search on the switched image | Typed search, after matching apps |
+|---|---|---|
+| Picture | Home style: Minecraft world | Home style: Minecraft world |
+| Minecraft closed for this sign-in | Start the Minecraft world | Start the Minecraft world, Home style: Picture |
+| Minecraft waiting for memory | Start the Minecraft world anyway | Start the Minecraft world anyway, Home style: Picture |
+| Minecraft starting, running, in setup/sign-in, at a fault, or stopping | No action row | Home style: Picture |
+
+Without the switch, every row above is absent, including with typed text. Empty search starts unframed. Down, a row click, or a typed match selects an action. Search actions carry the state they came from. A stale or repeated start must pass the supervisor's current admission checks and cannot become a fresh start for a different state. App names and action identities are independent. Picture is searchable even during recovery. The supervisor keeps the watched-home check before it closes the world.
+
+Before the fixes, reproduce the repeat while a styled stop is open, the logout/shutdown order, the stale shutdown answer and the runtime-lock log. Move style answers and toast text to the same decision, name the fresh pick on the stop and give the OFF display one record. Verify new and mixed protocol versions with stand-ins, using the supplied runners one module at a time.
