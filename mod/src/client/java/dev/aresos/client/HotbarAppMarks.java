@@ -22,9 +22,10 @@ public final class HotbarAppMarks {
                 || !LiveMode.isLive(true, client.gameMode.getPlayerMode())) return 0;
         var shell = AresOs.shell();
         if (shell == null) return 0;
-        var snapshot = shell.appWindows();
-        if (snapshot.isEmpty()) return 0;
-        int rgb = shell.settingView().colour().rgb;
+        var snapshot = shell.openAppsSnapshot();
+        var windows = snapshot.windows();
+        if (windows.isEmpty()) return 0;
+        int rgb = snapshot.colour().rgb;
 
         int minimized = 0;
         var inventory = client.player.getInventory();
@@ -34,7 +35,7 @@ public final class HotbarAppMarks {
             var item = inventory.getItem(slot);
             if (!item.is(AppItems.APP)) continue;
             var id = item.get(AppItems.APP_ID);
-            var state = id == null ? null : snapshot.get(id);
+            var state = id == null ? null : windows.get(id);
             if (state == null) continue;
 
             int x = left + slot * STEP;

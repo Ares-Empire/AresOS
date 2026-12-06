@@ -65,6 +65,9 @@ public final class ShellClient implements AutoCloseable {
     public record Focus(boolean foreground, String reason, String appId, boolean activated) { }
     public record Launch(String requestId, String launchId, String state) { }
     public record AppWindows(int windows, boolean active, boolean hidden) { }
+    public record OpenAppsSnapshot(Map<String, AppWindows> windows, OpenAppsColour colour) {
+        private static final OpenAppsSnapshot EMPTY = new OpenAppsSnapshot(Map.of(), OpenAppsColour.WHITE);
+    }
     public record SettingView(boolean available, boolean pictureEnabled, boolean colourEnabled,
                               OpenAppsColour colour, boolean saving, String homeMessage) {
         public static final SettingView UNAVAILABLE = new SettingView(false, false, false, OpenAppsColour.WHITE, false, null);
@@ -324,6 +327,15 @@ public final class ShellClient implements AutoCloseable {
     public Map<String, AppWindows> appWindows() {
         var current = connection;
         return closed || current == null ? Map.of() : current.appWindows;
+    }
+
+    /** A frame takes its windows and colour from the same helper connection. */
+    public OpenAppsSnapshot openAppsSnapshot() {
+        synchronized (settingLock) {
+            var current = connection;
+            return closed || current == null ? OpenAppsSnapshot.EMPTY
+                    : new OpenAppsSnapshot(current.appWindows, current.openAppsColour);
+        }
     }
 
     public SettingView settingView() {
