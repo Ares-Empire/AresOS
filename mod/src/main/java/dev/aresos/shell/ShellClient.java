@@ -185,7 +185,7 @@ public final class ShellClient implements AutoCloseable {
     private final Object settingLock = new Object();
     // Keep the last home answer while screens close and while the helper reconnects.
     private String homeMessage;
-    private boolean homeAccepted;
+    private boolean homeSaved;
     private boolean homeSaving;
     private volatile boolean windows;
     // Reader thread only: what the helper last said about covering. Every connection starts uncovered.
@@ -353,7 +353,7 @@ public final class ShellClient implements AutoCloseable {
     }
 
     private boolean canPickPicture(Connection current) {
-        return current.settingPick == null && !homeAccepted && "minecraft".equals(current.homeStyle);
+        return current.settingPick == null && !homeSaved && "minecraft".equals(current.homeStyle);
     }
 
     private static boolean canCycleOpenAppsColour(Connection current) {
@@ -414,7 +414,7 @@ public final class ShellClient implements AutoCloseable {
             current.knowsOpenAppsColour = colour != null;
             if (colour != null) current.openAppsColour = colour;
             var pick = current.settingPick;
-            if (pick != null && pick.answered && pick.colour == colour) finishSetting(current, pick, true, null);
+            if (pick != null && pick.answered && pick.colour == colour) finishSetting(current, pick, false, null);
         }
     }
 
@@ -433,7 +433,9 @@ public final class ShellClient implements AutoCloseable {
             if (pick == null || !pick.accepted || pick.answered || !pick.id.equals(text(message, "request_id"))
                     || !pick.name.equals(text(message, "name"))) return;
             String result = text(message, "result");
-            boolean accepted = "saved".equals(result) || "pending".equals(result);
+            boolean saved = "saved".equals(result);
+            boolean pending = "pending".equals(result);
+            boolean accepted = saved || pending;
             boolean known = accepted || "unchanged".equals(result) || message.get("result") == JsonNull.INSTANCE;
             if (!pick.home() && accepted && (!current.knowsOpenAppsColour || current.openAppsColour != pick.colour)) {
                 // A write result is not the colour snapshot. Keep the next click from repeating a stale colour.
@@ -442,17 +444,19 @@ public final class ShellClient implements AutoCloseable {
             }
             String answer = known ? line(message, "text", SETTING_RESULT_CHARS * 2) : null;
             if (answer != null && answer.codePointCount(0, answer.length()) > SETTING_RESULT_CHARS) answer = null;
-            finishSetting(current, pick, accepted, answer);
+            // The supervisor may call off a pending stop. Wait for a fresh report of Minecraft before another pick.
+            if (pick.home() && pending) current.homeStyle = null;
+            finishSetting(current, pick, saved, answer);
         }
     }
 
     /** Called with settingLock held. Only the matching request can release its slot. */
-    private void finishSetting(Connection current, SettingPick pick, boolean accepted, String message) {
+    private void finishSetting(Connection current, SettingPick pick, boolean saved, String message) {
         current.settingPick = null;
         if (pick.deadline != null) pick.deadline.cancel(false);
         if (pick.home()) {
             homeSaving = false;
-            homeAccepted = accepted;
+            homeSaved = saved;
             homeMessage = message == null ? UNCONFIRMED : message;
         }
     }
