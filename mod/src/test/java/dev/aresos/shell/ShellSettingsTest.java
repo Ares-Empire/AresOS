@@ -113,7 +113,8 @@ class ShellSettingsTest {
         assertEquals(line, client.settingView().homeMessage());
         assertFalse(client.settingView().saving(), "the helper has given an outcome");
         assertEquals(1, helper.received("set_setting").size());
-        boolean repeat = result == null || result.equals("unchanged");
+        // After pending the supervisor answers an explicit retry itself (REVIEW-PR2, blocking 2); only saved ends picking.
+        boolean repeat = !"saved".equals(result);
         assertEquals(repeat, client.settingView().pictureEnabled());
         if (repeat) {
             assertTrue(client.pickPicture());
@@ -128,7 +129,7 @@ class ShellSettingsTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void pendingAllowsAFreshPickAfterMinecraftIsReportedAgain(boolean replaceHelper) throws Exception {
+    void pendingAllowsAnExplicitRetryWithoutANewSnapshot(boolean replaceHelper) throws Exception {
         connect();
         assertTrue(client.pickPicture());
         var first = requestAt(0);
@@ -138,18 +139,19 @@ class ShellSettingsTest {
         String pending = "Your home changes when Minecraft has closed.";
         helper.settingResult(first, "pending", pending);
         readThrough();
-        assertFalse(client.pickPicture(), "the previous snapshot predates the pending result");
+        assertEquals(pending, client.settingView().homeMessage());
         if (replaceHelper) {
             helper.drop();
             FakeHelper.await(() -> helper.received("list_apps").size() == 2, "replacement hello and app list");
             assertFalse(client.pickPicture(), "the replacement has not reported its settings yet");
+            settings("picture", "white");
+            assertFalse(client.pickPicture(), "the helper did not report Minecraft");
+            settings("minecraft", "white");
+            assertEquals(pending, client.settingView().homeMessage());
         }
-        settings("picture", "white");
-        assertFalse(client.pickPicture(), "the helper did not report Minecraft");
-        settings("minecraft", "white");
-        assertEquals(pending, client.settingView().homeMessage());
         assertEquals(1, helper.received("set_setting").size());
-        assertTrue(client.pickPicture(), "a fresh Minecraft report allows an explicit retry after pending");
+        // The same helper sends no settings event when a stop is called off, because its snapshot did not change.
+        assertTrue(client.pickPicture(), "an explicit retry after pending must not wait for a new snapshot");
         assertNotEquals(first.get("id"), requestAt(1).get("id"));
     }
 

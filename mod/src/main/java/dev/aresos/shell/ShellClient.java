@@ -444,8 +444,8 @@ public final class ShellClient implements AutoCloseable {
             }
             String answer = known ? line(message, "text", SETTING_RESULT_CHARS * 2) : null;
             if (answer != null && answer.codePointCount(0, answer.length()) > SETTING_RESULT_CHARS) answer = null;
-            // The supervisor may call off a pending stop. Wait for a fresh report of Minecraft before another pick.
-            if (pick.home() && pending) current.homeStyle = null;
+            // After pending the slot is free again: the helper sends no new settings event when a stop is called off,
+            // so an explicit retry may not wait for one. The supervisor answers it (pending again, or a fresh stop).
             finishSetting(current, pick, saved, answer);
         }
     }

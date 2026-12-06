@@ -168,6 +168,9 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
                 enter(context, GLFW.GLFW_REPEAT);
                 check(shell.settingView().colourEnabled(), "Repeated Enter stepped the colour");
                 enter(context, GLFW.GLFW_RELEASE);
+                space(context, GLFW.GLFW_REPEAT);
+                check(shell.settingView().colourEnabled(), "Repeated Space stepped the colour");
+                space(context, GLFW.GLFW_RELEASE);
                 context.getInput().pressKey(InputConstants.KEY_RETURN);
             }
             var pick = request(context, helper, step);
@@ -194,6 +197,10 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
         enter(context, GLFW.GLFW_REPEAT);
         check(!shell.settingView().saving(), "Holding Enter after opening Home style picked Picture");
         enter(context, GLFW.GLFW_RELEASE);
+        check(focused(context, PICTURE), "Picture lost its focus before the held-Space check");
+        space(context, GLFW.GLFW_REPEAT);
+        check(!shell.settingView().saving(), "Holding Space after opening Home style picked Picture");
+        space(context, GLFW.GLFW_RELEASE);
         check(context.computeOnClient(client -> widget(client.gui.screen(), "✓ Minecraft world") != null
                 && !active(client.gui.screen(), "✓ Minecraft world")), "Minecraft world should be marked as current");
         screenshot(context, "380e-home-style");
@@ -306,8 +313,16 @@ public final class HomeStyleClientGameTest implements FabricClientGameTest {
     }
 
     private static void enter(ClientGameTestContext context, int action) {
+        key(context, GLFW.GLFW_KEY_ENTER, action);
+    }
+
+    private static void space(ClientGameTestContext context, int action) {
+        key(context, GLFW.GLFW_KEY_SPACE, action);
+    }
+
+    private static void key(ClientGameTestContext context, int key, int action) {
         context.runOnClient(client -> ((KeyboardTestAccess) client.keyboardHandler)
-                .aresos$keyPress(client.getWindow().handle(), action, new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0)));
+                .aresos$keyPress(client.getWindow().handle(), action, new KeyEvent(key, 0, 0)));
     }
 
     private static boolean focused(ClientGameTestContext context, String label) {

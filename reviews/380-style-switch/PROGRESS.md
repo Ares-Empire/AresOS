@@ -853,3 +853,16 @@ Clients used `nice -n 15 mod/dev/client-test.sh --keep-screenshots .work/380e-re
 Logs and screenshots are in `.work/380e-review/`. Client runs 7 and 9 saved screenshots 0107 through 0111, including the sole Picture match without a frame or Enter hint. After each client attempt the generated files in `reviews/` were restored or cleaned. `git diff --check` passed. No file in `.work/` exceeded 500 MB.
 
 The headless fixtures use private sockets and stand-in helpers. The real supervisor save and close, the handoff to native home, and delivery of a notice outside the game after the mod loses its connection remain unverified.
+
+## 380e, after the review over both steps
+
+The Opus review of 0fd74ddd (REVIEW-PR2.md) found two of REVIEW-E1's blockers only partly fixed. The lead fixed both:
+
+| What the review found | Fix | Red on 0fd74ddd |
+|---|---|---|
+| A held Space got past the repeat filter: buttons answer `isSelection()` (Enter, keypad Enter, Space), the filter checked only `isConfirmation()`. | `repeatsSettingAction` drops a repeat of every selection key. The client test holds Space on Picture and on "Open apps" too. | Client run with the old filter: "Repeated Space stepped the colour". |
+| After `pending`, the mod waited for a `settings` event that the same helper never sends when a stop is called off, so Picture stayed greyed out. | `pending` frees the slot and keeps the reported style; an explicit retry goes to the supervisor, which answers `pending` again while the stop runs or starts a fresh stop after a call-off. | `ShellSettingsTest.pendingAllowsAnExplicitRetryWithoutANewSnapshot`, same-helper case. |
+
+Known limit, written down rather than fixed (native search, `search.py`): with a typed query, Picture can become the
+framed first row when the matching app leaves the app list mid-search. Enter then closes the world after its save is
+confirmed. Rare, and typing may frame a row outside the game by the brief.

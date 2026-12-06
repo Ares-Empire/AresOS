@@ -113,9 +113,10 @@ public final class AresOsClient implements ClientModInitializer {
     }
 
     public static boolean repeatsSettingAction(Minecraft client, int action, net.minecraft.client.input.KeyEvent event) {
-        if (action != GLFW.GLFW_REPEAT || !event.isConfirmation()) return false;
+        // Buttons answer isSelection (Enter, keypad Enter and Space), so a held Space must be caught as well.
+        if (action != GLFW.GLFW_REPEAT || !event.isSelection()) return false;
         var screen = client.gui.screen();
-        // Enter may have opened Home style on the press that started this repeat.
+        // Enter or Space may have opened Home style on the press that started this repeat.
         return screen instanceof HomeStyleScreen
                 || screen instanceof AresOsMenuScreen menu && menu.openAppsFocused()
                 || screen instanceof WorldSearchScreen search && search.pictureFramed();
