@@ -677,9 +677,41 @@ and 21,584 second world-on replays. The rebind reported ten changed bound files,
 hashes matched. Python 3.12 grammar accepted all 13 changed Python sources. The protocol examples parsed as JSON,
 and `git diff --check` passed. No files over 500 MB remained under `.work/`.
 
+### Fixes after REVIEW-D1
+
+| What the review found | Fix | Red on the reviewed code |
+|---|---|---|
+| Super opened search without style rows when window tracking was unavailable. | Switched views can negotiate `screens` alongside `settings` and get an empty output list with the current style, wait and start fields before a same-round Super. | The untracked helper declined `screens` at hello, leaving Super without state for the rows. |
+| An old view's unnumbered `wake_world` could start a later memory wait. | The helper requires the current memory wait's ID, forwards the view's ID and lets the supervisor validate it again. | The helper attached the new sequence to an ID-less request, and the supervisor accepted that request and started stand-in Prism under pressure. |
+| A first open-app colour could report `saved` while the new settings directory entry was still unsynced. | `open-apps` uses the existing ancestor sync for durable writes. | On the first successful write, the sync trace contained the settings directory but omitted the config directory that names it. |
+| A colour written before child-watch failure could be reported `unchanged`. | A failed spawn still refuses the write. A child-watch failure after spawn reports `result: null` with the uncertainty line and refreshes the colour from disk. | The watch failure published the written green colour while reporting `unchanged`. |
+
+HOME-OUTSIDE records the required memory wait ID on both protocol hops and the known limit when an asker disconnects
+after a result is queued. The owner can miss the confirmation in that case. The write and the world are unaffected.
+
+| Command | Result |
+|---|---|
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_search` | 91 in 0.401 s, OK |
+| `nice -n 15 bash .work/380/sweep-runner.sh test_aresos_guardian` | 404 in 5.172 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_settings` | 48 in 2.332 s, OK (skipped=2) |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_open_apps` | 35 in 4.606 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_guardian` | 31 in 0.162 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_views` | 45 in 1.952 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell_protocol` | 23 in 0.693 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home_search` | 14 in 0.094 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_home` | 64 in 35.835 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_aresos_shell` | 81 in 27.968 s, OK |
+| `nice -n 15 bash .work/380/run-one.sh test_checkout_sources` | 10 in 1.408 s, OK |
+
+844 passed and two indicator tests skipped. The headless home test selected the closed-world and memory rows with an empty
+output list. Rebind reported ten changed bound files and zero removed, and all ten hashes matched. The Python 3.12 grammar
+accepted 18 sources and fixtures. Local execution used Python 3.14. All six protocol examples parsed as JSON and
+`git diff --check` passed. No files in `.work/` exceeded 500 MB. The settings test traces directory syncs, so durability
+across a physical power cut remains unverified.
+
 ### What remains
 
-1. Review 380d, then build 380e's in-world menu, search and protocol reader.
+1. Review this 380d fix round, then build 380e's in-world menu, search and protocol reader.
 2. Let the owner try the controls before 380g.
 3. In 380g, remove the switch, run the image pass and update the release-facing instructions. Observe Prism's
    lifetime and memory with the owner after the release, as 380f and 380g describe.
