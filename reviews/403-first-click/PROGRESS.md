@@ -8,3 +8,9 @@ The checkout has the 328a progress notes in Git history (`b7f8129a`). The existi
 - At the end of each client tick, consume the pending grab once the same world is playable, the window is active and the existing guard allows capture. The tick calls the normal mouse grab method.
 - Drop it when a screen opens, an app comes in front, the world loses focus, any mouse release runs, the world is left or replaced, the mode leaves classic, or any capture succeeds. A home switch can owe a new grab after its own join. Click and edge look never owe one.
 - Use the existing headless labwc rig to observe the join with a cover and sample hover after it closes, before sending any input. If needed, send one motion and check again. Count leaked input at the probe.
+
+## Before the fix
+
+- Client run 1 (`--session`, only the new entrypoint) reproduced the simulated miss. The cover fixture initially mapped on the other output. The corrected fixture parks the pointer on the world output before mapping the cover, then moves out and back onto it.
+- Client run 2 (`--session`, only the new entrypoint) confirmed the ready world had keyboard focus, GLFW hover was false, the mouse was free and the inert probe received zero buttons, scroll events or keys. Removing the cover restored GLFW hover with no motion, but the mouse stayed free even after a virtual move. The simulated re-hover and the rig assertions failed as expected (`BUILD FAILED in 33s`, exit 1). The menu stayed free on the baseline, which had no debt to cancel. Its cancellation control will keep the retry enabled and remove the release hook.
+- The 26.2 client bytecode shows `LevelLoadingScreen.tick` closing the loading screen, `Screen.onClose` calling `Gui.setScreen(null)`, and `Gui.setScreen` calling `MouseHandler.grabMouse` when no screen remains. Every non-null screen through `Gui.setScreen` calls `releaseMouse`, even while the mouse is free.
