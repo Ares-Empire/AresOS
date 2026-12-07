@@ -93,7 +93,7 @@ Pick the model for each job by what does that job best, never by habit or a fixe
 (Get-Content "$env:USERPROFILE\.codex\models_cache.json" -Raw | ConvertFrom-Json).models | Where-Object visibility -eq 'list' | Sort-Object priority | Format-Table slug, description
 ```
 
-`docs/WORKFLOW.md` and `docs/REVIEW.md` call the chosen models `$BUILD_MODEL` (build a package), `$REVIEW_MODEL` (package review) and `COUNCIL_MODEL` (councils, hard design). Set them for each job. The frontier model uses the weekly allowance about three times faster than the workhorse, so weigh quality against speed and allowance. Say in the brief or status which model you picked and why, and name it in the commit trailer. A model named in an older brief, report or handoff records the choice made then, not a default.
+`docs/WORKFLOW.md` and `docs/REVIEW.md` call the chosen models `$BUILD_MODEL` (build a package), `$REVIEW_MODEL` (package review) and `COUNCIL_MODEL` (councils, hard design). Set them for each job. The frontier model uses the weekly allowance about three times faster than the workhorse, so weigh quality against speed and allowance. Say in the brief or status which model you picked and why, and record it with `review-log --builder` (not in commits). A model named in an older brief, report or handoff records the choice made then, not a default.
 
 Starting efforts: builds and councils `xhigh` (`max` before irreversible steps), reviews `high`.
 
